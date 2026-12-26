@@ -88,9 +88,9 @@ try {
             $patchName = $_.Name
             Write-Host "Applying $patchName"
             try {
-                git -C $Clone apply --check -- $patch
+                git -C $Clone apply --check --ignore-whitespace -- $patch
                 if ($LASTEXITCODE -ne 0) { throw "check failed" }
-                git -C $Clone apply -- $patch
+                git -C $Clone apply --ignore-whitespace -- $patch
                 if ($LASTEXITCODE -ne 0) { throw "apply failed" }
             } catch {
                 $prefix = if ($applied.Count -gt 0) {

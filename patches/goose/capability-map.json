@@ -30,7 +30,7 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#11399",
-      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。仅贡献测试向量，未提实现 PR；上游已定方向与我方实现有四处冲突。"
+      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。仅贡献测试向量，未提实现 PR；上游已定方向与我方实现有四处冲突。 2026-12-26：0076 已对齐上游安全方向——规则加载 fail-closed、人类规则每会话固定快照、学习规则写入独立 command_rules_learned.yaml（不改人类规则）；仍为 token 前缀匹配、无分段求值，暂不提 PR。"
     },
     "0007-provider-reliability.patch": {
       "capabilityId": "model-reliability",
@@ -243,7 +243,7 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#11399",
-      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。与 0006 同簇，贡献整串全位置匹配与 git -c / find -exec 结构化检查的测试向量。"
+      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。与 0006 同簇，贡献整串全位置匹配与 git -c / find -exec 结构化检查的测试向量。 2026-12-26：0076 已对齐上游安全方向——规则加载 fail-closed、人类规则每会话固定快照、学习规则写入独立 command_rules_learned.yaml（不改人类规则）；仍为 token 前缀匹配、无分段求值，暂不提 PR。"
     },
     "0077-mcp-env-user-declared.patch": {
       "capabilityId": "secret-hygiene",

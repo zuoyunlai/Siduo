@@ -178,6 +178,8 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 工具调用前会按命令前缀检查规则。用户级规则放在 goose（内置）后端配置目录的 `command_rules.yaml`，项目级规则放在 `<workspace>\.zoder\command_rules.yaml`。项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
+人类规则（用户级与项目级）按会话固定快照加载：同一会话首次求值后修改规则文件不会改变本会话判定，新建会话/重连后生效。规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时，shell 工具调用会被直接拒绝（fail-closed）。
+
 ```yaml
 version: 1
 rules:
@@ -193,7 +195,7 @@ rules:
 
 决策强度为 `forbidden > prompt > allow`。内置规则覆盖常见破坏性命令（如 `rm`、`format`、`git reset --hard`、`git push --force`、`cscript`、`msiexec`）以及 shell/解释器（`bash`、`powershell`、`cmd`、`node`、`python` 等），是用户 `allow` 不能覆盖的硬底线；prompt 与 forbidden 规则在整条命令的任意 token 位置匹配（如 `find . -exec rm {} +`），allow 只锚定命令名。它是一份防误伤的前缀与结构化名单，不是隔离执行的沙箱；完整绕过面（解释器内嵌、编码执行）靠审批模式与每轮快照兜底。`auto` 模式不弹审批，遇到 `prompt` 规则会直接拒绝；需要执行时切到 `approve` 或添加 `allow` 规则。
 
-审批框里的“始终允许”只记住安全前缀（例如 `git status`），不会把整个 shell 工具设为永久放行；shell/解释器前缀（`bash -c`、`powershell -Command`、`node -e` 等）不会被记住。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`；要让“始终允许”生效，请删除或改写该规则。“始终拒绝”会记住命令的前 3 个 token（含参数，因此也可以精确拒绝解释器调用），比只记程序名更精确。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
+审批框里的“始终允许”只记住安全前缀（例如 `git status`），不会把整个 shell 工具设为永久放行；shell/解释器前缀（`bash -c`、`powershell -Command`、`node -e` 等）不会被记住。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`；要让“始终允许”生效，请删除或改写该规则。学习结果写入独立的运行时文件 `<配置目录>\command_rules_learned.yaml`，每次求值读取、立即生效，不改写人类规则文件 `command_rules.yaml`；旧版写在 `command_rules.yaml` 的 `learned` 列表仍兼容读取。“始终拒绝”会记住命令的前 3 个 token（含参数，因此也可以精确拒绝解释器调用），比只记程序名更精确。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
 
 ## 开发
 

@@ -208,14 +208,26 @@ index 0a80572..e511efc 100644
 +
  }
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
-index c1fe46a..d75e116 100644
+index c1fe46a..41e6161 100644
 --- a/crates/goose/src/permission/command_policy_manager.rs
 +++ b/crates/goose/src/permission/command_policy_manager.rs
-@@ -10,7 +10,12 @@ use super::command_policy::{
+@@ -1,6 +1,8 @@
+ //! User and project command rules, plus prefix learning from approvals.
+ 
++use std::collections::HashMap;
+ use std::path::{Path, PathBuf};
++use std::sync::Mutex;
+ 
+ use fs2::FileExt;
+ use tracing::warn;
+@@ -10,7 +12,15 @@ use super::command_policy::{
  };
  
  const RULES_FILE: &str = "command_rules.yaml";
 -const PROJECT_RULES_DIR: &str = ".rustcode";
++/// Runtime rules learned from "always allow / deny" approvals. Kept out of
++/// the human rule file so an approval can never rewrite human policy.
++const LEARNED_RULES_FILE: &str = "command_rules_learned.yaml";
 +/// Project rules live in `.zoder/`. `.rustcode/` is the pre-2026-12
 +/// directory name and is read only as a fallback: the desktop README
 +/// documented `.zoder` while the engine read `.rustcode`, so rules placed
@@ -225,21 +237,263 @@ index c1fe46a..d75e116 100644
  const MAX_RULES_BYTES: u64 = 64 * 1024;
  const MAX_LEARNED_PATTERN: usize = 4;
  
-@@ -74,7 +79,9 @@ impl CommandPolicyManager {
-         policy.extend(CommandPolicy::from_rules(rules_from(user.learned)));
+@@ -54,35 +64,79 @@ struct RuleFileRaw {
+     learned: Option<Vec<serde_yaml::Value>>,
+ }
  
-         if let Some(workspace) = workspace {
++#[derive(Debug, Default)]
++struct RuleSnapshot {
++    user: Option<Result<Vec<CommandRule>, String>>,
++    projects: HashMap<PathBuf, Result<Vec<CommandRule>, String>>,
++}
++
+ #[derive(Debug)]
+ pub struct CommandPolicyManager {
+     user_rules_path: PathBuf,
++    learned_rules_path: PathBuf,
++    snapshot: Mutex<RuleSnapshot>,
++}
++
++fn load_failure(reason: &str) -> PolicyMatch {
++    PolicyMatch {
++        decision: CommandDecision::Forbidden,
++        justification: Some(format!("command policy failed to load: {reason}")),
++        matched_pattern: vec!["policy-load-error".to_string()],
++    }
+ }
+ 
+ impl CommandPolicyManager {
+     pub fn new(config_dir: PathBuf) -> Self {
+         Self {
+             user_rules_path: config_dir.join(RULES_FILE),
++            learned_rules_path: config_dir.join(LEARNED_RULES_FILE),
++            snapshot: Mutex::new(RuleSnapshot::default()),
+         }
+     }
+ 
+     pub fn evaluate(&self, workspace: Option<&Path>, command: &str) -> Option<PolicyMatch> {
++        let user = match self.user_snapshot() {
++            Ok(rules) => rules,
++            Err(reason) => return Some(load_failure(&reason)),
++        };
++        let project = match workspace {
++            Some(workspace) => match self.project_snapshot(workspace) {
++                Ok(rules) => rules,
++                Err(reason) => return Some(load_failure(&reason)),
++            },
++            None => Vec::new(),
++        };
++        let learned = match load_learned_rules(&self.learned_rules_path) {
++            Ok(rules) => rules,
++            Err(reason) => return Some(load_failure(&reason)),
++        };
++
+         let mut policy = CommandPolicy::with_builtin_rules();
++        policy.extend(CommandPolicy::from_rules(user));
++        policy.extend(CommandPolicy::from_rules(project));
++        policy.extend(CommandPolicy::from_rules(learned));
++        policy.evaluate(&parse_command(command))
++    }
+ 
+-        let user = load_rule_file(&self.user_rules_path);
+-        policy.extend(CommandPolicy::from_rules(rules_from(user.rules)));
+-        policy.extend(CommandPolicy::from_rules(rules_from(user.learned)));
+-
+-        if let Some(workspace) = workspace {
 -            let path = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
-+            let primary = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
-+            let legacy = workspace.join(LEGACY_PROJECT_RULES_DIR).join(RULES_FILE);
-+            let path = if primary.exists() { primary } else { legacy };
-             let project = load_rule_file(&path);
-             policy.extend(CommandPolicy::from_rules(rules_from_project(project.rules)));
-             policy.extend(CommandPolicy::from_rules(rules_from_project(
-@@ -316,6 +323,51 @@ mod tests {
+-            let project = load_rule_file(&path);
+-            policy.extend(CommandPolicy::from_rules(rules_from_project(project.rules)));
+-            policy.extend(CommandPolicy::from_rules(rules_from_project(
+-                project.learned,
+-            )));
++    fn user_snapshot(&self) -> Result<Vec<CommandRule>, String> {
++        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
++        if snapshot.user.is_none() {
++            snapshot.user = Some(load_human_rules(&self.user_rules_path, false));
+         }
++        snapshot.user.clone().unwrap_or_else(|| Ok(Vec::new()))
++    }
+ 
+-        policy.evaluate(&parse_command(command))
++    fn project_snapshot(&self, workspace: &Path) -> Result<Vec<CommandRule>, String> {
++        let key = workspace.to_path_buf();
++        {
++            let snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
++            if let Some(loaded) = snapshot.projects.get(&key) {
++                return loaded.clone();
++            }
++        }
++        let loaded = load_project_rules(&key);
++        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
++        snapshot.projects.entry(key).or_insert(loaded).clone()
+     }
+ 
+     pub fn append_learned_rule(
+@@ -95,12 +149,12 @@ impl CommandPolicyManager {
+         }
+ 
+         let parent = self
+-            .user_rules_path
++            .learned_rules_path
+             .parent()
+-            .ok_or_else(|| "command rules path has no parent".to_string())?;
++            .ok_or_else(|| "learned command rules path has no parent".to_string())?;
+         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+ 
+-        let lock_path = self.user_rules_path.with_extension("yaml.lock");
++        let lock_path = self.learned_rules_path.with_extension("yaml.lock");
+         let lock = std::fs::OpenOptions::new()
+             .read(true)
+             .write(true)
+@@ -110,11 +164,7 @@ impl CommandPolicyManager {
+             .map_err(|error| error.to_string())?;
+         lock.lock_exclusive().map_err(|error| error.to_string())?;
+ 
+-        let mut raw = if self.user_rules_path.exists() {
+-            read_rule_file_strict(&self.user_rules_path)?
+-        } else {
+-            RuleFileRaw::default()
+-        };
++        let mut raw = load_rule_file(&self.learned_rules_path)?;
+         let mut learned: Vec<CommandRule> = rules_from(raw.learned.take());
+ 
+         if decision == CommandDecision::Allow {
+@@ -146,12 +196,12 @@ impl CommandPolicyManager {
+         let temporary =
+             tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+         std::fs::write(temporary.path(), yaml).map_err(|error| error.to_string())?;
+-        if let Err(error) = temporary.persist(&self.user_rules_path) {
++        if let Err(error) = temporary.persist(&self.learned_rules_path) {
+             // Windows can report ERROR_NOT_SAME_DEVICE for redirected or
+             // encrypted directories even on the same volume; copy instead.
+             let persist_error = error.error;
+             let temporary_path = error.file.path().to_path_buf();
+-            std::fs::copy(&temporary_path, &self.user_rules_path).map_err(|copy_error| {
++            std::fs::copy(&temporary_path, &self.learned_rules_path).map_err(|copy_error| {
+                 format!("{persist_error}; copy fallback failed: {copy_error}")
+             })?;
+             let _ = std::fs::remove_file(&temporary_path);
+@@ -208,53 +258,80 @@ fn same_pattern(left: &[String], right: &[String]) -> bool {
+         })
+ }
+ 
+-fn read_rule_file_strict(path: &Path) -> Result<RuleFileRaw, String> {
+-    let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;
+-    if metadata.len() > MAX_RULES_BYTES {
+-        return Err("command rules file is too large".to_string());
++fn load_human_rules(path: &Path, project: bool) -> Result<Vec<CommandRule>, String> {
++    let raw = load_rule_file(path)?;
++    let mut rules = if project {
++        rules_from_project(raw.rules)
++    } else {
++        rules_from(raw.rules)
++    };
++    // Entries learned by older builds lived under `learned:` in the human
++    // file; keep reading them, but never write there again.
++    let mut legacy_learned = if project {
++        rules_from_project(raw.learned)
++    } else {
++        rules_from(raw.learned)
++    };
++    rules.append(&mut legacy_learned);
++    Ok(rules)
++}
++
++fn load_learned_rules(path: &Path) -> Result<Vec<CommandRule>, String> {
++    let raw = load_rule_file(path)?;
++    let mut rules = rules_from(raw.rules);
++    let mut learned = rules_from(raw.learned);
++    rules.append(&mut learned);
++    Ok(rules)
++}
++
++fn path_present(path: &Path) -> Result<bool, String> {
++    match std::fs::metadata(path) {
++        Ok(_) => Ok(true),
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
++        Err(error) => Err(format!("{}: failed to inspect rule file: {error}", path.display())),
+     }
+-    let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+-    if text.trim().is_empty() {
+-        return Ok(RuleFileRaw::default());
++}
++
++fn load_project_rules(workspace: &Path) -> Result<Vec<CommandRule>, String> {
++    let primary = workspace.join(PROJECT_RULES_DIR).join(RULES_FILE);
++    if path_present(&primary)? {
++        return load_human_rules(&primary, true);
++    }
++    let legacy = workspace.join(LEGACY_PROJECT_RULES_DIR).join(RULES_FILE);
++    if path_present(&legacy)? {
++        return load_human_rules(&legacy, true);
+     }
+-    serde_yaml::from_str(&text).map_err(|error| error.to_string())
++    Ok(Vec::new())
+ }
+ 
+-fn load_rule_file(path: &Path) -> RuleFileRaw {
++fn load_rule_file(path: &Path) -> Result<RuleFileRaw, String> {
+     let metadata = match std::fs::metadata(path) {
+         Ok(metadata) => metadata,
++        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
++            return Ok(RuleFileRaw::default())
++        }
+         Err(error) => {
+-            if error.kind() != std::io::ErrorKind::NotFound {
+-                warn!(path = %path.display(), %error, "failed to inspect command rules");
+-            }
+-            return RuleFileRaw::default();
++            return Err(format!(
++                "{}: failed to inspect rule file: {error}",
++                path.display()
++            ))
+         }
+     };
+-
+     if metadata.len() > MAX_RULES_BYTES {
+-        warn!(
+-            path = %path.display(),
+-            size = metadata.len(),
+-            "command rules file is too large; ignoring"
+-        );
+-        return RuleFileRaw::default();
++        return Err(format!(
++            "{}: rule file is too large ({} bytes, limit {})",
++            path.display(),
++            metadata.len(),
++            MAX_RULES_BYTES
++        ));
+     }
+-
+-    let text = match std::fs::read_to_string(path) {
+-        Ok(text) => text,
+-        Err(error) => {
+-            warn!(path = %path.display(), %error, "failed to read command rules");
+-            return RuleFileRaw::default();
+-        }
+-    };
+-
+-    match serde_yaml::from_str(&text) {
+-        Ok(raw) => raw,
+-        Err(error) => {
+-            warn!(path = %path.display(), %error, "failed to parse command rules");
+-            RuleFileRaw::default()
+-        }
++    let text = std::fs::read_to_string(path)
++        .map_err(|error| format!("{}: failed to read rule file: {error}", path.display()))?;
++    if text.trim().is_empty() {
++        return Ok(RuleFileRaw::default());
+     }
++    serde_yaml::from_str(&text)
++        .map_err(|error| format!("{}: failed to parse rule file: {error}", path.display()))
+ }
+ 
+ fn rules_from(values: Option<Vec<serde_yaml::Value>>) -> Vec<CommandRule> {
+@@ -316,6 +393,61 @@ mod tests {
          assert_eq!(matched.decision, CommandDecision::Forbidden);
      }
  
++
 +    #[test]
 +    fn project_rules_read_zoder_first_with_legacy_fallback() {
 +        let config = tempfile::tempdir().unwrap();
@@ -265,7 +519,7 @@ index c1fe46a..d75e116 100644
 +            CommandDecision::Forbidden
 +        );
 +
-+        // The primary directory wins once it exists.
++        // The primary directory wins once it exists, for a new session snapshot.
 +        std::fs::create_dir_all(workspace.path().join(".zoder")).unwrap();
 +        write_rules(
 +            &workspace.path().join(".zoder"),
@@ -276,8 +530,17 @@ index c1fe46a..d75e116 100644
 +    decision: prompt
 +",
 +        );
++        // The manager that already evaluated keeps its fixed snapshot.
 +        assert_eq!(
 +            manager
++                .evaluate(Some(workspace.path()), "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Forbidden
++        );
++        let fresh = CommandPolicyManager::new(config.path().to_path_buf());
++        assert_eq!(
++            fresh
 +                .evaluate(Some(workspace.path()), "git status")
 +                .unwrap()
 +                .decision,
@@ -288,3 +551,166 @@ index c1fe46a..d75e116 100644
      #[test]
      fn invalid_rule_is_skipped_but_others_apply() {
          let config = tempfile::tempdir().unwrap();
+@@ -332,18 +464,28 @@ mod tests {
+         assert!(manager.evaluate(None, "git push").is_none());
+     }
+ 
++
+     #[test]
+-    fn oversized_file_is_ignored() {
++    fn oversized_file_blocks_shell_execution() {
+         let config = tempfile::tempdir().unwrap();
+         write_rules(config.path(), "command_rules.yaml", &"#".repeat(70 * 1024));
+         let manager = CommandPolicyManager::new(config.path().to_path_buf());
+-        assert!(manager.evaluate(None, "git status").is_none());
++        let matched = manager.evaluate(None, "git status").unwrap();
++        assert_eq!(matched.decision, CommandDecision::Forbidden);
++        assert_eq!(matched.matched_pattern, vec!["policy-load-error"]);
++        assert!(matched
++            .justification
++            .unwrap_or_default()
++            .contains("command policy failed to load"));
+     }
+ 
++
+     #[test]
+     fn learned_rule_is_persisted_and_deduplicated() {
+         let config = tempfile::tempdir().unwrap();
+         let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        // Nothing to auto-allow yet, and this loads the human-rule snapshot.
++        assert!(manager.evaluate(None, "cargo test --lib").is_none());
+         manager
+             .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
+             .unwrap();
+@@ -351,9 +493,12 @@ mod tests {
+             .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
+             .unwrap();
+         let matched = manager.evaluate(None, "cargo test --lib").unwrap();
++        assert_eq!(matched.decision, CommandDecision::Allow);
+         assert_eq!(matched.matched_pattern, vec!["cargo", "test"]);
+-        let text = std::fs::read_to_string(config.path().join("command_rules.yaml")).unwrap();
++        let text =
++            std::fs::read_to_string(config.path().join("command_rules_learned.yaml")).unwrap();
+         assert_eq!(text.matches("cargo").count(), 1);
++        assert!(!config.path().join("command_rules.yaml").exists());
+     }
+ 
+     #[test]
+@@ -424,10 +569,15 @@ mod tests {
+         );
+     }
+ 
++
+     #[test]
+     fn learning_refuses_to_overwrite_invalid_or_oversized_file() {
+         let config = tempfile::tempdir().unwrap();
+-        let path = write_rules(config.path(), "command_rules.yaml", &"#".repeat(70 * 1024));
++        let path = write_rules(
++            config.path(),
++            "command_rules_learned.yaml",
++            &"#".repeat(70 * 1024),
++        );
+         let before = std::fs::read_to_string(&path).unwrap();
+         let manager = CommandPolicyManager::new(config.path().to_path_buf());
+ 
+@@ -453,4 +603,100 @@ mod tests {
+             .evaluate(Some(workspace.path()), "git status")
+             .is_none());
+     }
++    #[test]
++    fn invalid_yaml_rule_file_blocks_shell_execution() {
++        let config = tempfile::tempdir().unwrap();
++        write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules: [unclosed\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        let matched = manager.evaluate(None, "git status").unwrap();
++        assert_eq!(matched.decision, CommandDecision::Forbidden);
++        assert!(matched
++            .justification
++            .unwrap_or_default()
++            .contains("failed to parse rule file"));
++    }
++
++    #[test]
++    fn human_rules_are_a_fixed_session_snapshot() {
++        let config = tempfile::tempdir().unwrap();
++        let user_path = write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        assert_eq!(
++            manager.evaluate(None, "git status").unwrap().decision,
++            CommandDecision::Allow
++        );
++        std::fs::write(
++            &user_path,
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: forbidden\n",
++        )
++        .unwrap();
++        // Same session still uses the snapshot.
++        assert_eq!(
++            manager.evaluate(None, "git status").unwrap().decision,
++            CommandDecision::Allow
++        );
++        // A fresh session sees the new rule.
++        let fresh = CommandPolicyManager::new(config.path().to_path_buf());
++        assert_eq!(
++            fresh.evaluate(None, "git status").unwrap().decision,
++            CommandDecision::Forbidden
++        );
++    }
++
++    #[test]
++    fn learning_writes_only_the_learned_file_and_takes_effect_immediately() {
++        let config = tempfile::tempdir().unwrap();
++        let human = write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        let human_before = std::fs::read_to_string(&human).unwrap();
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        manager
++            .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
++            .unwrap();
++        assert_eq!(std::fs::read_to_string(&human).unwrap(), human_before);
++        assert!(config.path().join("command_rules_learned.yaml").exists());
++        assert_eq!(
++            manager.evaluate(None, "cargo test --lib").unwrap().decision,
++            CommandDecision::Allow
++        );
++    }
++
++    #[test]
++    fn legacy_learned_entries_in_human_rule_file_are_still_read() {
++        let config = tempfile::tempdir().unwrap();
++        write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nlearned:\n  - pattern: [\"cargo\", \"test\"]\n    decision: allow\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        let matched = manager.evaluate(None, "cargo test --lib").unwrap();
++        assert_eq!(matched.decision, CommandDecision::Allow);
++        assert_eq!(matched.matched_pattern, vec!["cargo", "test"]);
++    }
++
++    #[test]
++    fn invalid_learned_file_blocks_shell_execution() {
++        let config = tempfile::tempdir().unwrap();
++        write_rules(
++            config.path(),
++            "command_rules_learned.yaml",
++            "version: 1\nlearned: [oops\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        let matched = manager.evaluate(None, "git status").unwrap();
++        assert_eq!(matched.decision, CommandDecision::Forbidden);
++    }
++
+ }

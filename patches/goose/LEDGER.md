@@ -36,7 +36,7 @@
 ## 补丁重量与触达层基线（2026-12-24 实测）
 
 - 统计口径：逐文件解析 `patches/goose/*.patch` 的 `diff --git a/<path>`（纯 unified diff 无该头时回退读 `--- a/<path>`）统计触达路径；新增/删除行按 hunk 状态计数（进入 `@@` 后逐行数 `+`/`-`，跳过 diff 与文件头）。该数字包含测试与补丁行，表示补丁体量，不等同于缺陷数或冲突概率；一个补丁可触及多层，按补丁文件名去重。
-- 总计：**52 个补丁，+15,286 行 / -1,078 行**（v1.64.0 升级后；2026-12-25 为 51 个 / +15,264 / -1,062，本次 +22 新增行与 +16 删除行来自重生成上下文与 0079）。
+- 总计：**52 个补丁，+15,540 行 / -1,138 行**（v1.64.0 升级 + 2026-12-26 命令策略安全对齐后；v1.64.0 升级时为 52 个 / +15,286 / -1,078，本次 +254 / +60 来自 0076 的 fail-closed、会话固定快照与学习规则独立文件）。
 - 触及层汇总：**11 个触及 `crates/oi-kit-*` 内部**；**25 个触及 `crates/goose/src/agents/state_machine*`**；两者交集 4 个；并集 **32/77 = 41.6%**。
 - 头部体量：新增行最多的前 5 个补丁合计 **6,644 行（占全部 `+` 行 42.9%）**：
   - `0052-workspace-trust.patch`：+2,342 / -268（工作区信任快照与过滤面；进程内保护，不迁桥降级）
@@ -228,3 +228,13 @@
 
 - 自动验证（2026-12-26）：scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Zoder/.build/goose → 52/52（tag v1.64.0）；	est-goose-patches.ps1 -Full 的目标套件全部通过（hooks_lifecycle 的 45 项、tool/skill/command-policy/permission 等）；全量 goose lib：2317 passed / 2 failed / 81 filtered，2 个失败为 compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop 与 proactive_and_manual_compaction_continue_with_replaced_usage（Network error），已在干净 v1.64.0 上复现同样失败，属上游基线问题，非补丁引入。
 - 全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Zoder/.build/goose`（2026-12-26）通过 exit=0（25 步）：Zoder Rust 944 passed / 0 failed / 7 ignored，UI 253 文件 2134 passed，e2e 54 passed，patch compatibility 52/52 @ v1.64.0。
+
+## 2026-12-26 命令策略安全对齐（0076 重生成）
+
+对齐上游 #11399 的安全方向（规格 `docs/specs/command-policy/PRODUCT.md` FR-008/FR-009/FR-014/FR-015 与 TECH 已先修订）：
+
+- **fail-closed**：规则文件（用户级 `command_rules.yaml`、项目级、学习规则文件）存在但无法读取/超过 64 KiB/YAML 解析失败时，`CommandPolicyManager::evaluate` 返回 `Forbidden`（`policy-load-error`），阻断 shell；单条未知决策/空前缀仍逐条跳过；文件缺失视为无规则。
+- **每会话固定快照**：用户规则与各工作区项目规则首次求值后缓存，会话内修改不生效；新会话/重连重新加载。
+- **学习规则独立文件**：`append_learned_rule` 改为读写 `<config>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取；不再写入人类规则文件；旧 `command_rules.yaml` 的 `learned` 列表仍兼容读取。
+- **补丁生成**：重新生成 `0076-command-policy-hardening.patch`（`command_policy.rs` 保持原加固，`command_policy_manager.rs` 含上述改动 + 新增/更新单测）；补丁数仍 52；重量基线更新为 +15,540 / -1,138（私有进程内 +15,279 / -1,059）。
+- **构建脚本**：20 个 CRLF 检出的补丁工作树文件统一为 LF（Git 索引不变）；`scripts/build-goose.ps1` 的 `git apply --check/apply` 增加 `--ignore-whitespace`，避免 repo `core.autocrlf=true` 检出 CRLF 时与 LF 的 goose 克隆不匹配。

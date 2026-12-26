@@ -69,7 +69,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
 | 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 |
 | 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
-| 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.zoder/` |
+| 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.zoder/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
 | 0078 | `initialize` 握手在 `agentCapabilities._meta.zoder.deepContract` 声明深度契约版本与能力清单（与 `ui/src/backendContract.json` 同步） |
 
@@ -689,6 +689,9 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - `evaluate` 增加结构化检查：`git` 后任意位置的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 一律 prompt；
 - 内置规则补齐：`ri`、`clc`、`cipher`、`cscript`、`wscript`、`msiexec`、`installutil`、`csc`、`robocopy`、`git restore`、`git checkout --`、`git stash drop/clear`、`git push -f/--force/--force-with-lease`、`git branch -d/-D`；
 - 项目规则优先读取工作区 `.zoder/command_rules.yaml`，缺失时兼容读取 `.rustcode/command_rules.yaml`（README 历史上写 `.zoder` 而引擎读 `.rustcode`）。
+- 人类规则（用户级与各工作区项目规则）首次求值后按会话固定快照缓存，会话内修改不生效；新建会话/重连后重新加载；
+- 规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时 fail-closed 返回 `Forbidden`（`policy-load-error`）阻断 shell；单条坏规则仍逐条跳过；
+- “始终允许/拒绝”学习结果写入独立运行时文件 `<配置目录>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取、立即生效，不再改写人类规则文件；旧版 `command_rules.yaml` 内嵌的 `learned` 列表仍兼容读取。
 
 ## 0077 MCP stdio 清理保留显式声明
 
