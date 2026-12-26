@@ -1358,6 +1358,8 @@ const EN: Record<string, string> = {
   "耗时 {seconds} 秒": "Took {seconds}s",
   "{count} 条消息": "{count} messages",
   "运行环境": "Runtime",
+  "后端契约版本": "Backend contract version",
+  "后端声明 {version}": "Backend declares {version}",
   "数据目录": "Data folder",
   "后端目录": "Backend folder",
   "后端日志": "Backend log",

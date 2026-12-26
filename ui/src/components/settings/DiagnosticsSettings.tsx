@@ -8,7 +8,7 @@ import { redactText } from "../../redaction";
 import { allFeatureFlags } from "../../features";
 import { getLocalMetrics } from "../../metrics";
 import { buildDiagnosticsExport } from "../../diagnosticsExport";
-import { contractSnapshot } from "../../backendContract";
+import { CONTRACT_VERSION, contractSnapshot, readDeepContract } from "../../backendContract";
 import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
 import { backendLabel } from "../../backendProfiles";
@@ -36,6 +36,15 @@ export function DiagnosticsSettings() {
   const currentId = useAppStore((state) => state.currentId);
   const getDiagnostics = useAppStore((state) => state.getDiagnostics);
   const disabled = useCapability("diagnostics") === "off";
+  const contractCapabilities = useAppStore(
+    (state) => state.backendInfo?.agentCapabilities ?? null,
+  );
+  const declaredContract = readDeepContract(contractCapabilities);
+  const contractLabel = `${CONTRACT_VERSION}${
+    declaredContract
+      ? ` · ${t("后端声明 {version}", { version: declaredContract.version })}`
+      : ""
+  }`;
   const [report, setReport] = useState<unknown>(null);
   const [level, setLevel] = useState<"summary" | "full">("summary");
   const [busy, setBusy] = useState(false);
@@ -148,6 +157,9 @@ export function DiagnosticsSettings() {
           <p className="mt-1 text-xs text-muted-foreground">
             {t("生成当前会话的 Agent 诊断报告，包含系统、扩展、日志与错误。")}
           </p>
+          <p data-testid="diagnostics-contract-version" className="mt-1 text-xs text-muted-foreground">
+            {t("后端契约版本")}：{contractLabel}
+          </p>
         </div>
         <UnsupportedNotice capability="diagnostics" />
       </div>
@@ -163,6 +175,9 @@ export function DiagnosticsSettings() {
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t("生成当前会话的 Agent 诊断报告，包含系统、扩展、日志与错误。")}
+        </p>
+        <p data-testid="diagnostics-contract-version" className="mt-1 text-xs text-muted-foreground">
+          {t("后端契约版本")}：{contractLabel}
         </p>
       </div>
 

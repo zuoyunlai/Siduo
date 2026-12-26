@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "../backendContract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent,  screen, waitFor } from "@testing-library/react";
 
@@ -224,6 +225,27 @@ describe("SettingsDialog", () => {
     expect(
       screen.getByRole("button", { name: "打开数据目录" }),
     ).toBeEnabled();
+  });
+
+  it("shows the backend contract version in about", async () => {
+    invoke.mockImplementation(async (command: string) => {
+      if (command === "app_diagnostics") {
+        return {
+          version: "0.1.0",
+          platform: "windows x86_64",
+          dataDir: "C:\\Data",
+          gooseHome: "C:\\Goose",
+          sidecarLog: "C:\\Log",
+          sshExecutable: null,
+        };
+      }
+      return undefined;
+    });
+    render(<SettingsDialog open onClose={() => {}} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "关于" }));
+    const row = await screen.findByTestId("about-contract-version");
+    expect(row.textContent).toContain(CONTRACT_VERSION);
   });
 
   it("includes the resolved SSH executable when copying diagnostics", async () => {

@@ -221,6 +221,7 @@
 - 基线由 v1.63.0（`b36eb94`）升至 v1.64.0（`360f14ee`）。按原顺序对 51 个补丁预检：29 个直接通过、22 个冲突；逐簇适配后 52/52 顺序应用通过。
 - 重生成的 11 个补丁：0001-windows-utf8-shell、0007-provider-reliability、0009-claude-settings-hooks、0013-claude-hooks-core、0026-claude-hooks-compat-fixes、0037-tool-outcome-meta、0041-secret-env-scrub、0047-session-fork-branch、0057-skill-semantics、0074-hook-context-tool-pairing、0077-mcp-env-user-declared。适配点集中在 v1.64 的 hooks/session_hooks 的 executor 与上下文结构、ACP conversion 的 mcpApp/outcome meta、skills/summon 的主体、MCP stdio 的 `make_command` 闭包、`for_session` 工厂等。
 - 新增 `0079-v164-build-fixes.patch`：① 补 v1.64 新增的 `catalog_provider_config` 里 `DeclarativeProviderConfig` 的 3 个 retry 字段初始化（0007 的 retry 字段在 v1.64 新调用点漏配）；② `emit_post_tool_use` 只在 `Ok(tool_result)` 时写 `tool_output`，`Err` 失败调用保持 `tool_output` 为空、只写 `error`（v1.64 新增的 `post_tool_use_failure_carries_the_error_of_a_failed_call` 测试）。
+- 0079 并回/上游化评估（2026-12-26）：`declarative.rs` 的 3 个 retry 字段初始化依赖我方 0007，不能单独提上游；`tool_hooks.rs` 的失败调用 `tool_output` 语义是按 v1.64 新增测试的独立修复，可单列评估上游化。暂不并回 0007（两者语义不同、合并会降低上游化可行性），0079 保持独立补丁。
 - 10 个 CRLF 补丁统一改为 LF（LF 检出上的 `git apply` 兼容性）。
 - 重量基线更新：52 个补丁、+15,286 / -1,078；`scripts/patch-weight-baseline.json`、`patches/goose/capability-map.json`（0079 → model-reliability）同步；重量门禁 `-FailOnRegression` 通过。
 - 重建 sidecar：`scripts/build-goose.ps1` exit 0，`zoder-engine-x86_64-pc-windows-msvc.exe --version` = 1.64.0。

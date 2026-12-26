@@ -3,6 +3,8 @@ import { errorText } from "../errors";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
+import { CONTRACT_VERSION, readDeepContract } from "../backendContract";
+import { useAppStore } from "../state/store";
 import { BarChart3, BookOpen, Bot, Cable, CalendarClock, Check, Copy, Cpu, FileText, FolderLock, FolderOpen, GraduationCap, History, Info, Keyboard, Languages, LayoutGrid, ListChecks, Lock, MessageSquare, Package, Palette, Puzzle, ScrollText, Search, Server, ShieldCheck, SlidersHorizontal, Smartphone, Users, Webhook, X } from "lucide-react";
 import { Activity } from "lucide-react";
 import { useT } from "../i18n";
@@ -499,6 +501,10 @@ interface DiagnosticsInfo {
 
 function AboutSettings() {
   const t = useT();
+  const backendCapabilities = useAppStore(
+    (state) => state.backendInfo?.agentCapabilities ?? null,
+  );
+  const backendContract = readDeepContract(backendCapabilities);
   const [version, setVersion] = useState("0.1.0");
   const [versionCopied, setVersionCopied] = useState(false);
   const [checking, setChecking] = useState(false);
@@ -722,6 +728,15 @@ function AboutSettings() {
             {diagnostics
               ? `${diagnostics.version} · ${diagnostics.platform}`
               : version}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <span className="shrink-0">{t("后端契约版本")}</span>
+          <span data-testid="about-contract-version">
+            {CONTRACT_VERSION}
+            {backendContract
+              ? ` · ${t("后端声明 {version}", { version: backendContract.version })}`
+              : ""}
           </span>
         </div>
         <div className="flex items-center justify-between gap-2">

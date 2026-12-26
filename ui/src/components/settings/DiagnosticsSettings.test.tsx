@@ -1,3 +1,4 @@
+import { CONTRACT_VERSION } from "../../backendContract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
@@ -93,6 +94,12 @@ describe("DiagnosticsSettings", () => {
   afterEach(() => {
     cleanup();
     resetCapabilityProbes();
+  });
+
+  it("shows the backend contract version", async () => {
+    render(<DiagnosticsSettings />);
+    const row = await screen.findByTestId("diagnostics-contract-version");
+    expect(row.textContent).toContain(CONTRACT_VERSION);
   });
 
   it("generates a summary and a full report", async () => {

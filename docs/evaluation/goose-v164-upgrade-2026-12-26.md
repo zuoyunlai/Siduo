@@ -5,3 +5,4 @@
 - 评测：未跑真实 provider/模型对照评测（本机不外传真实凭据；且预期无可观测行为差异，属纯机械适配）。已跑的自动验证：补丁链 `check-patch-compat -Pinned` 52/52；`build-goose.ps1` exit 0、sidecar `--version` = 1.64.0；`test-goose-patches.ps1 -Full` 中受影响的目标套件全部通过，全量 goose lib 2317 passed / 2 failed，且这 2 个 `compaction_lifecycle` 失败在**干净 v1.64.0（未打补丁）**上同样复现（`Network error` 文案，上游基线问题，非补丁引入）。
 - 结论：保留升级；真实模型行为对照列为未验证项。
 - 补充（2026-12-26）：全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Zoder/.build/goose` exit 0（25 步）——Zoder Rust 944 passed / 7 ignored、UI 2134 passed、e2e 54 passed、patch compatibility 52/52 @ v1.64.0。
+- 补充（2026-12-26 下午）：上述 2 个 `compaction_lifecycle` 基线失败已上报上游：https://github.com/aaif-goose/goose/issues/14558 。

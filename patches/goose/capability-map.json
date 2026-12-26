@@ -5,17 +5,20 @@
     "0001-windows-utf8-shell.patch": {
       "capabilityId": null,
       "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14540"
     },
     "0002-acp-diff-output.patch": {
       "capabilityId": "acp-extensions",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14541"
     },
     "0003-tool-argument-repair.patch": {
       "capabilityId": "model-reliability",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14542"
     },
     "0004-capability-fallback.patch": {
       "capabilityId": "model-reliability",
@@ -49,7 +52,9 @@
     "0011-schedule-unicode-names.patch": {
       "capabilityId": null,
       "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14556",
+      "upstreamNote": "2026-12-26 上游 issue #14556（feature request）；等 Ready 后再提 PR"
     },
     "0012-available-extensions.patch": {
       "capabilityId": "acp-extensions",
@@ -110,7 +115,9 @@
     "0043-windows-image-path-detection.patch": {
       "capabilityId": null,
       "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#13003",
+      "upstreamNote": "上游 #13003 已讨论；维护者倾向移除按路径隐式上传图片（而不是修 Windows 路径），该补丁可能随升级失效"
     },
     "0044-rustfmt-test-assertions.patch": {
       "capabilityId": null,
@@ -202,7 +209,9 @@
     "0070-project-source-containment.patch": {
       "capabilityId": "skill-agent-semantics",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#14557",
+      "upstreamNote": "2026-12-26 上游 issue #14557（bug：ACP 项目技能源路径经 symlink/junction 逃逸）；等 Ready 后再提 PR"
     },
     "0071-source-layers.patch": {
       "capabilityId": "skill-agent-semantics",
