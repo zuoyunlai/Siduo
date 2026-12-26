@@ -4621,4 +4621,267 @@ mod tests {
         assert!(!redacted_text.contains(token));
         assert_eq!(frames[1], ping);
     }
+    /// Real-model end-to-end check for the 0008 externalisation: when the
+    /// WebView drops while the model's shell call waits for permission, the
+    /// bridge keeps the sidecar tunnel alive; a reconnecting client that does
+    /// initialize + session/load gets the pending permission resent, can
+    /// approve it, and the prompt finishes with the tool output.
+    ///
+    /// Ignored by default. Requires ZODER_E2E_REAL_MODEL=1, the bundled
+    /// sidecar with a configured goose-home (ZODER_E2E_GOOSE_HOME, or
+    /// %LOCALAPPDATA%\\Zoder\\goose-home), GOOSE_PROVIDER/GOOSE_MODEL and the
+    /// provider's API key in the environment. Never printed.
+    #[test]
+    #[ignore = "real-model e2e; requires ZODER_E2E_REAL_MODEL=1 and provider credentials"]
+    fn real_model_pending_permission_survives_bridge_reconnect() {
+        use std::process::{Command, Stdio};
+
+        if std::env::var("ZODER_E2E_REAL_MODEL").ok().as_deref() != Some("1") {
+            return;
+        }
+        let provider =
+            std::env::var("GOOSE_PROVIDER").unwrap_or_else(|_| "zoder-deepseek".to_string());
+        let model = std::env::var("GOOSE_MODEL").unwrap_or_else(|_| "deepseek-flash".to_string());
+        let home = std::env::var("ZODER_E2E_GOOSE_HOME").unwrap_or_else(|_| {
+            let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+            format!("{local}\\Zoder\\goose-home")
+        });
+        let sidecar = std::env::var("ZODER_E2E_SIDECAR").unwrap_or_else(|_| {
+            let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            manifest
+                .join("binaries")
+                .join("zoder-engine-x86_64-pc-windows-msvc.exe")
+                .to_string_lossy()
+                .to_string()
+        });
+        assert!(
+            std::path::Path::new(&sidecar).exists(),
+            "bundled sidecar not found at {sidecar}"
+        );
+
+        let probe = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let sidecar_port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let secret = "zoder-real-model-e2e-secret".to_string();
+        let sidecar_stderr = std::env::var("ZODER_E2E_SIDECAR_LOG")
+            .ok()
+            .and_then(|path| std::fs::File::create(path).ok())
+            .map(Stdio::from)
+            .unwrap_or_else(Stdio::null);
+        let mut child = Command::new(&sidecar)
+            .args([
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &sidecar_port.to_string(),
+                "--enable-scheduler",
+            ])
+            .current_dir(&home)
+            .env("APPDATA", &home)
+            .env("GOOSE_DISABLE_TELEMETRY", "1")
+            .env("GOOSE_SERVER__SECRET_KEY", &secret)
+            .env("GOOSE_PROVIDER", &provider)
+            .env("GOOSE_MODEL", &model)
+            .env("GOOSE_MODE", "approve")
+            .env("GOOSE_SHELL", "powershell")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(sidecar_stderr)
+            .spawn()
+            .expect("spawn bundled sidecar");
+        let wait_until = Instant::now() + Duration::from_secs(45);
+        let mut up = false;
+        while Instant::now() < wait_until {
+            if TcpStream::connect(("127.0.0.1", sidecar_port)).is_ok() {
+                up = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        assert!(up, "sidecar did not start listening on port {sidecar_port}");
+        let proxy =
+            AcpBridge::start(Arc::new(AtomicU16::new(sidecar_port)), secret.clone()).unwrap();
+        let workspace = std::env::temp_dir().join(format!(
+            "zoder-real-e2e-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&workspace).unwrap();
+
+        fn connect(port: u16, ticket: &str, timeout: Duration) -> TcpStream {
+            let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client.set_read_timeout(Some(timeout)).unwrap();
+            client
+                .write_all(handshake(port, ticket).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut client);
+            assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+            client
+        }
+        fn send(client: &mut TcpStream, value: &serde_json::Value) {
+            client
+                .write_all(&client_frame(0x1, true, value.to_string().as_bytes()))
+                .unwrap();
+            client.flush().unwrap();
+        }
+        fn wait_for_id(client: &mut TcpStream, id: i64) -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            loop {
+                assert!(
+                    Instant::now() < deadline,
+                    "timed out waiting for response id {id}"
+                );
+                let message = read_ws_server_json(client);
+                if message.get("id").and_then(|v| v.as_i64()) == Some(id)
+                    && (message.get("result").is_some() || message.get("error").is_some())
+                {
+                    return message;
+                }
+            }
+        }
+
+        let init_params = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+            "clientInfo": { "name": "Zoder-Real-E2E", "version": "0.5.0" }
+        });
+        let mut client = connect(proxy.port, &proxy.ticket, Duration::from_secs(120));
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init_params }),
+        );
+        let init = wait_for_id(&mut client, 1);
+        assert!(init.get("result").is_some(), "initialize failed: {init}");
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": workspace, "mcpServers": [] } }),
+        );
+        let created = wait_for_id(&mut client, 2);
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("session/new failed: {created}"))
+            .to_string();
+        let prompt = "请调用 shell 工具运行命令：node -e \"console.log('REAL_E2E_OK')\"；需要审批时等待审批，不要把它改写成别的命令。命令完成后只回答命令输出。";
+        send(
+            &mut client,
+            &json!({
+                "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+                "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": prompt }] }
+            }),
+        );
+
+        // First connection: wait for the model's shell call to trigger a
+        // server-initiated permission request, then leave without answering.
+        let permission = loop {
+            let message = read_ws_server_json(&mut client);
+            if message.get("method").and_then(|v| v.as_str()) == Some("session/request_permission")
+            {
+                break message;
+            }
+        };
+        let options = permission["params"]["options"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let chosen = options
+            .iter()
+            .find(|option| option["kind"] == "allow_once")
+            .or_else(|| options.first())
+            .map(|option| option["optionId"].clone())
+            .expect("permission request must carry an option");
+        drop(client);
+
+        // Give the bridge time to observe the disconnect while the permission
+        // is still pending; the tunnel must linger instead of cancelling it.
+        thread::sleep(Duration::from_secs(2));
+
+        // Reconnect like the UI does: initialize + session/load on a fresh socket.
+        let mut client = connect(proxy.port, &proxy.ticket, Duration::from_secs(120));
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 10, "method": "initialize", "params": init_params }),
+        );
+        let init = wait_for_id(&mut client, 10);
+        assert!(init.get("result").is_some(), "re-initialize failed: {init}");
+        send(
+            &mut client,
+            &json!({
+                "jsonrpc": "2.0", "id": 11, "method": "session/load",
+                "params": { "sessionId": session_id, "cwd": workspace, "mcpServers": [] }
+            }),
+        );
+
+        // session/load may not answer until the resent permission is handled,
+        // so treat both as concurrent messages on the new socket.
+        let mut answered = false;
+        let mut loaded = None;
+        let mut output = String::new();
+        let mut final_response = None;
+        let deadline = Instant::now() + Duration::from_secs(150);
+        while final_response.is_none() && Instant::now() < deadline {
+            let message = read_ws_server_json(&mut client);
+            if message.is_null() {
+                continue;
+            }
+            eprintln!(
+                "E2E-RX method={:?} id={:?}",
+                message.get("method"),
+                message.get("id")
+            );
+            if message.get("method").and_then(|v| v.as_str()) == Some("session/request_permission")
+            {
+                let resent_id = message["id"].clone();
+                send(
+                    &mut client,
+                    &json!({ "jsonrpc": "2.0", "id": resent_id, "result": { "outcome": { "outcome": "selected", "optionId": chosen } } }),
+                );
+                answered = true;
+            }
+            if message.get("id").and_then(|v| v.as_i64()) == Some(11)
+                && (message.get("result").is_some() || message.get("error").is_some())
+            {
+                loaded = Some(message.clone());
+            }
+            if let Some(text) = message
+                .pointer("/params/update/content/text")
+                .and_then(|v| v.as_str())
+            {
+                output.push_str(text);
+            }
+            if message.get("id").and_then(|v| v.as_i64()) == Some(3)
+                && (message.get("result").is_some() || message.get("error").is_some())
+            {
+                final_response = Some(message);
+            }
+        }
+        let loaded = loaded.unwrap_or_else(|| panic!("session/load did not respond"));
+        assert!(
+            loaded.get("result").is_some(),
+            "session/load failed: {loaded}"
+        );
+        assert!(
+            answered,
+            "upstream did not resend the pending permission after session/load"
+        );
+        let final_response =
+            final_response.expect("prompt did not finish after approving the resent permission");
+        assert!(
+            final_response.get("error").is_none(),
+            "prompt failed: {final_response}"
+        );
+        assert!(
+            output.contains("REAL_E2E_OK"),
+            "prompt output did not contain the tool result; got: {output}"
+        );
+
+        drop(client);
+        drop(proxy);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
 }

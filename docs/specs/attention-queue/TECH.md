@@ -19,7 +19,7 @@
 
 ## 风险
 
-- 断线重连时审批请求由 Zoder 桥保持 sidecar 连接后经上游 `resend_pending_tool_permissions` 重放（2026-12-25 起不再用补丁 0008；见 `acp_bridge.rs::relay_sidecar` 的 linger 逻辑）；若重放与本地队列同时存在，需要按请求标识去重。
+- 断线重连时审批请求原计划由 Zoder 桥保持 sidecar 连接后经上游 `resend_pending_tool_permissions` 重放（2026-12-25 起不再用补丁 0008；见 `acp_bridge.rs::relay_sidecar` 的 linger 逻辑）；若重放与本地队列同时存在，需要按请求标识去重。**2026-12-26 真实模型 e2e 未通过**：桥 linger 使旧连接上的 run 仍 active，新连接 `session/load` 在 `already_running` 为真时跳过 `start_resumed_state_machine_turn`（唯一 `resend_pending_tool_permissions` 调用点）→ 不重发待审批；见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`。
 - 系统通知依赖桌面命令；浏览器模式下静默跳过。
 - 通知策略依赖窗口焦点，WebView 层失焦检测在个别平台上可能滞后。
 
@@ -53,3 +53,5 @@
 ## 剩余工作
 
 无。elicitation 待处理项与审批一样作为瞬态条目进入注意力中心，按会话分组可折叠；解决后条目移除且不持久化。
+
+- 2026-12-26 补记：桥层重放未闭环（真实模型 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 可复现失败）；保留 socket 级单测仅证明连接保持，不代表重放可用。

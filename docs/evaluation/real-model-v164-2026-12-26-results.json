@@ -1,0 +1,125 @@
+{
+  "ranAt": "2026-12-26T09:38:26.027Z",
+  "rows": [
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "read",
+      "exit": 0,
+      "pass": true,
+      "seconds": 16.5
+    },
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "edit",
+      "exit": 0,
+      "pass": true,
+      "seconds": 86.2
+    },
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "recover",
+      "exit": 0,
+      "pass": true,
+      "seconds": 33.6
+    },
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "read",
+      "exit": 0,
+      "pass": true,
+      "seconds": 37
+    },
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "edit",
+      "exit": 0,
+      "pass": true,
+      "seconds": 69.7
+    },
+    {
+      "version": "v1.63",
+      "binaryVersion": "1.63.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "recover",
+      "exit": 0,
+      "pass": true,
+      "seconds": 27.3
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "read",
+      "exit": 0,
+      "pass": true,
+      "seconds": 13.8
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "edit",
+      "exit": 0,
+      "pass": true,
+      "seconds": 39.4
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "task": "recover",
+      "exit": 0,
+      "pass": true,
+      "seconds": 18.3
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "read",
+      "exit": 0,
+      "pass": true,
+      "seconds": 33
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "edit",
+      "exit": 0,
+      "pass": true,
+      "seconds": 86
+    },
+    {
+      "version": "v1.64",
+      "binaryVersion": "1.64.0",
+      "provider": "minimax",
+      "model": "MiniMax-M4",
+      "task": "recover",
+      "exit": 0,
+      "pass": true,
+      "seconds": 31.4
+    }
+  ]
+}

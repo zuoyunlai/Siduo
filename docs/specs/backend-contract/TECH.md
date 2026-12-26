@@ -32,6 +32,7 @@
    - 新补丁评审模板加三问：桥层可观察？上游会要？能力 ID？缺一不得进补丁目录。
 5. **减负路径（与 ADR 0009 一致）**
    - 先外移：已外移 0040（就绪探测改走上游 `/mcp-app-proxy` 鉴权路由）与 0005（桥转发内置 sidecar 时丢弃 `Origin`，不再放宽 goose 默认策略）；已外移内容型内置技能 0054/0056/0058/0059/0064（7 个方法论技能改由 Zoder `skill_pack` 投放到 goose 配置目录 `skills/`，语义与回滚见 `docs/specs/skill-layers/TECH.md` 修订）；已外移 0008 断线待审批重放（`acp_bridge.rs::relay_sidecar` 在存在未应答 `session/request_permission` 时保持 sidecar 连接并读空服务端帧，最多 600s；重连后 UI 的 `session/load` 走上游 `resend_pending_tool_permissions`，规格见 `attention-queue` 修订）。
+- 2026-12-26 真实模型 e2e 复核：已外移的 0008 断线审批重放**未闭环**——桥 linger 保持旧连接使上游旧 run 仍 active，重连客户端 `session/load` 在 `already_running` 时跳过重发待审批，UI 收不到审批卡；见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`。其余外移项未见回退。
    - 再上游化：Windows/持久化修复（0001、0010、0033、0035、0036、0038、0043、0011）、provider 可靠性 0007、hooks/技能通用修复按主题提 PR。
    - 剩下的私有进程内补丁按子系统合并治理（hooks、skills、policy/trust、acp-ui、windows-persist），目标减补丁数而不动安全边界。已完成第一轮（2026-12-25）：把连续且同能力归属的 19 个私有补丁合并为 5 个文件（claude-hooks 18→3、secret-hygiene 2→1、skill-agent-semantics 4→1），补丁文件 70→51、私有进程内 56→37，行为不变；映射见 `patches/goose/LEDGER.md`「按子系统合并治理」。
    - 终极形态：上游 tag + 少量缝隙补丁 + Zoder 第一方扩展（向上游争取拦截口后迁移私有逻辑）。

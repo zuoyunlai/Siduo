@@ -198,6 +198,7 @@
 - **连带修订**：`0013-claude-hooks-core.patch` 内原 0019 的 `server.rs` hunk 上下文原先基于 0008 改过的代码，已按无 0008 的上游代码重算 context 与 hunk 计数（补丁内容仍是「审批时发 Notification hook」）。`capability-map.json` 删除 0008 条目（登记 70 个补丁，维护类别 bridge-candidate 归零）。
 - **效果**：补丁 71 → 70；全部新增行 15,377 → 15,322（−55），删除行 1,129 → 1,120（−9）；私有进程内 56 个 / +15,061 / −1,041 不变（0008 原属维护类别 bridge-candidate，不计入私有预算）。
 - **测试**：`acp_bridge.rs` 新增 2 个单测——有未应答审批时客户端 Close/断开后 sidecar 连接保持打开、且 Close 帧不透传（700ms 断言 + `bridge_stop` 后关闭）；无待审批时客户端断开照旧立即关闭。
+- **2026-12-26 真实模型 e2e 复核（未通过）**：新增 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 用 `zoder-deepseek/deepseek-flash` 触发真实 shell 审批；旧连接断开后重连 `initialize + session/load` 收到回放与 load 响应，但**收不到 `session/request_permission`**。根因：桥 linger 保持旧 sidecar 连接 → 旧 prompt run 仍在共享 `services.runtime.runs`；`handle_load_session` 在 `already_running` 时跳过 `start_resumed_state_machine_turn`（`resend_pending_tool_permissions` 唯一调用点）。当前仅 socket 级保持/取消行为成立，**外移未闭环**；见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`。
 
 ### 按子系统合并治理（2026-12-25）
 

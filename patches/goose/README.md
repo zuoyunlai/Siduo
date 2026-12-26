@@ -506,6 +506,8 @@ sidecar 连接、不透传 Close 帧，继续读空服务端帧直至重连或�
 UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，宽限期结束关闭连接后由 goose
 按上游行为取消。行为细节见 `docs/specs/attention-queue/PRODUCT.md` 与 `LEDGER.md`。
 
+**2026-12-26 真实模型 e2e 未通过**：桥 linger 使旧连接 run 仍 active，上游 `session/load` 在 `already_running` 时跳过重发待审批，重连 UI 收不到审批请求；该外移重放路径未闭环（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
+
 ## 0007 Provider 可靠性与降级
 
 `0007-provider-reliability.patch` 让声明式（OpenAI 兼容）provider 支持可靠性参数：

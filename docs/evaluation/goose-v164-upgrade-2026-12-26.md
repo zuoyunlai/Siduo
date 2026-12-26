@@ -6,3 +6,4 @@
 - 结论：保留升级；真实模型行为对照列为未验证项。
 - 补充（2026-12-26）：全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Zoder/.build/goose` exit 0（25 步）——Zoder Rust 944 passed / 7 ignored、UI 2134 passed、e2e 54 passed、patch compatibility 52/52 @ v1.64.0。
 - 补充（2026-12-26 下午）：上述 2 个 `compaction_lifecycle` 基线失败已上报上游：https://github.com/aaif-goose/goose/issues/14558 。
+- 补充（2026-12-26 下午）：已补真实模型对照——`docs/evaluation/real-model-v164-2026-12-26.md`（v1.63.0 旧 sidecar 重建后 vs 当前 v1.64.0，deepseek-flash + MiniMax-M4，M2 read/edit/recover 共 12 次全部通过）。另：0008 断线重审批重放的真实模型 e2e 未通过（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`），属外移桥层设计缺口，非本次升级适配引入。
