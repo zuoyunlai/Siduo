@@ -36,7 +36,7 @@
 - **AC-001**（FR-001）：会话 A 运行中切到 B；A 请求审批时不被取消，注意力中心出现条目。
 - **AC-002**（FR-002）：从注意力中心点击 A，能看到并批准审批，A 继续运行。
 - **AC-003**（FR-003, NFR-002）：A 在后台完成时，窗口失焦则收到系统通知；窗口聚焦时不发通知。
-- **AC-004**（FR-001, NFR-001）：关闭应用（桥停止）时，所有 pending 权限被取消，不产生未处理 Promise。内置 goose 的客户端在审批未应答时断线，Zoder 桥保持 sidecar 连接最多 10 分钟（`SIDECAR_LINGER_TIMEOUT`），宽限期满仍无应答才由上游取消。**宽限期内重连并 `session/load` 重放待审批这一点在 2026-12-26 真实模型 e2e 中未达成**：v1.64 上游在旧运行仍 active（桥 linger 保持其连接）时跳过 `resend_pending_tool_permissions`，重连 UI 收不到待审批；修复前不得宣称重连可重放（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
+- **- **AC-004**（FR-001, NFR-001）：关闭应用（桥停止）时，所有 pending 权限被取消，不产生未处理 Promise。内置 goose 的客户端在审批未应答时断线，Zoder 桥保持 sidecar 连接最多 10 分钟（`SIDECAR_LINGER_TIMEOUT`），宽限期满仍无应答才由上游取消；宽限期内重连并 `session/load` 通过补丁 0080（`0080-pending-approval-reconnect-routing.patch`）在新连接重发待审批，并把原 run 的后续事件路由到最近激活该会话的连接，应答后继续执行（2026-12-26 真实模型 e2e 通过）。
 - **AC-005**（FR-002, NFR-001）：会话结束后其待审批条目被移除；重新加载页面不恢复已结束会话的待审批。
 - **AC-006**（FR-004, FR-005）：单元测试覆盖非当前会话权限入队、切换后投影、连接关闭清理。
 
@@ -56,11 +56,11 @@
 ## 假设
 
 - 浏览器模式没有系统通知能力；通知调用静默跳过。
-- 断线重连后的审批重放原计划由 Zoder 桥提供：待审批未应答时桥不关闭 sidecar 连接、不透传 Close 帧，期望重连后 UI 的 `session/load` 触发上游 `resend_pending_tool_permissions`；不再有 goose 补丁 `0008`。**2026-12-26 真实模型 e2e 证明该路径未闭环**：旧运行仍 active → `session/load` 跳过 resend，重连 UI 收不到待审批（仅桥保持连接与宽限期取消生效）。本地队列按请求标识去重。
+- 断线重连后的审批重放由 Zoder 桥 + goose 补丁 `0080` 提供：待审批未应答时桥不关闭 sidecar 连接、不透传 Close 帧；重连后 UI 的 `session/load` 在旧 run 仍 active 时也重发待审批（0080），批准后原 run 继续且事件路由到新连接。不再有 goose 补丁 `0008`。宽限期 600s 内未重连则由桥关闭连接、goose 按上游行为取消。本地队列按请求标识去重。
 
 ## 修订（2026-12-25，断线审批重放改由桥层实现）
 
 - 原先的 goose 补丁 `0008-pending-approval-replay` 已删除；改为在 `apps/desktop/src-tauri/src/acp_bridge.rs::relay_sidecar` 中：服务端发来 `session/request_permission` 时登记请求 id，客户端应答后移除；客户端断开而仍有未应答审批时，桥不向 sidecar 发送 FIN、不透传 Close 帧，继续读空服务端帧最多 `SIDECAR_LINGER_TIMEOUT`（600s），宽限期内重连的新连接经 `session/load` 收到上游重发的审批，作答后会话继续；宽限期满或桥停止则关闭 sidecar 连接，由 goose 按上游行为 `Permission::Cancel`。
 - 无待审批请求或断线时没有待应答审批的连接行为不变：客户端断开即关闭 sidecar 连接。
 
-- 2026-12-26 补记：真实模型 0008 端到端验证未通过，详见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`；根因是上游 `already_running` 时跳过重发（旧连接被桥 linger 保持），修复方向见该文档「可行修复方向」。
+- 2026-12-26 补记：真实模型 0008 端到端验证初测未通过（根因见评估文档）；随后新增补丁 0080 修复（重发待审批 + 事件路由到最新连接），真实模型 e2e 已通过。

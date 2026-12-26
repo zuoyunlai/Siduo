@@ -284,6 +284,13 @@
       "capabilityId": "model-reliability",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
+    },
+    "0080-pending-approval-reconnect-routing.patch": {
+      "capabilityId": "acp-extensions",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#11684",
+      "upstreamNote": "2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接；上游 #11684 未 Ready，暂不提 PR。"
     }
   }
 }

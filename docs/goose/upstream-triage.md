@@ -1,6 +1,6 @@
 # goose 补丁上游化分诊台账
 
-范围与方法：本台账覆盖当前 `patches/goose/` 下全部 52 个 `.patch`（已外移的 8 个保留历史行），基线为
+范围与方法：本台账覆盖当前 `patches/goose/` 下全部 53 个 `.patch`（已外移的 8 个保留历史行），基线为
 `scripts/build-goose.ps1` 固定的 goose 提交
 `360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`，2026-12-26 由 v1.63.0 升级；
 0005、0008、0040、0054、0056、0058、0059、0064 已于 2026-12-25 外移删除，0078 为新增的深度契约握手声明；2026-12-26 升级 v1.64.0 时 11 个补丁按新上下文重生成并新增 0079-v164-build-fixes.patch）。每个补丁都用
@@ -68,7 +68,7 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 0005 | ~~`0005-acp-tauri-origin.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到 Zoder 桥：`acp_bridge/ws_protocol.rs::rewrite_head` 在转发内置 sidecar 握手时丢弃 `Origin`；原补丁硬编码 `tauri.localhost` 白名单已不存在 |
 | 0006 | `0006-command-policy.patch` | `agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（+4） | 灰色 | #11399 | unknown | 高 | **上游正在实现同构能力**（#11399 OPEN，维护者已定“原生规则 + 每会话固定快照 + 缺策略即阻断”）；我方补丁是该能力的先行实现，按上游讨论对齐后提交价值最高 |；2026-12-26 已对齐 fail-closed/会话固定快照/学习规则独立文件（仅剩整串正则与分段求值未对齐）
 | 0007 | `0007-provider-reliability.patch` | `config/declarative_providers.rs`、`declarative.rs`、`ollama.rs`（+6） | 灰色 | unknown | unknown | 中 | 可提：声明式 provider 的超时/重试/退避字段，属配置面小扩展 |
-| 0008 | ~~`0008-pending-approval-replay.patch`~~（已删） | `acp/server.rs` | 已外移 | #11684 | — | — | 2026-12-25 外移到 Zoder 桥：`relay_sidecar` 在有待应答 `session/request_permission` 时不再向 sidecar 关闭/透传 Close，保持连接读空最多 600s，由重连后的 `session/load` 重发待审批；上游 #11684 评论仍保留（只作外部证据） |；**2026-12-26 真实模型 e2e 结论：该桥层重放未闭环（上游旧运行 active 时 session/load 跳过 resend），见 docs/evaluation/real-model-0008-reconnect-2026-12-26.md，待修复/或回退补丁**
+| 0008 | ~~`0008-pending-approval-replay.patch`~~（已删） | `acp/server.rs` | 已外移 | #11684 | — | — | 2026-12-25 外移到 Zoder 桥：`relay_sidecar` 在有待应答 `session/request_permission` 时不再向 sidecar 关闭/透传 Close，保持连接读空最多 600s，由重连后的 `session/load` 重发待审批；上游 #11684 评论仍保留（只作外部证据） |；2026-12-26 真实模型 e2e 初测未闭环，已由 0080 修复并通过真实模型 e2e（见 docs/evaluation/real-model-0008-reconnect-2026-12-26.md）
 | 0009 | `0009-claude-settings-hooks.patch` | `agents/session_hooks.rs`、`agents/state_machine/ops_stop_hook.rs`、`hooks/mod.rs`（+2） | 灰色 | unknown | unknown | 中 | 与 0013–0032 打包后再提；单独提单体量与评审面过大 |
 | 0010 | `0010-config-save-fallback.patch` | `config/base.rs` | 通用 | #14534 | unknown | 中 | 与 0033/0035/0036/0038 合并为一个“跨设备 rename 回退”补丁后提；2026-12-25 上游检索无对应线程，仍是干净候选 |
  | 0011 | `0011-schedule-unicode-names.patch` | `acp/server/schedule.rs` | 通用 | #14556 | unknown | 高 | 2026-12-26 已提交上游 issue #14556（放宽定时任务名为文件名安全字符）；等 Ready 后再提 PR | 
@@ -121,18 +121,19 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 0077 | `0077-mcp-env-user-declared.patch` | `oi-kit-agent/src/mcp/stdio.rs` | 灰色 | unknown | unknown | 低 | 与 0042 同簇（secret 传递），依赖我方 secret broker 的约定 |
 | 0078 | `0078-deep-contract-handshake.patch` | `acp/server.rs` | 私有 | unknown | unknown | 低 | 不外提：`_meta.zoder.deepContract` 是 Zoder 深度契约的握手载体，与 `ui/src/backendContract.json` 强绑定 |
 | 0079 | `0079-v164-build-fixes.patch` | `agents/state_machine/tool_hooks.rs`、`oi-kit-providers/src/declarative.rs` | 灰色 | unknown | unknown | 中 | v1.64 适配缝隙：`declarative.rs` 的 retry 字段初始化依赖我方 0007（不可单独上游）；`tool_hooks.rs` 让失败调用的 `tool_output` 为空、只写 `error`，以通过 v1.64 新增测试，属普适语义，可单独评估上游化 |
+| 0080 | `0080-pending-approval-reconnect-routing.patch` | `acp/server.rs`、`acp/server/load_session.rs` | 灰色 | #11684 | unknown | 高 | 2026-12-26 真实模型 e2e 修复：旧连接 run 仍 active 时新连接 `session/load` 仍重发待审批，并把 `forward_agent_stream` 与完成通知路由到最近激活该会话的连接（桥 linger 场景重连后批准并继续）；上游 #11684 未 Ready，暂不提 PR |
 
 ## 汇总
 
 | 分类 | 数量 | 编号 |
 |---|---|---|
 | 通用 | 16 | 0001, 0002, 0003, 0010, 0011, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0068, 0070 |
-| 灰色 | 30 | 0004, 0006, 0007, 0009, 0012, 0013, 0026, 0029, 0030, 0034, 0037, 0039, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0063, 0065, 0066, 0069, 0071, 0072, 0074, 0075, 0076, 0077 |
+| 灰色 | 31 | 0004, 0006, 0007, 0009, 0012, 0013, 0026, 0029, 0030, 0034, 0037, 0039, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0063, 0065, 0066, 0069, 0071, 0072, 0074, 0075, 0076, 0077 |
 | 私有 | 6 | 0041, 0051, 0052, 0067, 0073, 0078 |
 | 已外移（不再有补丁） | 8 | 0005、0040（2026-12-25 分别由桥层丢弃 Origin、就绪探测改走上游 `/mcp-app-proxy` 替代）；0054、0056、0058、0059、0064（2026-12-25 内容型内置技能改由 Zoder 投放，见 `skill-layers` 规格修订）；0008（2026-12-25 断线待审批改由桥层保持 sidecar 连接实现） |
-| 合计 | 52 | — |
+| 合计 | 53 | — |
 
-按回推价值：高 9（0001、0002、0003、0006、0011、0013、0043、0070、0076）、中 28、低 15。
+按回推价值：高 10（0001、0002、0003、0006、0011、0013、0043、0070、0076、0080）、中 28、低 15。
 
 可合并成单个上游提案的簇：
 

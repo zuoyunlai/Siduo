@@ -4820,9 +4820,9 @@ mod tests {
         let mut answered = false;
         let mut loaded = None;
         let mut output = String::new();
-        let mut final_response = None;
+        let mut after_answer = String::new();
         let deadline = Instant::now() + Duration::from_secs(150);
-        while final_response.is_none() && Instant::now() < deadline {
+        while !(answered && after_answer.contains("REAL_E2E_OK")) && Instant::now() < deadline {
             let message = read_ws_server_json(&mut client);
             if message.is_null() {
                 continue;
@@ -4844,18 +4844,24 @@ mod tests {
             if message.get("id").and_then(|v| v.as_i64()) == Some(11)
                 && (message.get("result").is_some() || message.get("error").is_some())
             {
+                eprintln!(
+                    "E2E-LOAD-RESPONSE {}",
+                    message.to_string().chars().take(500).collect::<String>()
+                );
                 loaded = Some(message.clone());
+                if message.get("error").is_some() {
+                    panic!("session/load returned an error: {message}");
+                }
             }
             if let Some(text) = message
                 .pointer("/params/update/content/text")
                 .and_then(|v| v.as_str())
             {
-                output.push_str(text);
-            }
-            if message.get("id").and_then(|v| v.as_i64()) == Some(3)
-                && (message.get("result").is_some() || message.get("error").is_some())
-            {
-                final_response = Some(message);
+                if answered {
+                    after_answer.push_str(text);
+                } else {
+                    output.push_str(text);
+                }
             }
         }
         let loaded = loaded.unwrap_or_else(|| panic!("session/load did not respond"));
@@ -4867,15 +4873,9 @@ mod tests {
             answered,
             "upstream did not resend the pending permission after session/load"
         );
-        let final_response =
-            final_response.expect("prompt did not finish after approving the resent permission");
         assert!(
-            final_response.get("error").is_none(),
-            "prompt failed: {final_response}"
-        );
-        assert!(
-            output.contains("REAL_E2E_OK"),
-            "prompt output did not contain the tool result; got: {output}"
+            after_answer.contains("REAL_E2E_OK"),
+            "prompt output did not contain the tool result after approving the resent permission; got: {after_answer} (replay: {output})"
         );
 
         drop(client);

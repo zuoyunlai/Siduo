@@ -1,6 +1,6 @@
 # 0008 断线待审批重放：真实模型端到端验证（2026-12-26）
 
-结论：**未通过**。Zoder 桥的 linger 逻辑本身按设计保住了 sidecar 连接，但重连后的客户端拿不到待审批请求，0008 外移到桥层在 v1.64.0 上尚未闭环。
+结论：**初测未通过；同日已由新增补丁 `0080-pending-approval-reconnect-routing.patch` 修复，真实模型 e2e 通过（14.3s）**。以下保留初测失败的现象与根因分析，文末给出修复与复测结果。
 
 ## 复现
 
@@ -40,3 +40,25 @@
 
 - 该 ignored 测试保留为可复现用例（默认不跑；设置前述环境变量后运行 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml real_model_pending_permission_survives_bridge_reconnect -- --ignored --nocapture`）。
 - 已在 `docs/specs/attention-queue`、`docs/specs/backend-contract/TECH.md`、`patches/goose/LEDGER.md`、`upstream-triage.md`、`patches/goose/README.md` 记录未闭环状态；修复前不得宣称断线审批重放已交付。
+
+## 修复（2026-12-26 晚，补丁 0080）
+
+初版尝试「取消旧 run 再 resume」失败：取消会把待确认写成 toolResponse，pending 变空（已在 `load_session.rs` 试过并放弃）。最终采用「保留旧 run + 新连接重发待审批 + 事件路由到最新连接」：
+
+- `crates/goose/src/acp/server.rs`：
+  - 新增进程级 session→最新 `ConnectionTo<Client>` 映射（`remember_session_client` / `current_session_client`）；`prepare_acp_session`（`session/load`、`session/new`）激活会话时更新；
+  - `forward_agent_stream` 每条事件用该会话最新连接发送 `session/update` 等通知；`on_prompt` 结束时的 active-run 更新与 usage 也发给最新连接。
+- `crates/goose/src/acp/server/load_session.rs`：`awaiting_confirmation && !is_subagent && already_running` 时不再跳过：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批发到新连接；旧 run 不取消，用户应答经共享 `submit_tool_confirmation` 解决其等待，后续事件由 `forward_agent_stream` 路由到新连接。
+- 打包为 `patches/goose/0080-pending-approval-reconnect-routing.patch`（capabilityId `acp-extensions`，+53 / -5；补丁数 52→53，私有进程内 38→39）。
+
+## 复测（2026-12-26 18:41，真实 `zoder-deepseek / deepseek-flash`）
+
+- `real_model_pending_permission_survives_bridge_reconnect` 通过：`test result: ok. 1 passed; 0 failed`，14.29s，exit 0。
+- 消息序列符合预期：重连 `initialize` → `session/load` → replay `session/update` → **重发 `session/request_permission`**（新连接）→ `session/load` 响应 → 应答 → 后续 `session/update` 包含 `REAL_E2E_OK`。
+- 测试断言更新：不再等待旧连接上 prompt 请求 id=3 的响应（它仍回给旧连接），改为断言「应答后」收到的 `session/update` 文本包含工具输出 `REAL_E2E_OK`。
+- 与旧 v1.63/v1.64 对照无关；命令策略、v1.64 适配保持通过（见完整 presubmit 记录）。
+
+## 最终状态（2026-12-26）
+
+- 已修复并验证：桥 linger + 补丁 0080 让重连 UI 在 `session/load` 后看到待审批卡片，批准后原 run 继续，事件回到新连接。
+- 不再宣称「未闭环」；`docs/specs/attention-queue`、`backend-contract/TECH.md`、`upstream-triage.md`、`LEDGER.md`、`patches/goose/README.md` 已同步为已修复并附带 e2e 证据。

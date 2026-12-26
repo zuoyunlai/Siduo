@@ -36,7 +36,7 @@
 ## 补丁重量与触达层基线（2026-12-24 实测）
 
 - 统计口径：逐文件解析 `patches/goose/*.patch` 的 `diff --git a/<path>`（纯 unified diff 无该头时回退读 `--- a/<path>`）统计触达路径；新增/删除行按 hunk 状态计数（进入 `@@` 后逐行数 `+`/`-`，跳过 diff 与文件头）。该数字包含测试与补丁行，表示补丁体量，不等同于缺陷数或冲突概率；一个补丁可触及多层，按补丁文件名去重。
-- 总计：**52 个补丁，+15,540 行 / -1,138 行**（v1.64.0 升级 + 2026-12-26 命令策略安全对齐后；v1.64.0 升级时为 52 个 / +15,286 / -1,078，本次 +254 / +60 来自 0076 的 fail-closed、会话固定快照与学习规则独立文件）。
+- 总计：**53 个补丁，+15,593 行 / -1,143 行**（v1.64.0 升级 + 2026-12-26 命令策略安全对齐 + 0080 重连审批路由后；0080 为 +53 / -5，私有进程内 39 个 / +15,332 / -1,064）。
 - 触及层汇总：**11 个触及 `crates/oi-kit-*` 内部**；**25 个触及 `crates/goose/src/agents/state_machine*`**；两者交集 4 个；并集 **32/77 = 41.6%**。
 - 头部体量：新增行最多的前 5 个补丁合计 **6,644 行（占全部 `+` 行 42.9%）**：
   - `0052-workspace-trust.patch`：+2,342 / -268（工作区信任快照与过滤面；进程内保护，不迁桥降级）
@@ -239,3 +239,12 @@
 - **学习规则独立文件**：`append_learned_rule` 改为读写 `<config>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取；不再写入人类规则文件；旧 `command_rules.yaml` 的 `learned` 列表仍兼容读取。
 - **补丁生成**：重新生成 `0076-command-policy-hardening.patch`（`command_policy.rs` 保持原加固，`command_policy_manager.rs` 含上述改动 + 新增/更新单测）；补丁数仍 52；重量基线更新为 +15,540 / -1,138（私有进程内 +15,279 / -1,059）。
 - **构建脚本**：20 个 CRLF 检出的补丁工作树文件统一为 LF（Git 索引不变）；`scripts/build-goose.ps1` 的 `git apply --check/apply` 增加 `--ignore-whitespace`，避免 repo `core.autocrlf=true` 检出 CRLF 时与 LF 的 goose 克隆不匹配。
+
+## 2026-12-26 重连待审批路由修复（0080）
+
+- 真实模型 e2e 暴露 0008 外移未闭环：桥 linger 保持旧 sidecar 连接使旧 run 仍在 `services.runtime.runs`，新连接 `session/load` 在 `already_running` 时跳过重发待审批。
+- 新增 `0080-pending-approval-reconnect-routing.patch`（capabilityId `acp-extensions`，+53 / -5）：
+  - `acp/server.rs`：进程级 session→最新 `ConnectionTo<Client>` 映射（`remember_session_client`）；`prepare_acp_session` 激活会话时更新；`forward_agent_stream` 每次事件循环取最新连接；`on_prompt` 结束时的 active-run 更新与 usage 也发给最新连接。
+  - `acp/server/load_session.rs`：`awaiting_confirmation && already_running` 时不再跳过——对旧 run 的 cancel token 调 `resend_pending_tool_permissions`，在新连接重发待审批；旧 run 不取消、响应由共享 `submit_tool_confirmation` 解决，后续事件经最新连接下发。
+  - 初版尝试「取消旧 run 再 resume」失败：取消会把待确认写成 toolResponse，pending 变空（未采用）。
+- 验收：真实模型 e2e `real_model_pending_permission_survives_bridge_reconnect` 由 131s 失败变为 14.3s 通过（重连后收到 replay、重发 `session/request_permission`、session/load 响应、应答后收到含 `REAL_E2E_OK` 的 session/update）。补丁数 52→53（+1），+15,540/-1,138 → +15,593/-1,143。

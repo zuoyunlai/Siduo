@@ -9,7 +9,7 @@
 重构后的子目录 hints 链路适配（`hint_files_for_tool_call_with_snapshot`），其余
 补丁顺序应用通过；2026-12-26 基线由 v1.63.0 升至 v1.64.0：11 个补丁按 v1.64.0 上下文重生成，新增 `0079-v164-build-fixes.patch`（补 v1.64.0 新增的 `DeclarativeProviderConfig` 初始化字段），52/52 顺序应用通过；所有补丁文件统一为 LF（CRLF 补丁在 LF 检出上会被 `git apply` 拒绝）。
 
-补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 52 个补丁）。
+补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 53 个补丁）。
 
 2026-12-25 减负（一）：新增 `0078-deep-contract-handshake.patch`，并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。
@@ -506,7 +506,7 @@ sidecar 连接、不透传 Close 帧，继续读空服务端帧直至重连或�
 UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，宽限期结束关闭连接后由 goose
 按上游行为取消。行为细节见 `docs/specs/attention-queue/PRODUCT.md` 与 `LEDGER.md`。
 
-**2026-12-26 真实模型 e2e 未通过**：桥 linger 使旧连接 run 仍 active，上游 `session/load` 在 `already_running` 时跳过重发待审批，重连 UI 收不到审批请求；该外移重放路径未闭环（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
+**2026-12-26 更新**：真实模型 e2e 初测发现重放未闭环，已由新增补丁 `0080-pending-approval-reconnect-routing.patch` 修复并通过 e2e（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
 
 ## 0007 Provider 可靠性与降级
 
@@ -702,3 +702,11 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 0042 的清理按 `ZODER_SECRET_ENV_NAMES` 移除注入的密钥变量，但也移除了 MCP 条目里用户显式声明的同名变量，导致这类 MCP 服务器静默收不到凭据；
 - 现在凡是被启动条目 `envs` 显式声明的名字不再清理（用户配置优先），仅清理 Zoder 注入的其余密钥变量；
 - 人工验收：在 MCP 条目声明 `OPENAI_API_KEY=<值>`，启动该 stdio 服务器后其子进程应能读到该值；未声明条目的进程仍然读不到注入值。
+
+## 0080 重连待审批路由
+
+`0080-pending-approval-reconnect-routing.patch`：
+
+- `acp/server.rs` 记录每个会话最近一次激活的客户端连接（`prepare_acp_session`）；`forward_agent_stream` 每轮事件转发及 `on_prompt` 结束时的 active-run/usage 更新都使用该最新连接；
+- `acp/server/load_session.rs` 在 `awaiting_confirmation && already_running`（桥 linger 保留旧连接、旧 run 仍 active）时，不再跳过重发：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批请求发到新连接；用户应答后经共享 `submit_tool_confirmation` 解决旧 run 的等待，后续事件路由到新连接；
+- 真实模型 e2e `real_model_pending_permission_survives_bridge_reconnect` 通过（重连 → 重发 permission → 批准 → 收到 `REAL_E2E_OK`）。
