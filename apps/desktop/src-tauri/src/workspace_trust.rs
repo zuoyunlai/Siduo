@@ -614,7 +614,7 @@ mod tests {
             (
                 "library_remove",
                 command_body(&library, "pub fn library_remove("),
-                "require_trusted_workspace",
+                "require_trusted_library_workspace",
                 "remove_skill",
             ),
             (
@@ -632,7 +632,7 @@ mod tests {
             (
                 "zoder_stub_sync",
                 command_body(&library, "pub fn zoder_stub_sync("),
-                "workspace_trusted",
+                "require_trusted_library_workspace",
                 "sync_zoder_stub",
             ),
             (

@@ -1062,6 +1062,29 @@ fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> boo
     crate::workspace_trust::is_trusted(&state.home, workspace)
 }
 
+/// Shared workspace guard for library read/plan commands: the caller-supplied
+/// workspace must be local (not an SSH/remote session) and must match the
+/// active workspace root.
+fn require_library_workspace(
+    state: &crate::goose::BackendState,
+    workspace: &str,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(state)?;
+    crate::workspace::require_active_workspace(state, workspace)
+}
+
+/// Guard for library commands that write or execute workspace-controlled
+/// content: the workspace guard plus an explicit trusted-workspace decision
+/// before any path inspection.
+fn require_trusted_library_workspace(
+    state: &crate::goose::BackendState,
+    workspace: &str,
+    action: &str,
+) -> Result<(), String> {
+    require_library_workspace(state, workspace)?;
+    crate::workspace_trust::require_trusted(&state.home, workspace, action)
+}
+
 /// Backends on the local host whose Zoder MCP grant is currently on.
 pub fn granted_zoder_backends(root: &Path) -> Vec<String> {
     crate::mcp_registry::load_grants(root)
@@ -1090,14 +1113,14 @@ pub fn zoder_stub_sync(
 ) -> Result<StubOutcome, String> {
     crate::features::require(crate::features::ZODER_MCP)?;
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    let trusted = workspace_trusted(&state, &workspace);
+    require_trusted_library_workspace(&state, &workspace, "在工作区投影技能")?;
     let root = crate::data_root()?;
     let backends = crate::backend::load(&root).unwrap_or_default();
     sync_zoder_stub(
         Path::new(&workspace),
         &granted_zoder_backends(&root),
         &backends.profiles,
-        trusted,
+        true,
     )
 }
 
@@ -1107,7 +1130,7 @@ pub fn library_list(
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<Vec<String>, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    let _ = state;
+    require_library_workspace(&state, &workspace)?;
     Ok(list_skills(Path::new(&workspace)))
 }
 
@@ -1119,6 +1142,7 @@ pub fn library_plan(
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<UpdatePlan, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_library_workspace(&state, &workspace)?;
     let trusted = workspace_trusted(&state, &workspace);
     if junction.unwrap_or(false) {
         plan_update_with_options(Path::new(&workspace), &skill, trusted, true)
@@ -1136,6 +1160,7 @@ pub fn library_apply(
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<ApplyOutcome, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_library_workspace(&state, &workspace)?;
     let trusted = workspace_trusted(&state, &workspace);
     if junction.unwrap_or(false) {
         apply_plan_with_options(Path::new(&workspace), &skill, &digest, trusted, true)
@@ -1151,15 +1176,19 @@ pub fn library_remove(
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<RemoveOutcome, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    // Audit batch 1: removal writes into the projection targets, so it obeys
-    // the same workspace-trust gate as plan/apply/stub.
-    crate::workspace::require_trusted_workspace(&state, &workspace)?;
+    // Removal writes into the projection targets, so it requires the same
+    // local-scope, active-root and workspace-trust gates as plan/apply/stub.
+    require_trusted_library_workspace(&state, &workspace, "从工作区移除技能投影")?;
     remove_skill(Path::new(&workspace), &skill)
 }
 
 #[tauri::command]
-pub fn library_bindings_list(workspace: String) -> Result<Vec<ProjectionBinding>, String> {
+pub fn library_bindings_list(
+    workspace: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<Vec<ProjectionBinding>, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_library_workspace(&state, &workspace)?;
     load_bindings(Path::new(&workspace))
 }
 
@@ -1167,18 +1196,30 @@ pub fn library_bindings_list(workspace: String) -> Result<Vec<ProjectionBinding>
 pub fn library_binding_set(
     workspace: String,
     binding: ProjectionBinding,
+    state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<Vec<ProjectionBinding>, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_library_workspace(&state, &workspace)?;
     set_binding(Path::new(&workspace), binding)
 }
 
+/// Copies a canonical skill to the active trusted local workspace root.
+///
+/// Until a destination-root approval flow exists for synced remote folders,
+/// `destination` is intentionally restricted to the active workspace root:
+/// this command has no UI caller today, and accepting an arbitrary write root
+/// from the renderer would let it write outside the workspace. A future remote
+/// copy flow must add an explicit, user-confirmed destination root first.
 #[tauri::command]
 pub fn library_copy_remote(
     workspace: String,
     skill: String,
     destination: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<String, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_trusted_library_workspace(&state, &workspace, "复制工作区技能")?;
+    crate::workspace::require_active_workspace(&state, &destination)?;
     copy_skill_to_remote(Path::new(&workspace), &skill, Path::new(&destination))
         .map(|path| path.to_string_lossy().into_owned())
 }
@@ -1836,5 +1877,42 @@ mod tests {
         assert_eq!(agents.action, PlanAction::LeftAlone);
         assert!(agents.reason.as_deref().unwrap().contains("512 KiB"));
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn command_workspace_guard_requires_local_active_and_trust() {
+        let root = temp_workspace("guard");
+        let other = temp_workspace("guard-other");
+        let home = root.join("home");
+        fs::create_dir_all(&home).unwrap();
+        let mut state = crate::workspace_scope::test_backend_state();
+        state.home = home.clone();
+        let workspace = root.to_string_lossy().into_owned();
+        let other_workspace = other.to_string_lossy().into_owned();
+        state.set_active_workspace(Some(crate::workspace_trust::normalize_key(&root)));
+
+        // Wrong active workspace is refused even for a read-only caller.
+        assert!(require_library_workspace(&state, &other_workspace).is_err());
+        assert!(require_library_workspace(&state, &workspace).is_ok());
+        // Writes additionally need a trusted workspace.
+        assert!(require_trusted_library_workspace(&state, &workspace, "在工作区投影技能").is_err());
+        crate::workspace_trust::set(&home, &workspace, true).unwrap();
+        assert!(require_trusted_library_workspace(&state, &workspace, "在工作区投影技能").is_ok());
+        // `library_copy_remote` restricts its write destination to the active
+        // workspace root until a destination-root approval flow exists.
+        assert!(crate::workspace::require_active_workspace(&state, &workspace).is_ok());
+        assert!(crate::workspace::require_active_workspace(&state, &other_workspace).is_err());
+
+        // A selected SSH backend declares remote scope; local library commands
+        // must refuse even though the active local root is still remembered.
+        state.set_active(crate::goose::ActiveBackend::External {
+            id: "ssh-library".to_string(),
+            kind: "ssh",
+        });
+        assert!(require_library_workspace(&state, &workspace).is_err());
+        assert!(require_trusted_library_workspace(&state, &workspace, "在工作区投影技能").is_err());
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(other).ok();
     }
 }

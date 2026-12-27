@@ -622,17 +622,33 @@ fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> boo
     crate::workspace_trust::is_trusted(&state.home, workspace)
 }
 
+/// A workspace scan is a local-workspace read and must target the active local
+/// root. Scanning only the host home (no workspace) stays available regardless
+/// of the selected backend.
+fn require_mcp_scan_scope(
+    state: &crate::goose::BackendState,
+    workspace: Option<&str>,
+) -> Result<(), String> {
+    if let Some(workspace) = workspace {
+        crate::workspace_scope::require_local_scope(state)?;
+        crate::workspace::require_active_workspace(state, workspace)?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn mcp_import_scan(
     workspace: Option<String>,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<Vec<ImportCandidate>, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let workspace = workspace.filter(|path| !path.trim().is_empty());
+    require_mcp_scan_scope(&state, workspace.as_deref())?;
     let home = dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())?;
     let mut out = scan_home_configs(&home)?;
-    if let Some(workspace) = workspace.filter(|path| !path.trim().is_empty()) {
-        let trusted = workspace_trusted(&state, &workspace);
-        out.extend(scan_workspace_configs(Path::new(&workspace), trusted)?);
+    if let Some(workspace) = workspace.as_deref() {
+        let trusted = workspace_trusted(&state, workspace);
+        out.extend(scan_workspace_configs(Path::new(workspace), trusted)?);
     }
     Ok(out)
 }
@@ -876,6 +892,35 @@ mod tests {
         for dir in [home, workspace, root, outside] {
             fs::remove_dir_all(dir).ok();
         }
+    }
+
+    #[test]
+    fn workspace_scan_scope_requires_local_active_and_skips_absent_workspace() {
+        let root = temp_dir("scan-scope");
+        let other = temp_dir("scan-scope-other");
+        let state = crate::workspace_scope::test_backend_state();
+        let workspace = root.to_string_lossy().into_owned();
+        let other_workspace = other.to_string_lossy().into_owned();
+
+        // Home-only scans stay available before/without a workspace.
+        assert!(require_mcp_scan_scope(&state, None).is_ok());
+        // A workspace scan needs the active local root to match.
+        assert!(require_mcp_scan_scope(&state, Some(&workspace)).is_err());
+        state.set_active_workspace(Some(crate::workspace_trust::normalize_key(&root)));
+        assert!(require_mcp_scan_scope(&state, Some(&workspace)).is_ok());
+        assert!(require_mcp_scan_scope(&state, Some(&other_workspace)).is_err());
+
+        // Under a selected SSH backend, local workspace scans are refused while
+        // the home-only scan remains available.
+        state.set_active(crate::goose::ActiveBackend::External {
+            id: "ssh-scan".to_string(),
+            kind: "ssh",
+        });
+        assert!(require_mcp_scan_scope(&state, None).is_ok());
+        assert!(require_mcp_scan_scope(&state, Some(&workspace)).is_err());
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(other).ok();
     }
 
     fn summary_backup_path(root: &Path, origin: &str) -> PathBuf {

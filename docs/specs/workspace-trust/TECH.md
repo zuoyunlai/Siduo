@@ -10,6 +10,9 @@
 - `patches/goose/0052-workspace-trust.patch`：信任快照类型、会话字段、schema 迁移，以及 hints、技能、hooks、插件、MCP、agents、recipes、checks 的按快照过滤。
 - `apps/desktop/src-tauri/src/lsp.rs`、`library.rs`、`mcp_import.rs`、`html_preview.rs`：受控入口复用统一判定（FR-011）。
 - `docs/security/workspace-trust-entrypoints.md`：宿主侧会执行工作区内容的入口清单。
+- `scripts/check-workspace-guards.mjs` + `scripts/workspace-guard-manifest.json`：Tauri 命令的工作区守卫清单门禁（2026-12-27）。当前 211 个注册命令中 81 个工作区相关命令列入清单（141 条 required guard links），130 个无路径参数且不可达工作区守卫的 host 命令不要求登记。缺口清单与逐条处置见 `docs/security/workspace-guard-gaps-20261227.md`。
+- `library.rs`：2026-12-27 第二至四轮为 `library_list`、`library_bindings_list`、`library_binding_set`、`library_plan`、`library_apply`、`library_remove`、`zoder_stub_sync` 补 local-scope + active-root 守卫（`require_library_workspace` / `require_trusted_library_workspace`）；`library_copy_remote` 源工作区用 `require_trusted_library_workspace`，`destination` 限定为当前活动工作区根（无 UI 调用方；未来同步远程文件夹需先设计目标根确认机制）。
+- `mcp_import.rs`：`mcp_import_scan` 仅在传入工作区参数时要求 local-scope + active-root（`require_mcp_scan_scope`）；不传工作区参数的 home-only 扫描保持可用。
 - `ui/src/workspace.ts`：`setActiveWorkspace` 在切换/加载工作区时同步活动根；`ui/src/workspaceTrust.ts`：信任查询与写入的界面封装。
 - `ui/src/state/store.ts`：工作区切换时的信任提示流程、快照状态与活动工作区同步。
 - `ui/src/components/WorkspaceTrustDialog.tsx`、`WorkspaceTrustBanner.tsx`、`WorkspaceTrustBannerGate.tsx`：首次提示、横幅与说明。
@@ -31,6 +34,7 @@
 - git 面板只读命令统一经 `platform::git_command`（禁 fsmonitor、禁系统配置），`git_diff` 加 `--no-ext-diff --no-textconv`，避免仓库配置的 diff/textconv 驱动执行命令。
 - 工作区监听、hooks 与 agents 列举的入参是工作区根，与文件命令同口径比较规范化后的活动根（FR-014）。`open_path` 的入参是任意绝对路径，改为要求目标落在活动工作区根之内：`workspace.rs` 的 `resolve_within` 已提供「相对路径 + 根」的 containment 判定，`open_path` 复用同一套根内解析而不是新写一套包含检查。`reveal_path` 保持只挡 UNC：设置页的「数据目录 / 后端目录 / 日志」按钮定位的是工作区外的本机目录，加活动根约束会破坏该功能。
 - 未选方案：每次加载实时读注册表；这会让已创建会话在注册表变化后改变行为，违背快照语义。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
+- 工作区命令守卫门禁按「参数名含路径词元」或「经同文件 helper 可达守卫 token」判定入清单；清单 `requires` 与代码可达集合必须一致，新增未分类命令直接失败。它只验证守卫可达，不判断顺序（顺序由既有结构测试锁定）；接受「新守卫也要登记」的维护成本，换取删除 guard 与新增未登记命令都会在提交前暴露。
 
 ## 宪法检查
 
@@ -55,6 +59,8 @@
 
 - `workspace_trust.rs` 内联测试：缺失、损坏、继承、最长前缀、路径规范化（FR-005 至 FR-007）；`require_trusted_fails_closed_for_missing_and_untrusted`（NFR-004）；`trusted_entries_guard_before_side_effects`（FR-011）。
 - `workspace.rs` 内联测试：`active_workspace_root_must_match_the_renderer_root`、`file_commands_check_the_active_root_before_touching_disk`（FR-012）。
+- `scripts/check-workspace-guards.test.mjs`：10 个合成夹具覆盖未分类路径命令、删除直接/helper 守卫、注释中的假守卫、新增守卫未登记、空 `requires` 必须有说明、陈旧条目/文件不符/未知 token 等；`scripts/check-workspace-guards.mjs` 在真实仓库上 exit 0。
+- `library::tests::command_workspace_guard_requires_local_active_and_trust` 与 `mcp_import::tests::workspace_scan_scope_requires_local_active_and_skips_absent_workspace`：覆盖活动根不匹配、未信任/可信、SSH 远程 scope、home-only 扫描豁免；全量 `cargo test` 966 passed / 0 failed / 10 ignored，fmt 与 clippy（`-D warnings`）通过。
 - 侧车补丁测试：快照创建、恢复使用快照、旧会话默认信任、各加载器过滤（FR-002 至 FR-004、NFR-003）。
 - `ui/src/workspaceTrust.test.ts`、`state/workspace.test.ts`：提示流程、取消、已知状态不提示（FR-001、FR-009）。
 - `WorkspaceTrustDialog.test.tsx`、`WorkspaceTrustBanner.test.tsx`、`WorkspaceTrustSettings.test.tsx`：说明、横幅与列表切换（FR-008 至 FR-010）。
@@ -68,4 +74,4 @@
 
 ## 复杂度跟踪
 
-无。
+- 工作区命令守卫清单门禁（2026-12-27）：更简单方案是逐命令 grep `require_local_scope`，但会漏掉同文件 helper 包装（如 `require_workspace_access`）、注释中的假命中，也无法区分 `release-only`/远端/仅信任命令；因此采用一份 81 条清单加单个 Node 脚本（无新依赖、无后台服务）。代价是新增工作区守卫时需同步更新清单 `requires`，该成本由清单检查的失败信息显式提示。

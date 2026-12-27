@@ -45,6 +45,10 @@ Step 'model-visible surface' { & node scripts/check-model-surface.mjs --strict }
 Step 'model-visible surface tests' { & node --test scripts/check-model-surface.test.mjs }
 Step 'capabilities tests' { & node --test scripts/check-capabilities.test.mjs }
 Step 'capabilities drift' { & node scripts/check-capabilities.mjs }
+Step 'cross-layer contracts' { & node scripts/check-cross-layer-contracts.mjs }
+Step 'cross-layer contracts tests' { & node --test scripts/check-cross-layer-contracts.test.mjs }
+Step 'workspace guard manifest' { & node scripts/check-workspace-guards.mjs }
+Step 'workspace guard manifest tests' { & node --test scripts/check-workspace-guards.test.mjs }
 Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.mjs }
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
 Step 'zoderctl events tests' { & node --test scripts/zoderctl-events.test.mjs }

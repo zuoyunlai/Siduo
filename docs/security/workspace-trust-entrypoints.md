@@ -49,5 +49,7 @@
 ## 验证
 
 - 结构测试：`workspace_trust.rs` 的 `trusted_entries_guard_before_side_effects` 锁定 A 类入口的守卫顺序；`workspace.rs` 的 `file_commands_check_the_active_root_before_touching_disk` 锁定 B 类文件命令的活动根守卫顺序。
+- 清单门禁（2026-12-27）：`scripts/check-workspace-guards.mjs` 解析 `main.rs` 的命令注册表与全部 `#[tauri::command]`，凡参数名含 `workspace/path/root/dir/file/target/destination/source/cwd/folder` 等词元、或命令体经同文件 helper 可达工作区守卫 token 的命令，必须列入 `scripts/workspace-guard-manifest.json`；清单声明的 `requires` 必须与代码可达守卫一致，否则 presubmit 失败。它是存在性/可达性门禁，不替代上一条的守卫顺序测试；新增工作区命令时先分类并补清单与相应测试。
+- 缺口收口（2026-12-27 第二至四轮）：`library_list`、`library_bindings_list`、`library_binding_set`、`library_plan`、`library_apply`、`library_remove`、`zoder_stub_sync`、`library_copy_remote`、`mcp_import_scan` 已补 local-scope / active-root（写操作另加信任）守卫；`library_copy_remote` 的 `destination` 限定为当前活动工作区根（未来同步远程文件夹需先有用户确认的目标根），清单 `requires` 同步为 **141 条 required guard links**；逐条证据、影响边界与处置记录见 [`workspace-guard-gaps-20261227.md`](workspace-guard-gaps-20261227.md)。复核保留：`mcp_import_apply` 无 workspace 路径参数（写入 host 级 MCP 注册表/凭据）。`mcp_grant_*` 的 `workspace_id` 是标识符而非路径，`provider_models` 的 `file` 是 goose home 下的供应商配置名，`terminal_start_ssh` 的 `workspace` 在远端主机，三者由清单说明豁免原因。
 - 行为测试：`require_active_workspace_must_match_the_renderer_root`（`workspace.rs` tests）、`require_trusted_fails_closed_for_missing_and_untrusted`（`workspace_trust.rs` tests）、`workspace_trust.rs` 既有注册表与路径别名测试。
 - 已知边界：`workspace_set_active` 自身由界面调用；它防止渲染层个别文件命令传入任意根，但不构成对完全失控渲染层的隔离（CSP 与 Tauri ACL 仍是外层防线）。若要进一步收紧，需将活动工作区限制为原生文件夹选择器确认过的根。
