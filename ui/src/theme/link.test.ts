@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   fetchThemeFromUrl,
@@ -17,33 +14,6 @@ vi.mock("@tauri-apps/api/core", () => ({
   invoke: (...args: unknown[]) => invokeMock(...args),
   isTauri: () => isTauriMock(),
 }));
-
-/** Walks up from the test's working directory to the repository root. */
-function repoRoot(): string {
-  let current = process.cwd();
-  for (let depth = 0; depth < 6; depth += 1) {
-    if (
-      existsSync(
-        join(current, "apps", "desktop", "src-tauri", "src", "theme_fetch.rs"),
-      )
-    ) {
-      return current;
-    }
-    const parent = dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
-  throw new Error("repository root not found from " + process.cwd());
-}
-
-const RUST_COMMAND_SOURCE = resolve(
-  repoRoot(),
-  "apps",
-  "desktop",
-  "src-tauri",
-  "src",
-  "theme_fetch.rs",
-);
 
 const registryItem = {
   name: "Ocean",
@@ -159,16 +129,7 @@ describe("fetchThemeFromUrl", () => {
     ).rejects.toThrow(/主题链接返回 404/);
   });
 
-  it("sends exactly the argument names the desktop command declares", async () => {
-    const source = readFileSync(RUST_COMMAND_SOURCE, "utf8");
-    const signature = /pub async fn fetch_theme_url\(([^)]*)\)/.exec(source);
-    expect(signature).not.toBeNull();
-    const rustParams = (signature?.[1] ?? "")
-      .split(",")
-      .map((part) => part.trim().split(":")[0].trim())
-      .filter((name) => name.length > 0 && name !== "state");
-    expect(rustParams.length).toBeGreaterThan(0);
-
+  it("sends the argument name the desktop command declares", async () => {
     isTauriMock.mockReturnValue(true);
     invokeMock.mockResolvedValue(JSON.stringify(registryItem));
     try {
@@ -182,8 +143,9 @@ describe("fetchThemeFromUrl", () => {
       ];
       expect(command).toBe("fetch_theme_url");
       // Tauri only converts snake_case ↔ camelCase; a different parameter name
-      // fails at argument binding, which is exactly the bug this guards.
-      expect(Object.keys(payload).sort()).toEqual([...rustParams].sort());
+      // fails at argument binding. The Rust side asserts the same key in
+      // `theme_fetch.rs`, so renaming either end breaks one of the two tests.
+      expect(Object.keys(payload)).toEqual(["url"]);
       expect(payload.url).toBe(
         "https://www.ztheme.com.cn/r/themes/kodama-grove",
       );

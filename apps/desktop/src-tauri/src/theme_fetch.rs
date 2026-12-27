@@ -78,6 +78,20 @@ mod tests {
         );
     }
 
+/// The UI invokes this command with `{ url }`; Tauri only converts
+    /// snake_case ↔ camelCase, so a renamed parameter fails at argument
+    /// binding and the theme import silently stops working.
+    #[test]
+    fn the_command_parameter_matches_the_ui_payload_key() {
+        let source = include_str!("theme_fetch.rs");
+        let marker = "fn fetch_theme_url(";
+        let start = source.find(marker).expect("command signature");
+        let rest = &source[start + marker.len()..];
+        let end = rest.find(')').expect("parameter list");
+        let name = rest[..end].split(':').next().unwrap_or("").trim();
+        assert_eq!(name, "url", "the UI invokes this command with {{ url }}");
+    }
+
     /// Live check against a real registry: run with
     /// `ZODER_THEME_LIVE_URL=https://<host>/r/themes/<slug>`.
     #[test]
