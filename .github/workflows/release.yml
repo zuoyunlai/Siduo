@@ -134,6 +134,8 @@ jobs:
           $exe = Get-ChildItem -LiteralPath $dir -Filter '*.exe' | Select-Object -First 1
           $sig = Get-ChildItem -LiteralPath $dir -Filter '*.sig' | Select-Object -First 1
           if (-not $exe -or -not $sig) { throw 'updater artifacts are missing; check TAURI_SIGNING_PRIVATE_KEY' }
+          if ($exe.Name -notmatch '^[A-Za-z0-9._-]+$') { throw "installer filename is not ASCII: $($exe.Name)" }
+          if ($sig.Name -ne "$($exe.Name).sig") { throw "updater signature does not match installer: $($sig.Name)" }
           $version = (Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
           $manifest = @{
             version = $version

@@ -49,6 +49,30 @@ try {
     }
     npx --yes @tauri-apps/cli@2.13.0 @tauriArgs
     if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
+
+    # Tauri derives the NSIS filename from `productName` (司舵). On a
+    # non-UTF-8 Windows runner that becomes mojibake before GitHub upload and
+    # the updater URL no longer matches the published asset name. Keep the
+    # installer's display name Chinese, but deliver ASCII artifact filenames.
+    $confPath = Join-Path $AppDir 'tauri.conf.json'
+    $version = [string]((Get-Content -LiteralPath $confPath -Raw -Encoding UTF8 | ConvertFrom-Json).version)
+    $nsisDir = Join-Path $AppDir 'target\release\bundle\nsis'
+    $installer = Get-ChildItem -LiteralPath $nsisDir -Filter '*-setup.exe' -File |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if (-not $installer) { throw "NSIS installer not found in $nsisDir" }
+    $installerName = "Siduo_${version}_x64-setup.exe"
+    $installerPath = Join-Path $nsisDir $installerName
+    if ($installer.Name -ne $installerName) {
+        if (Test-Path -LiteralPath $installerPath) { Remove-Item -LiteralPath $installerPath -Force }
+        $oldSig = "$($installer.FullName).sig"
+        Rename-Item -LiteralPath $installer.FullName -NewName $installerName
+        if (Test-Path -LiteralPath $oldSig) {
+            $newSig = "$installerPath.sig"
+            if (Test-Path -LiteralPath $newSig) { Remove-Item -LiteralPath $newSig -Force }
+            Rename-Item -LiteralPath $oldSig -NewName "$installerName.sig"
+        }
+    }
+    Write-Host "installer artifact: $installerName"
 }
 finally {
     Pop-Location

@@ -34,7 +34,7 @@
 ## 风险
 
 - **机械替换误伤**：驼峰标识符与中文句子里的品牌词处理规则不同，需用残留 grep 与全量测试校验；含 Mcp 后缀的驼峰标识符按标识符规则替换为 `SiduoMcp`。
-- **中文 productName 的打包路径**：`productName` 用中文、二进制名用 `mainBinaryName: Siduo`；NSIS 安装包文件名可能含中文，属预期，CI 以 `*.exe` 通配收集。本次未在本机跑完整安装包构建（需要 sidecar 与签名环境），以配置与编译检查为准。
+- **中文 productName 的打包路径**：`productName` 用中文、二进制名用 `mainBinaryName: Siduo`。Tauri 用 `productName` 生成 NSIS 文件名；0.6.0 在 windows-latest 上实测该文件名被按 GBK 写成 `鍙歌埖_0.6.0_x64-setup.exe`，上传 GitHub 后资产名又变成 `_0.6.0_x64-setup.exe`，与 `latest.json` 的 URL 不一致，自动更新会 404。修复：`scripts/build-installer.ps1` 构建后把安装包与 `.sig` 重命名为 ASCII 的 `Siduo_<version>_x64-setup.exe`（安装包内显示名仍是司舵），`release.yml` 在生成 updater manifest 前校验文件名纯 ASCII 且 `.sig` 与安装包同名。
 - **旧名残留的环境**：开发机旧数据目录、凭据管理器旧条目与旧工作区目录不会被新名字读取，未发布无需迁移。
 - **历史提交**：`git grep` 只覆盖当前受控文件；历史提交中的旧名不重写。
 
