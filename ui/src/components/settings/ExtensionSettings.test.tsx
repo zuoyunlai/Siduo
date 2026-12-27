@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { storeState, invokeMock } = vi.hoisted(() => ({
   storeState: {
@@ -132,7 +133,6 @@ describe("ExtensionSettings", () => {
   });
 
   it("adds a custom stdio extension", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ExtensionSettings />);
     await screen.findByText("Developer");
 
@@ -153,6 +153,10 @@ describe("ExtensionSettings", () => {
       target: { value: "abc" },
     });
     fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /添加扩展会在本机启动命令/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(storeState.addExtension).toHaveBeenCalledWith(
@@ -171,11 +175,9 @@ describe("ExtensionSettings", () => {
       ),
     );
     expect(await screen.findByText("已添加扩展“my-ext”")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("cancels adding a command extension", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<ExtensionSettings />);
     await screen.findByText("Developer");
 
@@ -187,14 +189,15 @@ describe("ExtensionSettings", () => {
       target: { value: "npx -y @scope/server" },
     });
     fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /添加扩展会在本机启动命令/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(storeState.addExtension).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("adds a custom HTTP extension", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ExtensionSettings />);
     await screen.findByText("Developer");
 
@@ -215,6 +218,10 @@ describe("ExtensionSettings", () => {
       target: { value: "Bearer x" },
     });
     fireEvent.click(screen.getByRole("button", { name: "添加扩展" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /添加扩展会连接远程地址/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(storeState.addExtension).toHaveBeenCalledWith(
@@ -232,7 +239,6 @@ describe("ExtensionSettings", () => {
         true,
       ),
     );
-    confirm.mockRestore();
   });
 
   it("toggles a configured extension", async () => {
@@ -284,15 +290,17 @@ describe("ExtensionSettings", () => {
   });
 
   it("removes a user-added extension after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ExtensionSettings />);
     await screen.findByText("fs");
 
     fireEvent.click(screen.getByRole("button", { name: "移除 fs" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "移除扩展“fs”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "移除" }));
 
     await waitFor(() =>
       expect(storeState.removeExtension).toHaveBeenCalledWith("fs"),
     );
-    confirm.mockRestore();
   });
 });

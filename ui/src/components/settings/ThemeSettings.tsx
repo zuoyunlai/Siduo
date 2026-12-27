@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
-import { Check, Monitor, Moon, Palette, Sun } from "lucide-react";
+import { Check, Monitor, Moon, Palette, Sun, Upload } from "lucide-react";
 import { useT, useLanguage } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { applyTheme, clearTheme } from "../../theme/apply";
 import type { ThemeImportResult } from "../../theme/import";
 import { normalizeTheme } from "../../theme/import";
@@ -43,12 +44,14 @@ export function ThemeSettings() {
   const [palette, setPalette] = useState<PaletteId>(() => loadPalette());
   const [hasCustom, setHasCustom] = useState(() => loadTheme() !== null);
 
-  function changePalette(next: PaletteId) {
+  async function changePalette(next: PaletteId) {
     if (hasCustom) {
       if (
-        !window.confirm(
-          t("切换内置配色会清除当前自定义主题，确定继续？"),
-        )
+        !(await confirmDialog({
+          title: t("切换内置配色会清除当前自定义主题，确定继续？"),
+          confirmLabel: t("确认"),
+          destructive: true,
+        }))
       ) {
         return;
       }
@@ -162,8 +165,16 @@ export function ThemeSettings() {
     setMessage(t("保存的主题已载入编辑器"));
   }
 
-  function clearCurrent() {
-    if (!window.confirm(t("清除后恢复内置配色，确定继续？"))) return;
+  async function clearCurrent() {
+    if (
+      !(await confirmDialog({
+        title: t("清除后恢复内置配色，确定继续？"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     removeTheme();
     clearTheme();
     applyThemeMode(mode);
@@ -285,13 +296,21 @@ export function ThemeSettings() {
       />
 
       <div className="flex flex-wrap items-center gap-3">
-        <input
-          type="file"
-          accept=".json,application/json"
-          aria-label={t("选择主题文件")}
-          onChange={(event) => void readFile(event.target.files?.[0])}
-          className="text-sm"
-        />
+        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">
+          <Upload className="h-3.5 w-3.5" />
+          {t("选择主题文件")}
+          <input
+            type="file"
+            accept=".json,application/json"
+            aria-label={t("选择主题文件")}
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              void readFile(file);
+            }}
+          />
+        </label>
         <button
           type="button"
           onClick={() => void apply()}

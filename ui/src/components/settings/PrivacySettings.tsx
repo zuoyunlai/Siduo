@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Lock } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   parsePatterns,
   patternsToText,
@@ -70,7 +71,13 @@ export function PrivacySettings() {
   }
 
   async function restart() {
-    if (!window.confirm(t("重启后端会中断正在运行的会话，确定继续？"))) {
+    if (
+      !(await confirmDialog({
+        title: t("重启后端会中断正在运行的会话，确定继续？"),
+        confirmLabel: t("重启"),
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setError(null);

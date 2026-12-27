@@ -99,6 +99,16 @@ function deleteWorkspace(name: string) {
   fireEvent.click(screen.getByText("删除工作区"));
 }
 
+/** Text of the open delete confirmation dialog (title + description + buttons). */
+function deleteDialogText(): string {
+  return screen.getByRole("dialog").textContent ?? "";
+}
+
+function confirmDeleteWorkspace(name: string) {
+  deleteWorkspace(name);
+  fireEvent.click(screen.getByRole("button", { name: "删除" }));
+}
+
 describe("App archive/delete workspace scope sensitivity", () => {
   beforeEach(() => {
     confirmCalls.length = 0;
@@ -235,12 +245,11 @@ describe("App archive/delete workspace scope sensitivity", () => {
 
     mountApp("local", seed);
     deleteWorkspace("Proj");
-    const localMessage = confirmCalls[0] ?? "";
+    const localMessage = deleteDialogText();
 
-    confirmCalls.length = 0;
     mountApp("remote", seed);
     deleteWorkspace("Proj");
-    const remoteMessage = confirmCalls[0] ?? "";
+    const remoteMessage = deleteDialogText();
 
     expect(localMessage).toContain("Alpha");
     expect(remoteMessage).toContain("Proj");
@@ -266,12 +275,11 @@ describe("App archive/delete workspace scope sensitivity", () => {
 
     mountApp("local", seed);
     deleteWorkspace("Proj");
-    const localMessage = confirmCalls[0] ?? "";
+    const localMessage = deleteDialogText();
 
-    confirmCalls.length = 0;
     mountApp("remote", seed);
     deleteWorkspace("Proj");
-    const remoteMessage = confirmCalls[0] ?? "";
+    const remoteMessage = deleteDialogText();
 
     expect(localMessage).toContain("Alpha");
     expect(remoteMessage).toContain("Proj");
@@ -296,15 +304,77 @@ describe("App archive/delete workspace scope sensitivity", () => {
     };
 
     mountApp("local", seed);
-    deleteWorkspace("Proj");
+    confirmDeleteWorkspace("Proj");
     const localProjects = storedProjectPaths();
 
     mountApp("remote", seed);
-    deleteWorkspace("Proj");
+    confirmDeleteWorkspace("Proj");
     const remoteProjects = storedProjectPaths();
 
     expect(localProjects).toEqual([OTHER]);
     expect(remoteProjects).toEqual([UPPER, OTHER]);
     expect(localProjects).not.toEqual(remoteProjects);
+  });
+
+  it("deletes a workspace through the themed in-app dialog, not window.confirm", () => {
+    const seed: Seed = {
+      projects: [{ id: "p1", name: "Proj", path: "C:\\work\\proj" }],
+      archived: [],
+      workspace: "",
+    };
+
+    mountApp("local", seed);
+    deleteWorkspace("Proj");
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(dialog).toHaveClass("app-dialog");
+    expect(dialog.parentElement).toHaveClass("app-overlay");
+    expect(dialog).toHaveTextContent("删除工作区“Proj”？");
+    expect(confirmCalls).toEqual([]);
+    // Nothing is removed until the user confirms.
+    expect(storedProjectPaths()).toEqual(["C:\\work\\proj"]);
+    expect(storedArchivedPaths()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(storedProjectPaths()).toEqual([]);
+    expect(storedArchivedPaths()).toEqual(["C:\\work\\proj"]);
+    expect(confirmCalls).toEqual([]);
+  });
+
+  it("keeps the workspace when the themed delete dialog is cancelled", () => {
+    const seed: Seed = {
+      projects: [{ id: "p1", name: "Proj", path: "C:\\work\\proj" }],
+      archived: [],
+      workspace: "",
+    };
+
+    mountApp("local", seed);
+    deleteWorkspace("Proj");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(storedProjectPaths()).toEqual(["C:\\work\\proj"]);
+    expect(storedArchivedPaths()).toEqual([]);
+    expect(confirmCalls).toEqual([]);
+  });
+
+  it("cancels the themed delete dialog with Escape", () => {
+    const seed: Seed = {
+      projects: [{ id: "p1", name: "Proj", path: "C:\\work\\proj" }],
+      archived: [],
+      workspace: "",
+    };
+
+    mountApp("local", seed);
+    deleteWorkspace("Proj");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(storedProjectPaths()).toEqual(["C:\\work\\proj"]);
+    expect(storedArchivedPaths()).toEqual([]);
+    expect(confirmCalls).toEqual([]);
   });
 });

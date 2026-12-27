@@ -1,6 +1,6 @@
 import { CONTRACT_VERSION } from "../backendContract";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent,  screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent,  screen, waitFor, within } from "@testing-library/react";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -385,10 +385,14 @@ describe("SettingsDialog", () => {
     expect(await screen.findByText(/^fs/)).toBeInTheDocument();
     expect(screen.getByText("npx -y server C:\\work")).toBeInTheDocument();
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "移除 fs" }));
-    confirm.mockRestore();
-    expect(screen.queryByText(/^fs/)).not.toBeInTheDocument();
+    const dialog = await screen.findByRole("dialog", {
+      name: "移除 MCP 服务器“fs”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "移除" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^fs/)).not.toBeInTheDocument(),
+    );
     expect(
       screen.getByText("还没有配置 MCP 服务器。"),
     ).toBeInTheDocument();

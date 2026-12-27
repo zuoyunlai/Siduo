@@ -4,6 +4,7 @@ import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { errorMessage } from "../../errors";
 import { describeCron, scheduleNameError, type ScheduledJob } from "../../schedules";
 import { UnsupportedNotice } from "../UnsupportedNotice";
@@ -174,7 +175,15 @@ export function ScheduleSettings({
   }
 
   async function remove(job: ScheduledJob) {
-    if (!window.confirm(t("删除定时任务“{name}”？", { name: job.id }))) return;
+    if (
+      !(await confirmDialog({
+        title: t("删除定时任务“{name}”？", { name: job.id }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       await deleteSchedule(job.id);

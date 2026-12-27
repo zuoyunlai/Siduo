@@ -139,6 +139,7 @@
     "allow-skill-supporting-digests",
     "allow-notify-turn-done",
     "allow-set-window-title",
+    "core:window:allow-set-theme",
     "allow-check-update",
     "allow-fetch-theme-url",
     "allow-install-update",

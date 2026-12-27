@@ -428,6 +428,12 @@
     color-scheme: dark;
   }
 
+  /* Native checkbox/radio chrome must use the theme primary, not browser blue. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--primary);
+  }
+
   body {
     @apply bg-background text-foreground;
     font-family:

@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -161,18 +162,19 @@ describe("ChatSettings", () => {
     ).toBeDisabled();
   });
 
-  it("resets chat preferences after confirmation", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("resets chat preferences after confirmation", async () => {
     render(<ChatSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "恢复默认设置" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复默认设置?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认" }));
 
-    expect(confirm).toHaveBeenCalled();
-    expect(getDefaultMode()).toBe("smart_approve");
+    await waitFor(() => expect(getDefaultMode()).toBe("smart_approve"));
     expect(getReplyStyle()).toBe("compact");
     expect(getShowThinking()).toBe(false);
     expect(getSpellCheckEnabled()).toBe(true);
-    confirm.mockRestore();
   });
 
   it("notes that the default mode only applies to the built-in goose backend", () => {
@@ -185,18 +187,19 @@ describe("ChatSettings", () => {
     ).toBeInTheDocument();
   });
 
-  it("keeps preferences when the confirmation is declined", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  it("keeps preferences when the confirmation is declined", async () => {
     render(<ChatSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "恢复默认设置" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复默认设置?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
-    expect(confirm).toHaveBeenCalled();
     expect(getDefaultMode()).toBe("auto");
     expect(getReplyStyle()).toBe("detailed");
     expect(getShowThinking()).toBe(true);
     expect(getSpellCheckEnabled()).toBe(false);
-    confirm.mockRestore();
   });
 
   it("updates guardrail budgets and the enable switch", () => {
@@ -255,13 +258,15 @@ describe("ChatSettings", () => {
       }),
     );
 
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "清除语音识别 API Key？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("clear_voice_key"),
     );
-    confirm.mockRestore();
   });
 
   it("saves a custom ASR endpoint", async () => {

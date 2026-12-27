@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { ConfirmHost } from "./ConfirmDialog";
 import { REMOTE_UNAVAILABLE_TEXT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { FilePreview } from "./FilePreview";
@@ -12,7 +13,12 @@ import { FilePreview } from "./FilePreview";
  * and `isEnabled`.
  */
 function renderPreview(ui: ReactElement) {
-  return render(<ShortcutProvider commands={[]}>{ui}</ShortcutProvider>);
+  return render(
+    <ShortcutProvider commands={[]}>
+      {ui}
+      <ConfirmHost />
+    </ShortcutProvider>,
+  );
 }
 
 describe("FilePreview", () => {
@@ -298,9 +304,8 @@ describe("FilePreview", () => {
     ).toBeInTheDocument();
   });
 
-  it("warns before closing with unsaved edits", () => {
+  it("warns before closing with unsaved edits", async () => {
     const onClose = vi.fn();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderPreview(
       <FilePreview
         path="a.txt"
@@ -317,14 +322,21 @@ describe("FilePreview", () => {
     expect(screen.getByText("未保存")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(confirm).toHaveBeenCalled();
+    let dialog = await screen.findByRole("dialog", {
+      name: "放弃未保存的修改？",
+    });
+    expect(dialog).toHaveClass("app-dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(screen.getByLabelText("文件内容")).toBeInTheDocument();
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    expect(screen.queryByLabelText("文件内容")).not.toBeInTheDocument();
-
-    confirm.mockRestore();
+    dialog = await screen.findByRole("dialog", {
+      name: "放弃未保存的修改？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText("文件内容")).not.toBeInTheDocument(),
+    );
   });
 
   it("shows line numbers and lets them be turned off", () => {

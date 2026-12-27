@@ -6,6 +6,7 @@ import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X }
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import type { GooseApp } from "../../apps";
 import {
   hydrateInstallSources,
@@ -78,11 +79,12 @@ export function AppSettings() {
     setMessage(null);
     try {
       if (
-        !window.confirm(
-          t(
+        !(await confirmDialog({
+          title: t(
             "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？",
           ),
-        )
+          confirmLabel: t("确认"),
+        }))
       ) {
         return;
       }
@@ -143,7 +145,15 @@ export function AppSettings() {
   }
 
   async function remove(app: GooseApp) {
-    if (!window.confirm(t("删除应用“{name}”？", { name: app.name }))) return;
+    if (
+      !(await confirmDialog({
+        title: t("删除应用“{name}”？", { name: app.name }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       await deleteApp(app.name);
@@ -182,16 +192,22 @@ export function AppSettings() {
         <p className="text-xs text-muted-foreground">
           {t("选择 goose 应用 HTML 文件，或直接粘贴 HTML 内容。")}
         </p>
-        <input
-          type="file"
-          accept=".html,.htm"
-          aria-label={t("选择应用文件")}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            void file.text().then((text) => setImportHtml(text));
-          }}
-        />
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">
+          <Upload className="h-3.5 w-3.5" />
+          {t("选择应用文件")}
+          <input
+            type="file"
+            accept=".html,.htm"
+            aria-label={t("选择应用文件")}
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void file.text().then((text) => setImportHtml(text));
+            }}
+          />
+        </label>
         <textarea
           aria-label={t("应用 HTML")}
           value={importHtml}

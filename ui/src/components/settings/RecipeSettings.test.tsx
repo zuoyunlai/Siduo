@@ -4,6 +4,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const { storeState, invokeMock } = vi.hoisted(() => ({
@@ -399,7 +400,6 @@ describe("RecipeSettings", () => {
       instructions: "检查更新后的改动",
     };
     storeState.decodeRecipe.mockResolvedValue(updated);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -407,6 +407,10 @@ describe("RecipeSettings", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "检查链接更新" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "链接内容已变化，重新导入会覆盖当前配方。继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(storeState.saveRecipe).toHaveBeenCalledWith(
@@ -415,7 +419,6 @@ describe("RecipeSettings", () => {
       ),
     );
     expect(await screen.findByText("已从链接重新导入配方")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("re-imports a text-sourced recipe over the same id", async () => {
@@ -433,7 +436,6 @@ describe("RecipeSettings", () => {
       instructions: "文本更新后的指令",
     };
     storeState.parseRecipe.mockResolvedValue(updated);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -445,6 +447,10 @@ describe("RecipeSettings", () => {
       target: { value: "title: 代码审查" },
     });
     fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "重新导入会覆盖当前配方。继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(storeState.saveRecipe).toHaveBeenCalledWith(
@@ -453,7 +459,6 @@ describe("RecipeSettings", () => {
       ),
     );
     expect(await screen.findByText("配方已重新导入")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("asks before importing a recipe that starts local commands", async () => {
@@ -467,7 +472,6 @@ describe("RecipeSettings", () => {
       ],
     };
     storeState.parseRecipe.mockResolvedValue(imported);
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -477,14 +481,15 @@ describe("RecipeSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "导入" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(String(confirm.mock.calls[0][0])).toContain("powershell.exe");
+    const dialog = await screen.findByRole("dialog", {
+      name: /powershell\.exe/,
+    });
+    expect(dialog.textContent).toContain("powershell.exe");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(storeState.saveRecipe).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("asks before overwriting a recipe modified outside the editor", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -494,10 +499,11 @@ describe("RecipeSettings", () => {
     ]);
     fireEvent.click(screen.getByRole("button", { name: "保存配方" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    const dialog = await screen.findByRole("dialog", {
+      name: /配方文件已被外部修改/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(storeState.saveRecipe).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("saves an existing recipe as a copy", async () => {
@@ -527,7 +533,6 @@ describe("RecipeSettings", () => {
       extensions: [{ type: "platform", name: "developer" }],
     };
     storeState.parseRecipe.mockResolvedValue(imported);
-    const confirm = vi.spyOn(window, "confirm");
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
 
@@ -540,8 +545,9 @@ describe("RecipeSettings", () => {
     await waitFor(() =>
       expect(storeState.saveRecipe).toHaveBeenCalledWith(imported),
     );
-    expect(confirm).not.toHaveBeenCalled();
-    confirm.mockRestore();
+    expect(
+      screen.queryByRole("dialog", { name: /仍要导入吗|重新导入会覆盖/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("saves the response JSON schema", async () => {
@@ -623,7 +629,6 @@ describe("RecipeSettings", () => {
   });
 
   it("warns when deleting a recipe modified outside the editor", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<RecipeSettings />);
     await screen.findByText("代码审查");
     storeState.listRecipes.mockResolvedValue([
@@ -632,23 +637,50 @@ describe("RecipeSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除 代码审查" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    const dialog = await screen.findByRole("dialog", {
+      name: /已被外部修改。删除会一并丢失这些改动/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(storeState.deleteRecipe).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("deletes a recipe after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<RecipeSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "删除 代码审查" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除配方“代码审查”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(storeState.deleteRecipe).toHaveBeenCalledWith("code-review"),
     );
-    confirm.mockRestore();
+  });
+
+  it("reads a recipe file through the themed file picker", async () => {
+    render(<RecipeSettings />);
+    await screen.findByText("代码审查");
+    fireEvent.click(screen.getByRole("button", { name: "导入配方" }));
+
+    const input = screen.getByLabelText("选择配方文件");
+    expect(input).toHaveClass("sr-only");
+    const label = input.closest("label");
+    expect(label).not.toBeNull();
+    expect(label?.className).toContain("border-border");
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(["title: 来自文件"], "recipe.yaml", { type: "text/yaml" }),
+        ],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("配方文件内容")).toHaveValue("title: 来自文件"),
+    );
   });
 });

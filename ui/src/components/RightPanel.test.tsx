@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const { invokeMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -16,6 +16,7 @@ import { setFeatureEnabled } from "../features";
 import { capabilitiesFor } from "../platform/policy";
 import { registerRightPanelMode } from "../extensionPoints/rightPanelModes";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
+import { ConfirmHost } from "./ConfirmDialog";
 
 const entries = [
   { name: "src", path: "src", isDir: true },
@@ -40,6 +41,7 @@ function renderPanel(overrides: Partial<ComponentProps<typeof RightPanel>> = {})
   return render(
     <ShortcutProvider commands={[]}>
       <RightPanel {...props} />
+      <ConfirmHost />
     </ShortcutProvider>,
   );
 }
@@ -123,7 +125,6 @@ describe("RightPanel", () => {
   it("asks before leaving an edited file", async () => {
     setFeatureEnabled("SymbolIndex", false);
     const onCloseFile = vi.fn();
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     renderPanel({
       selectedFile: "README.md",
       fileContent: "hello",
@@ -137,13 +138,18 @@ describe("RightPanel", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "返回文件列表" }));
 
-    expect(confirm).toHaveBeenCalled();
+    let dialog = await screen.findByRole("dialog", {
+      name: "放弃未保存的修改？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(onCloseFile).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "返回文件列表" }));
-    expect(onCloseFile).toHaveBeenCalled();
-    confirm.mockRestore();
+    dialog = await screen.findByRole("dialog", {
+      name: "放弃未保存的修改？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
+    await waitFor(() => expect(onCloseFile).toHaveBeenCalled());
   });
 
   it("uses file metadata to enable the markdown preview", () => {

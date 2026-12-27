@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { invoke, isTauriMock } = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -55,7 +56,6 @@ describe("SnapshotSettings", () => {
   });
 
   it("shows usage and prunes old snapshots", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SnapshotSettings />);
 
     expect(await screen.findByText(/2\.0 KB/)).toBeInTheDocument();
@@ -64,6 +64,10 @@ describe("SnapshotSettings", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "清理 30 天前的快照" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "清理 30 天前的文件快照？此操作不可撤销。",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("snapshot_prune", {

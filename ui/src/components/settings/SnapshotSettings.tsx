@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { HardDrive, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { logError } from "../../log";
 
 interface SnapshotUsage {
@@ -58,7 +59,13 @@ export function SnapshotSettings() {
   }
 
   async function prune() {
-    if (!window.confirm(t("清理 30 天前的文件快照？此操作不可撤销。"))) {
+    if (
+      !(await confirmDialog({
+        title: t("清理 30 天前的文件快照？此操作不可撤销。"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setBusy(true);

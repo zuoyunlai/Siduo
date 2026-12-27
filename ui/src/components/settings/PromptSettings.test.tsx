@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -78,11 +79,12 @@ describe("PromptSettings", () => {
   });
 
   it("restores all customized prompts", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<PromptSettings />);
     await screen.findByText("review");
 
     fireEvent.click(screen.getByRole("button", { name: "恢复默认" }));
+    const dialog = await screen.findByRole("dialog", { name: "恢复默认?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认" }));
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("reset_prompt", {
@@ -92,7 +94,6 @@ describe("PromptSettings", () => {
     expect(
       await screen.findByText("已恢复内置提示词，重启应用后生效"),
     ).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("filters templates by name or description", async () => {

@@ -418,7 +418,6 @@ describe("SkillSettings", () => {
         savedAt: "2026-12-08T00:00:00Z",
       }),
     );
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SkillSettings />);
     await screen.findByText("代码审查");
 
@@ -428,25 +427,29 @@ describe("SkillSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "从 URL 导入" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    const dialog = await screen.findByRole("dialog", {
+      name: /下载失败：offline。是否使用上次缓存的合集？/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
     await waitFor(() =>
       expect(screen.getByLabelText("技能 JSON")).toHaveValue("cached skills"),
     );
-    confirm.mockRestore();
   });
 
   it("deletes a writable skill after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<SkillSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "删除 代码审查" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除技能“代码审查”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(storeState.deleteSkill).toHaveBeenCalledWith(reviewSkill),
     );
-    confirm.mockRestore();
   });
 
   it("asks before overwriting a skill changed outside the lock", async () => {
@@ -461,8 +464,6 @@ describe("SkillSettings", () => {
       version: 1,
       skills: { 本地约定: { hash: "outdated" } },
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-
     render(<SkillSettings />);
     fireEvent.click(
       await screen.findByRole("button", { name: "编辑 本地约定" }),
@@ -472,10 +473,12 @@ describe("SkillSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
-    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
+    const dialog = await screen.findByRole("dialog", {
+      name: /技能“本地约定”已被外部修改/,
+    });
+    expect(dialog.textContent).toContain("外部修改");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(storeState.updateSkill).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("records a lock after editing a project skill", async () => {
@@ -490,8 +493,6 @@ describe("SkillSettings", () => {
       version: 1,
       skills: { 本地约定: { hash: "outdated" } },
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<SkillSettings />);
     fireEvent.click(
       await screen.findByRole("button", { name: "编辑 本地约定" }),
@@ -500,6 +501,10 @@ describe("SkillSettings", () => {
       target: { value: "新内容" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: /技能“本地约定”已被外部修改/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(lockMocks.record).toHaveBeenCalledWith(
@@ -507,7 +512,6 @@ describe("SkillSettings", () => {
         expect.objectContaining({ name: "本地约定" }),
       ),
     );
-    confirm.mockRestore();
   });
 
   it("warns and removes the lock when deleting a changed skill", async () => {
@@ -522,19 +526,20 @@ describe("SkillSettings", () => {
       version: 1,
       skills: { 本地约定: { hash: "outdated" } },
     });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-
     render(<SkillSettings />);
     fireEvent.click(
       await screen.findByRole("button", { name: "删除 本地约定" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: /技能“本地约定”已被外部修改。删除会一并丢失这些改动，仍要删除吗？/,
+    });
+    expect(dialog.textContent).toContain("外部修改");
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(storeState.deleteSkill).toHaveBeenCalledWith(writable),
     );
-    expect(String(confirm.mock.calls[0][0])).toContain("外部修改");
     expect(lockMocks.remove).toHaveBeenCalledWith("G:\\work", "本地约定");
-    confirm.mockRestore();
   });
 
   it("keeps the saved skill when the lock update fails", async () => {
@@ -922,5 +927,31 @@ describe("SkillSettings", () => {
       within(reopened).getByText("有用 0 · 部分有效 1 · 没帮上 0"),
     ).toBeInTheDocument();
     expect(within(reopened).getByText("有效率 0%")).toBeInTheDocument();
+  });
+
+  it("reads a skill JSON file through the themed file picker", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+
+    const input = screen.getByLabelText("选择技能文件");
+    expect(input).toHaveClass("sr-only");
+    const label = input.closest("label");
+    expect(label).not.toBeNull();
+    expect(label?.className).toContain("border-border");
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['{"skills": []}'], "skills.json", {
+            type: "application/json",
+          }),
+        ],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("技能 JSON")).toHaveValue('{"skills": []}'),
+    );
   });
 });

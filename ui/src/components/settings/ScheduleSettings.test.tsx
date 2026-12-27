@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { storeState } = vi.hoisted(() => ({
   storeState: {
@@ -204,16 +205,18 @@ describe("ScheduleSettings", () => {
   });
 
   it("deletes a job after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ScheduleSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "删除 每日代码巡检" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除定时任务“每日代码巡检”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(storeState.deleteSchedule).toHaveBeenCalledWith("每日代码巡检"),
     );
-    confirm.mockRestore();
   });
 });

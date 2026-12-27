@@ -20,6 +20,7 @@ import {
   removeInstallSource,
 } from "../../installSources";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { confirmDialog } from "../ConfirmDialog";
 
 interface PairDraft {
   name: string;
@@ -132,7 +133,15 @@ export function ExtensionSettings() {
   async function remove(entry: ExtensionEntry) {
     if (!entry.configKey) return;
     const name = extensionName(entry.extension);
-    if (!window.confirm(t("移除扩展“{name}”？", { name }))) return;
+    if (
+      !(await confirmDialog({
+        title: t("移除扩展“{name}”？", { name }),
+        confirmLabel: t("移除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       await removeExtension(entry.configKey);
@@ -231,7 +240,12 @@ export function ExtensionSettings() {
           : t("添加扩展会连接远程地址：{url}。继续吗？", {
               url: draft.url.trim(),
             });
-      if (!window.confirm(confirmation)) {
+      if (
+        !(await confirmDialog({
+          title: confirmation,
+          confirmLabel: t("确认"),
+        }))
+      ) {
         return;
       }
       await addExtension(extension, true);

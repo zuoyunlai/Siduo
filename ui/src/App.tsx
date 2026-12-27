@@ -52,6 +52,11 @@ import { RightDock, type RightMode } from "./components/RightDock";
 import { SessionList } from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
+  ConfirmDialog,
+  ConfirmHost,
+  confirmDialog,
+} from "./components/ConfirmDialog";
+import {
   SettingsDialog,
   SETTINGS_SECTIONS,
   type Section,
@@ -299,15 +304,24 @@ export default function App() {
         // the active id must be a no-op: `backend_select` would restart the
         // runtime for nothing.
         if (next === value) return;
-        if (
-          status === "streaming" &&
-          !window.confirm(t("当前正在生成回复，切换后端会中断它；确定继续吗？"))
-        ) {
-          return;
-        }
-        void selectBackend(next)
-          .then((list) => setBackendList(list))
-          .catch((error) => logError("backend-switch", error));
+        void (async () => {
+          if (
+            status === "streaming" &&
+            !(await confirmDialog({
+              title: t("当前正在生成回复，切换后端会中断它；确定继续吗？"),
+              confirmLabel: t("确认"),
+              destructive: true,
+            }))
+          ) {
+            return;
+          }
+          try {
+            const list = await selectBackend(next);
+            setBackendList(list);
+          } catch (error) {
+            logError("backend-switch", error);
+          }
+        })();
       },
     };
   }, [multiBackendEnabled, backendList, t, status]);
@@ -668,10 +682,14 @@ export default function App() {
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [fileLine, setFileLine] = useState<number | null>(null);
   const [fileDirty, setFileDirty] = useState(false);
-  const confirmDiscardFile = useCallback(
-    () => !fileDirty || window.confirm(t("放弃未保存的修改？")),
-    [fileDirty, t],
-  );
+  const confirmDiscardFile = useCallback(async () => {
+    if (!fileDirty) return true;
+    return confirmDialog({
+      title: t("放弃未保存的修改？"),
+      confirmLabel: t("确认"),
+      destructive: true,
+    });
+  }, [fileDirty, t]);
   const [fileEpoch, setFileEpoch] = useState(0);
   const [gitBranch, setGitBranch] = useState<string | null>(null);
   const [extensionEntries, setExtensionEntries] = useState<ExtensionEntry[]>(
@@ -680,6 +698,10 @@ export default function App() {
   const [renameTarget, setRenameTarget] = useState<SessionInfo | null>(null);
   const [workspaceRenameTarget, setWorkspaceRenameTarget] =
     useState<Project | null>(null);
+  const [pendingWorkspaceDelete, setPendingWorkspaceDelete] = useState<{
+    path: string;
+    name: string;
+  } | null>(null);
   const activeBackendId = backendStatus?.activeId ?? BUNDLED_BACKEND_ID;
   const draftKey = currentId
     ? scopedSessionKey(currentId, activeBackendId)
@@ -896,7 +918,7 @@ export default function App() {
     [workspace, truncatedMarker],
   );
 
-  const openAttachment = useCallback((attachment: PromptAttachment) => {
+  const openAttachment = useCallback(async (attachment: PromptAttachment) => {
     if (
       attachment.kind !== "text" ||
       !attachment.path ||
@@ -904,7 +926,10 @@ export default function App() {
     ) {
       return;
     }
-    if (attachment.path !== selectedFile && !confirmDiscardFile()) {
+    if (
+      attachment.path !== selectedFile &&
+      !(await confirmDiscardFile())
+    ) {
       return;
     }
     setFileLine(attachmentLine(attachment.name));
@@ -954,11 +979,13 @@ export default function App() {
       ).length;
       let force = false;
       if (conflicts > 0) {
-        force = window.confirm(
-          t("有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？", {
+        force = await confirmDialog({
+          title: t("有 {count} 个文件在回合后被修改。覆盖这些改动并恢复？", {
             count: conflicts,
           }),
-        );
+          confirmLabel: t("确认"),
+          destructive: true,
+        });
         if (!force) return;
       }
       const result = await undoSnapshot(workspace, currentId, force);
@@ -970,9 +997,10 @@ export default function App() {
         }),
       );
       if (force && result.restored > 0) {
-        const restore = window.confirm(
-          t("已覆盖你的改动。要把覆盖前的版本放回去吗？"),
-        );
+        const restore = await confirmDialog({
+          title: t("已覆盖你的改动。要把覆盖前的版本放回去吗？"),
+          confirmLabel: t("恢复"),
+        });
         if (restore) {
           const count = await restoreOverwritten(
             workspace,
@@ -1156,7 +1184,7 @@ export default function App() {
   }
 
   async function submitNewProject(name: string, path: string) {
-    if (!confirmDiscardFile()) return;
+    if (!(await confirmDiscardFile())) return;
     const canonical = await invoke<string>("create_workspace", { path });
     const existing = projectForPath(projects, canonical);
     const project = existing
@@ -1180,7 +1208,15 @@ export default function App() {
 
   async function confirmDelete(session: SessionInfo) {
     const name = session.title ?? session.sessionId;
-    if (!window.confirm(t("删除会话“{name}”？此操作不可恢复。", { name }))) return;
+    if (
+      !(await confirmDialog({
+        title: t("删除会话“{name}”？此操作不可恢复。", { name }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     await deleteSession(session.sessionId);
     const deletedKey = scopedSessionKey(session.sessionId, activeBackendId);
     setDrafts((previous) => {
@@ -1227,7 +1263,7 @@ export default function App() {
       });
       return;
     }
-    if (relative !== selectedFile && !confirmDiscardFile()) return;
+    if (relative !== selectedFile && !(await confirmDiscardFile())) return;
     setSelectedFile(relative);
     setRightOpen(true);
   }
@@ -1282,7 +1318,7 @@ export default function App() {
     if (built.truncated) {
       useAppStore.setState({ error: t("会话较大，HTML 导出已截断") });
     }
-    if (relative !== selectedFile && !confirmDiscardFile()) return;
+    if (relative !== selectedFile && !(await confirmDiscardFile())) return;
     setSelectedFile(relative);
     setRightOpen(true);
   }
@@ -1392,21 +1428,20 @@ export default function App() {
       (item) => canonicalWorkspaceKey(item.path, workspaceScope) === key,
     );
     const name = project?.name ?? workspaceName(path);
-    if (
-      !window.confirm(
-        t("删除工作区“{name}”？不会删除磁盘文件，会话会随工作区隐藏。", {
-          name,
-        }),
-      )
-    ) {
-      return;
-    }
+    setPendingWorkspaceDelete({ path, name });
+  }
+
+  function confirmWorkspaceDelete() {
+    const pending = pendingWorkspaceDelete;
+    if (!pending) return;
+    setPendingWorkspaceDelete(null);
+    const key = canonicalWorkspaceKey(pending.path, workspaceScope);
     updateProjects(
       projects.filter(
         (item) => canonicalWorkspaceKey(item.path, workspaceScope) !== key,
       ),
     );
-    archiveWorkspace(path);
+    archiveWorkspace(pending.path);
   }
 
   function unarchiveWorkspace(path: string) {
@@ -1582,8 +1617,8 @@ export default function App() {
       fileMeta={fileMeta}
       fileError={fileError}
       initialLine={fileLine}
-      onOpenFile={(path) => {
-        if (path !== selectedFile && !confirmDiscardFile()) return;
+      onOpenFile={async (path) => {
+        if (path !== selectedFile && !(await confirmDiscardFile())) return;
         setFileLine(null);
         setSelectedFile(path);
       }}
@@ -1646,7 +1681,7 @@ export default function App() {
       });
       return;
     }
-    if (!confirmDiscardFile()) return;
+    if (!(await confirmDiscardFile())) return;
     setSettingsOpen(false);
     setSelectedFile(".goosehints");
     setRightOpen(true);
@@ -1658,7 +1693,7 @@ export default function App() {
         workspace={workspace}
         recent={projects.map((project) => project.path)}
         onSelect={async (path) => {
-          if (!confirmDiscardFile()) return;
+          if (!(await confirmDiscardFile())) return;
           await setWorkspace(path);
           setSelectedFile(null);
         }}
@@ -2485,6 +2520,22 @@ export default function App() {
           onClose={() => setWorkspaceRenameTarget(null)}
           onSubmit={submitWorkspaceRename}
         />
+        <ConfirmDialog
+          open={pendingWorkspaceDelete !== null}
+          title={t("删除工作区")}
+          description={
+            pendingWorkspaceDelete
+              ? t("删除工作区“{name}”？不会删除磁盘文件，会话会随工作区隐藏。", {
+                  name: pendingWorkspaceDelete.name,
+                })
+              : ""
+          }
+          confirmLabel={t("删除")}
+          cancelLabel={t("取消")}
+          destructive
+          onConfirm={confirmWorkspaceDelete}
+          onCancel={() => setPendingWorkspaceDelete(null)}
+        />
         {toast ? (
           <div
             role="status"
@@ -2591,6 +2642,7 @@ export default function App() {
           </div>
         ) : null}
       </div>
+      <ConfirmHost />
     </ShortcutProvider>
   );
 }

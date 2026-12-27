@@ -3,6 +3,7 @@ import { errorText as errorMessage } from "../../errors";
 import { RefreshCw, ScrollText, Trash2 } from "lucide-react";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   clearLogs,
   formatLogSize,
@@ -45,7 +46,15 @@ export function LogSettings() {
   }
 
   async function clear() {
-    if (!window.confirm(t("清空所有诊断日志？"))) return;
+    if (
+      !(await confirmDialog({
+        title: t("清空所有诊断日志？"),
+        confirmLabel: t("清空日志"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       const count = await clearLogs();

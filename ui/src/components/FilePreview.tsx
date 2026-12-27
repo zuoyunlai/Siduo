@@ -10,6 +10,7 @@ import {
   useWrapLinesEnabled,
 } from "../preferences";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { confirmDialog } from "./ConfirmDialog";
 import { HighlightedCode } from "./HighlightedCode";
 import type { FileMeta } from "../filePreview/registry";
 import { formatBytes, renderLine as renderFindLine, renderTokenLine as renderFindTokens } from "../filePreview/rendering";
@@ -297,8 +298,17 @@ export function FilePreview({
     </>
   );
 
-  function requestClose() {
-    if (dirty && !window.confirm(t("放弃未保存的修改？"))) return;
+  async function requestClose() {
+    if (
+      dirty &&
+      !(await confirmDialog({
+        title: t("放弃未保存的修改？"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     onClose();
   }
 
@@ -311,8 +321,17 @@ export function FilePreview({
     setSaved(false);
   }
 
-  function cancelEditing() {
-    if (dirty && !window.confirm(t("放弃未保存的修改？"))) return;
+  async function cancelEditing() {
+    if (
+      dirty &&
+      !(await confirmDialog({
+        title: t("放弃未保存的修改？"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setEditing(false);
     setError(null);
   }
@@ -641,7 +660,7 @@ export function FilePreview({
               ) : null}
               <button
                 type="button"
-                onClick={cancelEditing}
+                onClick={() => void cancelEditing()}
                 disabled={saving}
                 className="rounded-md border border-border px-2 py-0.5"
               >
@@ -752,7 +771,7 @@ export function FilePreview({
               ) : null}
               <button
                 type="button"
-                onClick={requestClose}
+                onClick={() => void requestClose()}
                 className="rounded-md border border-border px-2 py-0.5"
               >
                 {t("关闭")}
@@ -865,7 +884,7 @@ export function FilePreview({
             }
             if (event.key === "Escape") {
               event.preventDefault();
-              cancelEditing();
+              void cancelEditing();
               return;
             }
             if (

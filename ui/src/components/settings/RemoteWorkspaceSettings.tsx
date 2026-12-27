@@ -8,6 +8,7 @@ import {
 import { errorText as errorMessage } from "../../errors";
 import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { useFeature } from "../../features";
 import { logError } from "../../log";
 import { redactErrorDetails } from "../../redaction";
@@ -181,7 +182,13 @@ function RemoteWorkspacePanel(): ReactElement {
   }
 
   async function remove(profile: BackendProfile) {
-    if (!window.confirm(t("删除 SSH 配置“{name}”？", { name: profile.name }))) {
+    if (
+      !(await confirmDialog({
+        title: t("删除 SSH 配置“{name}”？", { name: profile.name }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setBusy(profile.id);
@@ -645,11 +652,13 @@ function SshProfileForm({
     if (
       !draft.idLocked &&
       existingIds.includes(profile.id) &&
-      !window.confirm(
-        t("SSH 配置标识“{id}”已存在，保存会覆盖该配置；确定继续吗？", {
+      !(await confirmDialog({
+        title: t("SSH 配置标识“{id}”已存在，保存会覆盖该配置；确定继续吗？", {
           id: profile.id,
         }),
-      )
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
     ) {
       return;
     }

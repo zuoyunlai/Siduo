@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -55,12 +56,15 @@ describe("AgentSettings", () => {
   });
 
   it("resets every setting to its default after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<AgentSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "恢复默认设置" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复 Agent 设置为默认值？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认" }));
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("save_engine_setting", {
@@ -80,8 +84,6 @@ describe("AgentSettings", () => {
       await screen.findByText("已恢复默认设置，重启应用后生效"),
     ).toBeInTheDocument();
     expect(screen.getByPlaceholderText("1000")).toHaveValue("");
-
-    confirm.mockRestore();
   });
 
   it("clears the saved TypeSafe key", async () => {
@@ -104,22 +106,22 @@ describe("AgentSettings", () => {
   });
 
   it("keeps settings when the confirmation is declined", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<AgentSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "恢复默认设置" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复 Agent 设置为默认值？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
-    expect(confirm).toHaveBeenCalled();
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(2));
     expect(
       invokeMock.mock.calls.some(
         ([command]) => command === "save_engine_setting",
       ),
     ).toBe(false);
-
-    confirm.mockRestore();
   });
 
   it("renders every setting from the shared schema", async () => {

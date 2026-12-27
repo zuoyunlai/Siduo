@@ -18,6 +18,7 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   estimateSkillTokens,
   lintSkill,
@@ -336,11 +337,13 @@ export function SkillSettings() {
         : undefined;
     if (changedLock?.state === "changed") {
       if (
-        !window.confirm(
-          t("技能“{name}”已被外部修改。继续保存会覆盖这些改动。", {
+        !(await confirmDialog({
+          title: t("技能“{name}”已被外部修改。继续保存会覆盖这些改动。", {
             name: draft.entry?.name ?? name,
           }),
-        )
+          confirmLabel: t("确认"),
+          destructive: true,
+        }))
       ) {
         return;
       }
@@ -413,8 +416,16 @@ export function SkillSettings() {
         ? t("技能“{name}”已被外部修改。删除会一并丢失这些改动，仍要删除吗？", {
             name: entry.name,
           })
-        : t("删除技能“{name}”？", { name: entry.name });
-    if (!window.confirm(question)) return;
+      : t("删除技能“{name}”？", { name: entry.name });
+    if (
+      !(await confirmDialog({
+        title: question,
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       await deleteSkill(entry);
@@ -468,11 +479,12 @@ export function SkillSettings() {
       const cached = loadCollectionCache(url);
       if (
         cached &&
-        window.confirm(
-          t("下载失败：{error}。是否使用上次缓存的合集？", {
+        (await confirmDialog({
+          title: t("下载失败：{error}。是否使用上次缓存的合集？", {
             error: errorText(fetchError),
           }),
-        )
+          confirmLabel: t("确认"),
+        }))
       ) {
         setImporting((current) =>
           current ? { ...current, data: cached.text } : current,
@@ -612,22 +624,28 @@ export function SkillSettings() {
             {t("内置示例")}
           </button>
         </div>
-        <input
-          type="file"
-          accept=".json,application/json"
-          aria-label={t("选择技能文件")}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            void file
-              .text()
-              .then((text) =>
-                setImporting((previous) =>
-                  previous ? { ...previous, data: text } : previous,
-                ),
-              );
-          }}
-        />
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">
+          <Upload className="h-3.5 w-3.5" />
+          {t("选择技能文件")}
+          <input
+            type="file"
+            accept=".json,application/json"
+            aria-label={t("选择技能文件")}
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void file
+                .text()
+                .then((text) =>
+                  setImporting((previous) =>
+                    previous ? { ...previous, data: text } : previous,
+                  ),
+                );
+            }}
+          />
+        </label>
         <textarea
           aria-label={t("技能 JSON")}
           value={importing.data}

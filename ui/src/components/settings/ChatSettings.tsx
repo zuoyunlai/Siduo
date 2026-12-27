@@ -3,6 +3,7 @@ import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import {
@@ -223,7 +224,15 @@ export function ChatSettings({
   }
 
   async function clearVoiceKey() {
-    if (!window.confirm(t("清除语音识别 API Key？"))) return;
+    if (
+      !(await confirmDialog({
+        title: t("清除语音识别 API Key？"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setVoiceBusy(true);
     setVoiceError(null);
     setVoiceMessage(null);
@@ -238,8 +247,16 @@ export function ChatSettings({
     }
   }
 
-  function resetChat() {
-    if (!window.confirm(`${t("恢复默认设置")}?`)) return;
+  async function resetChat() {
+    if (
+      !(await confirmDialog({
+        title: `${t("恢复默认设置")}?`,
+        confirmLabel: t("恢复默认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setDefaultMode("smart_approve");
     setReplyStyle("compact");
     setShowThinking(false);

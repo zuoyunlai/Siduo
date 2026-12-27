@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { storeState, invokeMock } = vi.hoisted(() => ({
   storeState: {
@@ -92,7 +93,6 @@ describe("AppSettings", () => {
   });
 
   it("imports app HTML", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<AppSettings />);
     await screen.findByText("Clock");
 
@@ -101,6 +101,10 @@ describe("AppSettings", () => {
       target: { value: "<html>new app</html>" },
     });
     fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(storeState.importApp).toHaveBeenCalledWith(
@@ -108,11 +112,9 @@ describe("AppSettings", () => {
       ),
     );
     expect(await screen.findByText("已导入应用“Notes”")).toBeInTheDocument();
-    confirm.mockRestore();
   });
 
   it("cancels importing app HTML", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<AppSettings />);
     await screen.findByText("Clock");
 
@@ -121,10 +123,12 @@ describe("AppSettings", () => {
       target: { value: "<html>new app</html>" },
     });
     fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "导入的应用会在沙箱中运行脚本并可能访问网络。继续导入吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
-    await waitFor(() => expect(confirm).toHaveBeenCalled());
     expect(storeState.importApp).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it("exports an app to the workspace", async () => {
@@ -163,15 +167,41 @@ describe("AppSettings", () => {
   });
 
   it("deletes a deletable app after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<AppSettings />);
     await screen.findByText("Notes");
 
     fireEvent.click(screen.getByRole("button", { name: "删除 Notes" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除应用“Notes”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(storeState.deleteApp).toHaveBeenCalledWith("Notes"),
     );
-    confirm.mockRestore();
+  });
+
+  it("reads an app HTML file through the themed file picker", async () => {
+    render(<AppSettings />);
+    await screen.findByText("Clock");
+    fireEvent.click(screen.getByRole("button", { name: "导入应用" }));
+
+    const input = screen.getByLabelText("选择应用文件");
+    expect(input).toHaveClass("sr-only");
+    const label = input.closest("label");
+    expect(label).not.toBeNull();
+    expect(label?.className).toContain("border-border");
+
+    fireEvent.change(input, {
+      target: {
+        files: [new File(["<html>from file</html>"], "app.html", { type: "text/html" })],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("应用 HTML")).toHaveValue(
+        "<html>from file</html>",
+      ),
+    );
   });
 });

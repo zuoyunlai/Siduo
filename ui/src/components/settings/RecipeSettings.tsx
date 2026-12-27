@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { useCapability } from "../../backendCapabilities";
 import {
   recipeExtensionFrom,
@@ -313,11 +314,13 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         }
         if (current && current.last_modified !== draft.lastModified) {
           if (
-            !window.confirm(
-              t(
+            !(await confirmDialog({
+              title: t(
                 "配方文件已被外部修改。继续保存会覆盖这些改动；取消后可点「另存为副本」保留当前内容。",
               ),
-            )
+              confirmLabel: t("确认"),
+              destructive: true,
+            }))
           ) {
             return;
           }
@@ -355,9 +358,11 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
         return;
       }
       if (
-        !window.confirm(
-          t("链接内容已变化，重新导入会覆盖当前配方。继续吗？"),
-        )
+        !(await confirmDialog({
+          title: t("链接内容已变化，重新导入会覆盖当前配方。继续吗？"),
+          confirmLabel: t("确认"),
+          destructive: true,
+        }))
       ) {
         return;
       }
@@ -584,19 +589,25 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                 .join("、"),
             });
         if (
-          !window.confirm(
-            t("该配方包含 {count} 个扩展。{detail} 仍要导入吗？", {
+          !(await confirmDialog({
+            title: t("该配方包含 {count} 个扩展。{detail} 仍要导入吗？", {
               count: extensions.length,
               detail,
             }),
-          )
+            confirmLabel: t("确认"),
+            destructive: true,
+          }))
         ) {
           return;
         }
       }
       if (reimportId) {
         if (
-          !window.confirm(t("重新导入会覆盖当前配方。继续吗？"))
+          !(await confirmDialog({
+            title: t("重新导入会覆盖当前配方。继续吗？"),
+            confirmLabel: t("确认"),
+            destructive: true,
+          }))
         ) {
           return;
         }
@@ -665,7 +676,15 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           name: entry.recipe.title,
         })
       : t("删除配方“{name}”？", { name: entry.recipe.title });
-    if (!window.confirm(question)) return;
+    if (
+      !(await confirmDialog({
+        title: question,
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setError(null);
     try {
       await deleteRecipe(entry.id);
@@ -734,20 +753,26 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
             className="mt-1 w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"
           />
         </label>
-        <input
-          type="file"
-          accept=".yaml,.yml,.json"
-          aria-label={t("选择配方文件")}
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (!file) return;
-            void file.text().then((text) =>
-              setImportDraft((previous) =>
-                previous ? { ...previous, content: text } : previous,
-              ),
-            );
-          }}
-        />
+        <label className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm hover:bg-accent">
+          <Upload className="h-3.5 w-3.5" />
+          {t("选择配方文件")}
+          <input
+            type="file"
+            accept=".yaml,.yml,.json"
+            aria-label={t("选择配方文件")}
+            className="sr-only"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              void file.text().then((text) =>
+                setImportDraft((previous) =>
+                  previous ? { ...previous, content: text } : previous,
+                ),
+              );
+            }}
+          />
+        </label>
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             {error}

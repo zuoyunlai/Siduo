@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { useAppStore } from "../../state/store";
 import {
   advanceRun,
@@ -257,8 +258,16 @@ export function WorkflowSettings() {
     }
   }
 
-  function remove(id: string) {
-    if (!window.confirm(t("删除工作流“{name}”？", { name: id }))) return;
+  async function remove(id: string) {
+    if (
+      !(await confirmDialog({
+        title: t("删除工作流“{name}”？", { name: id }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     removeWorkflow(id);
     clearRunsFor(id);
     const next = loadWorkflows();

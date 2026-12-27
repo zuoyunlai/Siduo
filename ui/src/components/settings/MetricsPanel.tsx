@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { BarChart3 } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   clearLocalMetrics,
   getLocalMetrics,
@@ -100,9 +101,17 @@ export function MetricsPanel() {
       <button
         type="button"
         onClick={() => {
-          if (window.confirm(t("清除本机使用指标？"))) {
-            clearLocalMetrics();
-          }
+          void (async () => {
+            if (
+              await confirmDialog({
+                title: t("清除本机使用指标？"),
+                confirmLabel: t("确认"),
+                destructive: true,
+              })
+            ) {
+              clearLocalMetrics();
+            }
+          })();
         }}
         className="rounded-md border border-border px-3 py-1.5 text-xs"
       >

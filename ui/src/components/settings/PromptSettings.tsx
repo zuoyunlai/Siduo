@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 
 interface PromptFile {
   name: string;
@@ -101,7 +102,15 @@ export function PromptSettings() {
   async function resetAll() {
     const customized = prompts.filter((prompt) => prompt.customized);
     if (customized.length === 0) return;
-    if (!window.confirm(`${t("恢复默认")}?`)) return;
+    if (
+      !(await confirmDialog({
+        title: `${t("恢复默认")}?`,
+        confirmLabel: t("恢复默认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setSaving(true);
     setError(null);
     try {

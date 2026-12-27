@@ -1,5 +1,6 @@
 import { render as rtlRender } from "@testing-library/react";
 import type { ReactElement } from "react";
+import { ConfirmHost } from "./components/ConfirmDialog";
 import { ShortcutProvider } from "./shortcuts/ShortcutProvider";
 import type { ShortcutCommand } from "./shortcuts/types";
 
@@ -8,7 +9,10 @@ export function renderWithShortcuts(
   commands: ShortcutCommand[] = [],
 ) {
   const wrap = (child: ReactElement) => (
-    <ShortcutProvider commands={commands}>{child}</ShortcutProvider>
+    <ShortcutProvider commands={commands}>
+      {child}
+      <ConfirmHost />
+    </ShortcutProvider>
   );
   const view = rtlRender(wrap(ui));
   return {

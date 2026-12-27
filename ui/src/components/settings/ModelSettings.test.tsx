@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const invoke = vi.fn();
 vi.mock("@tauri-apps/api/core", () => ({
@@ -397,11 +398,14 @@ describe("ModelSettings", () => {
   });
 
   it("clears a configured provider key", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ModelSettings />);
     await screen.findByText("DeepSeek");
     fireEvent.click(screen.getByRole("button", { name: "编辑 DeepSeek" }));
     fireEvent.click(screen.getByRole("button", { name: "清除密钥" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "清除该供应商的 API 密钥？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
@@ -409,17 +413,19 @@ describe("ModelSettings", () => {
         file: "deepseek.json",
       }),
     );
-    confirm.mockRestore();
   });
 
   it("deletes a custom provider after confirmation", async () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ModelSettings />);
     await screen.findByText("OpenRouter");
 
     fireEvent.click(
       screen.getByRole("button", { name: "删除 OpenRouter" }),
     );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除模型供应商“OpenRouter”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("delete_model_provider", {
@@ -427,7 +433,6 @@ describe("ModelSettings", () => {
         file: "openrouter.json",
       }),
     );
-    confirm.mockRestore();
   });
 
   it("fetches models and adds the selected ones with context limits", async () => {

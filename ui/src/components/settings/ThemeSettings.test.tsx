@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 import { THEME_STORAGE_KEY } from "../../theme/storage";
 import { ThemeSettings } from "./ThemeSettings";
 
@@ -79,21 +80,46 @@ describe("ThemeSettings", () => {
     expect(screen.getByText("保存的主题已载入编辑器")).toBeInTheDocument();
   });
 
-  it("clears a saved theme after confirmation", () => {
+  it("clears a saved theme after confirmation", async () => {
     localStorage.setItem(THEME_STORAGE_KEY, JSON.stringify(theme));
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<ThemeSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "清除自定义主题" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "清除后恢复内置配色，确定继续？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
 
-    expect(confirm).toHaveBeenCalled();
-    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+    await waitFor(() =>
+      expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull(),
+    );
     expect(screen.getByText("已清除自定义主题")).toBeInTheDocument();
     expect(screen.getByText("当前使用内置主题")).toBeInTheDocument();
     expect(document.documentElement.style.getPropertyValue("--primary")).toBe(
       "",
     );
+  });
 
-    confirm.mockRestore();
+  it("loads a theme file through the themed file picker", async () => {
+    render(<ThemeSettings />);
+    const input = screen.getByLabelText("选择主题文件");
+    expect(input).toHaveClass("sr-only");
+    const label = input.closest("label");
+    expect(label).not.toBeNull();
+    expect(label?.className).toContain("border-border");
+
+    const json = JSON.stringify({
+      name: "来自文件",
+      cssVars: { light: { "--primary": "#123456" } },
+    });
+    fireEvent.change(input, {
+      target: {
+        files: [new File([json], "theme.json", { type: "application/json" })],
+      },
+    });
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("主题 JSON")).toHaveValue(json),
+    );
   });
 });

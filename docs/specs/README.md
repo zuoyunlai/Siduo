@@ -79,6 +79,8 @@
 | `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果） |
 | `team-assets/` | 草稿 | 团队资产包导出/导入（`.zoder/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
+| `themed-confirm-dialog/` | 已实现 | ui/src 全部确认交互改用跟随主题的应用内模态框（ConfirmDialog + ConfirmHost 队列） |
+| `native-control-theming/` | 已实现 | 复选框强调色、文件选择入口与窗口标题栏跟随应用主题 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

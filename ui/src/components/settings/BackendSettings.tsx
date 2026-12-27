@@ -16,6 +16,7 @@ import { useAppStore } from "../../state/store";
 import { BUNDLED_BACKEND_ID } from "../../workspace";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
+import { confirmDialog } from "../ConfirmDialog";
 import { ConnectionTestResult } from "./ConnectionTestResult";
 import {
   backendEnvPresent,
@@ -1143,11 +1144,13 @@ export function BackendSettings(): ReactElement {
   }
 
   /** FR-009: switching while a reply streams needs an explicit confirmation. */
-  function confirmStreamingSwitch(): boolean {
+  async function confirmStreamingSwitch(): Promise<boolean> {
     if (status !== "streaming") return true;
-    return window.confirm(
-      t("当前正在生成回复，切换后端会中断它；确定继续吗？"),
-    );
+    return confirmDialog({
+      title: t("当前正在生成回复，切换后端会中断它；确定继续吗？"),
+      confirmLabel: t("确认"),
+      destructive: true,
+    });
   }
 
   async function activate(id: string) {
@@ -1173,7 +1176,7 @@ export function BackendSettings(): ReactElement {
       }
       return;
     }
-    if (!confirmStreamingSwitch()) return;
+    if (!(await confirmStreamingSwitch())) return;
     setBusy(id);
     setError(null);
     try {
@@ -1202,7 +1205,13 @@ export function BackendSettings(): ReactElement {
   }
 
   async function remove(profile: BackendProfile) {
-    if (!window.confirm(t("删除后端“{name}”？", { name: profile.name }))) {
+    if (
+      !(await confirmDialog({
+        title: t("删除后端“{name}”？", { name: profile.name }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
       return;
     }
     setBusy(profile.id);
@@ -1303,11 +1312,13 @@ export function BackendSettings(): ReactElement {
       if (
         !form?.editing &&
         userProfiles.some((profile) => profile.id === draft.profile.id) &&
-        !window.confirm(
-          t("后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？", {
+        !(await confirmDialog({
+          title: t("后端 id“{id}”已存在，保存会覆盖该后端；确定继续吗？", {
             id: draft.profile.id,
           }),
-        )
+          confirmLabel: t("确认"),
+          destructive: true,
+        }))
       ) {
         return;
       }

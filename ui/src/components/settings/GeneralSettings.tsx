@@ -2,6 +2,7 @@ import { Languages } from "lucide-react";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { getCurrentWindow, LogicalSize } from "@tauri-apps/api/window";
 import { setLanguage, useLanguage, useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   CHAT_WIDTH_OPTIONS,
   DEFAULT_CHAT_WIDTH,
@@ -24,8 +25,16 @@ export function GeneralSettings() {
   const exportFormat = useExportFormat();
   const showThinking = useShowThinking();
 
-  function resetAppearance() {
-    if (!window.confirm(`${t("恢复默认设置")}?`)) return;
+  async function resetAppearance() {
+    if (
+      !(await confirmDialog({
+        title: `${t("恢复默认设置")}?`,
+        confirmLabel: t("恢复默认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setChatWidth(DEFAULT_CHAT_WIDTH);
     setFontSize("default");
     setShowThinking(false);

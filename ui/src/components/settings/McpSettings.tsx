@@ -15,6 +15,7 @@ import {
   type McpTransport,
 } from "../../mcp";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { confirmDialog } from "../ConfirmDialog";
 import { useFeature } from "../../features";
 import { McpRegistrySettings } from "./McpRegistrySettings";
 
@@ -166,8 +167,14 @@ export function McpSettings() {
     setMessage(null);
   }
 
-  function remove(serverName: string) {
-    if (!window.confirm(t("移除 MCP 服务器“{name}”？", { name: serverName }))) {
+  async function remove(serverName: string) {
+    if (
+      !(await confirmDialog({
+        title: t("移除 MCP 服务器“{name}”？", { name: serverName }),
+        confirmLabel: t("移除"),
+        destructive: true,
+      }))
+    ) {
       return;
     }
     update(servers.filter((server) => server.name !== serverName));

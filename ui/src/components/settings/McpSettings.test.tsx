@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 import { loadMcpServers, saveMcpServers, type McpServerConfig } from "../../mcp";
 import { useAppStore } from "../../state/store";
 import { setFeatureEnabled } from "../../features";

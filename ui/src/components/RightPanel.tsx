@@ -13,6 +13,7 @@ import { FileOutline } from "./FileOutline";
 import { MarkdownOutline } from "./MarkdownOutline";
 import type { MarkdownSection } from "../markdownSections";
 import { FilePreview, type FileSelection } from "./FilePreview";
+import { confirmDialog } from "./ConfirmDialog";
 import { SpecPanel } from "./SpecPanel";
 import { specIdFromPath } from "../specs";
 import type { FileMeta } from "../filePreview/registry";
@@ -141,8 +142,13 @@ export function RightPanel({
     }
   }, [selectedFile, onFileDirtyChange]);
 
-  function confirmDiscardFile() {
-    return !fileDirty || window.confirm(t("放弃未保存的修改？"));
+  async function confirmDiscardFile() {
+    if (!fileDirty) return true;
+    return confirmDialog({
+      title: t("放弃未保存的修改？"),
+      confirmLabel: t("确认"),
+      destructive: true,
+    });
   }
 
   function openFile(path: string, line?: number) {
@@ -341,7 +347,9 @@ export function RightPanel({
             <button
               type="button"
               onClick={() => {
-                if (confirmDiscardFile()) onCloseFile();
+                void (async () => {
+                  if (await confirmDiscardFile()) onCloseFile();
+                })();
               }}
               aria-label={t("返回文件列表")}
               title={t("返回文件列表")}
@@ -353,7 +361,9 @@ export function RightPanel({
           <button
             type="button"
             onClick={() => {
-              if (confirmDiscardFile()) onClosePanel();
+              void (async () => {
+                if (await confirmDiscardFile()) onClosePanel();
+              })();
             }}
             aria-label={desktop ? t("收起文件面板") : t("关闭文件面板")}
             title={desktop ? t("收起文件面板") : t("关闭文件面板")}

@@ -847,18 +847,23 @@ describe("BackendSettings", () => {
   it("asks before switching while a reply streams", async () => {
     storeState.status = "streaming";
     install({ profiles: [claudeProfile()] });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<BackendSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "启用 Claude Code" }),
     );
+    let dialog = await screen.findByRole("dialog", {
+      name: "当前正在生成回复，切换后端会中断它；确定继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(callsTo("backend_select")).toHaveLength(0);
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "启用 Claude Code" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "当前正在生成回复，切换后端会中断它；确定继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
     await waitFor(() => expect(callsTo("backend_select")).toHaveLength(1));
   });
 
@@ -1191,7 +1196,6 @@ describe("BackendSettings", () => {
 
   it("asks before an add overwrites an existing id and aborts on decline", async () => {
     install({ profiles: [claudeProfile()] });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<BackendSettings />);
     await waitFor(() => expect(callsTo("backend_list")).toHaveLength(1));
 
@@ -1204,9 +1208,10 @@ describe("BackendSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    expect(confirm).toHaveBeenCalledWith(
-      "后端 id“claude-code”已存在，保存会覆盖该后端；确定继续吗？",
-    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "后端 id“claude-code”已存在，保存会覆盖该后端；确定继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(callsTo("backend_save")).toHaveLength(0);
     expect(callsTo("backend_test")).toHaveLength(0);
     expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -1214,7 +1219,6 @@ describe("BackendSettings", () => {
 
   it("saves the overwrite once the duplicate id is confirmed", async () => {
     install({ profiles: [remoteProfile()] });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<BackendSettings />);
 
     fireEvent.click(
@@ -1232,9 +1236,10 @@ describe("BackendSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-    expect(confirm).toHaveBeenCalledWith(
-      "后端 id“remote”已存在，保存会覆盖该后端；确定继续吗？",
-    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "后端 id“remote”已存在，保存会覆盖该后端；确定继续吗？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
     await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
     const saved = argumentOf("backend_save").profile as BackendProfile;
     expect(saved.id).toBe("remote");
@@ -1246,7 +1251,6 @@ describe("BackendSettings", () => {
 
   it("does not ask about a duplicate id when editing", async () => {
     install({ profiles: [claudeProfile()] });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<BackendSettings />);
 
     fireEvent.click(
@@ -1258,7 +1262,9 @@ describe("BackendSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() => expect(callsTo("backend_save")).toHaveLength(1));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(
+      screen.queryByRole("dialog", { name: /已存在，保存会覆盖该后端/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("drops a stale test result after a save", async () => {
@@ -1495,17 +1501,22 @@ describe("BackendSettings", () => {
 
   it("deletes a backend only after the confirmation", async () => {
     install({ profiles: [claudeProfile()] });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<BackendSettings />);
 
     fireEvent.click(
       await screen.findByRole("button", { name: "删除 Claude Code" }),
     );
-    expect(confirm).toHaveBeenCalledWith("删除后端“Claude Code”？");
+    let dialog = await screen.findByRole("dialog", {
+      name: "删除后端“Claude Code”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(callsTo("backend_delete")).toHaveLength(0);
 
-    confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "删除 Claude Code" }));
+    dialog = await screen.findByRole("dialog", {
+      name: "删除后端“Claude Code”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
     await waitFor(() => expect(callsTo("backend_delete")).toHaveLength(1));
     expect(argumentOf("backend_delete")).toEqual({ id: "claude-code" });
     await waitFor(() => expect(screen.queryByText("Claude Code")).toBeNull());

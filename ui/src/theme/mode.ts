@@ -49,9 +49,22 @@ export function saveThemeMode(mode: ThemeMode): void {
   modeStorage.save(mode);
 }
 
+function syncNativeWindowTheme(resolved: "light" | "dark"): void {
+  if (
+    typeof window === "undefined" ||
+    !(window as unknown as { isTauri?: boolean }).isTauri
+  ) {
+    return;
+  }
+  void import("@tauri-apps/api/window")
+    .then(({ getCurrentWindow }) => getCurrentWindow().setTheme(resolved))
+    .catch(() => {});
+}
+
 export function applyThemeMode(mode: ThemeMode): void {
   if (mode === "system") ensureSystemListener();
   const resolved = resolveThemeMode(mode);
+  syncNativeWindowTheme(resolved);
   applyPalette(loadPalette());
   const theme = loadTheme();
   if (theme) {

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   setSlashCommandsEnabled,
   useSlashCommandsEnabled,
@@ -185,7 +186,15 @@ export function AgentSettings() {
   }
 
   async function resetDefaults() {
-    if (!window.confirm(t("恢复 Agent 设置为默认值？"))) return;
+    if (
+      !(await confirmDialog({
+        title: t("恢复 Agent 设置为默认值？"),
+        confirmLabel: t("恢复默认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     setSaving(true);
     setError(null);
     setMessage(null);

@@ -2,10 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { windowMock } = vi.hoisted(() => ({
   windowMock: {
@@ -95,8 +96,7 @@ describe("GeneralSettings", () => {
     expect(windowMock.center).toHaveBeenCalled();
   });
 
-  it("resets appearance preferences after confirmation", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  it("resets appearance preferences after confirmation", async () => {
     setChatWidth(720);
     setFontSize("large");
     setShowThinking(true);
@@ -104,12 +104,14 @@ describe("GeneralSettings", () => {
     render(<GeneralSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "恢复默认设置" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复默认设置?",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复默认" }));
 
-    expect(confirm).toHaveBeenCalled();
-    expect(getChatWidth()).toBe(900);
+    await waitFor(() => expect(getChatWidth()).toBe(900));
     expect(getFontSize()).toBe("default");
     expect(getShowThinking()).toBe(false);
     expect(getExportFormat()).toBe("markdown");
-    confirm.mockRestore();
   });
 });

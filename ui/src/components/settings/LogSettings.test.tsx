@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
+import { renderWithShortcuts as render } from "../../test-utils";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
@@ -68,7 +69,6 @@ describe("LogSettings", () => {
   });
 
   it("switches files and clears logs", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     render(<LogSettings />);
     await screen.findByText("zoder-12.log");
 
@@ -79,6 +79,10 @@ describe("LogSettings", () => {
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "清空日志" }));
+    const dialog = await screen.findByRole("dialog", {
+      name: "清空所有诊断日志？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "清空日志" }));
 
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("clear_logs"),

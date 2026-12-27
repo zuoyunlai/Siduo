@@ -7,6 +7,7 @@ import {
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { listBackends } from "../../backendAdmin";
 import {
   backendLabel,
@@ -447,7 +448,15 @@ export function ModelSettings() {
 
   async function clearKey() {
     if (!editing?.originalId) return;
-    if (!window.confirm(t("清除该供应商的 API 密钥？"))) return;
+    if (
+      !(await confirmDialog({
+        title: t("清除该供应商的 API 密钥？"),
+        confirmLabel: t("确认"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     try {
       await invoke("clear_model_provider_key", {
         id: editing.originalId,
@@ -465,7 +474,16 @@ export function ModelSettings() {
     }
   }
 
-  async function remove(provider: ProviderSummary) {    if (!window.confirm(t("删除模型供应商“{name}”？", { name: provider.displayName }))) return;
+  async function remove(provider: ProviderSummary) {
+    if (
+      !(await confirmDialog({
+        title: t("删除模型供应商“{name}”？", { name: provider.displayName }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
     try {
       await invoke("delete_model_provider", {
         id: provider.id,
