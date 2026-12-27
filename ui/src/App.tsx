@@ -1792,6 +1792,27 @@ export default function App() {
   const switchToApprove = useCallback(() => {
     void setMode("approve");
   }, [setMode]);
+  const alwaysAllowTool = useCallback(
+    (toolName: string) => {
+      void setToolPermissions([{ toolName, permission: "always_allow" }]);
+    },
+    [setToolPermissions],
+  );
+  // startPreview / undoLastTurnFiles close over component state. Route them
+  // through refs so the handlers passed down to memoized tool cards keep a
+  // stable identity across the many re-renders a streaming reply causes.
+  const startPreviewRef = useRef(startPreview);
+  startPreviewRef.current = startPreview;
+  const previewTool = useCallback((port: number) => {
+    void startPreviewRef.current(port);
+  }, []);
+  const undoFilesRef = useRef(undoLastTurnFiles);
+  undoFilesRef.current = undoLastTurnFiles;
+  const undoFiles = useMemo(
+    () =>
+      isTauri() ? () => void undoFilesRef.current() : undefined,
+    [],
+  );
 
   const composerMenuActions: ComposerMenuAction[] = [
     {
@@ -2283,15 +2304,9 @@ export default function App() {
                       : handleBranch
                   }
                   onRegenerate={sessionOpsOff ? undefined : regenerateLast}
-                  onAlwaysAllowTool={(toolName) =>
-                    void setToolPermissions([
-                      { toolName, permission: "always_allow" },
-                    ])
-                  }
-                  onPreviewTool={(port) => void startPreview(port)}
-                  onUndoFiles={
-                    isTauri() ? () => void undoLastTurnFiles() : undefined
-                  }
+                  onAlwaysAllowTool={alwaysAllowTool}
+                  onPreviewTool={previewTool}
+                  onUndoFiles={undoFiles}
                   onSwitchToApprove={
                     modeState?.availableModes?.some(
                       (mode) => mode.id === "approve",
@@ -2369,9 +2384,7 @@ export default function App() {
           sessionId={currentId}
           backendId={activeBackendId}
           indexing={symbolIndexing}
-          onUndoFiles={
-            isTauri() ? () => void undoLastTurnFiles() : undefined
-          }
+          onUndoFiles={undoFiles}
         />
 
         {multiBackendEnabled && zoderMcpEnabled ? <DelegationDispatcher /> : null}

@@ -87,3 +87,14 @@
 - **验证**：`npm --prefix ui test -- --run` 258 文件 / 2185 通过；`npm --prefix ui run build` exit 0；修复后重启同一 debug 构建实测：页面空闲 CPU 3 秒 0.05s，打开设置约 216ms 出内容，切换「通用/模型/工具权限/提示词/技能/Agent」点击处理 0ms，Agent 页无「加载中…」。
 - **状态**：已修复。
 - **备注**：20:28 重启的实例在 20:29:14 自动续跑未完成任务（`session/prompt`），「运行中」即任务在流式输出，正是该场景触发频繁重渲染。
+
+### 追加（二）：任务流式输出时仍卡顿 —— ToolCallCard 的 memo 被内联回调击穿（20:40–20:50）
+
+- **现象**：修掉 DiffView 后，任务「生成中」时打开设置仍会短暂显示「未找到工具 / 加载中…」，切换分页有顿挫感。
+- **取证**：用 `performance.measure` 打点统计流式期间 React 每次渲染耗时：`ChatPane` 10 次渲染共 2906ms（平均 ≈290ms/次），每次渲染里约 **361 个 `ToolCallCardComponent` 全部重渲染**（3617 次 / 10 次）；`PerformanceObserver('longtask')` 录到连续多个 450–580ms 长任务。
+- **根因**：`ToolCallCard` 虽然是 `memo(...)`，但 props 里的回调每次渲染都是新引用——`ChatPane` 给每张卡片传 `onAlwaysAllow={() => onAlwaysAllowTool(item.toolName!)}`（每渲染新建），`App` 又给 ChatPane 传 `onPreviewTool={(port) => void startPreview(port)}`、`onAlwaysAllowTool={(toolName) => …}`、`onUndoFiles={() => …}`（每次 App 渲染新建）。流式输出每个 chunk 触发重渲染时，整个会话几百张工具卡片的浅比较全部失败 → 全部重渲染 → 每轮 ~300ms + 提交 ~150ms。设置页的数据请求只是被这些长任务拖慢（`tools/list` 请求其实已发出并在 1–3s 内返回；`AutonomySettings` 在响应到达前显示「未找到工具」、`ExtensionSettings` 显示「加载中…」）。
+- **处置**：
+  - `ui/src/components/ChatPane.tsx`：用 ref 保存最新 `onAlwaysAllowTool`，并按 `toolName` 缓存稳定的 `() => void` 处理器，`onAlwaysAllow` 不再每渲染新建闭包。
+  - `ui/src/App.tsx`：`onAlwaysAllowTool` 用 `useCallback([setToolPermissions])`；`startPreview` / `undoLastTurnFiles` 通过 ref 转发，`onPreviewTool` / `onUndoFiles` 变成稳定引用（`useCallback` / `useMemo`）。
+- **验证**：修复经 Vite HMR 生效后同一会话实测：`ChatPane` 399 次渲染共 3813ms（≈9.5ms/次），`ToolCallCardComponent` 仅随变化的卡片重渲染（3946 次 / 399 次 ChatPane 渲染，修复前 ≈361 次/次）；长任务从 450–580ms 降到 60–180ms；打开「设置 → 扩展」到加载完成 0.6s 内（显示 4 个可用扩展），`npm --prefix ui test -- --run` 258 文件 / 2185 通过，`npm --prefix ui run build` exit 0。
+- **状态**：已修复（本地提交，未推送）。
