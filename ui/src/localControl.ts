@@ -1,4 +1,4 @@
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 
 export class LocalControlError extends Error {
   constructor(

@@ -1,3 +1,5 @@
+import { missingToolNames } from "./toolCoverage";
+
 export interface SkillEntry {
   type: string;
   name: string;
@@ -29,6 +31,42 @@ const WORKFLOW_WORDS =
   /(步骤|流程|第[一二三四五]步|首先|然后|最后|step\s*\d|first,|then|workflow)/i;
 const TRIGGER_PREFIX = /^(当|用于|需要|Use when|Use this when|when\b)/i;
 const TOOL_NAMES = /\b(load_skill|read_file|write_file|apply_patch|bash|shell)\b/i;
+const CHANGELOG_HEADING =
+  /^#{1,6}\s+.*(?:更新日志|版本历史|变更记录|changelog|release notes)/i;
+const HAN = /\p{Script=Han}/u;
+const ASCII_SPACE = /[ \t\n\r\f\v]/;
+
+/**
+ * 粗略估算技能正文占用的上下文 Token，只用于发现异常增长和横向比较。
+ * 汉字与全角标点按 1.5、ASCII 非空白按 4 字符 1 个、其余字符按 1 个估算。
+ */
+export function estimateSkillTokens(text: string): number {
+  if (!text) return 0;
+  let cjk = 0;
+  let ascii = 0;
+  let other = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (
+      HAN.test(char) ||
+      (code >= 0x3000 && code <= 0x303f) ||
+      (code >= 0xff00 && code <= 0xffef)
+    ) {
+      cjk += 1;
+    } else if (code <= 0x7f) {
+      if (!ASCII_SPACE.test(char)) ascii += 1;
+    } else {
+      other += 1;
+    }
+  }
+  return Math.ceil(cjk * 1.5 + ascii / 4 + other);
+}
+
+function hasChangelogHeading(content: string): boolean {
+  return content
+    .split(/\r?\n/)
+    .some((line) => CHANGELOG_HEADING.test(line.trim()));
+}
 
 export function lintSkill(
   input: Pick<SkillInput, "name" | "description" | "content">,
@@ -102,8 +140,55 @@ export function lintSkill(
         message: "技能正文建议描述动作而不是具体工具名，便于跨后端复用",
       });
     }
+    if (hasChangelogHeading(content)) {
+      issues.push({
+        level: "warning",
+        field: "content",
+        message: "正文疑似包含更新日志，建议移到 CHANGELOG，避免持续占用上下文",
+      });
+    }
   }
 
+  return issues;
+}
+
+export interface SkillHealthIssue {
+  skill: string;
+  level: SkillLintLevel;
+  message: string;
+  params?: Record<string, string | number>;
+}
+
+/**
+ * 对生效技能做只读体检：复用草稿 lint，并在工具列表可知时补上不可用工具提醒。
+ * 被覆盖的技能不应传给这里（它们由分层查询单独展示）。
+ */
+export function skillHealth(
+  entries: SkillEntry[],
+  toolNames: ReadonlySet<string> | null,
+): SkillHealthIssue[] {
+  const issues: SkillHealthIssue[] = [];
+  for (const entry of entries) {
+    for (const issue of lintSkill(entry)) {
+      issues.push({
+        skill: entry.name,
+        level: issue.level,
+        message: issue.message,
+      });
+    }
+    const missing = missingToolNames(
+      skillMeta(entry).allowedTools,
+      toolNames,
+    );
+    if (missing.length > 0) {
+      issues.push({
+        skill: entry.name,
+        level: "warning",
+        message: "工具不可用：{names}",
+        params: { names: missing.join("、") },
+      });
+    }
+  }
   return issues;
 }
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type { DiffFile } from "../acp/transcript";
 import { useT } from "../i18n";
@@ -8,9 +8,19 @@ import {
   useWrapLinesEnabled,
 } from "../preferences";
 
-export function DiffView({ path, oldText, newText }: DiffFile) {
+// The transcript re-renders on every streaming chunk and the diff inputs are
+// stable strings, so memoizing the view (and the line diff below) keeps a long
+// session with large file diffs from re-running the O(n*m) diff on every tick.
+export const DiffView = memo(function DiffView({
+  path,
+  oldText,
+  newText,
+}: DiffFile) {
   const t = useT();
-  const { lines, truncated } = computeLineDiff(oldText, newText);
+  const { lines, truncated } = useMemo(
+    () => computeLineDiff(oldText, newText),
+    [oldText, newText],
+  );
   const additions = lines.filter((line) => line.kind === "add").length;
   const removals = lines.filter((line) => line.kind === "remove").length;
   const wrap = useWrapLinesEnabled();
@@ -138,4 +148,4 @@ export function DiffView({ path, oldText, newText }: DiffFile) {
       )}
     </div>
   );
-}
+});

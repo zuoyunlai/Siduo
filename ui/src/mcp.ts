@@ -1,4 +1,4 @@
-import type { McpServer } from "@agentclientprotocol/sdk";
+import type { McpServer } from "@agentclientprotocol/sdk/unstable";
 import { createVersionedStorage } from "./settings/schema";
 import { BUNDLED_BACKEND_ID } from "./workspace";
 

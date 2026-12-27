@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import type { InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk";
+import type { InitializeResponse, SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import {
   recordCapabilityProbe,
   resetCapabilityProbes,

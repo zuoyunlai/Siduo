@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  estimateSkillTokens,
   filterUserInvocableCommands,
   lintSkill,
+  skillHealth,
   skillFieldSupport,
   skillMeta,
   type SkillEntry,
@@ -81,6 +83,87 @@ describe("lintSkill", () => {
         (issue) => issue.level === "error" && issue.field === "content",
       ),
     ).toBe(true);
+  });
+
+  it("warns when the body carries a changelog heading", () => {
+    const issues = lintSkill({
+      name: "review-code",
+      description: "当用户需要审查代码时使用。",
+      content: "# 审查\n\n## 更新日志\n\n- 调整触发描述",
+    });
+
+    expect(
+      issues.some((issue) => issue.message.includes("更新日志")),
+    ).toBe(true);
+  });
+
+  it("does not warn for ordinary headings", () => {
+    const issues = lintSkill({
+      name: "review-code",
+      description: "当用户需要审查代码时使用。",
+      content: "# 审查\n\n## 检查清单\n\n- 阅读 diff",
+    });
+
+    expect(
+      issues.some((issue) => issue.message.includes("更新日志")),
+    ).toBe(false);
+  });
+});
+
+describe("estimateSkillTokens", () => {
+  it("is deterministic and returns zero for empty text", () => {
+    expect(estimateSkillTokens("")).toBe(0);
+    expect(estimateSkillTokens("abcd")).toBe(1);
+    expect(estimateSkillTokens("你好")).toBe(3);
+    expect(estimateSkillTokens("审查 diff")).toBe(
+      estimateSkillTokens("审查 diff"),
+    );
+  });
+});
+
+describe("skillHealth", () => {
+  const clean: SkillEntry = {
+    ...entry(),
+    name: "clean-skill",
+    description: "当需要整理文本时使用。",
+    content: "整理文本并输出结果。",
+  };
+  const long: SkillEntry = {
+    ...entry(),
+    name: "long-skill",
+    description: "当需要整理长文时使用。",
+    content: `${"行\n".repeat(301)}整理文本。`,
+  };
+
+  it("aggregates lint issues and leaves healthy skills out", () => {
+    const issues = skillHealth([clean, long], null);
+
+    expect(
+      issues.some(
+        (issue) =>
+          issue.skill === "long-skill" && issue.message.includes("较长"),
+      ),
+    ).toBe(true);
+    expect(issues.some((issue) => issue.skill === "clean-skill")).toBe(false);
+  });
+
+  it("reports unavailable tools only when the tool list is known", () => {
+    const entryWithTool: SkillEntry = {
+      ...clean,
+      name: "tool-skill",
+      properties: { "allowed-tools": ["Read", "missing_tool"] },
+    };
+
+    expect(
+      skillHealth([entryWithTool], null).some(
+        (issue) => issue.message === "工具不可用：{names}",
+      ),
+    ).toBe(false);
+    const withTools = skillHealth(
+      [entryWithTool],
+      new Set(["Read"]),
+    ).find((issue) => issue.message === "工具不可用：{names}");
+    expect(withTools?.params?.names).toBe("missing_tool");
   });
 });
 

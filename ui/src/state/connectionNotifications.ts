@@ -1,4 +1,4 @@
-import type { RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import type { RequestPermissionResponse, SessionNotification } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import {
   applyNativeSubagent,

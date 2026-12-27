@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import {
   ArrowRightLeft,
   Cpu,
@@ -568,6 +568,13 @@ export default function App() {
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
   const searchSessions = useAppStore((state) => state.searchSessions);
+  // SessionList re-runs its remote-search effect whenever this prop changes
+  // identity; a fresh arrow per render would make that effect run on every
+  // streaming re-render just to call setRemote(null).
+  const searchSessionsHandler = useCallback(
+    (query: string) => searchSessions(query),
+    [searchSessions],
+  );
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const openSideChat = useAppStore((state) => state.openSideChat);
@@ -1490,7 +1497,7 @@ export default function App() {
         onExportHtmlAs={(session) => void handleExportHtmlAs(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
-        onSearchSessions={(query) => searchSessions(query)}
+        onSearchSessions={searchSessionsHandler}
         onRenameWorkspace={(project) => setWorkspaceRenameTarget(project)}
         onRevealWorkspace={(path) => void revealWorkspace(path)}
         onCopyWorkspace={(path) => void copyWorkspacePath(path)}
@@ -1792,6 +1799,27 @@ export default function App() {
   const switchToApprove = useCallback(() => {
     void setMode("approve");
   }, [setMode]);
+  const alwaysAllowTool = useCallback(
+    (toolName: string) => {
+      void setToolPermissions([{ toolName, permission: "always_allow" }]);
+    },
+    [setToolPermissions],
+  );
+  // startPreview / undoLastTurnFiles close over component state. Route them
+  // through refs so the handlers passed down to memoized tool cards keep a
+  // stable identity across the many re-renders a streaming reply causes.
+  const startPreviewRef = useRef(startPreview);
+  startPreviewRef.current = startPreview;
+  const previewTool = useCallback((port: number) => {
+    void startPreviewRef.current(port);
+  }, []);
+  const undoFilesRef = useRef(undoLastTurnFiles);
+  undoFilesRef.current = undoLastTurnFiles;
+  const undoFiles = useMemo(
+    () =>
+      isTauri() ? () => void undoFilesRef.current() : undefined,
+    [],
+  );
 
   const composerMenuActions: ComposerMenuAction[] = [
     {
@@ -2283,15 +2311,9 @@ export default function App() {
                       : handleBranch
                   }
                   onRegenerate={sessionOpsOff ? undefined : regenerateLast}
-                  onAlwaysAllowTool={(toolName) =>
-                    void setToolPermissions([
-                      { toolName, permission: "always_allow" },
-                    ])
-                  }
-                  onPreviewTool={(port) => void startPreview(port)}
-                  onUndoFiles={
-                    isTauri() ? () => void undoLastTurnFiles() : undefined
-                  }
+                  onAlwaysAllowTool={alwaysAllowTool}
+                  onPreviewTool={previewTool}
+                  onUndoFiles={undoFiles}
                   onSwitchToApprove={
                     modeState?.availableModes?.some(
                       (mode) => mode.id === "approve",
@@ -2369,9 +2391,7 @@ export default function App() {
           sessionId={currentId}
           backendId={activeBackendId}
           indexing={symbolIndexing}
-          onUndoFiles={
-            isTauri() ? () => void undoLastTurnFiles() : undefined
-          }
+          onUndoFiles={undoFiles}
         />
 
         {multiBackendEnabled && zoderMcpEnabled ? <DelegationDispatcher /> : null}

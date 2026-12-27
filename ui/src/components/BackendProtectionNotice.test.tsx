@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { BackendProtectionNotice, formatProtectionLines, protectionLines } from "./BackendProtectionNotice";
 import { useAppStore } from "../state/store";
 import { bundledContractHandshake } from "../backendContract";
-import type { AgentCapabilities } from "@agentclientprotocol/sdk";
+import type { AgentCapabilities } from "@agentclientprotocol/sdk/unstable";
 
 afterEach(() => {
   cleanup();
