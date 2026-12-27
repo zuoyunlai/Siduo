@@ -56,11 +56,9 @@ import {
   addAttentionItem,
   isTransientAttentionKind,
   loadAttentionItems,
-  markAllAttentionRead as markAllAttentionItemsRead,
   markAttentionRead as markAttentionItemRead,
   removeAttentionForSession,
   removeAttentionItem,
-  removeReadAttentionItems,
   saveAttentionItems,
   type AttentionItem,
 } from "./attention";
@@ -189,6 +187,7 @@ import {
 import { createCatalogActions } from "./storeCatalog";
 import { createTerminalTabActions } from "./terminalTabs";
 import { createHandoffPreviewActions } from "./handoffPreview";
+import { createAttentionReadActions } from "./attentionActions";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -5312,27 +5311,13 @@ function createState(
       set({ oauth: null });
     },
 
-    markAttentionRead(id) {
-      attentionItems = markAttentionItemRead(attentionItems, id);
-      publishAttention();
-    },
-
-    markAllAttentionRead() {
-      attentionItems = markAllAttentionItemsRead(attentionItems);
-      publishAttention();
-    },
-
-    clearReadAttention() {
-      attentionItems = removeReadAttentionItems(attentionItems);
-      publishAttention();
-    },
-
-    dismissAttention(id) {
-      const item = attentionItems.find((entry) => entry.id === id);
-      if (!item || isTransientAttentionKind(item.kind)) return;
-      attentionItems = removeAttentionItem(attentionItems, id);
-      publishAttention();
-    },
+    ...createAttentionReadActions({
+      getItems: () => attentionItems,
+      setItems: (items) => {
+        attentionItems = items;
+      },
+      publish: publishAttention,
+    }),
 
     async activateAttention(id) {
       const item = attentionItems.find((entry) => entry.id === id);
