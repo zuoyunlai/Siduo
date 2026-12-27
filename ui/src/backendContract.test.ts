@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { AgentCapabilities } from "@agentclientprotocol/sdk";
+import type { AgentCapabilities } from "@agentclientprotocol/sdk/unstable";
 import {
   BRIDGE_CAPABILITIES,
   CONTRACT_VERSION,

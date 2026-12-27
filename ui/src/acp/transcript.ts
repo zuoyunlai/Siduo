@@ -1,7 +1,7 @@
 import type {
   SessionNotification,
   SessionUpdate,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { WireUsage } from "../usage";
 import { translate } from "../i18n";
 

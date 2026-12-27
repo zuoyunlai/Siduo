@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import {
   AlertTriangle,
   Archive,

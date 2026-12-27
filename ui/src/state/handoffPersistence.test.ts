@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk";
+import type { PromptResponse, SessionNotification } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import type { Bootstrap } from "../bootstrap";
 

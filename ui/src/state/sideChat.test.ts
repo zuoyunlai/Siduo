@@ -5,7 +5,7 @@ import type {
   RequestPermissionResponse,
   SessionNotification,
   SessionUpdate,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import { createAppStore } from "./store";
 

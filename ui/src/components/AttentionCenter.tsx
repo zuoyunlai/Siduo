@@ -17,7 +17,7 @@ import {
   type AttentionItem,
   type AttentionKind,
 } from "../state/attention";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 const KIND_LABEL: Record<AttentionKind, string> = {

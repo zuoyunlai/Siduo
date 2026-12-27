@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent,  screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { createProject } from "../projects";
 import { useAppStore } from "../state/store";
 import { ArchiveManager } from "./ArchiveManager";

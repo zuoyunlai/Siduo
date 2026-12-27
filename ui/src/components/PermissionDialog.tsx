@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { PermissionOption } from "@agentclientprotocol/sdk";
+import type { PermissionOption } from "@agentclientprotocol/sdk/unstable";
 import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";

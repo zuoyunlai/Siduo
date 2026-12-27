@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, GitBranch } from "lucide-react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { branchParentId } from "../state/store";
 import { branchSeed } from "../branchSeeds";
 import { useT } from "../i18n";

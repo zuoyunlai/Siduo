@@ -1,4 +1,4 @@
-import { ClientSideConnection } from "@agentclientprotocol/sdk";
+import { client, methods } from "@agentclientprotocol/sdk/unstable";
 import type {
   ContentBlock,
   CreateElicitationRequest,
@@ -9,9 +9,10 @@ import type {
   McpServer,
   NewSessionResponse,
   PromptResponse,
+  RequestPermissionResponse,
   SessionNotification,
   SetSessionConfigOptionResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { createWebSocketStream, type AcpSocket } from "./stream";
 import { usableAcpUrl } from "../bootstrap";
 import {
@@ -384,21 +385,22 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     closedHandler();
   };
 
-  const clientHandler = {
-    requestPermission: (params: unknown) => permissionHandler(params),
-    createElicitation: (params: CreateElicitationRequest) =>
+  const conn = client({ name: "Zoder" })
+    .onRequest(methods.client.session.requestPermission, ({ params }) =>
+      permissionHandler(params) as Promise<RequestPermissionResponse>,
+    )
+    .onRequest(methods.client.elicitation.create, ({ params }) =>
       elicitationHandler(params),
-    sessionUpdate: async (params: SessionNotification) => {
+    )
+    .onNotification(methods.client.session.update, ({ params }) => {
       updateHandler(params);
-    },
-    extNotification: async (method: string, params: Record<string, unknown>) => {
+    })
+    .onNotification("*", ({ method, params }) => {
       if (method === "_goose/unstable/session/update") {
         customNotificationHandler(params);
       }
-    },
-  };
-
-  const conn = new ClientSideConnection(() => clientHandler as never, stream);
+    })
+    .connect(stream);
   let handshake: InitializeResponse | null = null;
 
   const promptInstruction = () =>
@@ -410,7 +412,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     content: [{ type: "text" as const, text }],
   });
   const setGoosePrompt = (sessionId: string, text: string) =>
-    conn.request("_goose/unstable/session/system-prompt/set", {
+    conn.agent.request("_goose/unstable/session/system-prompt/set", {
       sessionId,
       mode: "append",
       key: "zoder-language",
@@ -422,7 +424,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
 
   return {
     initialize: async () => {
-      handshake = await conn.initialize({
+      handshake = await conn.agent.request(methods.agent.initialize, {
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
@@ -440,14 +442,16 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       });
       return handshake;
     },
-    listSessions: (cwd) => conn.listSessions({ cwd }),
-    listAllSessions: () => conn.listSessions({}),
+    listSessions: (cwd) =>
+      conn.agent.request(methods.agent.session.list, { cwd }),
+    listAllSessions: () =>
+      conn.agent.request(methods.agent.session.list, {}),
     searchSessions: (query) =>
-      conn.listSessions({ _meta: { query } }),
+      conn.agent.request(methods.agent.session.list, { _meta: { query } }),
     newSession: async (cwd, mcpServers = [], recipeId, zoderThreadId) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
-      const created = await conn.newSession({
+      const created = await conn.agent.request(methods.agent.session.new, {
         cwd,
         mcpServers,
         ...(instruction && transport === "standard"
@@ -474,7 +478,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     loadSession: async (sessionId, cwd, mcpServers = []) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
-      const loaded = await conn.loadSession({
+      const loaded = await conn.agent.request(methods.agent.session.load, {
         sessionId,
         cwd,
         mcpServers,
@@ -497,7 +501,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       await setGoosePrompt(sessionId, promptInstruction() ?? "");
     },
     forkSession: (sessionId, cwd, keepThroughMessageId) =>
-      conn.unstable_forkSession({
+      conn.agent.request(methods.agent.session.fork, {
         sessionId,
         cwd,
         ...(keepThroughMessageId
@@ -505,7 +509,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
           : {}),
       }),
     prompt: (sessionId, content) =>
-      conn.prompt({
+      conn.agent.request(methods.agent.session.prompt, {
         sessionId,
         prompt:
           typeof content === "string"
@@ -513,19 +517,24 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
             : content,
       }),
     cancel: async (sessionId) => {
-      await conn.cancel({ sessionId });
+      await conn.agent.notify(methods.agent.session.cancel, { sessionId });
     },
     setMode: (sessionId, modeId) =>
-      conn.setSessionMode({ sessionId, modeId }),
+      conn.agent.request(methods.agent.session.setMode, { sessionId, modeId }),
     setConfigOption: (sessionId, configId, value) =>
-      conn.setSessionConfigOption({ sessionId, configId, value }),
-    deleteSession: (sessionId) => conn.deleteSession({ sessionId }),
+      conn.agent.request(methods.agent.session.setConfigOption, {
+        sessionId,
+        configId,
+        value,
+      }),
+    deleteSession: (sessionId) =>
+      conn.agent.request(methods.agent.session.delete, { sessionId }),
     truncateLastUser: (sessionId) =>
-      conn.request("_goose/unstable/session/conversation/truncate_last_user", {
+      conn.agent.request("_goose/unstable/session/conversation/truncate_last_user", {
         sessionId,
       }),
     steer: (sessionId, content, expectedRunId) =>
-      conn.request("_goose/unstable/session/steer", {
+      conn.agent.request("_goose/unstable/session/steer", {
         sessionId,
         prompt:
           typeof content === "string"
@@ -534,25 +543,25 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         expectedRunId,
       }),
     archiveSession: (sessionId) =>
-      conn.request("_goose/unstable/session/archive", { sessionId }),
+      conn.agent.request("_goose/unstable/session/archive", { sessionId }),
     unarchiveSession: (sessionId) =>
-      conn.request("_goose/unstable/session/unarchive", { sessionId }),
+      conn.agent.request("_goose/unstable/session/unarchive", { sessionId }),
     renameSession: (sessionId, title) =>
-      conn.request("_goose/unstable/session/rename", { sessionId, title }),
+      conn.agent.request("_goose/unstable/session/rename", { sessionId, title }),
     updateSessionWorkingDir: (sessionId, workingDir) =>
-      conn.request("_goose/unstable/session/working-dir/update", {
+      conn.agent.request("_goose/unstable/session/working-dir/update", {
         sessionId,
         workingDir,
       }),
     exportSession: async (sessionId, format) => {
-      const response = await conn.request<{ data: string }, Record<string, unknown>>(
+      const response = await conn.agent.request<{ data: string }, Record<string, unknown>>(
         "_goose/unstable/session/export",
         { sessionId, format },
       );
       return redactText(response.data);
     },
     suggestQuestion: async (sessionId, context) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { suggestion?: string | null },
         Record<string, unknown>
       >("_goose/unstable/session/suggest", { sessionId, context });
@@ -563,30 +572,30 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return suggestion || null;
     },
     listTools: async (sessionId) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { tools: ToolListItem[] },
         Record<string, unknown>
       >("_goose/unstable/tools/list", { sessionId });
       return response.tools ?? [];
     },
     listAgentMentions: async (options) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { agents: AgentMention[] },
         Record<string, unknown>
       >("_goose/unstable/agent-mentions/list", options);
       return response.agents ?? [];
     },
     setToolPermissions: (entries) =>
-      conn.request("_goose/unstable/tools/permissions/set", {
+      conn.agent.request("_goose/unstable/tools/permissions/set", {
         toolPermissions: entries,
       }),
     getContextReport: (sessionId) =>
-      conn.request<ContextReport, Record<string, unknown>>(
+      conn.agent.request<ContextReport, Record<string, unknown>>(
         "_goose/unstable/context/report",
         { sessionId },
       ),
     dictationConfig: () =>
-      conn.request<
+      conn.agent.request<
         {
           providers: Record<
             string,
@@ -600,7 +609,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         Record<string, unknown>
       >("_goose/unstable/dictation/config", {}),
     transcribeDictation: async (audio, mimeType, provider) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { text: string },
         Record<string, unknown>
       >("_goose/unstable/dictation/transcribe", {
@@ -611,21 +620,21 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.text;
     },
     getDiagnostics: async (sessionId, level) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { report: unknown },
         Record<string, unknown>
       >("_goose/unstable/diagnostics/get", { sessionId, level });
       return response.report;
     },
     listSchedules: async () => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { jobs: ScheduledJob[] },
         Record<string, unknown>
       >("_goose/unstable/schedules/list", {});
       return response.jobs;
     },
     createSchedule: async (input) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { job: ScheduledJob },
         Record<string, unknown>
       >("_goose/unstable/schedules/create", {
@@ -636,39 +645,39 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.job;
     },
     updateSchedule: async (scheduleId, cron) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { job: ScheduledJob },
         Record<string, unknown>
       >("_goose/unstable/schedules/update", { scheduleId, cron });
       return response.job;
     },
     deleteSchedule: (scheduleId) =>
-      conn.request("_goose/unstable/schedules/delete", { scheduleId }),
+      conn.agent.request("_goose/unstable/schedules/delete", { scheduleId }),
     pauseSchedule: (scheduleId) =>
-      conn.request("_goose/unstable/schedules/pause", { scheduleId }),
+      conn.agent.request("_goose/unstable/schedules/pause", { scheduleId }),
     unpauseSchedule: (scheduleId) =>
-      conn.request("_goose/unstable/schedules/unpause", { scheduleId }),
+      conn.agent.request("_goose/unstable/schedules/unpause", { scheduleId }),
     runScheduleNow: async (scheduleId) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         RunScheduleResult,
         Record<string, unknown>
       >("_goose/unstable/schedules/run-now", { scheduleId });
       return response;
     },
     listScheduleSessions: (scheduleId, limit) =>
-      conn.request("_goose/unstable/schedules/sessions/list", {
+      conn.agent.request("_goose/unstable/schedules/sessions/list", {
         scheduleId,
         limit,
       }),
     listRecipes: async () => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { recipes: RecipeEntry[] },
         Record<string, unknown>
       >("_goose/unstable/recipes/list", {});
       return response.recipes;
     },
     saveRecipe: async (recipe, id) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { id: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/save", {
@@ -678,37 +687,37 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return { id: response.id };
     },
     decodeRecipe: async (deeplink) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { recipe: RecipeDefinition },
         Record<string, unknown>
       >("_goose/unstable/recipes/decode", { deeplink });
       return response.recipe;
     },
     encodeRecipe: async (recipe) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { deeplink: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/encode", { recipe });
       return response.deeplink;
     },
     recipeToYaml: async (recipe) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { yaml: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/to-yaml", { recipe });
       return response.yaml;
     },
     parseRecipe: async (content) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { recipe: RecipeDefinition },
         Record<string, unknown>
       >("_goose/unstable/recipes/parse", { content });
       return response.recipe;
     },
     deleteRecipe: (id) =>
-      conn.request("_goose/unstable/recipes/delete", { id }),
+      conn.agent.request("_goose/unstable/recipes/delete", { id }),
     listExtensions: async () => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         ExtensionList,
         Record<string, unknown>
       >("_goose/unstable/config/extensions/list", {});
@@ -719,19 +728,19 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       };
     },
     setExtensionEnabled: (configKey, enabled) =>
-      conn.request("_goose/unstable/config/extensions/set-enabled", {
+      conn.agent.request("_goose/unstable/config/extensions/set-enabled", {
         configKey,
         enabled,
       }),
     addExtension: (extension, enabled) =>
-      conn.request("_goose/unstable/config/extensions/add", {
+      conn.agent.request("_goose/unstable/config/extensions/add", {
         extension,
         enabled,
       }),
     removeExtension: (configKey) =>
-      conn.request("_goose/unstable/config/extensions/remove", { configKey }),
+      conn.agent.request("_goose/unstable/config/extensions/remove", { configKey }),
     listSkills: async (projectDir) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/list", {
@@ -742,7 +751,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.sources;
     },
     listSkillLayers: async (projectDir) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/list", {
@@ -754,7 +763,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.sources;
     },
     createSkill: async (input, projectDir) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { source: SkillEntry },
         Record<string, unknown>
       >("_goose/unstable/sources/create", {
@@ -769,7 +778,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.source;
     },
     updateSkill: async (entry, input) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { source: SkillEntry },
         Record<string, unknown>
       >("_goose/unstable/sources/update", {
@@ -782,12 +791,12 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.source;
     },
     deleteSkill: (entry) =>
-      conn.request("_goose/unstable/sources/delete", {
+      conn.agent.request("_goose/unstable/sources/delete", {
         type: "skill",
         path: entry.path,
       }),
     exportSkill: (entry) =>
-      conn.request<
+      conn.agent.request<
         { json: string; filename: string },
         Record<string, unknown>
       >("_goose/unstable/sources/export", {
@@ -795,7 +804,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         path: entry.path,
       }),
     importSkill: async (data, projectDir, global) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/import", {
@@ -807,31 +816,31 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       return response.sources ?? [];
     },
     listApps: async () => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { apps: GooseApp[] },
         Record<string, unknown>
       >("_goose/unstable/apps/list", {});
       return response.apps;
     },
     importApp: (html) =>
-      conn.request<
+      conn.agent.request<
         { name: string; message: string },
         Record<string, unknown>
       >("_goose/unstable/apps/import", { html }),
     exportApp: async (name) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         { html: string },
         Record<string, unknown>
       >("_goose/unstable/apps/export", { name });
       return response.html;
     },
     deleteApp: (name) =>
-      conn.request<
+      conn.agent.request<
         { name: string; message: string },
         Record<string, unknown>
       >("_goose/unstable/apps/delete", { name }),
     listSlashCommands: async (cwd, sessionId) => {
-      const response = await conn.request<
+      const response = await conn.agent.request<
         {
           availableCommands?: Array<{
             name: string;
