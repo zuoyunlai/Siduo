@@ -184,6 +184,7 @@ import { createPromptQueue } from "./promptQueue";
 import { createRemoteConnectionActions } from "./remoteConnection";
 import { createBackendStatusActions } from "./backendStatus";
 import { createWorkspaceSwitchActions } from "./workspaceSwitch";
+import { createBackendResetActions } from "./backendReset";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -2755,162 +2756,51 @@ function createState(
       }
     },
 
-    async resetBackend() {
-      const previousScope = backendScope();
-      const preservePool = isTauri() && isFeatureEnabled("MultiBackend");
-      let nextBootstrap: Bootstrap | null = null;
-      if (preservePool) {
-        try {
-          nextBootstrap = await bootstrapProvider();
-        } catch {
-          nextBootstrap = null;
-        }
-      }
-      cancelReconnect();
-      // Tear the side chat down on the outgoing connection itself. Going
-      // through closeSideChat would await ensureConnection, which can sit in
-      // the reconnect retry budget and stall the switch on the old backend.
-      const old = activeConnection();
-      const side = get().sideChat;
-      if (side) {
-        // Bump first: in-flight side chat work must not write after an await.
-        sideChatEpoch += 1;
-        resolvePermissionsForSession(
-          side.sessionId,
-          { outcome: { outcome: "cancelled" } },
-          backendScope(),
-        );
-        rememberSideSession(null);
-        set({ sideChat: null });
-        if (old && side.sessionId) {
-          try {
-            await old.cancel(side.sessionId);
-          } catch {
-            // The run may already be finished.
-          }
-          if (old.deleteSession) {
-            try {
-              await old.deleteSession(side.sessionId);
-              hiddenSessionIds.delete(scopedKey(side.sessionId, previousScope));
-            } catch {
-              // Best effort: the child is being torn down and the stored id is
-              // already cleared, so a failed delete is not worth keeping.
-            }
-          }
-        }
-      }
-      rememberSideSession(null);
-      const abandonedTrust = trustResolver;
-      trustResolver = null;
-      abandonedTrust?.("cancelled");
-      connectEpoch += 1;
-      sideChatEpoch += 1;
-      if (preservePool && nextBootstrap) {
-        // MultiBackend keeps the other runtimes and their connections alive
-        // (FR-001). A switch to a different backend keeps every pooled
-        // connection; replacing the active backend's runtime drops only that
-        // backend's stale connection. Background sessions, approvals and
-        // per-backend usage stay intact so other runtimes keep working.
-        rememberBackendScope(nextBootstrap);
-        const nextScope = nextBootstrap.backendId || BUNDLED_BACKEND_ID;
-        rememberBackendKind(nextScope, nextBootstrap.backendKind);
-        if (nextScope === previousScope) {
-          const stale = connections.get(previousScope);
-          if (stale) {
-            discardConnection(stale);
-            connections.delete(previousScope);
-            connectingByBackend.delete(previousScope);
-          }
-          cancelBackendRequests(previousScope);
-        }
-        bootstrap = nextBootstrap;
-        connecting = null;
-        closedSignal = null;
-        const effectiveScope = nextBootstrap.workspaceScope || "local";
-        const nextWorkspace = loadWorkspace(
-          nextBootstrap.cwd,
-          nextScope,
-          effectiveScope,
-        );
-        set({
-          status: "connecting",
-          backendInfo: null,
-          sessions: [],
-          workspaceScope: effectiveScope,
-          workspace: nextWorkspace,
-          workspaceTrust: "unknown",
-          workspaceTrustLoaded: false,
-          workspaceTrustPrompt: null,
-          workspaceTrustError: null,
-          currentId: null,
-          currentThreadId: null,
-          items: [],
-          usage: null,
-          contextReport: null,
-          queued: 0,
-          permission: null,
-          sideChat: null,
-          modes: null,
-          configOptions: null,
-          error: null,
-          notice: null,
-          suggestion: null,
-          elicitation: null,
-        });
-        void warmSnapshots(nextWorkspace);
-        if (isTauri()) {
-          await setActiveWorkspace(
-            effectiveScope === "local" ? nextWorkspace : null,
-          );
-          void get().refreshWorkspaceTrust();
-        }
-        await get().init();
-        return;
-      }
-      resolveAllPermissions({ outcome: { outcome: "cancelled" } });
-      cancelPendingElicitations();
-      for (const conn of [...connections.values()]) discardConnection(conn);
-      connections.clear();
-      connecting = null;
-      closedSignal = null;
-      activeRunBySession.clear();
-      runningSessions.clear();
-      pendingSteerMessages.clear();
-      hiddenSessionIds.clear();
-      queuedBySession.clear();
-      saveQueued(queuedBySession);
-      set({
-        status: "connecting",
-        threadErrors: {},
-        // The info belongs to the runtime being left behind.
-        backendInfo: null,
-        sessions: [],
-        workspace: "",
-        workspaceTrust: "unknown",
-        workspaceTrustLoaded: false,
-        workspaceTrustPrompt: null,
-        workspaceTrustError: null,
-        currentId: null,
-        currentThreadId: null,
-        items: [],
-        usage: null,
-        usageBySession: {},
-        usageByBackend: {},
-        contextReport: null,
-        queued: 0,
-        running: [],
-        permission: null,
-        sideChat: null,
-        modes: null,
-        configOptions: null,
-        error: null,
-        notice: null,
-        suggestion: null,
-        elicitation: null,
-      });
-      if (isTauri()) await setActiveWorkspace(null);
-      await get().init();
-    },
+    ...createBackendResetActions({
+      get,
+      set,
+      backendScope,
+      bootstrapProvider,
+      cancelReconnect,
+      activeConnection,
+      discardConnection,
+      cancelBackendRequests,
+      cancelPendingElicitations,
+      resolveAllPermissions,
+      resolvePermissionsForSession,
+      rememberSideSession,
+      rememberBackendScope,
+      rememberBackendKind,
+      scopedKey,
+      getTrustResolver: () => trustResolver,
+      setTrustResolver: (value) => {
+        trustResolver = value;
+      },
+      getSideChatEpoch: () => sideChatEpoch,
+      setSideChatEpoch: (value) => {
+        sideChatEpoch = value;
+      },
+      getConnectEpoch: () => connectEpoch,
+      setConnectEpoch: (value) => {
+        connectEpoch = value;
+      },
+      setBootstrap: (value) => {
+        bootstrap = value;
+      },
+      setConnecting: (value) => {
+        connecting = value;
+      },
+      setClosedSignal: (value) => {
+        closedSignal = value;
+      },
+      connections,
+      connectingByBackend,
+      activeRunBySession,
+      runningSessions,
+      pendingSteerMessages,
+      hiddenSessionIds,
+      queuedBySession,
+    }),
 
     /**
      * Single ingestion point for `backend_status` and `backend://changed`.
