@@ -56,39 +56,7 @@ pub(crate) fn spawn_extra_runtime_monitor(app: &tauri::App) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let state = handle.state::<BackendState>();
-        let mut exited: Vec<String> = Vec::new();
-        if let Ok(mut guard) = state.extra_external.lock() {
-            let dead: Vec<String> = guard
-                .iter_mut()
-                .filter_map(|(id, supervisor)| {
-                    if supervisor.is_running() {
-                        None
-                    } else {
-                        Some(id.clone())
-                    }
-                })
-                .collect();
-            for id in dead {
-                guard.remove(&id);
-                exited.push(id);
-            }
-        }
-        if let Ok(mut guard) = state.extra_ssh.lock() {
-            let dead: Vec<String> = guard
-                .iter_mut()
-                .filter_map(|(id, child)| {
-                    if child.is_running() {
-                        None
-                    } else {
-                        Some(id.clone())
-                    }
-                })
-                .collect();
-            for id in dead {
-                guard.remove(&id);
-                exited.push(id);
-            }
-        }
+        let exited = state.runtimes.take_exited_pooled();
         for id in exited {
             drop(state.runtimes.take_proxy(&id));
             state

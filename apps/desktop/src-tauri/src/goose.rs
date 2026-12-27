@@ -116,10 +116,8 @@ pub struct BackendState {
     /// The running stdio backend, if any. Stopping or dropping the supervisor
     /// terminates its process tree (EB T003).
     pub external: Mutex<Option<crate::backend::StdioSupervisor>>,
-    /// Extra pooled stdio runtimes keyed by backend id (MultiBackend P1).
-    pub extra_external: Mutex<std::collections::HashMap<String, crate::backend::StdioSupervisor>>,
-    /// Extra pooled SSH runtimes keyed by backend id (MultiBackend P1).
-    pub extra_ssh: Mutex<std::collections::HashMap<String, crate::remote_ssh::SshSupervisor>>,
+    // Pooled stdio/SSH supervisors live in `RuntimeRegistry::pools` so runtime
+    // ownership is not split between BackendState fields and the registry.
     /// Remote connection state for the `remote://changed` event (T004).
     pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
     /// Human-readable reason for the current remote state (T004).
@@ -334,24 +332,10 @@ impl BackendState {
         if let Some(mut supervisor) = external {
             supervisor.stop();
         }
-        let extra_external: Vec<_> = {
-            let mut guard = self
-                .extra_external
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.drain().map(|(_, supervisor)| supervisor).collect()
-        };
-        for mut supervisor in extra_external {
+        for mut supervisor in self.runtimes.drain_pooled_external() {
             supervisor.stop();
         }
-        let extra_ssh: Vec<_> = {
-            let mut guard = self
-                .extra_ssh
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.drain().map(|(_, child)| child).collect()
-        };
-        for mut child in extra_ssh {
+        for mut child in self.runtimes.drain_pooled_ssh() {
             child.stop();
         }
         let remote_ssh = self

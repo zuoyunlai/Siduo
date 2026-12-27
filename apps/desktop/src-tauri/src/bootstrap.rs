@@ -1440,19 +1440,10 @@ fn pooled_target_is_running(state: &BackendState, target: &SwitchTarget) -> bool
         SwitchTarget::External(profile) => match &profile.transport {
             backend::BackendTransport::Stdio { .. } => {
                 runtime_is_live(state, &profile.id)
-                    && state
-                        .extra_external
-                        .lock()
-                        .map(|guard| guard.contains_key(&profile.id))
-                        .unwrap_or(false)
+                    && state.runtimes.has_pooled_external(&profile.id)
             }
             backend::BackendTransport::Ssh { .. } => {
-                runtime_is_live(state, &profile.id)
-                    && state
-                        .extra_ssh
-                        .lock()
-                        .map(|guard| guard.contains_key(&profile.id))
-                        .unwrap_or(false)
+                runtime_is_live(state, &profile.id) && state.runtimes.has_pooled_ssh(&profile.id)
             }
             backend::BackendTransport::WebSocket { .. } => runtime_is_live(state, &profile.id),
             backend::BackendTransport::Terminal { .. } | backend::BackendTransport::Bundled => {
@@ -1476,11 +1467,7 @@ fn demote_active_runtime(state: &BackendState) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
             if let Some(supervisor) = taken {
-                state
-                    .extra_external
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(id, supervisor);
+                state.runtimes.insert_pooled_external(id, supervisor);
             }
         }
         "ssh" => {
@@ -1490,11 +1477,7 @@ fn demote_active_runtime(state: &BackendState) {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
             if let Some(child) = taken {
-                state
-                    .extra_ssh
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .insert(id, child);
+                state.runtimes.insert_pooled_ssh(id, child);
             }
         }
         // Bundled keeps its sidecar in `child`/`port`; WebSocket keeps only its
@@ -1512,12 +1495,7 @@ fn promote_pooled_runtime(state: &BackendState, target: &SwitchTarget) -> bool {
         SwitchTarget::External(profile) => {
             match &profile.transport {
                 backend::BackendTransport::Stdio { .. } => {
-                    let promoted = state
-                        .extra_external
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .remove(&profile.id);
-                    let Some(supervisor) = promoted else {
+                    let Some(supervisor) = state.runtimes.take_pooled_external(&profile.id) else {
                         return false;
                     };
                     *state
@@ -1526,12 +1504,7 @@ fn promote_pooled_runtime(state: &BackendState, target: &SwitchTarget) -> bool {
                         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
                 }
                 backend::BackendTransport::Ssh { .. } => {
-                    let promoted = state
-                        .extra_ssh
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .remove(&profile.id);
-                    let Some(child) = promoted else {
+                    let Some(child) = state.runtimes.take_pooled_ssh(&profile.id) else {
                         return false;
                     };
                     *state
@@ -1588,20 +1561,10 @@ fn switch_runtime_preserving_runtimes(
                 SwitchTarget::External(profile) => {
                     // A stale pooled entry for this id must not outlive the fresh
                     // runtime; `pooled_target_is_running` already rejected a live one.
-                    let stale_stdio = state
-                        .extra_external
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .remove(&profile.id);
-                    if let Some(mut supervisor) = stale_stdio {
+                    if let Some(mut supervisor) = state.runtimes.take_pooled_external(&profile.id) {
                         supervisor.stop();
                     }
-                    let stale_ssh = state
-                        .extra_ssh
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .remove(&profile.id);
-                    if let Some(mut child) = stale_ssh {
+                    if let Some(mut child) = state.runtimes.take_pooled_ssh(&profile.id) {
                         child.stop();
                     }
                     state.set_active(ActiveBackend::External {
@@ -1816,14 +1779,7 @@ fn stop_inactive_bundled_runtime(state: &BackendState) {
 /// previous single-runtime behavior.
 pub fn stop_pooled_runtimes(state: &BackendState) {
     stop_inactive_bundled_runtime(state);
-    let mut ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    if let Ok(guard) = state.extra_external.lock() {
-        ids.extend(guard.keys().cloned());
-    }
-    if let Ok(guard) = state.extra_ssh.lock() {
-        ids.extend(guard.keys().cloned());
-    }
-    for id in ids {
+    for id in state.runtimes.pooled_runtime_ids() {
         stop_extra_runtime(state, &id);
     }
 }
@@ -1833,28 +1789,15 @@ fn stop_extra_runtime(state: &BackendState, backend_id: &str) {
         return;
     }
     let had_proxy = state.runtimes.take_proxy(backend_id).is_some();
-    let had_supervisor = {
-        let mut stopped = false;
-        if let Some(mut supervisor) = state
-            .extra_external
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(backend_id)
-        {
-            supervisor.stop();
-            stopped = true;
-        }
-        if let Some(mut child) = state
-            .extra_ssh
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(backend_id)
-        {
-            child.stop();
-            stopped = true;
-        }
-        stopped
-    };
+    let mut had_supervisor = false;
+    if let Some(mut supervisor) = state.runtimes.take_pooled_external(backend_id) {
+        supervisor.stop();
+        had_supervisor = true;
+    }
+    if let Some(mut child) = state.runtimes.take_pooled_ssh(backend_id) {
+        child.stop();
+        had_supervisor = true;
+    }
     if had_proxy || had_supervisor {
         state
             .runtimes
@@ -1945,10 +1888,8 @@ fn start_pooled_profile_runtime(
                 }
             };
             state
-                .extra_external
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(profile.id.clone(), supervisor);
+                .runtimes
+                .insert_pooled_external(profile.id.clone(), supervisor);
             state.runtimes.set_proxy(&profile.id, Some(bridge));
             Ok(())
         }
@@ -1977,10 +1918,8 @@ fn start_pooled_profile_runtime(
             let (supervisor, bridge) =
                 try_start_ssh_runtime(profile, &state.exiting, None, incarnation)?;
             state
-                .extra_ssh
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .insert(profile.id.clone(), supervisor);
+                .runtimes
+                .insert_pooled_ssh(profile.id.clone(), supervisor);
             state.runtimes.set_proxy(&profile.id, Some(bridge));
             Ok(())
         }
@@ -3924,8 +3863,6 @@ mod tests {
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
             external: std::sync::Mutex::new(None),
-            extra_external: std::sync::Mutex::new(std::collections::HashMap::new()),
-            extra_ssh: std::sync::Mutex::new(std::collections::HashMap::new()),
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
@@ -4318,7 +4255,7 @@ mod tests {
             alpha_incarnation
         );
         assert_eq!(state.runtimes.proxy_port("alpha"), Some(alpha_port));
-        assert!(state.extra_external.lock().unwrap().contains_key("alpha"));
+        assert!(state.runtimes.has_pooled_external("alpha"));
         assert_eq!(
             state.runtimes.generation("alpha"),
             alpha_generation,
@@ -4354,7 +4291,7 @@ mod tests {
         );
         assert!(process_alive(alpha_pid));
         assert!(process_alive(beta_pid), "beta was stopped while inactive");
-        assert!(state.extra_external.lock().unwrap().contains_key("beta"));
+        assert!(state.runtimes.has_pooled_external("beta"));
         assert_eq!(state.runtimes.proxy_port("beta"), Some(beta_port));
 
         state.shutdown_all_runtimes();
@@ -4383,12 +4320,12 @@ mod tests {
         switch_runtime_preserving_runtimes(&state, &SwitchTarget::External(Box::new(beta)))
             .expect("beta starts preserving alpha");
         assert!(process_alive(alpha_pid));
-        assert!(state.extra_external.lock().unwrap().contains_key("alpha"));
+        assert!(state.runtimes.has_pooled_external("alpha"));
 
         stop_pooled_runtimes(&state);
 
         assert!(wait_until(|| !process_alive(alpha_pid)));
-        assert!(!state.extra_external.lock().unwrap().contains_key("alpha"));
+        assert!(!state.runtimes.has_pooled_external("alpha"));
         assert_eq!(state.runtimes.proxy_target("alpha"), None);
         assert_eq!(
             state.runtime_snapshot("alpha").liveness,

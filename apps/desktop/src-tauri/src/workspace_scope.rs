@@ -109,8 +109,6 @@ pub(crate) fn test_backend_state() -> BackendState {
         active: std::sync::RwLock::new(crate::goose::ActiveBackend::Bundled),
         status: std::sync::RwLock::new(crate::goose::BackendRunStatus::Starting),
         external: std::sync::Mutex::new(None),
-        extra_external: std::sync::Mutex::new(std::collections::HashMap::new()),
-        extra_ssh: std::sync::Mutex::new(std::collections::HashMap::new()),
         remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_ssh_child: std::sync::Mutex::new(None),

@@ -76,9 +76,19 @@ impl Drop for RestartGuard {
 }
 
 #[derive(Default)]
+struct RuntimePools {
+    external: HashMap<String, crate::backend::StdioSupervisor>,
+    ssh: HashMap<String, crate::remote_ssh::SshSupervisor>,
+}
+
+#[derive(Default)]
 pub struct RuntimeRegistry {
     entries: Mutex<HashMap<String, BackendRuntime>>,
     gates: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// Supervisors for pooled (currently non-active) stdio and SSH runtimes.
+    /// The registry is the single owner of these maps; callers go through the
+    /// methods below instead of locking fields on `BackendState`.
+    pools: Mutex<RuntimePools>,
 }
 
 impl RuntimeRegistry {
@@ -217,6 +227,93 @@ impl RuntimeRegistry {
     #[cfg(test)]
     pub fn is_gate_held(&self, backend_id: &str) -> bool {
         self.gate(backend_id).load(Ordering::SeqCst)
+    }
+
+    fn pools(&self) -> std::sync::MutexGuard<'_, RuntimePools> {
+        self.pools
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn insert_pooled_external(
+        &self,
+        backend_id: String,
+        supervisor: crate::backend::StdioSupervisor,
+    ) {
+        self.pools().external.insert(backend_id, supervisor);
+    }
+
+    pub fn insert_pooled_ssh(&self, backend_id: String, child: crate::remote_ssh::SshSupervisor) {
+        self.pools().ssh.insert(backend_id, child);
+    }
+
+    pub fn has_pooled_external(&self, backend_id: &str) -> bool {
+        self.pools().external.contains_key(backend_id)
+    }
+
+    pub fn has_pooled_ssh(&self, backend_id: &str) -> bool {
+        self.pools().ssh.contains_key(backend_id)
+    }
+
+    pub fn take_pooled_external(
+        &self,
+        backend_id: &str,
+    ) -> Option<crate::backend::StdioSupervisor> {
+        self.pools().external.remove(backend_id)
+    }
+
+    pub fn take_pooled_ssh(&self, backend_id: &str) -> Option<crate::remote_ssh::SshSupervisor> {
+        self.pools().ssh.remove(backend_id)
+    }
+
+    /// Every id currently held in either pool, sorted for deterministic
+    /// shutdown order.
+    pub fn pooled_runtime_ids(&self) -> Vec<String> {
+        let pools = self.pools();
+        let mut ids: Vec<String> = pools
+            .external
+            .keys()
+            .chain(pools.ssh.keys())
+            .cloned()
+            .collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    pub fn drain_pooled_external(&self) -> Vec<crate::backend::StdioSupervisor> {
+        self.pools()
+            .external
+            .drain()
+            .map(|(_, supervisor)| supervisor)
+            .collect()
+    }
+
+    pub fn drain_pooled_ssh(&self) -> Vec<crate::remote_ssh::SshSupervisor> {
+        self.pools().ssh.drain().map(|(_, child)| child).collect()
+    }
+
+    /// Removes and returns every pooled runtime whose supervisor reports that
+    /// its child is no longer running. Used by the extra-runtime monitor; the
+    /// caller drops the returned ids' bridges and publishes runtime events.
+    pub fn take_exited_pooled(&self) -> Vec<String> {
+        let mut pools = self.pools();
+        let mut exited: Vec<String> = pools
+            .external
+            .iter_mut()
+            .filter_map(|(id, supervisor)| (!supervisor.is_running()).then(|| id.clone()))
+            .collect();
+        exited.extend(
+            pools
+                .ssh
+                .iter_mut()
+                .filter_map(|(id, child)| (!child.is_running()).then(|| id.clone())),
+        );
+        for id in &exited {
+            pools.external.remove(id);
+            pools.ssh.remove(id);
+        }
+        exited
     }
 }
 
