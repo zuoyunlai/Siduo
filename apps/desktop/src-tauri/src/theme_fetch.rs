@@ -24,8 +24,8 @@ fn validate_theme_url(value: &str) -> Result<url::Url, String> {
 }
 
 #[tauri::command]
-pub async fn fetch_theme_url(link: String) -> Result<String, String> {
-    let url = validate_theme_url(&link)?;
+pub async fn fetch_theme_url(url: String) -> Result<String, String> {
+    let url = validate_theme_url(&url)?;
     let client = reqwest::Client::builder()
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::limited(4))
@@ -48,4 +48,47 @@ pub async fn fetch_theme_url(link: String) -> Result<String, String> {
         return Err("主题文件超过大小上限".to_string());
     }
     String::from_utf8(bytes.to_vec()).map_err(|_| "主题内容不是 UTF-8".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_https_and_loopback_http_only() {
+        assert!(validate_theme_url("https://www.ztheme.com.cn/r/themes/ocean").is_ok());
+        assert!(validate_theme_url("http://127.0.0.1:3001/r/themes/ocean").is_ok());
+        assert!(validate_theme_url("http://localhost:3001/r/themes/ocean").is_ok());
+        assert_eq!(
+            validate_theme_url("http://www.ztheme.com.cn/r/themes/ocean").unwrap_err(),
+            "主题链接只支持 https"
+        );
+        assert_eq!(
+            validate_theme_url("ftp://www.ztheme.com.cn/x").unwrap_err(),
+            "主题链接只支持 https"
+        );
+        assert_eq!(
+            validate_theme_url("not a url").unwrap_err(),
+            "主题链接无效"
+        );
+        assert_eq!(
+            validate_theme_url(&format!("https://example.com/{}", "x".repeat(2_100)))
+                .unwrap_err(),
+            "主题链接过长"
+        );
+    }
+
+    /// Live check against a real registry: run with
+    /// `ZODER_THEME_LIVE_URL=https://<host>/r/themes/<slug>`.
+    #[test]
+    #[ignore = "network test; set ZODER_THEME_LIVE_URL"]
+    fn fetches_a_live_registry_document() {
+        let Ok(url) = std::env::var("ZODER_THEME_LIVE_URL") else {
+            return;
+        };
+        let body = tauri::async_runtime::block_on(fetch_theme_url(url))
+            .expect("fetch theme");
+        let parsed: serde_json::Value = serde_json::from_str(&body).expect("json");
+        assert!(parsed.get("cssVars").is_some(), "{body}");
+    }
 }

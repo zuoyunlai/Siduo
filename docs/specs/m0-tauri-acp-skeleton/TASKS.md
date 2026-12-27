@@ -18,3 +18,4 @@
 - [x] T011 [NFR-002] 在 `ui/src/theme/apply.ts` 应用主题前移除上一次写入的变量，切换明暗时同名变量按预期覆盖。
 - [x] T012 [NFR-003] 在 `ui/src/state/store.ts` 通过 ACP 会话模式与配置项接口切换模式与模型，并以服务端响应覆盖本地状态。
 - [x] T013 [FR-002] 在 `ui/e2e/fake-agent.mjs` 与 `ui/e2e/m0.spec.ts` 覆盖流式文本、工具卡、权限允许与主题导入。
+- [x] T014 [FR-011] 修正 `fetch_theme_url` 的参数名（`link` → `url`）并与界面调用对齐；`fetchThemeFromUrl` 保留底层失败原因；补跨语言契约测试（界面读取 Rust 源码断言参数名一致）与组件测试。

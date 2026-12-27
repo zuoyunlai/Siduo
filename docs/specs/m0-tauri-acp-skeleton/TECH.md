@@ -16,6 +16,8 @@
 ## 方案要点
 
 - 主进程生成令牌与端口，以子进程环境隔离 sidecar 数据目录（FR-001）。
+- 界面侧不再吞掉底层失败原因：`fetchThemeFromUrl` 把命令返回的错误原文作为附加条目随本地化条目一起展示。
+- 主题链接导入由桌面端命令 `fetch_theme_url(url: String)` 拉取（页面侧 `fetch` 被发布版 CSP 拦住）：命令参数名与同仓 `fetch_skill_collection` / `fetch_remote_text` 一致取 `url`，界面 `invoke("fetch_theme_url", { url })` 传同名键；参数名错位会让 Tauri 在参数绑定阶段直接失败。
 - 传输层用一对流适配 WebSocket 帧；连接关闭与底层关闭汇入同一个只触发一次的通知（FR-006）。
 - 会话更新统一经 transcript 归约，工具调用按 id 去重，`session/load` 重放走同一归约（FR-002、FR-004）。
 - 权限请求只保留一个未决解析器；取消与关闭都以 cancelled 解析（FR-005）。

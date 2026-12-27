@@ -87,14 +87,17 @@ export async function fetchThemeFromUrl(
       headers: { Accept: "application/json" },
     });
     if (!response.ok) {
-      throw new ThemeValidationError([
-        "could not read the theme from the link",
-      ]);
+      throw new ThemeValidationError(["could not read the theme from the link"]);
     }
     text = await response.text();
   } catch (error) {
     if (error instanceof ThemeValidationError) throw error;
-    throw new ThemeValidationError(["could not read the theme from the link"]);
+    // The desktop command reports the real cause (HTTP status, network error,
+    // invalid URL); swallowing it left the user with one generic sentence.
+    throw new ThemeValidationError([
+      "could not read the theme from the link",
+      `detail: ${error instanceof Error ? error.message : String(error)}`,
+    ]);
   }
 
   if (text.length > MAX_THEME_BYTES) {
