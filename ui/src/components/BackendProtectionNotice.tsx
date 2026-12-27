@@ -108,7 +108,7 @@ export function BackendProtectionNotice({ kind }: { kind?: string }) {
     <section
       role="note"
       aria-label={t("后端保障范围")}
-      className="mx-3 mb-2 flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      className="mx-3 mt-2 mb-2 flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
     >
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <div className="space-y-0.5">

@@ -29,6 +29,7 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     useAppStore.setState({ backendInfo: null });
     render(<BackendProtectionNotice kind="stdio" />);
     const notice = screen.getByRole("note", { name: "后端保障范围" });
+    expect(notice).toHaveClass("mt-2");
     expect(notice.textContent).toContain("桥基线（所有后端）：");
     expect(notice.textContent).toContain("MCP 凭据在桥内解析且不写入日志");
     expect(notice.textContent).toContain("方法级审计");

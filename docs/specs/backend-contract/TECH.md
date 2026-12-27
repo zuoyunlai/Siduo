@@ -15,6 +15,7 @@
 
 ## 方案要点
 
+- 保障范围提示（`BackendProtectionNotice`）与顶栏/上方横幅之间保留 `mt-2` 顶间距，与底部 `mb-2` 对称；提示框不贴顶。
 - 内置后端冷启动在桥就绪后广播一次 `backend://changed`；`restart_backend` 的内置臂在重启成功后递增公开 generation 再广播（失败路径维持不递增，见既有测试）。界面 `applyBackendStatus` 在「当前连接状态为 error 而新状态为 ready」时无条件走一次重置重连，横幅随之清除。
 
 1. **能力清单（单一事实来源）**
