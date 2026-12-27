@@ -1,12 +1,15 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
+import type { TranscriptItem } from "../acp/transcript";
+import { collectAcceptanceEvidence } from "../acceptance";
 import {
   ledgerTotals,
   type LedgerReview,
   type LedgerTask,
   type LedgerTaskStatus,
 } from "../ledger";
+import { useAppStore } from "../state/store";
 import { useLedger } from "../useLedger";
 
 const STATUS_LABEL: Record<LedgerTaskStatus, string> = {
@@ -32,9 +35,13 @@ const REVIEW_LABEL: Record<LedgerReview, string> = {
 function TaskReview({
   workspace,
   task,
+  items,
+  hasRange,
 }: {
   workspace: string;
   task: LedgerTask;
+  items?: TranscriptItem[];
+  hasRange: boolean;
 }) {
   const t = useT();
   const [result, setResult] = useState<{
@@ -43,6 +50,13 @@ function TaskReview({
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sheetResult, setSheetResult] = useState<{
+    path: string;
+    truncated: boolean;
+    unverified: number;
+  } | null>(null);
+  const [sheetError, setSheetError] = useState<string | null>(null);
+  const [sheetBusy, setSheetBusy] = useState(false);
 
   const generate = () => {
     setBusy(true);
@@ -67,16 +81,68 @@ function TaskReview({
       .finally(() => setBusy(false));
   };
 
+  const generateSheet = () => {
+    setSheetBusy(true);
+    setSheetError(null);
+    const state = useAppStore.getState();
+    const evidence = collectAcceptanceEvidence({
+      items: items ?? state.items,
+      configOptions: state.configOptions,
+      currentId: state.currentId,
+      backendStatus: state.backendStatus,
+      usageBySession: state.usageBySession,
+    });
+    invoke<{
+      path: string;
+      bytes: number;
+      truncated: boolean;
+      unverified: number;
+      fingerprint: string;
+    }>("write_acceptance_sheet", {
+      workspace,
+      taskId: task.id,
+      evidence,
+    })
+      .then((value) =>
+        setSheetResult({
+          path: value.path,
+          truncated: value.truncated,
+          unverified: value.unverified,
+        }),
+      )
+      .catch((failure) => {
+        const message =
+          failure instanceof Error ? failure.message : String(failure);
+        setSheetError(t("生成验收单失败：{error}", { error: message }));
+      })
+      .finally(() => setSheetBusy(false));
+  };
+
   return (
     <span className="mt-1 block">
-      <button
-        type="button"
-        onClick={generate}
-        disabled={busy}
-        className="text-[11px] text-muted-foreground hover:underline disabled:opacity-50"
-      >
-        {t("生成审查包")}
-      </button>
+      {!hasRange ? (
+        <span className="block text-[11px] text-muted-foreground">
+          {t("缺少 base/head，无法生成审查包或验收单")}
+        </span>
+      ) : null}
+      <span className="flex flex-wrap items-center gap-x-3">
+        <button
+          type="button"
+          onClick={generate}
+          disabled={busy || !hasRange}
+          className="text-[11px] text-muted-foreground hover:underline disabled:opacity-50"
+        >
+          {t("生成审查包")}
+        </button>
+        <button
+          type="button"
+          onClick={generateSheet}
+          disabled={sheetBusy || !hasRange}
+          className="text-[11px] text-muted-foreground hover:underline disabled:opacity-50"
+        >
+          {t("生成验收单")}
+        </button>
+      </span>
       {error ? (
         <span role="alert" className="block text-[11px] text-destructive">
           {error}
@@ -91,6 +157,21 @@ function TaskReview({
           ) : null}
         </span>
       ) : null}
+      {sheetError ? (
+        <span role="alert" className="block text-[11px] text-destructive">
+          {sheetError}
+        </span>
+      ) : null}
+      {sheetResult ? (
+        <span className="block text-[11px] text-muted-foreground">
+          {t("验收单已生成")} ·{" "}
+          <span className="font-mono">{sheetResult.path}</span> ·{" "}
+          {t("含 {count} 项未验证", { count: sheetResult.unverified })}
+          {sheetResult.truncated ? (
+            <> · {t("证据有截断")}</>
+          ) : null}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -98,6 +179,9 @@ function TaskReview({
 export interface TaskLedgerProps {
   workspace: string | null;
   revision?: number;
+  items?: TranscriptItem[];
+  /** Chat content width; the panel matches it instead of spanning full width. */
+  contentWidth?: number | null;
 }
 
 function TaskBrief({ workspace, path }: { workspace: string; path: string }) {
@@ -142,7 +226,12 @@ function TaskBrief({ workspace, path }: { workspace: string; path: string }) {
   );
 }
 
-export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
+export function TaskLedger({
+  workspace,
+  revision = 0,
+  items,
+  contentWidth = null,
+}: TaskLedgerProps) {
   const t = useT();
   const { ledger, error } = useLedger(workspace, revision);
 
@@ -160,7 +249,8 @@ export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
 
   return (
     <details
-      className="mx-auto w-full rounded-xl border border-border/70 bg-card text-xs"
+      style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
+      className="mx-auto mb-2 w-full rounded-xl border border-border/70 bg-card text-xs"
       open={expanded ? true : undefined}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">
@@ -210,8 +300,13 @@ export function TaskLedger({ workspace, revision = 0 }: TaskLedgerProps) {
               {task.brief && workspace ? (
                 <TaskBrief workspace={workspace} path={task.brief} />
               ) : null}
-              {task.base && task.head && workspace ? (
-                <TaskReview workspace={workspace} task={task} />
+              {workspace ? (
+                <TaskReview
+                  workspace={workspace}
+                  task={task}
+                  items={items}
+                  hasRange={Boolean(task.base && task.head)}
+                />
               ) : null}
             </span>
           </li>

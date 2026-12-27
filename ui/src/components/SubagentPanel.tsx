@@ -31,6 +31,8 @@ export interface SubagentPanelProps {
   onReveal?: (itemId: string) => void;
   workspace?: string | null;
   revision?: number;
+  /** Chat content width; the panel matches it instead of spanning full width. */
+  contentWidth?: number | null;
 }
 
 export function SubagentPanel({
@@ -38,6 +40,7 @@ export function SubagentPanel({
   onReveal,
   workspace = null,
   revision = 0,
+  contentWidth = null,
 }: SubagentPanelProps) {
   const t = useT();
   const enabled = useFeature("SubagentTasks");
@@ -51,7 +54,8 @@ export function SubagentPanel({
 
   return (
     <details
-      className="mx-auto w-full rounded-xl border border-border/70 bg-card text-xs"
+      style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
+      className="mx-auto mb-2 w-full rounded-xl border border-border/70 bg-card text-xs"
       open={totals.running > 0 ? true : undefined}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">

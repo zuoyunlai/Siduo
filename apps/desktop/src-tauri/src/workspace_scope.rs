@@ -399,6 +399,12 @@ mod tests {
                 "write_review_package_at(",
             ),
             (
+                "acceptance_sheet.rs",
+                include_str!("acceptance_sheet.rs"),
+                "pub fn write_acceptance_sheet(",
+                "write_acceptance_sheet_at(",
+            ),
+            (
                 "claude_agents.rs",
                 include_str!("claude_agents.rs"),
                 "pub fn list_claude_agents(",

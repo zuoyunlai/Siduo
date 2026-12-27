@@ -115,6 +115,7 @@
     "allow-release-app-html",
     "allow-save-file-as",
     "allow-write-review-package",
+    "allow-write-acceptance-sheet",
     "allow-workspace-git-branch",
     "allow-workspace-git-branches",
     "allow-workspace-git-status",

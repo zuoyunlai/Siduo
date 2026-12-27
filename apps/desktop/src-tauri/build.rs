@@ -146,6 +146,7 @@ const GATED_COMMANDS: &[&str] = &[
     "release_app_html",
     "save_file_as",
     "write_review_package",
+    "write_acceptance_sheet",
     "workspace_git_branch",
     "workspace_git_branches",
     "workspace_git_status",

@@ -60,6 +60,17 @@ describe("TaskLedger", () => {
     expect(screen.getByText(/通过/)).toBeInTheDocument();
   });
 
+  it("matches the chat content width when one is given", async () => {
+    invokeMock.mockResolvedValue(ledger);
+
+    render(<TaskLedger workspace="G:\\work" revision={1} contentWidth={900} />);
+
+    // findByLabelText returns the inner task list; the width lands on the
+    // enclosing <details> root.
+    const panel = (await screen.findByLabelText("任务账本")).closest("details");
+    expect(panel).toHaveStyle({ maxWidth: "900px" });
+  });
+
   it("renders nothing when the ledger file is missing", async () => {
     invokeMock.mockRejectedValue(new Error("No such file or directory"));
 
@@ -213,5 +224,147 @@ describe("TaskLedger", () => {
     fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("不是 git 仓库");
+  });
+
+  it("generates an acceptance sheet and reports unverified items", async () => {
+    invokeMock.mockImplementation(
+      (command: string, args: Record<string, unknown>) => {
+        if (
+          command === "read_workspace_file" &&
+          args.relative === ".zoder/sdd/ledger.json"
+        ) {
+          return Promise.resolve(
+            JSON.stringify({
+              version: 1,
+              tasks: [
+                {
+                  id: "1",
+                  title: "Task one",
+                  status: "done",
+                  base: "abc1234",
+                  head: "def5678",
+                },
+              ],
+            }),
+          );
+        }
+        if (command === "write_acceptance_sheet") {
+          return Promise.resolve({
+            path: ".zoder/sdd/reviews/1.evidence.md",
+            bytes: 640,
+            truncated: false,
+            unverified: 5,
+            fingerprint: "a".repeat(64),
+          });
+        }
+        return Promise.reject(new Error("unexpected"));
+      },
+    );
+
+    render(
+      <TaskLedger
+        workspace={"G:\\work"}
+        revision={1}
+        items={[
+          {
+            kind: "tool",
+            id: "t1",
+            toolCallId: "call-1",
+            title: "Shell: cargo test",
+            status: "completed",
+            outcome: { code: "ok" },
+          },
+        ]}
+      />,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "生成验收单" }));
+
+    expect(
+      await screen.findByText(".zoder/sdd/reviews/1.evidence.md"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/含 5 项未验证/)).toBeInTheDocument();
+    const call = invokeMock.mock.calls.find(
+      ([command]) => command === "write_acceptance_sheet",
+    );
+    expect(call?.[1]).toMatchObject({
+      workspace: "G:\\work",
+      taskId: "1",
+      evidence: {
+        backendId: "bundled",
+        tools: [
+          {
+            title: "Shell: cargo test",
+            status: "completed",
+            outcomeCode: "ok",
+          },
+        ],
+        approvals: [],
+      },
+    });
+  });
+
+  it("shows an error and its cause when generating an acceptance sheet fails", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "read_workspace_file") {
+        return Promise.resolve(
+          JSON.stringify({
+            version: 1,
+            tasks: [
+              {
+                id: "1",
+                title: "Task one",
+                status: "done",
+                base: "abc1234",
+                head: "def5678",
+              },
+            ],
+          }),
+        );
+      }
+      if (command === "write_acceptance_sheet") {
+        return Promise.reject(new Error("任务账本中没有这个任务"));
+      }
+      return Promise.resolve(undefined);
+    });
+
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+    fireEvent.click(await screen.findByRole("button", { name: "生成验收单" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "任务账本中没有这个任务",
+    );
+  });
+
+  it("keeps the actions visible but disabled when base/head are missing", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "read_workspace_file") {
+        return Promise.resolve(
+          JSON.stringify({
+            version: 1,
+            tasks: [
+              {
+                id: "1",
+                title: "Task one",
+                status: "in_progress",
+              },
+            ],
+          }),
+        );
+      }
+      return Promise.reject(new Error("unexpected"));
+    });
+
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+
+    const reason = await screen.findByText(
+      "缺少 base/head，无法生成审查包或验收单",
+    );
+    expect(reason).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "生成审查包" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "生成验收单" })).toBeDisabled();
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "write_acceptance_sheet",
+      expect.anything(),
+    );
   });
 });

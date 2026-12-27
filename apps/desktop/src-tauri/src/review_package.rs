@@ -9,6 +9,9 @@ pub struct ReviewPackage {
     pub relative: String,
     pub content: String,
     pub truncated: bool,
+    pub log_truncated: bool,
+    pub stat_truncated: bool,
+    pub diff_truncated: bool,
 }
 
 pub fn safe_task_id(task_id: &str) -> String {
@@ -165,6 +168,9 @@ fn review_package_with_limits(
         relative: format!(".zoder/sdd/reviews/{}.review.md", safe_task_id(task_id)),
         content,
         truncated: log_truncated || stat_truncated || diff_truncated,
+        log_truncated,
+        stat_truncated,
+        diff_truncated,
     })
 }
 
@@ -213,20 +219,21 @@ fn ensure_review_directory(
     Ok((root, directory))
 }
 
-fn write_review_package_at(
+/// Writes one review artifact under `.zoder/sdd/reviews/` after the shared
+/// directory guards. Both the review package and the acceptance sheet go
+/// through here, so neither can bypass the symlink/junction checks.
+pub(crate) fn write_review_artifact(
     workspace: &Path,
-    task_id: &str,
-    base: &str,
-    head: &str,
-) -> Result<ReviewPackageResult, String> {
-    let package = review_package(workspace, task_id, base, head)?;
+    relative: &str,
+    content: &[u8],
+) -> Result<usize, String> {
     let (root, directory) = ensure_review_directory(workspace)?;
     let _guard = crate::platform::open_dir_guard(&directory, &root)
         .map_err(|_| "审查包目录必须位于工作区内且不能是链接".to_string())?;
-    let file_name = package
-        .relative
+    let file_name = relative
         .rsplit('/')
         .next()
+        .filter(|name| !name.is_empty() && *name != "." && *name != ".." && !name.contains('\\'))
         .ok_or_else(|| "审查包路径无效".to_string())?;
     let target = directory.join(file_name);
     if fs::symlink_metadata(&target)
@@ -235,11 +242,22 @@ fn write_review_package_at(
     {
         return Err("审查包目标不能是符号链接".to_string());
     }
-    crate::fsutil::atomic_write(&target, package.content.as_bytes())
+    crate::fsutil::atomic_write(&target, content)
         .map_err(|error| format!("无法写入审查包：{error}"))?;
+    Ok(content.len())
+}
+
+fn write_review_package_at(
+    workspace: &Path,
+    task_id: &str,
+    base: &str,
+    head: &str,
+) -> Result<ReviewPackageResult, String> {
+    let package = review_package(workspace, task_id, base, head)?;
+    let bytes = write_review_artifact(workspace, &package.relative, package.content.as_bytes())?;
     Ok(ReviewPackageResult {
         path: package.relative,
-        bytes: package.content.len(),
+        bytes,
         truncated: package.truncated,
     })
 }

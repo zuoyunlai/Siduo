@@ -129,6 +129,7 @@ import {
   recordTurnCompleted,
   recordTurnFailed,
 } from "../metrics";
+import { recordApprovalTrace } from "../approvalTrace";
 import {
   loadLastModel,
   loadLastProvider,
@@ -1489,6 +1490,12 @@ function createState(
     const remaining: typeof pendingPermissions = [];
     for (const pending of pendingPermissions) {
       if (matches(pending)) {
+        recordApprovalTrace({
+          sessionId: pending.sessionId,
+          backendId: pending.backendId,
+          title: pending.request.toolCall?.title ?? "",
+          decision: "cancelled",
+        });
         pending.resolve(response);
       } else {
         remaining.push(pending);
@@ -1508,6 +1515,12 @@ function createState(
 
   function resolveAllPermissions(response: RequestPermissionResponse) {
     for (const pending of pendingPermissions) {
+      recordApprovalTrace({
+        sessionId: pending.sessionId,
+        backendId: pending.backendId,
+        title: pending.request.toolCall?.title ?? "",
+        decision: "cancelled",
+      });
       pending.resolve(response);
     }
     pendingPermissions = [];
@@ -1705,6 +1718,12 @@ function createState(
     const remainingPermissions: typeof pendingPermissions = [];
     for (const pending of pendingPermissions) {
       if (pending.backendId === backendId) {
+        recordApprovalTrace({
+          sessionId: pending.sessionId,
+          backendId: pending.backendId,
+          title: pending.request.toolCall?.title ?? "",
+          decision: "cancelled",
+        });
         pending.resolve({ outcome: { outcome: "cancelled" } });
       } else {
         remainingPermissions.push(pending);
@@ -5276,9 +5295,17 @@ function createState(
         (option) => option.optionId === optionId,
       );
       const selected = Boolean(chosen);
-      recordApproval(
-        Boolean(chosen && String(chosen.kind ?? optionId).startsWith("allow")),
+      const allowed = Boolean(
+        chosen && String(chosen.kind ?? optionId).startsWith("allow"),
       );
+      recordApproval(allowed);
+      recordApprovalTrace({
+        sessionId: first.sessionId,
+        backendId: first.backendId,
+        title: first.request.toolCall?.title ?? "",
+        ...(chosen?.kind ? { optionKind: String(chosen.kind) } : {}),
+        decision: selected ? (allowed ? "allowed" : "rejected") : "cancelled",
+      });
       first.resolve(
         selected
           ? { outcome: { outcome: "selected", optionId } }

@@ -3,6 +3,7 @@
 #[cfg(not(windows))]
 compile_error!("Zoder desktop currently supports Windows only");
 
+mod acceptance_sheet;
 mod acp_bridge;
 mod app_store;
 mod audit;
@@ -619,6 +620,7 @@ fn main() {
             workspace::write_workspace_file,
             save_dialog::save_file_as,
             review_package::write_review_package,
+            acceptance_sheet::write_acceptance_sheet,
             workspace::create_workspace_entry,
             workspace::rename_workspace_entry,
             workspace::delete_workspace_entry,

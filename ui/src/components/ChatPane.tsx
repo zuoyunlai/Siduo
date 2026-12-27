@@ -501,6 +501,7 @@ export function ChatPane({
         items={items}
         workspace={workspace}
         revision={items.length}
+        contentWidth={contentWidth}
         onReveal={(itemId) => {
           const target = Array.from(
             document.querySelectorAll<HTMLElement>("[data-item-id]"),
@@ -508,7 +509,12 @@ export function ChatPane({
           target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
         }}
       />
-      <TaskLedger workspace={workspace} revision={items.length} />
+      <TaskLedger
+        workspace={workspace}
+        revision={items.length}
+        items={items}
+        contentWidth={contentWidth}
+      />
       <CompanionPanel
         workspace={workspace}
         revision={items.length}
