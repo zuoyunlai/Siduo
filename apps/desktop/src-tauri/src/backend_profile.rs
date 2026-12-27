@@ -91,10 +91,24 @@ pub fn effective_preset(profile: &BackendProfile) -> Option<&'static str> {
     }
     match &profile.transport {
         BackendTransport::Bundled => Some("goose"),
-        BackendTransport::Stdio { args, .. } => {
+        BackendTransport::Stdio { command, args, .. } => {
             let presets = &crate::backend_presets::BACKEND_PRESETS;
+            let command_name = Path::new(command)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or(command)
+                .to_ascii_lowercase();
+            let command_name = command_name
+                .strip_suffix(".exe")
+                .unwrap_or(&command_name)
+                .to_string();
             if let Some(preset) = presets.iter().find(|preset| {
-                preset.args.len() == args.len()
+                // Bare-command presets (no npm package in their args) share
+                // argument shapes like `--acp`; the command name is what tells
+                // them apart. npm presets are matched by package below.
+                !preset.args.iter().any(|arg| arg.contains('@'))
+                    && command_name == preset.command.to_ascii_lowercase()
+                    && preset.args.len() == args.len()
                     && preset.args.iter().zip(args).all(|(a, b)| *a == b.as_str())
             }) {
                 return Some(preset.id);

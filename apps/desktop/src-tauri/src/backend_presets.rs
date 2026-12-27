@@ -30,15 +30,23 @@ pub const USER_INSTALLED_VERSION: &str = "user-installed";
 pub enum Dependency {
     Goose,
     Gemini,
+    Kimi,
+    Qwen,
+    Qoder,
+    Codebuddy,
     Node,
     Npx,
 }
 
 impl Dependency {
     /// Every token, in table order.
-    pub const ALL: [Dependency; 4] = [
+    pub const ALL: [Dependency; 8] = [
         Dependency::Goose,
         Dependency::Gemini,
+        Dependency::Kimi,
+        Dependency::Qwen,
+        Dependency::Qoder,
+        Dependency::Codebuddy,
         Dependency::Node,
         Dependency::Npx,
     ];
@@ -48,6 +56,10 @@ impl Dependency {
         match self {
             Dependency::Goose => "goose",
             Dependency::Gemini => "gemini",
+            Dependency::Kimi => "kimi",
+            Dependency::Qwen => "qwen",
+            Dependency::Qoder => "qoder",
+            Dependency::Codebuddy => "codebuddy",
             Dependency::Node => "node",
             Dependency::Npx => "npx",
         }
@@ -79,6 +91,10 @@ pub enum AuthHint {
     ClaudeLogin,
     CodexAppServer,
     GeminiLogin,
+    KimiLogin,
+    QwenLogin,
+    QoderLogin,
+    CodeBuddyLogin,
 }
 
 impl AuthHint {
@@ -89,6 +105,10 @@ impl AuthHint {
             AuthHint::ClaudeLogin => "claude-login",
             AuthHint::CodexAppServer => "codex-app-server",
             AuthHint::GeminiLogin => "gemini-login",
+            AuthHint::KimiLogin => "kimi-login",
+            AuthHint::QwenLogin => "qwen-login",
+            AuthHint::QoderLogin => "qoder-login",
+            AuthHint::CodeBuddyLogin => "codebuddy-login",
         }
     }
 }
@@ -115,7 +135,7 @@ pub struct BackendPreset {
 }
 
 #[allow(dead_code)] // the selector (EB T031) is the first non-test caller
-pub const BACKEND_PRESETS: [BackendPreset; 4] = [
+pub const BACKEND_PRESETS: [BackendPreset; 8] = [
     BackendPreset {
         id: "goose",
         label: "Goose",
@@ -174,6 +194,62 @@ pub const BACKEND_PRESETS: [BackendPreset; 4] = [
         source_url: "https://geminicli.com/docs/cli/acp-mode",
         auth_hint: AuthHint::GeminiLogin,
     },
+    BackendPreset {
+        id: "kimi",
+        label: "Kimi Code CLI",
+        command: "kimi",
+        args: &["acp"],
+        verified_version: USER_INSTALLED_VERSION,
+        min_version: "",
+        surface: "structured",
+        verified_status: "user-installed",
+        verified_at: "2026-12-28",
+        dependencies: &[Dependency::Kimi],
+        source_url: "https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html",
+        auth_hint: AuthHint::KimiLogin,
+    },
+    BackendPreset {
+        id: "qwen-code",
+        label: "Qwen Code",
+        command: "qwen",
+        args: &["--acp"],
+        verified_version: USER_INSTALLED_VERSION,
+        min_version: "",
+        surface: "structured",
+        verified_status: "user-installed",
+        verified_at: "2026-12-28",
+        dependencies: &[Dependency::Qwen],
+        source_url: "https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/",
+        auth_hint: AuthHint::QwenLogin,
+    },
+    BackendPreset {
+        id: "qoder",
+        label: "Qoder CLI",
+        command: "qoder",
+        args: &["--acp"],
+        verified_version: USER_INSTALLED_VERSION,
+        min_version: "",
+        surface: "structured",
+        verified_status: "user-installed",
+        verified_at: "2026-12-28",
+        dependencies: &[Dependency::Qoder],
+        source_url: "https://docs.qoder.com/cli/acp",
+        auth_hint: AuthHint::QoderLogin,
+    },
+    BackendPreset {
+        id: "codebuddy",
+        label: "CodeBuddy Code",
+        command: "codebuddy",
+        args: &["--acp"],
+        verified_version: USER_INSTALLED_VERSION,
+        min_version: "",
+        surface: "structured",
+        verified_status: "user-installed",
+        verified_at: "2026-12-28",
+        dependencies: &[Dependency::Codebuddy],
+        source_url: "https://www.codebuddy.cn/docs/cli/acp",
+        auth_hint: AuthHint::CodeBuddyLogin,
+    },
 ];
 
 /// The preset with this id, or `None` for anything that is not built in.
@@ -214,10 +290,22 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_four_adapter_presets_exactly_once() {
+    fn lists_the_eight_adapter_presets_exactly_once() {
         let mut ids: Vec<&str> = BACKEND_PRESETS.iter().map(|preset| preset.id).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["claude-code", "codex", "gemini", "goose"]);
+        assert_eq!(
+            ids,
+            [
+                "claude-code",
+                "codebuddy",
+                "codex",
+                "gemini",
+                "goose",
+                "kimi",
+                "qoder",
+                "qwen-code"
+            ]
+        );
     }
 
     #[test]
@@ -272,10 +360,21 @@ mod tests {
 
     #[test]
     fn leaves_the_version_unspecified_only_when_the_user_installed_it() {
+        let user_installed = ["gemini", "kimi", "qwen-code", "qoder", "codebuddy"];
         for preset in &BACKEND_PRESETS {
             assert!(!preset.verified_version.is_empty(), "{}", preset.id);
             if preset.verified_version == USER_INSTALLED_VERSION {
-                assert_eq!(preset.id, "gemini");
+                assert!(
+                    user_installed.contains(&preset.id),
+                    "{} is user-installed but not declared here",
+                    preset.id
+                );
+            } else {
+                assert!(
+                    !user_installed.contains(&preset.id),
+                    "{} should follow the user-installed version",
+                    preset.id
+                );
             }
         }
         assert!(BACKEND_PRESETS

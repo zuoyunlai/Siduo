@@ -170,11 +170,15 @@ mod tests {
         let probes = vec![
             probe("goose", true, Some("C:\\tools\\goose.exe")),
             probe("gemini", false, None),
+            probe("kimi", true, Some("C:\\npm\\kimi.cmd")),
+            probe("qwen", false, None),
+            probe("qoder", true, Some("C:\\npm\\qoder.cmd")),
+            probe("codebuddy", false, None),
             probe("node", true, Some("C:\\node\\node.exe")),
             probe("npx", true, Some("C:\\node\\npx.cmd")),
         ];
         let rows = build_discovery(&probes, &BackendsFile::default());
-        assert_eq!(rows.len(), 4);
+        assert_eq!(rows.len(), 8);
         let goose = rows.iter().find(|row| row.preset_id == "goose").unwrap();
         assert_eq!(goose.group, "discovered");
         assert_eq!(goose.resolved.as_deref(), Some("C:\\tools\\goose.exe"));
@@ -194,9 +198,33 @@ mod tests {
         assert_eq!(gemini.group, "not-found");
         assert_eq!(gemini.verified.status, "user-installed");
 
+        let kimi = rows.iter().find(|row| row.preset_id == "kimi").unwrap();
+        assert_eq!(kimi.group, "discovered");
+        assert_eq!(kimi.resolved.as_deref(), Some("C:\\npm\\kimi.cmd"));
+        assert_eq!(kimi.args, vec!["acp".to_string()]);
+        let qwen = rows
+            .iter()
+            .find(|row| row.preset_id == "qwen-code")
+            .unwrap();
+        assert_eq!(qwen.group, "not-found");
+        assert_eq!(qwen.args, vec!["--acp".to_string()]);
+        assert_eq!(qwen.verified.verified_at.as_deref(), Some("2026-12-28"));
+        let qoder = rows.iter().find(|row| row.preset_id == "qoder").unwrap();
+        assert_eq!(qoder.group, "discovered");
+        let codebuddy = rows
+            .iter()
+            .find(|row| row.preset_id == "codebuddy")
+            .unwrap();
+        assert_eq!(codebuddy.group, "not-found");
+        assert_eq!(codebuddy.label, "CodeBuddy Code");
+
         let missing_npx = vec![
             probe("goose", false, None),
             probe("gemini", false, None),
+            probe("kimi", false, None),
+            probe("qwen", false, None),
+            probe("qoder", false, None),
+            probe("codebuddy", false, None),
             probe("node", true, Some("C:\\node\\node.exe")),
             probe("npx", false, None),
         ];

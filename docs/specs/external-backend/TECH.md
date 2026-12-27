@@ -71,18 +71,22 @@ struct BackendsFile {
 
 预设是只读模板，不是新的信任捷径：选择后只预填 `BackendProfile`，仍需经过 FR-012 的命令确认，且不会自动安装、自动升级或自动启动。
 
-| 预设 | 类型 | 命令/参数 | 依赖 | 核实版本（2026-12-09） | 认证 |
+| 预设 | 类型 | 命令/参数 | 依赖 | 核实版本 | 认证 |
 | --- | --- | --- | --- | --- | --- |
-| Goose | stdio | `goose acp` | `goose` CLI | goose v1.62.0 | goose 自己的 provider 配置 |
-| Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | Node/npx + Claude CLI | 适配器 0.116.0 | Claude CLI / Agent SDK 登录 |
-| Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | Node/npx + Codex | 适配器 2.13.0 | Codex app-server 认证 |
-| Gemini CLI | stdio | `gemini --acp` | Gemini CLI | 以用户安装版本为准 | Gemini CLI 登录 |
+| Goose | stdio | `goose acp` | `goose` CLI | goose v1.62.0（2026-12-09 规划核对） | goose 自己的 provider 配置 |
+| Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | Node/npx + Claude CLI | 适配器 0.116.0（2026-12-09） | Claude CLI / Agent SDK 登录 |
+| Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | Node/npx + Codex | 适配器 2.13.0（2026-12-09） | Codex app-server 认证 |
+| Gemini CLI | stdio | `gemini --acp` | Gemini CLI | 以用户安装版本为准（2026-12-09） | Gemini CLI 登录 |
+| Kimi Code CLI | stdio | `kimi acp` | `kimi` CLI | 以用户安装版本为准（2026-12-28 官方 ACP 文档核对） | Kimi Code CLI 登录 |
+| Qwen Code | stdio | `qwen --acp` | `qwen` CLI | 以用户安装版本为准（2026-12-28 官方文档核对） | Qwen Code 登录 |
+| Qoder CLI | stdio | `qoder --acp` | `qoder` CLI | 以用户安装版本为准（2026-12-28 官方 ACP 文档核对） | Qoder CLI 登录（或 PAT / 服务账号环境变量） |
+| CodeBuddy Code | stdio | `codebuddy --acp` | `codebuddy` CLI | 以用户安装版本为准（2026-12-28 官方 ACP 文档核对） | CodeBuddy Code 登录 |
 
-- 预设记录 `verifiedVersion` 与来源链接；默认固定到核实版本。升级到新版本必须由用户确认，并重新计算 `trusted_hash`（FR-012）。
-- 依赖探测使用 `where.exe`：`goose`、`gemini`、`node`、`npx`；缺失时只显示安装提示，不启动进程（AC-017）。
+- 预设记录 `verifiedVersion` 与来源链接；默认固定到核实版本。升级到新版本必须由用户确认，并重新计算 `trusted_hash`（FR-012）。2026-12-28 新增的四个国内 CLI 预设只做了官方文档核对（ACP 入口与启动命令），状态标为 `user-installed`、`min_version` 留空；它们在本机未安装，**没有做过 ACP 握手或回合实测**，不能当作“已验证可对话”。
+- 依赖探测使用 `where.exe`：`goose`、`gemini`、`kimi`、`qwen`、`qoder`、`codebuddy`、`node`、`npx`；缺失时只显示安装提示，不启动进程（AC-017）。四个国内 CLI 是原生 ACP 入口，各自只依赖自己的命令名，不依赖 Node/npx。
 - Windows 上 `npx` 通常是 `npx.cmd`，Rust `Command` 不能直接执行 batch 文件。解析器优先使用 `node.exe` 加 npm 的 `npx-cli.js`；只有 `.cmd` 可用时，使用固定的 `cmd.exe /d /s /c` 包装并做 Windows 参数转义，且必须有回归测试。该包装不拼接用户提供的 shell 片段，仍受 NFR-001 约束。
 - 环境继续使用白名单：保留 `PATH`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`；不注入 provider key、`ZODER_*` 或 `GOOSE_SERVER__SECRET_KEY`。适配器自己的登录目录通过用户配置的显式环境变量传入。
-- 认证与计费由适配器负责：Claude Code 需区分订阅额度与 Agent SDK 计费（`claude-pty-acp` 是替代变体）；Codex 适配器会启动并固定自己的 `codex app-server` 版本；Gemini 使用自己的登录。Zoder 只展示提示，不代管这些凭据。
+- 认证与计费由适配器负责：Claude Code 需区分订阅额度与 Agent SDK 计费（`claude-pty-acp` 是替代变体）；Codex 适配器会启动并固定自己的 `codex app-server` 版本；Gemini 使用自己的登录；Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code 使用各自的登录（或 Qoder 的 PAT / 服务账号环境变量）。Zoder 只展示提示，不代管这些凭据。
 - 预设只保证核心 ACP 对话；配方、技能、应用、调度等 goose 扩展仍需能力门禁隐藏（FR-007）。
 - 预设可扩展：新增 CLI 必须提供 ACP stdio/WebSocket 入口、核实版本、认证说明与最小能力清单；没有 ACP 入口的 CLI 不进入预设表。
 

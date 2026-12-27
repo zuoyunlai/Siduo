@@ -18,10 +18,26 @@
 
 import type { BackendTransport } from "./backendProfiles";
 
-export type BackendPresetId = "goose" | "claude-code" | "codex" | "gemini";
+export type BackendPresetId =
+  | "goose"
+  | "claude-code"
+  | "codex"
+  | "gemini"
+  | "kimi"
+  | "qwen-code"
+  | "qoder"
+  | "codebuddy";
 
 /** The tokens `where.exe` is asked about on Windows (TECH.md §1.1). */
-export type PresetDependency = "goose" | "gemini" | "node" | "npx";
+export type PresetDependency =
+  | "goose"
+  | "gemini"
+  | "kimi"
+  | "qwen"
+  | "qoder"
+  | "codebuddy"
+  | "node"
+  | "npx";
 
 /**
  * Stable id for the authentication hint. The sentence itself belongs to the
@@ -32,7 +48,11 @@ export type PresetAuthHint =
   | "goose-provider-config"
   | "claude-login"
   | "codex-app-server"
-  | "gemini-login";
+  | "gemini-login"
+  | "kimi-login"
+  | "qwen-login"
+  | "qoder-login"
+  | "codebuddy-login";
 
 export type BackendPreset = {
   readonly id: BackendPresetId;
@@ -114,6 +134,64 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     sourceUrl: "https://geminicli.com/docs/cli/acp-mode",
     authHint: "gemini-login",
   },
+  {
+    id: "kimi",
+    label: "Kimi Code CLI",
+    command: "kimi",
+    args: ["acp"],
+    verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-28",
+    dependencies: ["kimi"],
+    sourceUrl:
+      "https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html",
+    authHint: "kimi-login",
+  },
+  {
+    id: "qwen-code",
+    label: "Qwen Code",
+    command: "qwen",
+    args: ["--acp"],
+    verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-28",
+    dependencies: ["qwen"],
+    sourceUrl:
+      "https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/",
+    authHint: "qwen-login",
+  },
+  {
+    id: "qoder",
+    label: "Qoder CLI",
+    command: "qoder",
+    args: ["--acp"],
+    verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-28",
+    dependencies: ["qoder"],
+    sourceUrl: "https://docs.qoder.com/cli/acp",
+    authHint: "qoder-login",
+  },
+  {
+    id: "codebuddy",
+    label: "CodeBuddy Code",
+    command: "codebuddy",
+    args: ["--acp"],
+    verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-28",
+    dependencies: ["codebuddy"],
+    sourceUrl: "https://www.codebuddy.cn/docs/cli/acp",
+    authHint: "codebuddy-login",
+  },
 ];
 
 /** The preset with this id, or `undefined` for anything unknown. */
@@ -139,8 +217,16 @@ export function inferBackendPreset(
   if (transport.kind === "bundled") return "goose";
   if (transport.kind !== "stdio") return null;
   const args = transport.args;
+  const commandName =
+    (transport.command.split(/[\\/]/).pop() ?? transport.command)
+      .toLowerCase()
+      .replace(/\.exe$/, "");
   const exact = BACKEND_PRESETS.find(
     (preset) =>
+      // Bare-command presets share argument shapes like `--acp`; the command
+      // name is what tells them apart. npm presets are matched by package below.
+      !preset.args.some((arg) => arg.includes("@")) &&
+      commandName === preset.command.toLowerCase() &&
       preset.args.length === args.length &&
       preset.args.every((arg, index) => arg === args[index]),
   );
@@ -192,6 +278,10 @@ export function declaredPresetForTransport(
 export const PRESET_DEPENDENCY_LABELS: Record<PresetDependency, string> = {
   goose: "goose",
   gemini: "Gemini CLI",
+  kimi: "Kimi Code CLI",
+  qwen: "Qwen Code",
+  qoder: "Qoder CLI",
+  codebuddy: "CodeBuddy Code",
   node: "Node.js",
   npx: "npx",
 };

@@ -42,6 +42,10 @@ const AUTH_HINTS: Record<string, string> = {
   "claude-login": "需要先登录 Claude CLI（本步不会登录）",
   "codex-app-server": "需要先登录 Codex（本步不会登录）",
   "gemini-login": "需要先登录 Gemini CLI（本步不会登录）",
+  "kimi-login": "需要先登录 Kimi Code CLI（本步不会登录）",
+  "qwen-login": "需要先登录 Qwen Code（本步不会登录）",
+  "qoder-login": "需要先登录 Qoder CLI（本步不会登录）",
+  "codebuddy-login": "需要先登录 CodeBuddy Code（本步不会登录）",
 };
 
 

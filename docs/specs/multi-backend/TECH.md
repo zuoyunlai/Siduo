@@ -11,7 +11,7 @@
 - **能力门禁**：`ui/src/backendCapabilities.ts` 以 `${backend_generation}:${id}` 记录探针（`probeKey` 约在 137 行），goose 专属能力按 `agentInfo.name === "goose"` 判定（见 `docs/compatibility/acp-backends.md` §3.1）。
 - **MCP 存储与隔离**：`ui/src/mcp.ts:18` 的本地 MCP 配置存在版本化 localStorage `zoder.mcpServers`；`ui/src/mcp.ts:102` 的 `toAcpMcpServersForBackend` 只对 `bundled` 返回本地条目，其他后端返回空数组。`external-backend` FR-017 已要求“按后端显式确认”，缺数据模型、确认 UI、秘密注入与迁移。
 - **技能与外部生态读取**：技能由 goose sidecar 发现（`docs/specs/skill-layers/PRODUCT.md`：项目 `.agents/skills`、插件、全局、内置四层）；`ui/src/skillLayers.ts:3` 只做来源分层。`apps/desktop/src-tauri/src/claude_agents.rs:170` 已读 `.claude/agents`，`apps/desktop/src-tauri/src/hooks_info.rs:45` 已读 `.claude/settings.json` 与插件 hooks。
-- **预设与探测**：`ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs` 维护 4 个镜像预设（Goose、Claude Code、Codex、Gemini CLI）；`backend_probe_presets` 用 `%SystemRoot%\System32\where.exe` 查依赖（每 token 5 秒超时，OEM 代码页解码），`backend_resolve_preset` 把预设解析为可直接启动的命令。
+- **预设与探测**：`ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs` 维护 8 个镜像预设（Goose、Claude Code、Codex、Gemini CLI、Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code）；`backend_probe_presets` 用 `%SystemRoot%\System32\where.exe` 查依赖（每 token 5 秒超时，OEM 代码页解码），`backend_resolve_preset` 把预设解析为可直接启动的命令。
 - **桥与进程**：`acp_bridge.rs:520` 的 `relay_child_stdio` 承载 stdio 子进程转发；`backend.rs` 的 `StdioSupervisor` 管 Job Object、stderr 与清理；SSH 复用 `remote-workspace`。
 - **依赖现状**：`apps/desktop/src-tauri/Cargo.toml` 目前没有 TOML 解析 crate，也没有浏览器打开插件；已有 `windows-sys`（用于 Windows API）与 `local_http.rs`（本机回环 HTTP）。
 - **外部参照**：magpie、T3 Code、Orca（均为 MIT）的来源链接与核实日期见设计文档 §3.2 与本地参考报告；只借鉴设计不复制代码。

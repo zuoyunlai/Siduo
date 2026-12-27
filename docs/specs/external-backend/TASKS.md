@@ -59,3 +59,7 @@
 ## Phase 7: 收敛
 
 - [x] T036 [FR-013] 将后端配置校验与操作错误（`backend.rs` 的 `validate_profile`/保存删除选择错误、`BackendSettings.tsx` 直接渲染的 `problems`/`error`）接入中英文成对文案或本地化键映射，确保中英文界面都可用；补 i18n 与组件测试。per PRODUCT.md FR-013 与验收标准、BackendSettings.tsx:256,271,982,993,1315 (partial)
+
+## Phase 8: 国内原生 ACP CLI 预设（2026-12-28）
+
+- [x] T037 [FR-016] 新增 Kimi Code CLI（`kimi acp`）、Qwen Code（`qwen --acp`）、Qoder CLI（`qoder --acp`）、CodeBuddy Code（`codebuddy --acp`）四个用户自装型预设：`backend_presets.rs` 与 `backendPresets.ts` 镜像、`Dependency` 探测 token（`kimi`/`qwen`/`qoder`/`codebuddy`）、各自的认证提示文案与测试。依据为 2026-12-28 官方 ACP 文档核对；本机未安装这四个 CLI，未做握手实测。

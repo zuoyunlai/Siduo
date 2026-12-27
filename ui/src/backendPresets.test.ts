@@ -13,6 +13,10 @@ import {
 const ALLOWED_DEPENDENCIES: readonly PresetDependency[] = [
   "goose",
   "gemini",
+  "kimi",
+  "qwen",
+  "qoder",
+  "codebuddy",
   "node",
   "npx",
 ];
@@ -30,11 +34,20 @@ const EXPECTED_NPX_PACKAGE: Readonly<Record<string, string | undefined>> = {
 };
 
 describe("BACKEND_PRESETS", () => {
-  it("lists the four adapter presets exactly once", () => {
+  it("lists the eight adapter presets exactly once", () => {
     const ids = BACKEND_PRESETS.map((preset) => preset.id);
-    expect(ids).toHaveLength(4);
-    expect(new Set(ids).size).toBe(4);
-    expect([...ids].sort()).toEqual(["claude-code", "codex", "gemini", "goose"]);
+    expect(ids).toHaveLength(8);
+    expect(new Set(ids).size).toBe(8);
+    expect([...ids].sort()).toEqual([
+      "claude-code",
+      "codebuddy",
+      "codex",
+      "gemini",
+      "goose",
+      "kimi",
+      "qoder",
+      "qwen-code",
+    ]);
   });
 
   it("keeps every command a bare name, never a resolved path", () => {
@@ -76,10 +89,19 @@ describe("BACKEND_PRESETS", () => {
   });
 
   it("leaves the version unspecified only for an install owned by the user", () => {
+    const userInstalled = new Set([
+      "gemini",
+      "kimi",
+      "qwen-code",
+      "qoder",
+      "codebuddy",
+    ]);
     for (const preset of BACKEND_PRESETS) {
       expect(preset.verifiedVersion).not.toBe("");
       if (preset.verifiedVersion === USER_INSTALLED_VERSION) {
-        expect(preset.id).toBe("gemini");
+        expect(userInstalled.has(preset.id)).toBe(true);
+      } else {
+        expect(userInstalled.has(preset.id)).toBe(false);
       }
     }
     expect(
@@ -229,6 +251,19 @@ describe("preset inference for legacy and edited profiles", () => {
       }),
     ).toBeNull();
   });
+
+  it("tells bare-command presets apart by command, not by the shared --acp flag", () => {
+    for (const [command, id] of [
+      ["qwen", "qwen-code"],
+      ["C:\\tools\\qoder.exe", "qoder"],
+      ["C:\\Users\\me\\AppData\\Roaming\\npm\\codebuddy.exe", "codebuddy"],
+    ] as const) {
+      expect(inferBackendPreset(stdio(command, ["--acp"]))).toBe(id);
+    }
+    expect(inferBackendPreset(stdio("my-agent", ["--acp"]))).toBeNull();
+    expect(inferBackendPreset(stdio("kimi.exe", ["acp"]))).toBe("kimi");
+    expect(inferBackendPreset(stdio("C:\\tools\\qoder.exe", ["acp"]))).toBeNull();
+  });
 });
 
 describe("PRESET_DEPENDENCY_LABELS", () => {
@@ -236,8 +271,36 @@ describe("PRESET_DEPENDENCY_LABELS", () => {
     expect(PRESET_DEPENDENCY_LABELS).toEqual({
       goose: "goose",
       gemini: "Gemini CLI",
+      kimi: "Kimi Code CLI",
+      qwen: "Qwen Code",
+      qoder: "Qoder CLI",
+      codebuddy: "CodeBuddy Code",
       node: "Node.js",
       npx: "npx",
     });
+  });
+});
+
+describe("domestic native ACP CLI presets", () => {
+  it("wires the native ACP entry of each CLI as a user-installed preset", () => {
+    const expected: Array<[string, string, string[], PresetDependency]> = [
+      ["kimi", "Kimi Code CLI", ["acp"], "kimi"],
+      ["qwen-code", "Qwen Code", ["--acp"], "qwen"],
+      ["qoder", "Qoder CLI", ["--acp"], "qoder"],
+      ["codebuddy", "CodeBuddy Code", ["--acp"], "codebuddy"],
+    ];
+    for (const [id, label, args, dependency] of expected) {
+      const preset = findBackendPreset(id);
+      expect(preset, id).toBeDefined();
+      expect(preset!.label).toBe(label);
+      expect(preset!.command).toBe(dependency);
+      expect([...preset!.args]).toEqual(args);
+      expect([...preset!.dependencies]).toEqual([dependency]);
+      expect(preset!.verifiedVersion).toBe(USER_INSTALLED_VERSION);
+      expect(preset!.minVersion).toBe("");
+      expect(preset!.verifiedStatus).toBe("user-installed");
+      expect(preset!.verifiedAt).toBe("2026-12-28");
+      expect(preset!.surface).toBe("structured");
+    }
   });
 });

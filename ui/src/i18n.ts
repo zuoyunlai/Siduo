@@ -1985,6 +1985,10 @@ const EN: Record<string, string> = {
   "需要先登录 Claude CLI（本步不会登录）": "Sign in to Claude CLI first (this step does not sign in)",
   "需要先登录 Codex（本步不会登录）": "Sign in to Codex first (this step does not sign in)",
   "需要先登录 Gemini CLI（本步不会登录）": "Sign in to Gemini CLI first (this step does not sign in)",
+  "需要先登录 Kimi Code CLI（本步不会登录）": "Sign in to Kimi Code CLI first (this step does not sign in)",
+  "需要先登录 Qwen Code（本步不会登录）": "Sign in to Qwen Code first (this step does not sign in)",
+  "需要先登录 Qoder CLI（本步不会登录）": "Sign in to Qoder CLI first (this step does not sign in)",
+  "需要先登录 CodeBuddy Code（本步不会登录）": "Sign in to CodeBuddy Code first (this step does not sign in)",
   "需要先完成该后端的登录": "Sign in to this backend first",
   "多后端并发": "Concurrent backends",
   "允许同时维持多个后端运行时、按线程绑定后端，并在首次启动时打开后端发现向导。":
@@ -2078,6 +2082,14 @@ const EN: Record<string, string> = {
   "需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。":
     "Codex sign-in is required; the adapter starts its own pinned codex app-server version.",
   "需要先登录 Gemini CLI。": "Sign in to the Gemini CLI first.",
+  "需要先登录 Kimi Code CLI；Zoder 不代管登录凭据。":
+    "Sign in to Kimi Code CLI first; Zoder does not manage those credentials.",
+  "需要先登录 Qwen Code；Zoder 不代管登录凭据。":
+    "Sign in to Qwen Code first; Zoder does not manage those credentials.",
+  "需要先登录 Qoder CLI（可在终端运行 qoder login）；Zoder 不代管登录凭据。":
+    "Sign in to Qoder CLI first (run qoder login in a terminal); Zoder does not manage those credentials.",
+  "需要先登录 CodeBuddy Code；Zoder 不代管登录凭据。":
+    "Sign in to CodeBuddy Code first; Zoder does not manage those credentials.",
   "快捷键": "Shortcuts",
   "键盘": "Keyboard",
   "导航": "Navigation",

@@ -642,7 +642,8 @@ pub fn probe_preset_dependencies() -> Vec<DependencyProbe> {
 
 /// Probes every dependency concurrently so one slow lookup cannot serialize the
 /// whole set (P1 T016 / NFR-003: total scan is bounded by the per-token 5 s
-/// timeout instead of 4 × 5 s). Results keep `Dependency::ALL` table order.
+/// timeout instead of `Dependency::ALL.len()` × 5 s). Results keep
+/// `Dependency::ALL` table order.
 pub(crate) fn probe_preset_dependencies_parallel() -> Vec<DependencyProbe> {
     let handles: Vec<_> = crate::backend_presets::Dependency::ALL
         .into_iter()
@@ -1256,6 +1257,38 @@ mod tests {
         // Unrelated argv maps to no preset.
         let custom = profile("custom", stdio(vec!["--serve".to_string()]));
         assert_eq!(effective_preset(&custom), None);
+
+        // Bare-command presets share `--acp`; the command name tells them apart.
+        let qoder = profile(
+            "qoder",
+            BackendTransport::Stdio {
+                command: "C:\\tools\\qoder.exe".to_string(),
+                args: vec!["--acp".to_string()],
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+        );
+        assert_eq!(effective_preset(&qoder), Some("qoder"));
+        let unknown_acp = profile(
+            "custom-acp",
+            BackendTransport::Stdio {
+                command: "C:\\tools\\my-agent.exe".to_string(),
+                args: vec!["--acp".to_string()],
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+        );
+        assert_eq!(effective_preset(&unknown_acp), None);
+        let kimi = profile(
+            "kimi",
+            BackendTransport::Stdio {
+                command: "kimi".to_string(),
+                args: vec!["acp".to_string()],
+                cwd: String::new(),
+                env_names: Vec::new(),
+            },
+        );
+        assert_eq!(effective_preset(&kimi), Some("kimi"));
 
         let bundled = profile("bundled", BackendTransport::Bundled);
         assert_eq!(effective_preset(&bundled), Some("goose"));
@@ -3610,7 +3643,6 @@ mod tests {
     fn probes_every_dependency_in_table_order() {
         let probes = probe_preset_dependencies();
 
-        assert_eq!(probes.len(), 4);
         assert_eq!(probes.len(), crate::backend_presets::Dependency::ALL.len());
         for (probe, dependency) in probes.iter().zip(crate::backend_presets::Dependency::ALL) {
             assert_eq!(probe.token, dependency.token());

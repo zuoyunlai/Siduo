@@ -23,5 +23,15 @@ export function backendAuthHintText(
       return t("需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。");
     case "gemini-login":
       return t("需要先登录 Gemini CLI。");
+    case "kimi-login":
+      return t("需要先登录 Kimi Code CLI；Zoder 不代管登录凭据。");
+    case "qwen-login":
+      return t("需要先登录 Qwen Code；Zoder 不代管登录凭据。");
+    case "qoder-login":
+      return t(
+        "需要先登录 Qoder CLI（可在终端运行 qoder login）；Zoder 不代管登录凭据。",
+      );
+    case "codebuddy-login":
+      return t("需要先登录 CodeBuddy Code；Zoder 不代管登录凭据。");
   }
 }

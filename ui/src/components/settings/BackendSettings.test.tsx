@@ -1601,12 +1601,22 @@ describe("BackendSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
     const selector = screen.getByLabelText("从预设开始");
-    // Labels are the products' own names: 自定义 plus the four table labels.
+    // Labels are the products' own names: 自定义 plus the eight table labels.
     expect(
       within(selector)
         .getAllByRole("option")
         .map((option) => option.textContent),
-    ).toEqual(["自定义", "Goose", "Claude Code", "Codex", "Gemini CLI"]);
+    ).toEqual([
+      "自定义",
+      "Goose",
+      "Claude Code",
+      "Codex",
+      "Gemini CLI",
+      "Kimi Code CLI",
+      "Qwen Code",
+      "Qoder CLI",
+      "CodeBuddy Code",
+    ]);
 
     fireEvent.change(screen.getByLabelText("传输方式"), {
       target: { value: "webSocket" },

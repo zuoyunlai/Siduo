@@ -169,7 +169,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 外部后端必须在 `initialize` 后至少发送前四类通知（`user_message_chunk`、`agent_message_chunk`、`tool_call`、`tool_call_update`）；否则即使方法矩阵通过，也不能视为核心可用。
 
-## 5. 内置适配器预设（FR-016；本分支已实现；四个预设已于 2026-12-10 在本机逐条尝试：goose 与 Claude Code 跑通 `initialize`/`session/new`/`session/prompt`，Codex 止于 `initialize`，Gemini 未安装）
+## 5. 内置适配器预设（FR-016；本分支已实现；最初四个预设已于 2026-12-10 在本机逐条尝试：goose 与 Claude Code 跑通 `initialize`/`session/new`/`session/prompt`，Codex 止于 `initialize`，Gemini 未安装；2026-12-28 新增的四个国内原生 ACP CLI 预设只做了官方文档核对，本机未实测）
 
 预设表在本分支已经落地：数据表在 `ui/src/backendPresets.ts` 与 `apps/desktop/src-tauri/src/backend_presets.rs`（两张表逐值镜像，两侧测试断言同一组不变量），依赖探测是 `backend::probe_preset_dependencies`（Tauri 命令 `backend_probe_presets`，T029），`npx` 的 Windows 解析是 `backend::resolve_npx` 与 `backend::resolve_preset`（Tauri 命令 `backend_resolve_preset`，T030/T031），预设选择器在 `ui/src/components/settings/BackendSettings.tsx` 的后端表单里（只在新增 stdio 后端时出现，T031）。预设仍是**只读的表单模板**：选中它只填一份 `BackendProfile` 草稿，草稿照样要过 `backend::validate_profile` 与 FR-012 的命令确认；表里的命令名保持裸名（`goose`、`npx`、`gemini`），要能启动必须先经解析器换成真实路径。
 
@@ -181,6 +181,10 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | npm 0.116.0 | 2026-12-09 规划核对；2026-12-10 本机实测 `initialize.agentInfo.version` 为 `0.116.0`，与钉住的 `@0.116.0` 一致，同一轮 `session/prompt` 返回 `end_turn`（`t033/claude.json`） | [claude-agent-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp) | Claude CLI / Agent SDK 登录；订阅额度与 SDK 计费可能不同 |
 | Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | npm 2.13.0 | 2026-12-09 规划核对；2026-12-10 本机实测 `initialize.agentInfo.version` 为 `2.13.0`，与钉住值一致，但同一轮 `session/new` 被 `-32000 Authentication required` 拒绝、会话未建成（`t033/codex.json`） | [codex-acp (npm)](https://www.npmjs.com/package/@agentclientprotocol/codex-acp) | 适配器启动并固定自己的 `codex app-server` 版本 |
 | Gemini CLI | stdio | `gemini --acp`（旧版 `--experimental-acp`） | 以用户安装版本为准（表里是 `user-installed`） | 2026-12-09 规划核对；本机未安装：`where.exe gemini` 退出码 1、无命中，任何 ACP 序列都没跑，保持未验证（`t033/where-decoded.json`、`t033/gemini.json`） | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode) | 使用 Gemini CLI 自己的登录 |
+| Kimi Code CLI | stdio | `kimi acp` | 以用户安装版本为准（`user-installed`） | 2026-12-28 官方文档核对 `kimi acp` 子命令与 ACP 方法表；本机未安装，没有握手或回合实测 | [kimi acp 文档](https://www.kimi.com/code/docs/kimi-code-cli/reference/kimi-acp.html) | Kimi Code CLI 自己的登录 |
+| Qwen Code | stdio | `qwen --acp` | 以用户安装版本为准（`user-installed`） | 2026-12-28 官方文档核对（Zed 集成给出 `qwen --acp`）；本机未安装，没有握手或回合实测 | [Qwen Code Zed 集成](https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/) | Qwen Code 自己的登录 |
+| Qoder CLI | stdio | `qoder --acp` | 以用户安装版本为准（`user-installed`） | 2026-12-28 官方文档核对（ACP 服务通过 `qoder --acp` 启动）；本机未安装，没有握手或回合实测 | [Qoder ACP 文档](https://docs.qoder.com/cli/acp) | `qoder login`，或 `QODER_PERSONAL_ACCESS_TOKEN` / `QODER_SERVICE_ACCOUNT_KEY` 环境变量 |
+| CodeBuddy Code | stdio | `codebuddy --acp` | 以用户安装版本为准（`user-installed`） | 2026-12-28 官方文档核对（ACP 服务通过 `codebuddy --acp` 启动）；本机未安装，没有握手或回合实测 | [CodeBuddy Code ACP 文档](https://www.codebuddy.cn/docs/cli/acp) | CodeBuddy Code 自己的登录（或 `CODEBUDDY_API_KEY`） |
 
 各适配器的 Windows 运行条件（2026-12-10 本机实测与读代码结论混列，逐条已标注；脚本与结果在 `.superpowers/sdd/external-backend/t033/`，不入库）：
 
@@ -193,7 +197,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 依赖探测与预设解析的事实（读代码得出）：
 
-- `backend_probe_presets` 不接受任何参数：要查的 token 只来自预设表的 `Dependency::ALL`（`goose`、`gemini`、`node`、`npx`，按表序），IPC 调用方选不了查什么。
+- `backend_probe_presets` 不接受任何参数：要查的 token 只来自预设表的 `Dependency::ALL`（`goose`、`gemini`、`kimi`、`qwen`、`qoder`、`codebuddy`、`node`、`npx`，按表序），IPC 调用方选不了查什么。
 - 每个 token 跑一次固定的 `%SystemRoot%\System32\where.exe`（不是 PATH 上的 `where`），单次最多等 5 秒（四个 token 各自计时，超时就杀子进程并判为未安装）；查的是裸 token，PATHEXT 由 `where.exe` 自己追加。stdout 先按控制台 OEM 代码页解码，失败再试严格 UTF-8，最后才退到有损 UTF-8——所以 CJK 用户名下的路径（`C:\Users\张三\...`）能正常解析出来，只按 UTF-8 解码会把它变成替换字符。
 - 探测结果是**仅供参考**的：每个 token 只报 `token`、`available` 与解析出的路径列表，新增对话框只跑一次；探测失败只显示一行提示，不阻止手填，最终仍是 FR-012 的信任对话框把关。
 - `backend_resolve_preset` 只返回 stdio supervisor 能直接启动的答案（`goose`/`gemini` 只接受 `.exe` 命中，`npx` 见上）。预填完成后保存下来的是普通 stdio profile：`trusted_hash` 与手工填写的 profile 没有区别。

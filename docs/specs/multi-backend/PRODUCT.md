@@ -122,7 +122,7 @@
 
 - 目标外部智能体实现 ACP 协议 v1，至少支持 `initialize`、`session/new`、`session/load`、`session/prompt`、`session/cancel` 与权限请求；没有 ACP 实现的 CLI agent 只能以终端托管形态接入，输出解析与历史导入是有损的，交互提示依赖可见终端。
 - 外部后端的安装、登录与认证由用户自行管理；Zoder 不打包、不自动安装或自动登录它们；OAuth MCP 服务器的授权优先支持本机回环回调，不允许回环回调时由用户粘贴回调地址；令牌注入后后端进程会在内存中收到它，Zoder 无法保证适配器不持久化。
-- 首次发现目录以已核实的 Goose、Claude Code、Codex、Gemini CLI 为基础，其余适配器及其最低版本、形态建议先核实再纳入；最低版本是目录要求，已安装版本在用户确认后的测试连接中核实。
+- 首次发现目录以 Goose、Claude Code、Codex、Gemini CLI 为基础，并纳入 2026-12-28 依官方 ACP 文档核对的用户自装型国内 CLI（Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code）；其余适配器及其最低版本、形态建议先核实再纳入；最低版本是目录要求，已安装版本在用户确认后的测试连接中核实。
 - 技能投影目标目录遵循各后端公开的发现约定（共享根 `.agents/skills` 与各后端自有目录）；未在 `docs/compatibility/acp-backends.md` 核实的目录不启用。
 - 目标平台 Windows x64；不做跨平台分支；目录链接通过 junction 实现并在不可用时回退复制。
 - 用户理解外部后端以当前用户权限运行，且不继承 Zoder 的 goose 补丁行为。
