@@ -1,4 +1,4 @@
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 
 export function isArchived(session: SessionInfo): boolean {
   const value = session._meta?.archivedAt;

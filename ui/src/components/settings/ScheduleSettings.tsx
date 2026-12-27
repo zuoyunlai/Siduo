@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { CalendarClock, History, Pause, Pencil, Play, Plus, Trash2 } from "lucide-react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";

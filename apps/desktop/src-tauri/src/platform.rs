@@ -523,7 +523,7 @@ mod windows {
         if handle == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        let info = FILE_DISPOSITION_INFO { DeleteFile: 1 };
         // SAFETY: `info` matches FileDispositionInfo, the pointer/size pair is
         // valid, and `handle` is open.
         let result = unsafe {

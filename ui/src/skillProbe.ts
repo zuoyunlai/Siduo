@@ -1,4 +1,4 @@
-import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { connectAcp, type AcpConnection } from "./acp/connection";
 
 export type SkillProbeVerdict =

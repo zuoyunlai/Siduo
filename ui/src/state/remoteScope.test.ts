@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { SessionNotification } from "@agentclientprotocol/sdk";
+import type { SessionNotification } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import { loadWorkspace, saveWorkspace } from "../workspace";
 import { createAppStore } from "./store";

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
-import type { SessionInfo } from "@agentclientprotocol/sdk";
+import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { SessionBranchChip } from "./SessionBranchChip";
 import { recordBranchSeed } from "../branchSeeds";
 import { ShortcutProvider } from "../shortcuts/ShortcutProvider";

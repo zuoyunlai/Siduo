@@ -4,6 +4,7 @@ import {
   fireEvent,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 const { storeState, lockMocks, invokeMock, runProbeMock } = vi.hoisted(() => ({
@@ -739,5 +740,187 @@ describe("SkillSettings", () => {
         probeId: "p1",
       }),
     );
+  });
+
+  it("summarizes skill health for effective skills only", async () => {
+    const clean = {
+      ...projectSkill,
+      name: "clean-skill",
+      description: "当需要整理文本时使用。",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\clean",
+    };
+    const long = {
+      ...projectSkill,
+      name: "long-skill",
+      description: "当需要整理长文时使用。",
+      content: `${"行\n".repeat(301)}整理文本。`,
+      path: "G:\\work\\.agents\\skills\\long",
+    };
+    storeState.listSkills.mockResolvedValue([clean, long]);
+    storeState.listSkillLayers.mockResolvedValue([clean, long]);
+
+    render(<SkillSettings />);
+    await screen.findByText("long-skill");
+
+    const health = screen.getByLabelText("技能体检");
+    expect(health).toHaveTextContent("技能内容较长");
+    expect(health).toHaveTextContent("long-skill：");
+    expect(health).not.toHaveTextContent("clean-skill：");
+  });
+
+  it("reports a passing skill health check", async () => {
+    const clean = {
+      ...projectSkill,
+      name: "clean-skill",
+      description: "当需要整理文本时使用。",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\clean",
+    };
+    storeState.listSkills.mockResolvedValue([clean]);
+    storeState.listSkillLayers.mockResolvedValue([clean]);
+
+    render(<SkillSettings />);
+    await screen.findByText("clean-skill");
+
+    expect(screen.getByLabelText("技能体检")).toHaveTextContent(
+      "未发现需要关注的技能",
+    );
+  });
+
+  it("includes unavailable tools in the health summary", async () => {
+    storeState.currentId = "s1";
+    storeState.listTools.mockResolvedValue([
+      { name: "read", description: "", parameters: [], inputSchema: {} },
+    ]);
+    storeState.listSkills.mockResolvedValue([
+      {
+        ...reviewSkill,
+        name: "工具技能",
+        properties: { "allowed-tools": ["read", "missing_tool"] },
+      },
+    ]);
+    storeState.listSkillLayers.mockResolvedValue([]);
+
+    render(<SkillSettings />);
+    await screen.findByText("工具技能");
+
+    expect(screen.getByLabelText("技能体检")).toHaveTextContent(
+      "工具不可用：missing_tool",
+    );
+  });
+
+  it("does not invent missing tools when the tool list is unknown", async () => {
+    storeState.listSkills.mockResolvedValue([
+      {
+        ...reviewSkill,
+        name: "工具技能",
+        properties: { "allowed-tools": ["missing_tool"] },
+      },
+    ]);
+    storeState.listSkillLayers.mockResolvedValue([]);
+
+    render(<SkillSettings />);
+    await screen.findByText("工具技能");
+
+    expect(screen.getByLabelText("技能体检")).not.toHaveTextContent(
+      "工具不可用",
+    );
+  });
+
+  it("does not count shadowed skills in the health summary", async () => {
+    const clean = {
+      ...projectSkill,
+      name: "clean-skill",
+      description: "当需要整理文本时使用。",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\clean",
+    };
+    storeState.listSkills.mockResolvedValue([clean]);
+    storeState.listSkillLayers.mockResolvedValue([
+      clean,
+      {
+        ...clean,
+        name: "shadow-skill",
+        path: "C:\\Users\\me\\.agents\\skills\\shadow",
+        properties: { shadowed: true },
+      },
+    ]);
+
+    render(<SkillSettings />);
+    await screen.findByText("clean-skill");
+
+    expect(screen.getByText("被覆盖的技能（1）")).toBeInTheDocument();
+    expect(screen.getByLabelText("技能体检")).not.toHaveTextContent(
+      "shadow-skill",
+    );
+  });
+
+  it("shows estimated tokens and the delta in the editor", async () => {
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 代码审查" }),
+    );
+
+    expect(
+      screen.getByText(/正文预计占用约 \d+ tokens/),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/较原文无变化/)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "按清单审查并补充更多说明" },
+    });
+
+    expect(screen.getByText(/较原文 \+\d+ tokens/)).toBeInTheDocument();
+  });
+
+  it("records explicit outcomes per skill", async () => {
+    render(<SkillSettings />);
+    const row = (await screen.findByText("代码审查")).closest("li");
+    expect(row).not.toBeNull();
+    if (!row) return;
+
+    expect(within(row).getByText("暂无使用结果")).toBeInTheDocument();
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: "标记 代码审查 结果为有用",
+      }),
+    );
+    expect(
+      within(row).getByText("有用 1 · 部分有效 0 · 没帮上 0"),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("有效率 100%")).toBeInTheDocument();
+
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: "标记 代码审查 结果为没帮上",
+      }),
+    );
+    expect(
+      within(row).getByText("有用 1 · 部分有效 0 · 没帮上 1"),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("有效率 50%")).toBeInTheDocument();
+  });
+
+  it("keeps recorded outcomes after remounting", async () => {
+    const { unmount } = render(<SkillSettings />);
+    const row = (await screen.findByText("代码审查")).closest("li");
+    expect(row).not.toBeNull();
+    if (!row) return;
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: "标记 代码审查 结果为部分有效",
+      }),
+    );
+    unmount();
+
+    render(<SkillSettings />);
+    const reopened = (await screen.findByText("代码审查")).closest("li");
+    expect(reopened).not.toBeNull();
+    if (!reopened) return;
+    expect(
+      within(reopened).getByText("有用 0 · 部分有效 1 · 没帮上 0"),
+    ).toBeInTheDocument();
+    expect(within(reopened).getByText("有效率 0%")).toBeInTheDocument();
   });
 });

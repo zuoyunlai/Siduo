@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentCapabilities,
   InitializeResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection, ToolListItem } from "../acp/connection";
 import {
   effectiveAvailability,

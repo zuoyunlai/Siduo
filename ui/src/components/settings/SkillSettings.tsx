@@ -18,11 +18,24 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
-import { lintSkill, skillMeta, type SkillEntry } from "../../skills";
+import {
+  estimateSkillTokens,
+  lintSkill,
+  skillHealth,
+  skillMeta,
+  type SkillEntry,
+} from "../../skills";
 import { missingToolNames } from "../../toolCoverage";
 import { skillLayer, skillLayerKey } from "../../skillLayers";
 import { skillUsage } from "../../skillUsage";
 import { loadSkillUsage, totalFor } from "../../skillUsageStore";
+import {
+  loadSkillFeedback,
+  recordSkillOutcome,
+  skillOutcomeStats,
+  type SkillFeedbackMap,
+  type SkillOutcome,
+} from "../../skillFeedback";
 import {
   buildSkillsLock,
   compareSkillsLock,
@@ -70,12 +83,20 @@ export function SkillSettings() {
   const sharedLibrary = useFeature("SharedLibrary");
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
+  const [feedback, setFeedback] = useState<SkillFeedbackMap>(() =>
+    loadSkillFeedback(),
+  );
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
 
   useEffect(() => {
     setUsageTotals(loadSkillUsage());
+    setFeedback(loadSkillFeedback());
   }, [items]);
+
+  function markOutcome(name: string, outcome: SkillOutcome) {
+    setFeedback(recordSkillOutcome(name, outcome));
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -668,6 +689,10 @@ export function SkillSettings() {
 
   if (draft) {
     const lintIssues = lintSkill(draft);
+    const tokenEstimate = estimateSkillTokens(draft.content);
+    const tokenDelta = draft.entry
+      ? tokenEstimate - estimateSkillTokens(draft.entry.content)
+      : null;
     const changedLock =
       draft.entry && !draft.entry.global
         ? lockStatus.find((status) => status.name === draft.entry?.name)
@@ -733,6 +758,16 @@ export function SkillSettings() {
             ))}
           </ul>
         ) : null}
+        <p className="text-[11px] text-muted-foreground">
+          {t("正文预计占用约 {tokens} tokens", { tokens: tokenEstimate })}
+          {tokenDelta === null
+            ? null
+            : tokenDelta === 0
+              ? ` · ${t("较原文无变化")}`
+              : tokenDelta > 0
+                ? ` · ${t("较原文 +{delta} tokens", { delta: tokenDelta })}`
+                : ` · ${t("较原文 {delta} tokens", { delta: tokenDelta })}`}
+        </p>
         <div className="rounded-md border border-border p-3 text-xs">
           <p className="font-medium">{t("测试触发")}</p>
           <label className="mt-2 block">
@@ -872,6 +907,7 @@ export function SkillSettings() {
   const shadowedSkills = layers.filter(
     (entry) => entry.properties?.shadowed === true,
   );
+  const healthIssues = skillHealth(skills, toolNames);
 
   return (
     <div className="space-y-4">
@@ -988,6 +1024,45 @@ export function SkillSettings() {
         </div>
       ) : null}
 
+      {!loading && skills.length > 0 ? (
+        <div
+          aria-label={t("技能体检")}
+          className="rounded-md border border-border p-3 text-xs"
+        >
+          <p className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 font-medium">
+              <ShieldCheck className="h-3.5 w-3.5 text-muted-foreground" />
+              {t("技能体检")}
+            </span>
+            <span
+              className={
+                healthIssues.length > 0
+                  ? "text-warning"
+                  : "text-muted-foreground"
+              }
+            >
+              {healthIssues.length === 0
+                ? t("未发现需要关注的技能")
+                : t("{count} 项待关注", { count: healthIssues.length })}
+            </span>
+          </p>
+          {healthIssues.length > 0 ? (
+            <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+              {healthIssues.map((issue, index) => (
+                <li
+                  key={`${issue.skill}-${issue.message}-${index}`}
+                  className={
+                    issue.level === "error" ? "text-destructive" : undefined
+                  }
+                >
+                  {issue.skill}：{t(issue.message, issue.params)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
       {loading ? (
         <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : visibleSkills.length === 0 ? (
@@ -1007,6 +1082,7 @@ export function SkillSettings() {
               meta.allowedTools,
               toolNames,
             );
+            const outcome = skillOutcomeStats(feedback, skill.name);
             return (
             <li
               key={skill.path}
@@ -1128,6 +1204,56 @@ export function SkillSettings() {
                   {t("参数提示：{hint}", { hint: meta.argumentHint })}
                 </p>
               ) : null}
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
+                <span>
+                  {outcome.total === 0
+                    ? t("暂无使用结果")
+                    : t("有用 {useful} · 部分有效 {partial} · 没帮上 {failed}", {
+                        useful: outcome.useful,
+                        partial: outcome.partial,
+                        failed: outcome.failed,
+                      })}
+                </span>
+                {outcome.successRate !== null ? (
+                  <span>
+                    {t("有效率 {rate}%", {
+                      rate: Math.round(outcome.successRate * 100),
+                    })}
+                  </span>
+                ) : null}
+                <span className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label={t("标记 {name} 结果为有用", {
+                      name: skill.name,
+                    })}
+                    onClick={() => markOutcome(skill.name, "useful")}
+                    className="rounded border border-border px-1.5 py-0.5"
+                  >
+                    {t("有用")}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("标记 {name} 结果为部分有效", {
+                      name: skill.name,
+                    })}
+                    onClick={() => markOutcome(skill.name, "partial")}
+                    className="rounded border border-border px-1.5 py-0.5"
+                  >
+                    {t("部分有效")}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("标记 {name} 结果为没帮上", {
+                      name: skill.name,
+                    })}
+                    onClick={() => markOutcome(skill.name, "failed")}
+                    className="rounded border border-border px-1.5 py-0.5"
+                  >
+                    {t("没帮上")}
+                  </button>
+                </span>
+              </div>
             </li>
             );
           })}

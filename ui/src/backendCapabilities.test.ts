@@ -4,7 +4,7 @@ import type {
   AgentCapabilities,
   Implementation,
   InitializeResponse,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import {
   availability,
   capabilityIdentity,
