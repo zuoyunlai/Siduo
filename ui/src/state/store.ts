@@ -188,6 +188,7 @@ import { createCatalogActions } from "./storeCatalog";
 import { createTerminalTabActions } from "./terminalTabs";
 import { createHandoffPreviewActions } from "./handoffPreview";
 import { createAttentionReadActions } from "./attentionActions";
+import { createSideChatActions } from "./sideChat";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -3223,189 +3224,24 @@ function createState(
       await releaseRemoteScope();
     },
 
-    async openSideChat() {
-      if (get().readOnly) return;
-      if (get().sideChat) return;
-      const currentId = get().currentId;
-      if (!currentId || !get().workspace) return;
-      const epoch = ++sideChatEpoch;
-      const sessionEpoch = connectEpoch;
-      set({
-        sideChat: {
-          sessionId: "",
-          items: [],
-          status: "starting",
-          error: null,
-          permission: null,
-        },
-      });
-      try {
-        const conn = await ensureConnection();
-        if (!conn.forkSession) {
-          set({
-            sideChat: {
-              sessionId: "",
-              items: [],
-              status: "error",
-              error: "当前后端不支持分叉会话",
-              permission: null,
-            },
-          });
-          return;
-        }
-        const forked = await conn.forkSession(currentId, cwdForSession(currentId));
-        if (epoch !== sideChatEpoch) {
-          if (conn.deleteSession) {
-            void conn.deleteSession(forked.sessionId).catch(() => {});
-          }
-          return;
-        }
-        hiddenSessionIds.add(scopedKey(forked.sessionId));
-        rememberSideSession(forked.sessionId);
-        if (conn.setMode) {
-          try {
-            await conn.setMode(forked.sessionId, "approve");
-          } catch {
-            // Keep the inherited mode; approvals still reach the side panel.
-          }
-        }
-        set({
-          sideChat: {
-            sessionId: forked.sessionId,
-            items: [],
-            status: "ready",
-            error: null,
-            permission: null,
-          },
-        });
-        await loadSessions(conn, sessionEpoch);
-      } catch (error) {
-        if (epoch !== sideChatEpoch) return;
-        set({
-          sideChat: {
-            sessionId: "",
-            items: [],
-            status: "error",
-            error: errorMessage(error),
-            permission: null,
-          },
-        });
-      }
-    },
-
-    async closeSideChat() {
-      const side = get().sideChat;
-      const sessionEpoch = connectEpoch;
-      sideChatEpoch += 1;
-      set({ sideChat: null });
-      if (!side || !side.sessionId) return;
-      const id = side.sessionId;
-      const hiddenKey = scopedKey(id);
-      hiddenSessionIds.delete(hiddenKey);
-      rememberSideSession(null);
-      resolvePermissionsForSession(
-        id,
-        { outcome: { outcome: "cancelled" } },
-        backendScope(),
-      );
-      try {
-        const conn = await ensureConnection();
-        try {
-          await conn.cancel(id);
-        } catch {
-          // The run may already be finished.
-        }
-        if (!conn.deleteSession) {
-          hiddenSessionIds.add(hiddenKey);
-          rememberSideSession(id);
-          return;
-        }
-        try {
-          await conn.deleteSession(id);
-          await loadSessions(conn, sessionEpoch);
-        } catch {
-          hiddenSessionIds.add(hiddenKey);
-          rememberSideSession(id);
-        }
-      } catch {
-        hiddenSessionIds.add(hiddenKey);
-        rememberSideSession(id);
-      }
-    },
-
-    async sendSideMessage(text) {
-      const trimmed = text.trim();
-      if (!trimmed) return;
-      const side = get().sideChat;
-      if (
-        !side ||
-        !side.sessionId ||
-        side.status === "streaming" ||
-        side.status === "starting"
-      ) {
-        return;
-      }
-      const sessionId = side.sessionId;
-      const userId = uniqueId("user");
-      set((state) =>
-        state.sideChat && state.sideChat.sessionId === sessionId
-          ? {
-              sideChat: {
-                ...state.sideChat,
-                status: "streaming",
-                error: null,
-                items: [
-                  ...state.sideChat.items,
-                  { kind: "user", id: userId, text: trimmed },
-                ],
-              },
-            }
-          : {},
-      );
-      try {
-        const conn = await ensureConnection();
-        await promptWithWatchdog(conn, sessionId, [
-          { type: "text", text: trimmed },
-        ]);
-      } catch (error) {
-        set((state) =>
-          state.sideChat && state.sideChat.sessionId === sessionId
-            ? {
-                sideChat: {
-                  ...state.sideChat,
-                  status: "error",
-                  error: errorMessage(error),
-                },
-              }
-            : {},
-        );
-      } finally {
-        set((state) =>
-          state.sideChat &&
-          state.sideChat.sessionId === sessionId &&
-          state.sideChat.status === "streaming"
-            ? { sideChat: { ...state.sideChat, status: "ready" } }
-            : {},
-        );
-      }
-    },
-
-    async cancelSideChat() {
-      const side = get().sideChat;
-      if (!side || !side.sessionId) return;
-      try {
-        const conn = await ensureConnection();
-        await conn.cancel(side.sessionId);
-      } catch {
-        // Ignore cancel failures; the turn may already be over.
-      }
-      set((state) =>
-        state.sideChat && state.sideChat.sessionId === side.sessionId
-          ? { sideChat: { ...state.sideChat, status: "ready" } }
-          : {},
-      );
-    },
-
+    ...createSideChatActions({
+      get,
+      set,
+      ensureConnection,
+      cwdForSession,
+      hiddenSessionIds,
+      rememberSideSession,
+      loadSessions,
+      getConnectEpoch: () => connectEpoch,
+      getSideChatEpoch: () => sideChatEpoch,
+      setSideChatEpoch: (value) => {
+        sideChatEpoch = value;
+      },
+      scopedKey,
+      resolvePermissionsForSession,
+      backendScope,
+      promptWithWatchdog,
+    }),
     ...createTerminalTabActions(set),
 
     clearSuggestion() {
