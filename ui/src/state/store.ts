@@ -118,7 +118,6 @@ import {
   type BridgePolicyNotice,
 } from "../bridgePolicyNotice";
 import {
-  recordApproval,
   recordCollaborationTasks,
   recordSessionCreated,
   recordTurnCompleted,
@@ -189,6 +188,7 @@ import { createTerminalTabActions } from "./terminalTabs";
 import { createHandoffPreviewActions } from "./handoffPreview";
 import { createAttentionReadActions } from "./attentionActions";
 import { createSideChatActions } from "./sideChat";
+import { createPermissionActions } from "./permissionActions";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -4974,54 +4974,6 @@ function createState(
       }
     },
 
-    answerPermission(optionId: string) {
-      if (get().readOnly) return;
-      const current = get().permission;
-      const target = current?.sessionId ?? get().currentId;
-      if (!target) return;
-      get().answerPermissionForSession(target, optionId, current?.backendId);
-      syncPermissionState();
-    },
-
-    answerPermissionForSession(sessionId, optionId, backendId) {
-      const index = pendingPermissions.findIndex(
-        (pending) =>
-          pending.sessionId === sessionId &&
-          (backendId
-            ? pending.backendId === backendId
-            : pending.backendId === backendScope()),
-      );
-      if (index < 0) {
-        if (!backendId) return false;
-        return false;
-      }
-      const [first] = pendingPermissions.splice(index, 1);
-      attentionItems = removeAttentionItem(attentionItems, first.attentionId);
-      publishAttention();
-      const chosen = first.request.options.find(
-        (option) => option.optionId === optionId,
-      );
-      const selected = Boolean(chosen);
-      const allowed = Boolean(
-        chosen && String(chosen.kind ?? optionId).startsWith("allow"),
-      );
-      recordApproval(allowed);
-      recordApprovalTrace({
-        sessionId: first.sessionId,
-        backendId: first.backendId,
-        title: first.request.toolCall?.title ?? "",
-        ...(chosen?.kind ? { optionKind: String(chosen.kind) } : {}),
-        decision: selected ? (allowed ? "allowed" : "rejected") : "cancelled",
-      });
-      first.resolve(
-        selected
-          ? { outcome: { outcome: "selected", optionId } }
-          : { outcome: { outcome: "cancelled" } },
-      );
-      syncPermissionState();
-      return true;
-    },
-
     async dictationAvailability() {
       try {
         const conn = await ensureConnection();
@@ -5108,41 +5060,18 @@ function createState(
       );
     },
 
-    rejectPermission() {
-      if (get().readOnly) return;
-      const current = get().permission;
-      const target = current?.sessionId ?? get().currentId;
-      if (!target) return;
-      const pending = pendingPermissions.find(
-        (item) =>
-          item.sessionId === target &&
-          item.backendId === (current?.backendId ?? backendScope()),
-      );
-      if (!pending) return;
-      const rejectOption = pending.request.options.find(
-        (option) =>
-          option.kind === "reject_once" || option.kind === "reject_always",
-      );
-      get().answerPermissionForSession(
-        target,
-        rejectOption?.optionId ?? "",
-        pending.backendId,
-      );
-      syncPermissionState();
-    },
-
-    async answerElicitation(content) {
-      resolveElicitation("accept", content);
-    },
-
-    async declineElicitation() {
-      resolveElicitation("decline");
-    },
-
-    async cancelElicitation() {
-      resolveElicitation("cancel");
-    },
-
+    ...createPermissionActions({
+      get,
+      getPending: () => pendingPermissions,
+      getAttentionItems: () => attentionItems,
+      setAttentionItems: (items) => {
+        attentionItems = items;
+      },
+      publishAttention,
+      backendScope,
+      syncPermissionState,
+      resolveElicitation,
+    }),
     dismissOAuth() {
       set({ oauth: null });
     },
