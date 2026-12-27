@@ -48,6 +48,9 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
+# Shared patch line-ending normalization (see scripts/patch-eol.ps1).
+. (Join-Path $PSScriptRoot 'patch-eol.ps1')
+
 if (-not $PatchDir) { $PatchDir = Join-Path $Root 'patches\goose' }
 if (-not $WorkDir) { $WorkDir = Join-Path $Root '.build\patch-compat' }
 
@@ -160,11 +163,9 @@ try {
     New-Item -ItemType Directory -Force -Path $normalizedDir | Out-Null
     foreach ($patch in $patches) {
         # Patches generated with PowerShell's `>` redirection carry CRLF, while
-        # a clean checkout is LF. Normalize the patch, not the target tree.
-        $normalized = Join-Path $normalizedDir $patch.Name
-        $text = [System.IO.File]::ReadAllText($patch.FullName)
-        $text = $text -replace "`r`n", "`n" -replace "`r", "`n"
-        [System.IO.File]::WriteAllText($normalized, $text, (New-Object System.Text.UTF8Encoding($false)))
+        # a clean checkout is LF. Normalize the patch, not the target tree
+        # (shared with scripts/build-goose.ps1, see scripts/patch-eol.ps1).
+        $normalized = Get-NormalizedPatchFile -PatchPath $patch.FullName -OutDir $normalizedDir
 
         $check = Invoke-Git @('-C', $dest, 'apply', '--check', $normalized)
         if ($check.Code -ne 0) {

@@ -76,6 +76,7 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 ## 约定
 
 - **i18n**：任何用户可见字符串都走 `ui/src/i18n.ts`，中英文成对添加；`i18n.test.ts` 会扫描源码检查漏译。
+- **i18n 的两类豁免**（有意为之，不是漏译，评审时别当缺陷报）：① 语言切换入口的文案本身要显示「目标语言」（`App.tsx` 命令面板的「切换到中文」/「Switch to English」）；② 渲染端统一 `t(command.title)` 的命令标题表里，中文标题即 i18n 键。其它任何位置出现用户可见中文字面量都是漏译。
 - **脱敏三处一致**：`ui/src/redaction.ts`、`apps/desktop/src-tauri/src/redaction.rs`、`patches/goose/*-redact-token-patterns.patch` 的规则必须同步，`scripts/check-redaction-parity.ps1` 会比对。
 - **引擎设置**：`ui/src/settings/engine.json` 是唯一清单；`docs/engine-settings.md` 由 `scripts/check-engine-settings.mjs --write` 生成，改清单而不是改生成物。
 - **UI 测试**：与源码同目录的 `*.test.ts(x)`，用 Testing Library；不要只测纯函数而漏掉交互路径。

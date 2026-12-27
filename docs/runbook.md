@@ -101,6 +101,8 @@ $env:GIT_CONFIG_VALUE_0 = 'https://github.com/aaif-goose/goose'
 
 不要改 `.build/goose` 的 remote 来达到同样目的：缺少 `.git` 时 `build-goose.ps1` 会重新 `init` 并把 origin 设回硬编码地址。没有不设镜像也能离线的退路——既不放开 GitHub 也不设 `insteadOf` 时，两处取上游都会失败；该变量只影响本机取上游（补丁兼容与 sidecar 重建），不影响产品运行。
 
+**上游信任模型**：构建信任完全押在 fork `https://github.com/aaif-goose/goose` 的内容上——`build-goose.ps1` 把 origin 硬编码为该地址（`:56`，无 `-RepoUrl` 参数），侧车二进制由该源码树加 `patches/goose/` 产出，因此 fork 拥有者等价于二进制供应链的上游。现有缓解是 `build-goose.ps1:66-71` 的 tag ↔ pinned commit 双向校验：tag `v1.64.0` 被移动或内容与 pin 的 commit `360f14ee` 不符时构建会响亮失败，而不是静默构建出别的代码。因此信任边界是「上游内容被 pin 住、tag 移动会失败」，而不是「上游可信」；升级上游必须同时更新 pin 并重跑 `scripts/test-goose-patches.ps1 -Full`。本机用 `insteadOf` 重写到镜像时，镜像内容同样必须与 pin 的 commit 一致，否则校验会拦住——镜像不改变信任模型，只改变取源路径。
+
 ## 4. 可重复的补丁循环
 
 1. 在 `patches/goose/` 修改或新增 patch；

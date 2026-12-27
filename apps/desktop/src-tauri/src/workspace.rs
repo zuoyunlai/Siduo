@@ -1182,6 +1182,152 @@ mod tests {
         fs::remove_dir_all(root).ok();
     }
 
+    /// FR-014: the root itself and everything below it is inside; a sibling
+    /// that merely shares the name prefix is not.
+    #[test]
+    fn containment_folds_case_and_rejects_sibling_prefixes() {
+        let root = temp_workspace();
+        let sibling = root.with_file_name(format!(
+            "{}-sibling",
+            root.file_name().unwrap().to_string_lossy()
+        ));
+        fs::create_dir_all(&sibling).unwrap();
+        let outside = temp_workspace();
+
+        assert!(path_is_within(&root, &root));
+        assert!(path_is_within(&root, &root.join("README.md")));
+        assert!(path_is_within(&root, &root.join("src/main.rs")));
+        assert!(!path_is_within(&root, &sibling));
+        assert!(!path_is_within(&root, &outside));
+        assert!(!path_is_within(&root, root.parent().unwrap()));
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(sibling).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    /// FR-014: `open_path` may only open something inside the active workspace.
+    #[test]
+    fn open_path_targets_must_stay_inside_the_active_workspace() {
+        let state = crate::workspace_scope::test_backend_state();
+        let root = temp_workspace();
+        let outside = temp_workspace();
+        let root_path = root.to_str().unwrap();
+        let inside = root.join("README.md");
+        let outside_file = outside.join("README.md");
+
+        // No active workspace yet: fail closed.
+        assert!(require_within_active_workspace(&state, &inside).is_err());
+
+        state.set_active_workspace(Some(root_path.to_string()));
+        assert!(require_within_active_workspace(&state, &inside).is_ok());
+        assert!(require_within_active_workspace(&state, &root).is_ok());
+        assert!(require_within_active_workspace(&state, &outside_file).is_err());
+        assert_eq!(
+            require_within_active_workspace(&state, &outside_file).unwrap_err(),
+            "路径必须位于活动工作区内"
+        );
+
+        state.set_active_workspace(None);
+        assert!(require_within_active_workspace(&state, &inside).is_err());
+
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    /// FR-014: the guard has to run before Explorer is started.
+    #[test]
+    fn open_path_checks_the_active_workspace_before_spawning_explorer() {
+        let source = include_str!("workspace.rs").replace("\r\n", "\n");
+        let start = source
+            .find("\npub fn open_path(")
+            .expect("no open_path in the source");
+        let rest = &source[start + 1..];
+        let end = rest.find("\n}").unwrap_or(rest.len());
+        let body = &rest[..end];
+        let guard = body
+            .find("require_within_active_workspace(&")
+            .expect("open_path lost its active-workspace guard");
+        let touched = body
+            .find("Command::new(\"explorer\")")
+            .expect("open_path no longer starts Explorer");
+        assert!(
+            guard < touched,
+            "open_path checks the active workspace only after Explorer was started"
+        );
+    }
+
+    /// FR-014: the listing commands that read the workspace root must check it
+    /// against the active workspace before they read anything.
+    #[test]
+    fn the_workspace_listing_commands_check_the_active_root() {
+        let watch_source = include_str!("workspace_watch.rs").replace("\r\n", "\n");
+        let hooks_source = include_str!("hooks_info.rs").replace("\r\n", "\n");
+        let agents_source = include_str!("claude_agents.rs").replace("\r\n", "\n");
+        for (source, signature, action) in [
+            (watch_source, "pub fn watch_workspace(", "watch("),
+            (hooks_source, "pub fn list_hooks(", "collect_hooks("),
+            (
+                agents_source,
+                "pub fn list_claude_agents(",
+                "collect_claude_agents(",
+            ),
+        ] {
+            let start = source
+                .find(&format!("\n{signature}"))
+                .unwrap_or_else(|| panic!("no {signature} in the source"));
+            let rest = &source[start + 1..];
+            let end = rest.find("\n}").unwrap_or(rest.len());
+            let body = &rest[..end];
+            let guard = body
+                .find("require_active_workspace(&")
+                .unwrap_or_else(|| panic!("{signature} lost its active-workspace guard"));
+            let touched = body
+                .find(action)
+                .unwrap_or_else(|| panic!("{signature} no longer calls {action}"));
+            assert!(
+                guard < touched,
+                "{signature} checks the active workspace only after {action} ran"
+            );
+        }
+    }
+
+    /// Explorer's `/select,` switch only works with a quoted path, and it does
+    /// not understand the `\\?\` verbatim prefix `canonicalize` adds.
+    #[test]
+    fn the_explorer_select_switch_quotes_the_path() {
+        let root = temp_workspace();
+        let target = root.join("a file with spaces.md");
+        fs::write(&target, "x").unwrap();
+        let canonical = target.canonicalize().unwrap();
+
+        let arg = explorer_select_arg(&canonical);
+        assert!(arg.starts_with("/select,\""), "{arg}");
+        assert!(arg.ends_with('"'), "{arg}");
+        let quoted = &arg["/select,\"".len()..arg.len() - 1];
+        assert!(
+            !quoted.starts_with(r"\\?\"),
+            "the verbatim prefix confuses Explorer: {quoted}"
+        );
+        assert!(quoted.ends_with("a file with spaces.md"), "{quoted}");
+
+        assert_eq!(
+            explorer_path(Path::new(r"\\?\C:\Users\me\a.txt")),
+            r"C:\Users\me\a.txt"
+        );
+        assert_eq!(
+            explorer_path(Path::new(r"\\?\UNC\server\share\a.txt")),
+            r"\\server\share\a.txt"
+        );
+        // A quote inside the path must not be able to close the argument.
+        assert_eq!(
+            explorer_select_arg(Path::new(r#"C:\a\"b"#)),
+            r#"/select,"C:\a\b""#
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn lists_directories_before_files() {
         let root = temp_workspace();
@@ -2635,6 +2781,71 @@ fn shell_target(path: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 
+/// FR-014: whether `target` is the workspace root itself or lives inside it.
+///
+/// Both sides go through [`crate::workspace_trust::normalize_key`], so the
+/// comparison folds Windows case and trailing separators the same way the
+/// active-root check does. The trailing separator on the prefix keeps a
+/// sibling directory (`root-old`) from passing as a child of `root`.
+fn path_is_within(root: &Path, target: &Path) -> bool {
+    let root_key = crate::workspace_trust::normalize_key(root);
+    let target_key = crate::workspace_trust::normalize_key(target);
+    if target_key == root_key {
+        return true;
+    }
+    let prefix = if root_key.ends_with(std::path::MAIN_SEPARATOR) {
+        root_key.clone()
+    } else {
+        format!("{root_key}{}", std::path::MAIN_SEPARATOR)
+    };
+    target_key.starts_with(&prefix)
+}
+
+/// FR-014: `open_path` hands an *absolute* path to the local shell, so the
+/// active-root equality check the file commands use does not apply -- the
+/// target has to be *inside* the active workspace root instead. An injected
+/// renderer must not be able to ask Explorer to open any local file.
+fn require_within_active_workspace(
+    state: &crate::goose::BackendState,
+    target: &Path,
+) -> Result<(), String> {
+    let Some(active) = state.active_workspace() else {
+        return Err("尚未确定活动工作区，拒绝访问工作区文件".to_string());
+    };
+    let root = Path::new(&active)
+        .canonicalize()
+        .map_err(|_| "活动工作区路径无效".to_string())?;
+    if path_is_within(&root, target) {
+        Ok(())
+    } else {
+        Err("路径必须位于活动工作区内".to_string())
+    }
+}
+
+/// Explorer parses its own command line and does not understand the `\\?\`
+/// verbatim prefix that `canonicalize` adds, so the path is handed over in
+/// the plain DOS spelling. Windows file names cannot contain a `"`, but a
+/// path that does anyway is stripped of them so it cannot break out of the
+/// quoted argument.
+fn explorer_path(path: &Path) -> String {
+    let text = path.to_string_lossy().replace('/', "\\");
+    let text = match text.strip_prefix(r"\\?\UNC\") {
+        Some(rest) => format!(r"\\{rest}"),
+        None => text
+            .strip_prefix(r"\\?\")
+            .unwrap_or(text.as_str())
+            .to_string(),
+    };
+    text.replace('"', "")
+}
+
+/// Explorer's `/select,` switch only selects the file when the path after the
+/// comma is quoted, so the switch is built exactly as it has to reach the
+/// command line.
+fn explorer_select_arg(path: &Path) -> String {
+    format!("/select,\"{}\"", explorer_path(path))
+}
+
 #[tauri::command]
 pub fn open_path(
     state: tauri::State<'_, crate::goose::BackendState>,
@@ -2642,10 +2853,13 @@ pub fn open_path(
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
     let target = shell_target(&path)?;
+    // FR-014: the target is an absolute path, so it must land inside the
+    // active workspace root instead of matching it.
+    require_within_active_workspace(&state, &target)?;
     #[cfg(windows)]
     {
         std::process::Command::new("explorer")
-            .arg(&target)
+            .arg(explorer_path(&target))
             .spawn()
             .map_err(|error| error.to_string())?;
         Ok(())
@@ -2665,8 +2879,15 @@ pub fn reveal_path(
     let target = shell_target(&path)?;
     #[cfg(windows)]
     {
+        // Explorer parses its own command line: it honours `/select,` only
+        // when the path after the comma is quoted, and it does not understand
+        // the `\\?\` verbatim prefix. Rust's own argument quoting would wrap
+        // the whole switch in quotes and escape the inner ones -- which
+        // Explorer rejects -- so the switch goes onto the command line
+        // exactly as it is built here.
+        use std::os::windows::process::CommandExt;
         std::process::Command::new("explorer")
-            .arg(format!("/select,{}", target.display()))
+            .raw_arg(explorer_select_arg(&target))
             .spawn()
             .map_err(|error| error.to_string())?;
         Ok(())

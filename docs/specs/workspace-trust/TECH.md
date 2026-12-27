@@ -14,6 +14,7 @@
 - `ui/src/state/store.ts`：工作区切换时的信任提示流程、快照状态与活动工作区同步。
 - `ui/src/components/WorkspaceTrustDialog.tsx`、`WorkspaceTrustBanner.tsx`、`WorkspaceTrustBannerGate.tsx`：首次提示、横幅与说明。
 - `ui/src/components/settings/WorkspaceTrustSettings.tsx`：信任列表与切换。
+- `apps/desktop/src-tauri/src/workspace_watch.rs`、`hooks_info.rs`、`claude_agents.rs`：工作区监听、hooks 与 agents 列举，2026-12-27 起同样受活动工作区根约束（FR-014）。
 
 ## 方案要点
 
@@ -28,6 +29,7 @@
 - 宿主入口统一判定：`lsp` 诊断、技能投影与移除、仓库 MCP 导入、HTML 预览在副作用前调用 `require_trusted` / `is_trusted`；`workspace_trust.rs` 的结构测试锁定守卫先于动作（FR-011）。
 - 活动工作区根：界面在 `setWorkspace`、`enterScope`、连接初始化、后端切换与并行扇出切换工作区时调用 `workspace_set_active`（远程 scope 传 `None`）；文件与 git 命令比较规范化后的根，缺失或不一致即拒绝（FR-012）。信任根与活动根是两层：前者决定项目内容是否加载/执行，后者限制渲染层能把文件命令指向哪里。
 - git 面板只读命令统一经 `platform::git_command`（禁 fsmonitor、禁系统配置），`git_diff` 加 `--no-ext-diff --no-textconv`，避免仓库配置的 diff/textconv 驱动执行命令。
+- 工作区监听、hooks 与 agents 列举的入参是工作区根，与文件命令同口径比较规范化后的活动根（FR-014）。`open_path` 的入参是任意绝对路径，改为要求目标落在活动工作区根之内：`workspace.rs` 的 `resolve_within` 已提供「相对路径 + 根」的 containment 判定，`open_path` 复用同一套根内解析而不是新写一套包含检查。`reveal_path` 保持只挡 UNC：设置页的「数据目录 / 后端目录 / 日志」按钮定位的是工作区外的本机目录，加活动根约束会破坏该功能。
 - 未选方案：每次加载实时读注册表；这会让已创建会话在注册表变化后改变行为，违背快照语义。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
 
 ## 宪法检查

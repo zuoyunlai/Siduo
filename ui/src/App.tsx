@@ -842,6 +842,11 @@ export default function App() {
     [workspace, currentId, listAgentMentions],
   );
 
+  // The truncation marker is user-visible text and also part of the prompt
+  // sent to the model, so it is localized. It is resolved to a string here
+  // (its value only changes with the language) instead of closing over `t`
+  // inside the callback below, which would keep a stale language.
+  const truncatedMarker = t("[内容已截断]");
   const attachMention = useCallback(
     async (entry: MentionEntry): Promise<PromptAttachment | null> => {
       if (!isTauri() || !workspace || entry.kind === "agent") return null;
@@ -876,12 +881,12 @@ export default function App() {
             ? `${entry.path}:${entry.line}`
             : entry.path,
         path: entry.path,
-        text: limited.truncated
-          ? `${limited.text}\n\n[内容已截断]`
-          : limited.text,
+          text: limited.truncated
+            ? `${limited.text}\n\n${truncatedMarker}`
+            : limited.text,
       });
     },
-    [workspace],
+    [workspace, truncatedMarker],
   );
 
   const openAttachment = useCallback((attachment: PromptAttachment) => {

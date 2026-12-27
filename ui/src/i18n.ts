@@ -99,6 +99,8 @@ const EN: Record<string, string> = {
     "Ask a temporary question based on this conversation; discarded when closed",
   "基于当前会话开启临时分叉，关闭后即丢弃。":
     "Start a temporary fork of this conversation; it is discarded when closed.",
+  "当前后端不支持分叉会话":
+    "This backend does not support forking a session",
   "开始侧边对话": "Start side chat",
   "正在创建侧边对话…": "Starting side chat…",
   "侧边对话失败：{message}": "Side chat failed: {message}",
@@ -217,6 +219,7 @@ const EN: Record<string, string> = {
   "图片不能超过 5 MB": "Images must be 5 MB or smaller",
   "文本文件不能超过 512 KB": "Text files must be 512 KB or smaller",
   "附件最多 20 个": "At most 20 attachments",
+  "[内容已截断]": "[Content truncated]",
   "约 {count} tokens": "~{count} tokens",
   "读取文件失败": "Could not read the file",
   "停止": "Stop",
@@ -562,6 +565,7 @@ const EN: Record<string, string> = {
     "No text reply in this turn: the model only produced thinking or tool calls. Expand Thinking to inspect them, or send a message asking it to summarize the result.",
   "上一轮回复因连接中断而停止":
     "The previous reply stopped when the connection dropped",
+  "连接已断开，请重连": "The connection dropped; reconnect to continue",
   "模型目录": "Model catalog",
   "模型名称 {index}": "Model name {index}",
   "模型名称": "Model name",
@@ -1321,6 +1325,8 @@ const EN: Record<string, string> = {
   "{count} 个失败": "{count} failed",
   "只读连接：可以查看会话，不能发送消息或审批。":
     "Read-only connection: you can view the session but cannot send messages or approve actions.",
+  "只读连接无法创建会话": "A read-only connection cannot create a session",
+  "只读连接无法发送消息": "A read-only connection cannot send messages",
   "开始只读配对": "Start read-only pairing",
   "只读模式": "Read-only mode",
   "只读模式下只允许查看会话与版本，发送、审批、打开会话和运行计划都会被拒绝。":
@@ -1732,6 +1738,11 @@ const EN: Record<string, string> = {
   "更新说明": "Release notes",
   "仓库当前为私有，无法在线检查更新；可打开「版本发布」手动查看。":
     "This repository is private, so updates cannot be checked online. Open Releases to check manually.",
+  "更新检查超时": "Update check timed out",
+  "检查更新失败（HTTP {status}）": "Update check failed (HTTP {status})",
+  "无效的版本信息": "Invalid release information",
+  "仅桌面端支持自动安装更新":
+    "Automatic updates are only available in the desktop app",
   "扩展": "Extensions",
   "MCP 服务器": "MCP servers",
   "主题": "Theme",
@@ -2419,8 +2430,11 @@ const EN: Record<string, string> = {
     "Sent to terminal (lossy continuation); the source session is kept",
   "已在新会话继续（有损续接），原会话已保留":
     "Continued in a new session (lossy); the source session is kept",
+  "已在新后端线程继续（有损接力），源线程已保留":
+    "Continued in a new backend thread (lossy handoff); the source thread is kept",
   "请先在桌面端启动终端托管后端":
     "Start a terminal-hosted backend in the desktop app first",
+  "请先启动终端托管后端": "Start the terminal-hosted backend first",
   "跨后端接力": "Cross-backend handoff",
   "预览有损种子并在新线程继续": "Preview a lossy seed and continue in a new thread",
   "并行扇出后端": "Fan out across backends",
@@ -2438,6 +2452,7 @@ const EN: Record<string, string> = {
   "决策门": "Decision gate",
   "已决定：{answer}": "Resolved: {answer}",
   "answer_conflict：已有不同决议": "answer_conflict: a different answer already exists",
+  "answer_conflict：已有不同回答": "answer_conflict: a different reply already exists",
   "无效决议": "Invalid answer",
   "按后端用量与审计": "Usage and audit by backend",
   "暂无后端数据": "No backend data yet",

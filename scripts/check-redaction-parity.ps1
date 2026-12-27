@@ -27,10 +27,32 @@ if (($rustPatterns -join "`n") -ne ($uiPatterns -join "`n")) {
     throw "desktop and UI redaction patterns differ:`nrust:`n$($rustPatterns -join "`n")`nui:`n$($uiPatterns -join "`n")"
 }
 
-$patch = [IO.File]::ReadAllText($patchPath.FullName, [Text.Encoding]::UTF8)
-$missing = @($rustPatterns | Where-Object { -not $patch.Contains($_) })
-if ($missing.Count -gt 0) {
-    throw "sidecar redaction patch is missing patterns: $($missing -join ', ')"
+# The sidecar patch writes the same patterns as the alternatives of one
+# free-spacing regex (r"(?x) ... | ..."). Extract them pattern by pattern
+# instead of looking for the pattern strings anywhere in the file: a plain
+# "contains" check also passes when a pattern only shows up in a comment or
+# in an example, which would hide a patch that no longer redacts the token.
+$patchLines = [IO.File]::ReadAllLines($patchPath.FullName, [Text.Encoding]::UTF8)
+$patchPatterns = @()
+$inPatternBlock = $false
+foreach ($line in $patchLines) {
+    if (-not $inPatternBlock) {
+        if ($line -match '^\+\s*r"\(\?x\)') { $inPatternBlock = $true }
+        continue
+    }
+    if ($line -notmatch '^\+') { break }
+    $alternative = $line.Substring(1).Trim()
+    if ($alternative -match '^",?$') { break }
+    if ($alternative.StartsWith('|')) { $alternative = $alternative.Substring(1).Trim() }
+    if ($alternative) { $patchPatterns += $alternative }
+}
+$patchPatterns = @($patchPatterns | Sort-Object -Unique)
+
+if ($patchPatterns.Count -eq 0) {
+    throw "could not extract the token pattern block from $($patchPath.Name)"
+}
+if (($patchPatterns -join "`n") -ne ($rustPatterns -join "`n")) {
+    throw "sidecar redaction patch patterns differ:`npatch:`n$($patchPatterns -join "`n")`ndesktop:`n$($rustPatterns -join "`n")"
 }
 
 Write-Host "redaction patterns consistent: $($rustPatterns.Count)"

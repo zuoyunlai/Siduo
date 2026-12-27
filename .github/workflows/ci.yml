@@ -42,6 +42,14 @@ jobs:
         working-directory: ui
         run: npm ci
 
+      # The local npm mirror (npmmirror) does not implement the audit endpoint,
+      # so the official registry has to be addressed explicitly or the audit
+      # 404s. The audit is read-only: no --fix.
+      - name: Audit npm dependencies
+        shell: pwsh
+        working-directory: ui
+        run: npm audit --omit=dev --registry=https://registry.npmjs.org
+
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2
         with:
           tool: cargo-deny@0.22.3

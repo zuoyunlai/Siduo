@@ -77,7 +77,7 @@ mod workspace_trust;
 mod workspace_watch;
 mod zoder_mcp;
 
-use goose::{generate_token, prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
+use goose::{prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use std::sync::Mutex;
 use tauri::Emitter;
 use tauri::Manager;
@@ -112,12 +112,17 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         crate::log_warn!("audit", "failed to load persisted audit stats: {error}");
     }
 
-    let goose_bin = goose::resolve_goose_binary()
-        .map_err(|error| {
+    // A missing backend binary is fatal: without it the app has no backend to
+    // talk to, and the dialog is the only way the user learns why. The exit
+    // makes the error arm diverge, so the success path needs no fallback
+    // value that could hide a failed lookup.
+    let goose_bin = match goose::resolve_goose_binary() {
+        Ok(binary) => binary,
+        Err(error) => {
             platform::show_error_dialog("Zoder 启动失败", &error);
             std::process::exit(1);
-        })
-        .unwrap_or_default();
+        }
+    };
     let pid_file = root.join("goose-sidecar.pid");
     platform::kill_stale_sidecar(&pid_file)
         .map_err(|error| format!("无法清理旧的 Zoder 后端进程：{error}"))?;
@@ -150,7 +155,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         Err(error) => crate::log_error!("app", "failed to check sessions.db: {error}"),
     }
 
-    let token = generate_token();
+    let token = goose::try_generate_token()?;
     let broker = crate::secret_broker::SecretBroker::start()
         .map_err(|error| format!("无法启动密钥代理：{error}"))?;
     let cwd = match std::env::var("ZODER_WORKSPACE") {
@@ -414,7 +419,14 @@ fn spawn_sidecar_monitor(app: &tauri::App) {
         let state = monitor.state::<BackendState>();
         let mut guard = match state.child.lock() {
             Ok(guard) => guard,
-            Err(_) => return,
+            // A poisoned lock means some other thread panicked while holding
+            // it. Returning here would end the monitor for the rest of the
+            // session: a sidecar that dies would no longer be noticed, the
+            // stale port would stay in `state.port`, and the ticket proxy
+            // would keep forwarding the UI's secret to a port another process
+            // may have taken over. The other two monitors treat the same
+            // error as a skip, so this one does too.
+            Err(_) => continue,
         };
         if let Some(child) = guard.as_mut() {
             if child.try_wait().ok().flatten().is_some() {

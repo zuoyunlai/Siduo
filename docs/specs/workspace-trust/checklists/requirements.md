@@ -38,6 +38,7 @@
 - [x] CHK015 注册表在工作区外、工作区文件不能改变信任，写入不变量？[Coverage]
 - [x] CHK016 回滚写明移除提示/横幅与补丁，未设置注册表环境变量即全部信任？[Coverage]
 - [x] CHK017 非目标写明不按文件拦截、不限制已加载工具执行？[Coverage]
+- [x] CHK018 FR-014 的四个入口（工作区监听、hooks 列举、agents 列举、open_path）与 reveal_path 的例外边界都写明了拒绝条件？[Completeness]
 
 ## 备注
 

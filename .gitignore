@@ -1,6 +1,9 @@
 # scratch / evaluation artifacts
 .remember/
 eval/
+# provider-matrix transcripts (model sessions with tool output) stay local:
+# the legacy location under docs/ is tracked, so ignore it explicitly
+docs/evaluation/**/m2-runs/
 参考/
 # 研究 / 借鉴 / 反哺报告：仅本地参考，不入库
 *borrowing-report.md

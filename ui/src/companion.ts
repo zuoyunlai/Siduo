@@ -7,6 +7,13 @@ export interface CompanionEvent {
   at: string;
 }
 
+// The companion document is rendered in a sandboxed iframe with
+// `allow-scripts` only (no `allow-same-origin`), so from inside the frame
+// `window.location.origin` is the opaque "null" and the parent origin cannot
+// be read. `"*"` is therefore the only target that reaches the parent; the
+// receiving side checks `event.source === iframe.contentWindow` and
+// normalizes the payload (see CompanionPanel), so only this frame's messages
+// are accepted. Do not drop the source check there.
 const BRIDGE_SCRIPT = `<script data-zoder-companion="1">
 document.addEventListener("click", function (event) {
   var target = event.target && event.target.closest

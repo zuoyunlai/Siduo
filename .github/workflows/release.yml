@@ -17,7 +17,7 @@ on:
           - preview
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ inputs.tag }}
@@ -27,6 +27,10 @@ jobs:
   installer:
     runs-on: windows-latest
     timeout-minutes: 300
+    # Only this job creates or deletes releases; the token write scope is
+    # scoped here so a future job added to this workflow stays read-only.
+    permissions:
+      contents: write
     env:
       AWS_LC_SYS_PREBUILT_NASM: '1'
       RUSTUP_TOOLCHAIN: stable

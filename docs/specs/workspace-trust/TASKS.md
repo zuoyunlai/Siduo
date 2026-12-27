@@ -18,3 +18,8 @@
 - [x] T011 [NFR-001] 注册表位于工作区之外（由 `apps/desktop/src-tauri/src/goose.rs` 传入路径），工作区内文件不能改变信任。
 - [x] T012 [P] [NFR-002] 未设置注册表环境变量时默认全部信任，保持上游行为。
 - [x] T013 [NFR-003] 旧会话缺少信任字段时默认信任，行为不变。
+
+## Phase 2: 收敛
+
+- [x] T014 [FR-014] 在 `apps/desktop/src-tauri/src/workspace_watch.rs`、`hooks_info.rs`、`claude_agents.rs` 的入口补活动工作区根校验，并在 `workspace.rs` 的 `open_path` 要求目标落在活动工作区根内；`reveal_path` 保持只挡 UNC。
+- [x] T015 [FR-014] 在 `apps/desktop/src-tauri/src/workspace.rs` 补「非活动工作区的监听/列举/打开被拒」与「`reveal_path` 对工作区外目录仍可用」的测试。

@@ -26,7 +26,9 @@ fn validate_collection_url(raw: &str) -> Result<Url, String> {
     Ok(url)
 }
 
-fn is_blocked_host(host: &str) -> bool {
+/// Shared with `theme_fetch.rs`: both refuse to download from a loopback or
+/// private address, so the classification lives in one place.
+pub(crate) fn is_blocked_host(host: &str) -> bool {
     if host.eq_ignore_ascii_case("localhost") {
         return true;
     }
@@ -69,7 +71,11 @@ fn is_blocked_ip(ip: IpAddr) -> bool {
 }
 
 /// DNS may resolve a public-looking name to a loopback or private address.
-async fn ensure_public_host(url: &Url) -> Result<Option<SocketAddr>, String> {
+///
+/// Shared with `theme_fetch.rs`: the theme download resolves the host of a
+/// redirect target the same way, so a name cannot answer with a public
+/// address here and with a private one when the request is made.
+pub(crate) async fn ensure_public_host(url: &Url) -> Result<Option<SocketAddr>, String> {
     let host = url
         .host_str()
         .ok_or_else(|| "地址缺少主机名".to_string())?

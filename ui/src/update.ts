@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
+import { translate } from "./i18n";
 import { getUpdateChannel, type UpdateChannel } from "./preferences";
 
 export interface ReleaseInfo {
@@ -14,6 +15,13 @@ export interface ReleaseInfo {
 const RELEASE_API =
   "https://api.github.com/repos/zuoyunlai/Zoder/releases/latest";
 const RELEASE_FALLBACK = "https://github.com/zuoyunlai/Zoder/releases/latest";
+const NATIVE_UPDATE_TIMEOUT_MS = 10_000;
+
+interface NativeUpdate {
+  version: string;
+  currentVersion: string;
+  body: string;
+}
 
 export function normalizeVersion(value: string): string {
   return value.trim().replace(/^v/i, "");
@@ -44,22 +52,45 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return compareVersions(latest, current) > 0;
 }
 
+/**
+ * The native updater may hang, so the call races a timeout.
+ *
+ * Two things have to be cleaned up: the timer must not outlive the check (it
+ * used to fire ten seconds after a successful answer), and a result that
+ * arrives after the timeout already won has to be ignored explicitly instead
+ * of surfacing as an unhandled rejection.
+ */
+async function checkNativeUpdate(
+  channel: UpdateChannel,
+): Promise<NativeUpdate | null> {
+  const nativeUpdate = invoke<NativeUpdate | null>("check_update", { channel });
+  // A late failure arrives after the timeout already rejected; it is marked
+  // as handled here so it never reaches the caller as an unhandled rejection.
+  nativeUpdate.catch(() => undefined);
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      nativeUpdate,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(translate("更新检查超时"))),
+          NATIVE_UPDATE_TIMEOUT_MS,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
 export async function fetchLatestRelease(
   fetcher: typeof fetch = fetch,
   channel: UpdateChannel = getUpdateChannel(),
 ): Promise<ReleaseInfo> {
   if (isTauri()) {
     try {
-      const update = await Promise.race([
-        invoke<{
-          version: string;
-          currentVersion: string;
-          body: string;
-        } | null>("check_update", { channel }),
-        new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error("更新检查超时")), 10_000);
-        }),
-      ]);
+      const update = await checkNativeUpdate(channel);
       const version = update?.version ?? (await getVersion().catch(() => "0.0.0"));
       return {
         version: normalizeVersion(version),
@@ -84,12 +115,16 @@ export async function fetchLatestRelease(
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(`检查更新失败（HTTP ${response.status}）`);
+      throw new Error(
+        translate("检查更新失败（HTTP {status}）", {
+          status: response.status,
+        }),
+      );
     }
 
     const data = (await response.json()) as Record<string, unknown>;
     if (typeof data.tag_name !== "string" || !data.tag_name.trim()) {
-      throw new Error("无效的版本信息");
+      throw new Error(translate("无效的版本信息"));
     }
 
     return {
@@ -113,7 +148,7 @@ export async function installNativeUpdate(
   channel: UpdateChannel = getUpdateChannel(),
 ): Promise<void> {
   if (!isTauri()) {
-    throw new Error("仅桌面端支持自动安装更新");
+    throw new Error(translate("仅桌面端支持自动安装更新"));
   }
   await invoke("install_update", { channel });
 }

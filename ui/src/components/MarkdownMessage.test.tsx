@@ -49,15 +49,30 @@ describe("MarkdownMessage", () => {
     expect(pre).not.toHaveClass("whitespace-pre-wrap");
   });
 
-  it("renders images lazily without a referrer", () => {
+  it("renders local images lazily without a referrer", () => {
+    render(<MarkdownMessage text={"![shot](assets/shot.png)"} />);
+
+    const image = screen.getByRole("img", { name: "shot" });
+    expect(image).toHaveAttribute("src", "assets/shot.png");
+    expect(image).toHaveAttribute("loading", "lazy");
+    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+    expect(image.className).toContain("max-w-full");
+  });
+
+  it("does not render remote images", () => {
     render(
       <MarkdownMessage text={"![shot](https://example.com/shot.png)"} />,
     );
 
-    const image = screen.getByRole("img", { name: "shot" });
-    expect(image).toHaveAttribute("loading", "lazy");
-    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
-    expect(image.className).toContain("max-w-full");
+    expect(document.querySelector("img")).toBeNull();
+  });
+
+  it("renders inline images", () => {
+    const inline = "data:image/png;base64,iVBORw0KGgo=";
+    render(<MarkdownMessage text={`![inline](${inline})`} />);
+
+    const image = screen.getByRole("img", { name: "inline" });
+    expect(image).toHaveAttribute("src", inline);
   });
 
   it("does not render raw html", () => {

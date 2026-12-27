@@ -1,6 +1,9 @@
-﻿param(
+param(
     [string]$TaskNames = 'read,edit,recover',
-    [string]$OutDir = 'docs/evaluation/m2-runs'
+    # The transcripts are model sessions including tool output; keep them in an
+    # ignored directory (eval/ and logs/ are ignored) instead of the tracked
+    # docs/ tree.
+    [string]$OutDir = 'eval/provider-matrix'
 )
 
 $ErrorActionPreference = 'Stop'

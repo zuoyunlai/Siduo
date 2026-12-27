@@ -744,11 +744,17 @@ function createState(
       );
     }, PROMPT_WATCHDOG_INTERVAL_MS);
     try {
-      return await Promise.race([
-        conn.prompt(sessionId, content),
-        closedSignal ?? Promise.resolve(),
-        inactivity,
-      ]);
+      // Capture the close signal *before* starting the prompt: a connection
+      // that closes while the prompt starts clears `closedSignal`, and reading
+      // it afterwards would miss the close and leave the turn waiting forever.
+      // Only race a signal that exists -- the old `?? Promise.resolve()`
+      // fallback resolved the race immediately and treated the turn as
+      // finished when no connection had been established.
+      const closed = closedSignal;
+      const prompt = conn.prompt(sessionId, content);
+      const racers: Promise<unknown>[] = [prompt, inactivity];
+      if (closed) racers.push(closed);
+      return await Promise.race(racers);
     } finally {
       clearInterval(watchdog);
     }

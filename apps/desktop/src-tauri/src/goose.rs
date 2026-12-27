@@ -368,12 +368,20 @@ impl BackendState {
 
 use rand::TryRngCore;
 
-pub fn generate_token() -> String {
+/// Fallible token generation: the OS RNG can fail, and the startup path
+/// reports that through its normal error channel instead of panicking.
+pub fn try_generate_token() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng
         .try_fill_bytes(&mut bytes)
-        .expect("OS RNG unavailable");
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+        .map_err(|error| format!("系统随机源不可用：{error}"))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Infallible convenience wrapper for the many non-startup call sites that
+/// mint ephemeral ids/tickets. `initialize_backend` uses the fallible form.
+pub fn generate_token() -> String {
+    try_generate_token().expect("OS RNG unavailable")
 }
 
 fn sweep_stale_temps(dir: &Path) {

@@ -372,6 +372,10 @@ pub fn list_hooks(
     // home directory for hook definitions, so under a declared-remote scope it would
     // describe the wrong machine. Rejected invokes are already handled by the caller.
     crate::workspace_scope::require_local_scope(&backend)?;
+    // FR-014: the workspace root decides which `.claude` hooks are read, so it
+    // must be the root the user actually opened, not one an injected renderer
+    // picked.
+    crate::workspace::require_active_workspace(&backend, &workspace)?;
     Ok(collect_hooks(&workspace))
 }
 

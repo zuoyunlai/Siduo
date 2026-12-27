@@ -19,3 +19,10 @@
 - [x] T012 [NFR-003] 在 `ui/src/state/store.ts` 通过 ACP 会话模式与配置项接口切换模式与模型，并以服务端响应覆盖本地状态。
 - [x] T013 [FR-002] 在 `ui/e2e/fake-agent.mjs` 与 `ui/e2e/m0.spec.ts` 覆盖流式文本、工具卡、权限允许与主题导入。
 - [x] T014 [FR-011] 修正 `fetch_theme_url` 的参数名（`link` → `url`）并与界面调用对齐；`fetchThemeFromUrl` 保留底层失败原因；补跨语言契约测试（界面读取 Rust 源码断言参数名一致）与组件测试。
+
+## Phase 2: 收敛
+
+- [x] T015 [NFR-004] 在 `ui/src/i18n.ts` 补更新检查与附件截断的英文条目，`ui/src/update.ts` 与 `ui/src/App.tsx` 的对应文案改走 `translate()` / `t()`。
+- [x] T016 [NFR-004] 在 `ui/src/i18n.test.ts` 补守卫，确保 store 与 update 的用户可见错误文案不会静默失去翻译。
+- [x] T017 [NFR-005] 在 `apps/desktop/src-tauri/src/theme_fetch.rs` 按 `skill_collection.rs` 的模式逐跳校验重定向目标，拒绝 http 降级与回环/内网跳转。
+- [x] T018 [NFR-006] 在 `ui/src/components/MarkdownMessage.tsx` 对图片 src 做 scheme 校验，远程图片不渲染，与 `ui/src/exportHtml.tsx` 的导出策略一致。

@@ -6,6 +6,8 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $Clone = Join-Path $Root '.build\goose'
+$PatchDir = Join-Path $Root 'patches\goose'
+$ChainManifest = Join-Path $Root '.build\patch-chain.json'
 
 function Test-ShAvailable {
     $command = Get-Command sh -ErrorAction SilentlyContinue
@@ -20,6 +22,53 @@ function Test-ShAvailable {
 
 if (-not (Test-Path (Join-Path $Clone 'Cargo.toml'))) {
     throw "goose clone missing at $Clone; run scripts/build-goose.ps1 first"
+}
+
+# The tree under test must be the pinned upstream commit with the current
+# patch chain applied. Testing a tree built from an older patch set reports
+# green for changes that are no longer in patches/goose.
+$buildScript = Join-Path $Root 'scripts\build-goose.ps1'
+$buildText = [IO.File]::ReadAllText($buildScript, [Text.Encoding]::UTF8)
+if ($buildText -notmatch '(?m)^\s*\$Commit\s*=\s*''([^'']+)''') {
+    throw "could not read the pinned commit from $buildScript"
+}
+$pinnedCommit = $Matches[1]
+
+$head = "$(git -C $Clone rev-parse HEAD)".Trim()
+if ($LASTEXITCODE -ne 0 -or $head -ne $pinnedCommit) {
+    throw "goose checkout at $Clone is at '$head', expected pinned commit $pinnedCommit; run scripts/build-goose.ps1 -SkipBuild -SkipCopy first"
+}
+
+if (-not (Test-Path -LiteralPath $ChainManifest)) {
+    throw "patch chain record missing ($ChainManifest); run scripts/build-goose.ps1 -SkipBuild -SkipCopy to apply the current patches"
+}
+$chain = ([IO.File]::ReadAllText($ChainManifest, [Text.Encoding]::UTF8) | ConvertFrom-Json)
+if ($chain.commit -ne $pinnedCommit) {
+    throw "patch chain record was written for commit '$($chain.commit)', expected $pinnedCommit; run scripts/build-goose.ps1 -SkipBuild -SkipCopy first"
+}
+$recorded = @{}
+foreach ($property in $chain.patches.PSObject.Properties) {
+    $recorded[$property.Name] = $property.Value
+}
+$current = @{}
+Get-ChildItem -LiteralPath $PatchDir -Filter '*.patch' | Sort-Object Name | ForEach-Object {
+    $current[$_.Name] = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash.ToLowerInvariant()
+}
+$drift = @()
+foreach ($name in $current.Keys) {
+    if (-not $recorded.ContainsKey($name)) {
+        $drift += "$name (not part of the applied chain)"
+    } elseif ($recorded[$name] -ne $current[$name]) {
+        $drift += "$name (changed after the tree was built)"
+    }
+}
+foreach ($name in $recorded.Keys) {
+    if (-not $current.ContainsKey($name)) {
+        $drift += "$name (removed from patches/goose)"
+    }
+}
+if ($drift.Count -gt 0) {
+    throw "the applied goose tree does not match the current patches/goose directory: $($drift -join ', '); run scripts/build-goose.ps1 -SkipBuild -SkipCopy first"
 }
 
 if ($env:OS -eq 'Windows_NT' -and -not (Test-ShAvailable)) {

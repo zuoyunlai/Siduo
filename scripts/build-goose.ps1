@@ -12,6 +12,9 @@ if ($SkipBuild -and -not $SkipCopy) {
 }
 
 $Root = Split-Path -Parent $PSScriptRoot
+# Shared patch line-ending normalization (see scripts/patch-eol.ps1).
+. (Join-Path $PSScriptRoot 'patch-eol.ps1')
+
 $Tag = 'v1.64.0'
 # Pin the upstream commit; the tag is documentation and is cross-checked below.
 $Commit = '360f14ee4502bc815f57a632632dd516c983e816'
@@ -82,10 +85,23 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "git clean failed" }
 
     $applied = @()
+    # Scratch copies of the patches, normalized to LF (scripts/patch-eol.ps1).
+    $normalizedDir = Join-Path $Root '.build\patch-normalized'
+    # Record of the patch chain that produced this tree, so
+    # scripts/test-goose-patches.ps1 can prove the tree matches the current
+    # patches/ directory instead of an older chain. It is invalidated here:
+    # the tree below is rebuilt from scratch, so a stale record must not
+    # survive into the next test run.
+    $chainManifest = Join-Path $Root '.build\patch-chain.json'
+    Remove-Item -LiteralPath $chainManifest -Force -ErrorAction SilentlyContinue
     if (Test-Path -LiteralPath $PatchDir) {
         Get-ChildItem -LiteralPath $PatchDir -Filter '*.patch' | Sort-Object Name | ForEach-Object {
-            $patch = $_.FullName
             $patchName = $_.Name
+            # Apply an LF copy of the patch: a CRLF patch is rejected by
+            # `git apply` on an LF checkout, and with --ignore-whitespace it
+            # is accepted while silently injecting stray CRs into the patched
+            # lines. The file in patches/ is never modified.
+            $patch = Get-NormalizedPatchFile -PatchPath $_.FullName -OutDir $normalizedDir
             Write-Host "Applying $patchName"
             try {
                 git -C $Clone apply --check --ignore-whitespace -- $patch
@@ -103,6 +119,23 @@ try {
             $applied += $patchName
         }
     }
+
+    # Remember which patch bytes produced this tree.
+    $chain = [ordered]@{
+        commit  = $Commit
+        tag     = $Tag
+        patches = [ordered]@{}
+    }
+    foreach ($name in $applied) {
+        $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $PatchDir $name)).Hash
+        $chain.patches[$name] = $hash.ToLowerInvariant()
+    }
+    [IO.Directory]::CreateDirectory((Split-Path -Parent $chainManifest)) | Out-Null
+    [IO.File]::WriteAllText(
+        $chainManifest,
+        ($chain | ConvertTo-Json -Depth 4),
+        (New-Object System.Text.UTF8Encoding($false))
+    )
 
     if (-not $SkipBuild) {
         $env:RUSTUP_TOOLCHAIN = 'stable'

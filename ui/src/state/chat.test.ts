@@ -116,7 +116,11 @@ describe("streaming chat", () => {
 
     await store.getState().send("问题");
 
-    expect(store.getState().status).toBe("connecting");
+    // A socket that closes while the prompt starts must fail the turn the same
+    // way an asynchronous disconnect does: status "error" with the reconnect
+    // hint. It used to resolve as if the turn had completed.
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().error).toBe("连接已断开，请重连");
     expect(store.getState().items.at(-1)).toMatchObject({
       kind: "error",
       text: "连接已断开，正在重连…",
@@ -138,7 +142,7 @@ describe("streaming chat", () => {
 
     await store.getState().init();
     await store.getState().send("问题");
-    expect(store.getState().status).toBe("connecting");
+    expect(store.getState().status).toBe("error");
 
     await store.getState().init();
 

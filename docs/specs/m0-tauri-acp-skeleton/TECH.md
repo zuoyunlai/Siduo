@@ -15,13 +15,17 @@
 
 ## 方案要点
 
-- 主进程生成令牌与端口，以子进程环境隔离 sidecar 数据目录（FR-001）。
-- 界面侧不再吞掉底层失败原因：`fetchThemeFromUrl` 把命令返回的错误原文作为附加条目随本地化条目一起展示。
 - 主题链接导入由桌面端命令 `fetch_theme_url(url: String)` 拉取（页面侧 `fetch` 被发布版 CSP 拦住）：命令参数名与同仓 `fetch_skill_collection` / `fetch_remote_text` 一致取 `url`，界面 `invoke("fetch_theme_url", { url })` 传同名键；参数名错位会让 Tauri 在参数绑定阶段直接失败。
+- 界面侧不再吞掉底层失败原因：`fetchThemeFromUrl` 把命令返回的错误原文作为附加条目随本地化条目一起展示。
+
+- 主进程生成令牌与端口，以子进程环境隔离 sidecar 数据目录（FR-001）。
 - 传输层用一对流适配 WebSocket 帧；连接关闭与底层关闭汇入同一个只触发一次的通知（FR-006）。
 - 会话更新统一经 transcript 归约，工具调用按 id 去重，`session/load` 重放走同一归约（FR-002、FR-004）。
 - 权限请求只保留一个未决解析器；取消与关闭都以 cancelled 解析（FR-005）。
 - 主题校验按变量前缀白名单与值白名单；递归拒绝任何层级的 `css` / `html` 键；应用前记录并移除旧键（FR-007、NFR-002）。
+- 更新检查的错误文案集中在 `ui/src/update.ts`：文案键与英文条目放在 `ui/src/i18n.ts`，抛出时用 `translate()` 取当前语言，避免错误信息固定为中文（NFR-004）。附件截断标记同理，改走 `t()`。
+- 主题链接抓取的重定向逐跳校验复用 `skill_collection.rs` 的 `redirect_target` 模式：`reqwest` 用 `Policy::none()` 关闭自动跳转，由代码手动跟随并对每一跳校验目标（只允许 https），避免 https 降级到 http 或跳到回环/内网地址（NFR-005）。
+- Markdown 图片：`ui/src/components/MarkdownMessage.tsx` 的 `img` 组件只渲染本地与内联资源，远程 http/https 地址不渲染，与 `ui/src/exportHtml.tsx` 导出侧「Markdown 图片不渲染」的既有策略一致（NFR-006）。
 - 模式与模型下拉来自服务端返回的配置项，切换后以响应覆盖（NFR-003）。
 - 未选方案：让前端直连 sidecar 端口；这会暴露密钥并绕过主进程的生命周期管理。
 

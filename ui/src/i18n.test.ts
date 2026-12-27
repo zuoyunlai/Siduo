@@ -123,6 +123,27 @@ describe("i18n", () => {
     }
     expect(handCopied.sort()).toEqual([]);
   });
+
+  /**
+   * The store writes its user-visible error and notice sentences as plain
+   * Chinese literals and the render side looks them up by key equality
+   * (`t(item.text)`). A typo in the store therefore loses the translation
+   * silently, so every such literal is required to have an English entry.
+   */
+  it("has English entries for every Chinese store error/notice literal", () => {
+    const store = sources["./state/store.ts"] ?? "";
+    expect(store.length).toBeGreaterThan(0);
+
+    const missing = new Set<string>();
+    for (const match of store.matchAll(
+      /(?:error|notice)\s*:\s*"([^"\n]*)"/g,
+    )) {
+      const value = match[1];
+      if (!/[\u4e00-\u9fff]/.test(value)) continue;
+      if (!hasEnglishTranslation(value)) missing.add(value);
+    }
+    expect([...missing].sort()).toEqual([]);
+  });
 });
 
 describe("extension descriptions", () => {

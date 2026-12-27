@@ -44,6 +44,10 @@ pub fn watch_workspace(
     workspace: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&backend)?;
+    // FR-014: the watcher reports the directory structure of whatever it was
+    // told to watch, so the root must be the one the user actually opened --
+    // same rule as the other local path commands (audit S11).
+    crate::workspace::require_active_workspace(&backend, &workspace)?;
     let root = PathBuf::from(&workspace)
         .canonicalize()
         .map_err(|error| error.to_string())?;

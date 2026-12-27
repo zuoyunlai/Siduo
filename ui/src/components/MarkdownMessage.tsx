@@ -1,5 +1,9 @@
 import { isValidElement, memo, useState, type ReactNode } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, {
+  defaultUrlTransform,
+  type Components,
+  type UrlTransform,
+} from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
@@ -68,6 +72,40 @@ function safeHref(href: string | undefined): string | null {
   const value = href.trim();
   return SAFE_LINK.test(value) ? value : null;
 }
+
+/**
+ * NFR-006: an assistant reply may only reference local or inline images.
+ *
+ * A remote image would make the reader's browser fetch a third-party host,
+ * leaking the reader's IP to whoever produced the model output, so remote
+ * addresses never reach an `<img>` element.
+ */
+const REMOTE_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
+export function safeImageSrc(src: string | undefined): string | null {
+  if (!src) return null;
+  const value = src.trim();
+  if (!value) return null;
+  // Inline resources stay inside the message and never hit the network.
+  if (value.startsWith("data:image/")) return value;
+  // A scheme (http:, https:, file:, javascript:) points at a remote host.
+  if (REMOTE_SCHEME.test(value)) return null;
+  // A protocol-relative address ("//host/path") is remote as well.
+  if (value.startsWith("//")) return null;
+  return value;
+}
+
+/**
+ * react-markdown's default transform blanks every scheme it does not know,
+ * `data:` included, so inline images would never render. Images get their own
+ * check here; every other URL keeps the default behaviour.
+ */
+const safeUrlTransform: UrlTransform = (url, key, node) => {
+  if (key === "src" && node.tagName === "img") {
+    return safeImageSrc(url) ?? "";
+  }
+  return defaultUrlTransform(url);
+};
 
 type NodeWithPosition = {
   position?: { start?: { line?: number } };
@@ -141,9 +179,11 @@ const components: Components = {
     );
   },
   img({ src, alt }) {
+    const target = safeImageSrc(src);
+    if (!target) return null;
     return (
       <img
-        src={src}
+        src={target}
         alt={alt ?? ""}
         loading="lazy"
         referrerPolicy="no-referrer"
@@ -279,7 +319,11 @@ const REMARK_PLUGINS = [remarkGfm];
 function MarkdownMessageComponent({ text }: { text: string }) {
   return (
     <div className="markdown-body text-sm">
-      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={components}>
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        urlTransform={safeUrlTransform}
+        components={components}
+      >
         {text}
       </ReactMarkdown>
     </div>

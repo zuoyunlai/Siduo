@@ -217,6 +217,9 @@ pub fn list_claude_agents(
     // declared-remote scope must not get an answer describing this machine. The caller
     // already handles a rejected invoke, so no UI change is needed.
     crate::workspace_scope::require_local_scope(&backend)?;
+    // FR-014: the workspace root decides whose agents are listed, so it must be
+    // the root the user actually opened, not one an injected renderer picked.
+    crate::workspace::require_active_workspace(&backend, &workspace)?;
     Ok(collect_claude_agents(&workspace))
 }
 

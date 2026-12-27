@@ -139,7 +139,7 @@ function getHighlighter(language: string) {
   const loader = LANGUAGE_LOADERS[language];
   if (!loader) return Promise.reject(new Error(`unsupported language: ${language}`));
   if (!instance) {
-    instance = Promise.all([
+    const loading = Promise.all([
       import("shiki/core"),
       import("shiki/engine/javascript"),
       import("@shikijs/themes/github-light"),
@@ -162,7 +162,18 @@ function getHighlighter(language: string) {
           engine: createJavaScriptRegexEngine(),
         }) as unknown as import("shiki").Highlighter,
     );
-    highlighters.set(language, instance);
+    // A rejected load must not stay in the cache: caching the rejected promise
+    // would make every later attempt for this language fail until a restart.
+    // The entry is dropped on failure so the next call loads the language
+    // again, and the original rejection is rethrown unchanged.
+    const tracked = loading.catch((error: unknown) => {
+      if (highlighters.get(language) === tracked) {
+        highlighters.delete(language);
+      }
+      throw error;
+    });
+    highlighters.set(language, tracked);
+    instance = tracked;
   }
   return instance;
 }

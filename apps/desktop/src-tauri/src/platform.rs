@@ -141,7 +141,6 @@ pub(crate) fn git_command() -> std::process::Command {
     command
 }
 
-#[allow(dead_code)]
 fn parse_pid_file(contents: &str) -> Option<(u32, PathBuf)> {
     let mut lines = contents.lines();
     let pid = lines.next()?.trim().parse().ok()?;
