@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PromptResponse,
   SessionNotification,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "./acp/connection";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({

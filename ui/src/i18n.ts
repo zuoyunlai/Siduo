@@ -1039,6 +1039,26 @@ const EN: Record<string, string> = {
     "Skill content is long; split it into supporting files",
   "技能正文建议描述动作而不是具体工具名，便于跨后端复用":
     "Describe actions rather than tool names so the skill works across backends",
+  "正文疑似包含更新日志，建议移到 CHANGELOG，避免持续占用上下文":
+    "The body looks like it contains a changelog; move it to CHANGELOG to save context",
+  "正文预计占用约 {tokens} tokens":
+    "The body uses about {tokens} tokens",
+  "较原文无变化": "Unchanged from the original",
+  "较原文 +{delta} tokens": "+{delta} tokens vs the original",
+  "较原文 {delta} tokens": "{delta} tokens vs the original",
+  "技能体检": "Skill health",
+  "未发现需要关注的技能": "No skills need attention",
+  "{count} 项待关注": "{count} item(s) to review",
+  "暂无使用结果": "No results yet",
+  "有用 {useful} · 部分有效 {partial} · 没帮上 {failed}":
+    "Helpful {useful} · Partly {partial} · Not helpful {failed}",
+  "有效率 {rate}%": "{rate}% success rate",
+  "有用": "Helpful",
+  "部分有效": "Partly helpful",
+  "没帮上": "Not helpful",
+  "标记 {name} 结果为有用": "Mark {name} as helpful",
+  "标记 {name} 结果为部分有效": "Mark {name} as partly helpful",
+  "标记 {name} 结果为没帮上": "Mark {name} as not helpful",
   "技能已保存": "Skill saved",
   "帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。":
     "Implement a new feature: add an export button to the settings page and start writing.",

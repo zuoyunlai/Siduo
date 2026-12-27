@@ -6,7 +6,7 @@ import type {
   SessionInfo,
   SessionNotification,
   SessionUpdate,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";

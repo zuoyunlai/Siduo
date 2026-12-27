@@ -188,6 +188,22 @@ export function ChatPane({
     : [];
   const storeItems = useAppStore((state) => state.items);
   const items = useDeferredValue(itemsProp ?? storeItems);
+  // Tool cards are memoized. Hand each tool name one stable "always allow"
+  // callback instead of a fresh arrow every render: a streaming reply
+  // re-renders this pane often, and a new callback identity would re-render
+  // every tool card in the session on each chunk.
+  const alwaysAllowToolRef = useRef(onAlwaysAllowTool);
+  alwaysAllowToolRef.current = onAlwaysAllowTool;
+  const alwaysAllowHandlers = useRef(new Map<string, () => void>());
+  const alwaysAllowFor = (toolName: string | undefined) => {
+    if (!toolName) return undefined;
+    let handler = alwaysAllowHandlers.current.get(toolName);
+    if (!handler) {
+      handler = () => alwaysAllowToolRef.current?.(toolName);
+      alwaysAllowHandlers.current.set(toolName, handler);
+    }
+    return handler;
+  };
   const lastUser = useMemo(() => {
     for (let index = items.length - 1; index >= 0; index -= 1) {
       const item = items[index];
@@ -424,7 +440,7 @@ export function ChatPane({
                 onSwitchToApprove={onSwitchToApprove}
                 onAlwaysAllow={
                   onAlwaysAllowTool && item.toolName
-                    ? () => onAlwaysAllowTool(item.toolName!)
+                    ? alwaysAllowFor(item.toolName)
                     : undefined
                 }
                 onPreview={onPreviewTool}

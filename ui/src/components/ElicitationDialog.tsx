@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { CreateElicitationRequest } from "@agentclientprotocol/sdk";
+import type { CreateElicitationRequest } from "@agentclientprotocol/sdk/unstable";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 

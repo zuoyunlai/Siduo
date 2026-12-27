@@ -53,6 +53,8 @@
 | `local-control-events/` | 已实现 | 本地控制事件轮询与发布 |
 | `install-import-safety/` | 已实现 | 技能/配方导入冲突、哈希与来源、路径 containment、缓存与内置示例 |
 | `skill-layers/` | 已实现 | 技能来源层（项目/插件/全局/内置）与加载优先级 |
+| `skill-health/` | 已实现 | 生效技能只读体检摘要与编辑器上下文 Token 估算 |
+| `skill-feedback/` | 已实现 | 技能显式结果反馈（有用/部分有效/没帮上）与本地统计 |
 | `resumable-workflows/` | 已实现 | 本地可暂停、恢复与审批的分步工作流 |
 | `provider-reliability/` | 已实现 | 内置后端 fork、UTF-8/结构化 diff 与 provider 预设 |
 | `m0-rustcode-skeleton/` | 已实现 | 历史 RustCode M0 骨架（已被 Tauri+ACP 取代） |

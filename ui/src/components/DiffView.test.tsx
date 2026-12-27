@@ -1,6 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DiffView } from "./DiffView";
+import { computeLineDiff } from "../diff/lines";
+
+vi.mock("../diff/lines", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../diff/lines")>();
+  return { ...actual, computeLineDiff: vi.fn(actual.computeLineDiff) };
+});
 
 describe("DiffView", () => {
   afterEach(cleanup);
@@ -73,5 +79,27 @@ describe("DiffView", () => {
 
     expect(screen.getByText("big.txt")).toBeInTheDocument();
     expect(screen.getByText("文件过大，仅显示路径")).toBeInTheDocument();
+  });
+
+  it("only recomputes the line diff when the inputs change", () => {
+    const compute = vi.mocked(computeLineDiff);
+    compute.mockClear();
+    const view = render(
+      <DiffView path="src/a.ts" oldText={"a\nb\nc"} newText={"a\nx\nc"} />,
+    );
+    expect(compute).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "显示全部" }));
+    expect(compute).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <DiffView path="src/a.ts" oldText={"a\nb\nc"} newText={"a\nx\nc"} />,
+    );
+    expect(compute).toHaveBeenCalledTimes(1);
+
+    view.rerender(
+      <DiffView path="src/a.ts" oldText={"a\nb\nc"} newText={"a\ny\nc"} />,
+    );
+    expect(compute).toHaveBeenCalledTimes(2);
   });
 });

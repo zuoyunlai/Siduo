@@ -1,4 +1,4 @@
-import type { Stream } from "@agentclientprotocol/sdk";
+import type { Stream } from "@agentclientprotocol/sdk/unstable";
 
 export interface AcpSocket {
   send(data: string): void;

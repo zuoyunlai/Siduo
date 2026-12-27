@@ -27,6 +27,7 @@ test("applies a full Ztheme registry JSON", async ({ page }) => {
           background: "oklch(1 0 0)",
           primary: "oklch(0.6 0.1 200)",
           "chart-1": "oklch(0.5 0.1 1)",
+          "unknown-token": "x",
         },
       },
     }),
@@ -48,6 +49,11 @@ test("applies a full Ztheme registry JSON", async ({ page }) => {
       document.documentElement.style.getPropertyValue("--font-sans"),
     ),
   ).toBe("Inter, system-ui, sans-serif");
+  expect(
+    await page.evaluate(() =>
+      document.documentElement.style.getPropertyValue("--chart-1"),
+    ),
+  ).toBe("oklch(0.5 0.1 1)");
 });
 
 test("imports a theme from a Ztheme link", async ({ page }) => {

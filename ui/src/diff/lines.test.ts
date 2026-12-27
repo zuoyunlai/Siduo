@@ -56,4 +56,48 @@ describe("computeLineDiff", () => {
 
     expect(computeLineDiff("a", big)).toEqual({ lines: [], truncated: true });
   });
+
+  it("keeps line numbers when the change sits late in a long file", () => {
+    const lines = Array.from({ length: 2000 }, (_, index) => `line ${index}`);
+    const changed = [...lines.slice(0, 1995), "changed", ...lines.slice(1996)];
+
+    const result = computeLineDiff(lines.join("\n"), changed.join("\n"));
+
+    expect(result.truncated).toBe(false);
+    expect(result.lines).toHaveLength(2001);
+    expect(result.lines[0]).toEqual({
+      kind: "same",
+      text: "line 0",
+      oldLine: 1,
+      newLine: 1,
+    });
+    expect(result.lines[1995]).toEqual({
+      kind: "remove",
+      text: "line 1995",
+      oldLine: 1996,
+    });
+    expect(result.lines[1996]).toEqual({
+      kind: "add",
+      text: "changed",
+      newLine: 1996,
+    });
+    expect(result.lines[2000]).toEqual({
+      kind: "same",
+      text: "line 1999",
+      oldLine: 2000,
+      newLine: 2000,
+    });
+  });
+
+  it("keeps the remove-before-add tie-break on repeated lines", () => {
+    // Same content, different alignment of a removed repeated line. The walk
+    // prefers removing before adding, so the trailing line is the removed one.
+    const result = computeLineDiff("b\na\na", "a\na");
+
+    expect(result.lines).toEqual([
+      { kind: "remove", text: "b", oldLine: 1 },
+      { kind: "same", text: "a", oldLine: 2, newLine: 1 },
+      { kind: "same", text: "a", oldLine: 3, newLine: 2 },
+    ]);
+  });
 });

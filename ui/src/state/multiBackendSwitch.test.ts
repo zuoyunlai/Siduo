@@ -4,7 +4,7 @@ import type {
   CreateElicitationResponse,
   PromptResponse,
   SessionNotification,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import type { Bootstrap } from "../bootstrap";
 import { setFeatureEnabled } from "../features";

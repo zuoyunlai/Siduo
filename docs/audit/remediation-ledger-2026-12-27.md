@@ -74,3 +74,43 @@
 - 前端：`ui/src/update.ts`、`update.test.ts`、`App.tsx`、`i18n.ts`、`i18n.test.ts`、`highlight.ts`、`highlight.test.ts`、`components/MarkdownMessage.tsx`、`MarkdownMessage.test.tsx`、`state/store.ts`、`state/chat.test.ts`、`companion.ts`
 - Rust：`apps/desktop/src-tauri/src/{workspace.rs, workspace_watch.rs, hooks_info.rs, claude_agents.rs, theme_fetch.rs, skill_collection.rs, main.rs, goose.rs, secrets.rs, platform.rs}`
 - 脚本/CI/配置：`scripts/{build-goose.ps1, check-patch-compat.ps1, check-redaction-parity.ps1, run-provider-matrix.ps1, test-goose-patches.ps1, patch-eol.ps1}`、`.gitattributes`、`.gitignore`、`.github/dependabot.yml`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`
+
+## 追加：设置页多项卡在「加载中」（2026-12-27 20:00–20:35）
+
+- **现象**：应用运行中打开设置，Agent、技能、工具权限、提示词等多项停在「加载中…」或显示空列表；重启后先正常、过一会儿又复现，切换分页卡顿。
+- **根因**：不是设置接口失败。用 WebView2 远程调试（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`）连上运行中的页面，暂停主线程抓到调用栈为 `DiffView → computeLineDiff`，CPU 采样中 React 渲染占满；页面当时有 41 个 DiffView、共 31124 行（单块 1300–1750 行）。`computeLineDiff` 是 O(n×m) 的 LCS 动态规划且每次渲染都重算（未 `useMemo`、组件未 `memo`），聊天区在每次状态更新 / 流式输出时都要重算十几张 2000×2000 的表，主线程被占满，`invoke` / ACP 回调排不上号，设置页的异步加载因此一直「加载中」。
+- **影响**：只要当前会话包含较大的文件 diff（例如刚做过批量修订），界面在重渲染时就会卡顿甚至长时间无响应，设置页显示「加载中…」、工具权限/提示词为空。
+- **处置**：
+  - `ui/src/components/DiffView.tsx`：`DiffView` 包 `memo`，`computeLineDiff` 用 `useMemo([oldText, newText])` 缓存（组件自身状态切换不再重算）。
+  - `ui/src/diff/lines.ts`：先跳过公共前缀（与旧回溯的语义一致，含 remove-before-add 的平局取法）再做 DP，DP 表由装箱数组改 `Int32Array`；保留 2000 行截断上限。用 3 万组随机输入比对新旧实现，输出逐字节一致；2000 行后段改动由约 50ms 降到 <1ms。
+  - 测试：`ui/src/diff/lines.test.ts` 补长文件后段改动的行号/顺序与重复行平局用例；`ui/src/components/DiffView.test.tsx` 补「同输入重渲染不重算、状态切换不重算、输入变化才重算」用例。
+- **验证**：`npm --prefix ui test -- --run` 258 文件 / 2185 通过；`npm --prefix ui run build` exit 0；修复后重启同一 debug 构建实测：页面空闲 CPU 3 秒 0.05s，打开设置约 216ms 出内容，切换「通用/模型/工具权限/提示词/技能/Agent」点击处理 0ms，Agent 页无「加载中…」。
+- **状态**：已修复。
+- **备注**：20:28 重启的实例在 20:29:14 自动续跑未完成任务（`session/prompt`），「运行中」即任务在流式输出，正是该场景触发频繁重渲染。
+
+### 追加（二）：任务流式输出时仍卡顿 —— ToolCallCard 的 memo 被内联回调击穿（20:40–20:50）
+
+- **现象**：修掉 DiffView 后，任务「生成中」时打开设置仍会短暂显示「未找到工具 / 加载中…」，切换分页有顿挫感。
+- **取证**：用 `performance.measure` 打点统计流式期间 React 每次渲染耗时：`ChatPane` 10 次渲染共 2906ms（平均 ≈290ms/次），每次渲染里约 **361 个 `ToolCallCardComponent` 全部重渲染**（3617 次 / 10 次）；`PerformanceObserver('longtask')` 录到连续多个 450–580ms 长任务。
+- **根因**：`ToolCallCard` 虽然是 `memo(...)`，但 props 里的回调每次渲染都是新引用——`ChatPane` 给每张卡片传 `onAlwaysAllow={() => onAlwaysAllowTool(item.toolName!)}`（每渲染新建），`App` 又给 ChatPane 传 `onPreviewTool={(port) => void startPreview(port)}`、`onAlwaysAllowTool={(toolName) => …}`、`onUndoFiles={() => …}`（每次 App 渲染新建）。流式输出每个 chunk 触发重渲染时，整个会话几百张工具卡片的浅比较全部失败 → 全部重渲染 → 每轮 ~300ms + 提交 ~150ms。设置页的数据请求只是被这些长任务拖慢（`tools/list` 请求其实已发出并在 1–3s 内返回；`AutonomySettings` 在响应到达前显示「未找到工具」、`ExtensionSettings` 显示「加载中…」）。
+- **处置**：
+  - `ui/src/components/ChatPane.tsx`：用 ref 保存最新 `onAlwaysAllowTool`，并按 `toolName` 缓存稳定的 `() => void` 处理器，`onAlwaysAllow` 不再每渲染新建闭包。
+  - `ui/src/App.tsx`：`onAlwaysAllowTool` 用 `useCallback([setToolPermissions])`；`startPreview` / `undoLastTurnFiles` 通过 ref 转发，`onPreviewTool` / `onUndoFiles` 变成稳定引用（`useCallback` / `useMemo`）。
+- **验证**：修复经 Vite HMR 生效后同一会话实测：`ChatPane` 399 次渲染共 3813ms（≈9.5ms/次），`ToolCallCardComponent` 仅随变化的卡片重渲染（3946 次 / 399 次 ChatPane 渲染，修复前 ≈361 次/次）；长任务从 450–580ms 降到 60–180ms；打开「设置 → 扩展」到加载完成 0.6s 内（显示 4 个可用扩展），`npm --prefix ui test -- --run` 258 文件 / 2185 通过，`npm --prefix ui run build` exit 0。
+- **状态**：已修复（本地提交，未推送）。
+
+### 追加（三）：同类渲染陷阱排查（20:50–21:00）
+
+- **方法**：① 代码扫描：4 个 `memo(...)` 组件（`DiffView`/`MarkdownMessage`/`MessageBubble`/`ToolCallCard`）的调用点、zustand 选择器是否返回新对象、`useSyncExternalStore` 快照、effect 依赖里的 `on*` 回调 / `t`、每渲染的 `JSON`/`sort`/数组操作、定时器；② 在运行中实例用 CDP 在 React `dispatchSetState` 下断点抓调用者。
+- **发现并修**：
+  1. `SessionList` 的远程搜索 effect 依赖 `onSearchSessions`，而 `App` 传的是内联箭头 `(query) => searchSessions(query)`——每次 App 渲染都产生新引用，effect 每次都重跑并调用 `setRemote(null)`。已把 App 侧的 `onSearchSessions` 改为 `useCallback([searchSessions])`（`searchSessionsHandler`）。
+  2. `TerminalBackendPanel` 每 750ms 轮询一次，无条件 `setProfiles`/`setChatTargets`/`setSelectedProfileId`/`setTerminal`/`setStatus`/`setRawOutput`（全是新数组/新对象）→ 每 tick 重渲染面板。改为先拼 `stamp`（JSON）与 `lastPoll` 比较，数据没变就整个跳过所有 setState；`selectedProfileId` 改为按当前闭包值计算有效 id 后再提交。
+- **已核查、判定无害（不改）**：
+  - `MessageBubble` / `MarkdownMessage` 的 props：文本/回调引用稳定，memo 有效（流式期间只重渲染变化中的气泡）。
+  - 其余 effect 依赖 `t` / `on*` 的 6 处（`useAppEffects.ts:84/101`、`Composer.tsx:220`、`FilePreview.tsx:91`、`RightPanel.tsx:137/193`）：或只调用接口不回写状态，或有 ref 守卫；`updateSessionAttachments` 为 `useCallback([])` 稳定。
+  - 其余 zustand 选择器（`useCapability` 的 `JSON.stringify`、`backendCapabilities` 的 registryVersion 等）返回值稳定，不会因每 3 秒的 `delegationAsks/Gates/delegatedSessions` 更新而重渲染。
+  - `composerBackend` 等 `useMemo` 依赖 `t`（`useT` 每次返回新函数）会每渲染重算，但只是小数组，无可见影响；未改 `i18n.ts`（该文件正被另一会话修改，避免冲突）。
+  - 聊天区 `<details>` 折叠时仍渲染 `output`/DiffView 内容（DOM 大，是内存占用而非循环重渲染），按现有测试与行为未改。
+  - 各 `useAppStore` 订阅在 store 每次 `set` 时重算 selector 属正常开销（每次 `set` 2–4 次/3 秒的 delegation 轮询）。
+- **验证**：`npm --prefix ui run build` exit 0；`npm --prefix ui test -- --run` 258 文件 / 2185 通过；HMR 后 CDP 断点复查 `dispatchSetState`，原先高频出现的 `SessionList.tsx` effect 调用已消失。
+- **状态**：已修复（本地提交，未推送）。

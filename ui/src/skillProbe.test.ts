@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type {
   AcpConnection,
 } from "./acp/connection";
-import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk";
+import type { SessionNotification, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import {
   applyProbeUpdate,
   runSkillProbe,

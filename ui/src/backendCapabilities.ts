@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type {
   AgentCapabilities,
   Implementation,
-} from "@agentclientprotocol/sdk";
+} from "@agentclientprotocol/sdk/unstable";
 import { systemPromptTransport } from "./promptLanguage";
 import { useAppStore } from "./state/store";
 

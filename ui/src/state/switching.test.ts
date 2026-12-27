@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AcpConnection } from "../acp/connection";
-import type { SessionNotification } from "@agentclientprotocol/sdk";
+import type { SessionNotification } from "@agentclientprotocol/sdk/unstable";
 import type { Bootstrap } from "../bootstrap";
 import { saveLastSession, saveWorkspace } from "../workspace";
 import { setDefaultMode } from "../preferences";
