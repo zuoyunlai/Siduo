@@ -20,6 +20,8 @@ use url::Url;
 
 mod payload_policy;
 pub(crate) use payload_policy::*;
+mod ws_frames;
+pub(crate) use ws_frames::*;
 mod ws_protocol;
 pub(crate) use ws_protocol::*;
 type LineTransform<'a> = &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync);
@@ -3790,7 +3792,8 @@ mod tests {
 
     #[test]
     fn transformed_client_pump_rewrites_or_answers_with_jsonrpc_error() {
-        use crate::acp_bridge::ws_protocol::{pump_client_frames_with_transform, WriteQueue};
+        use crate::acp_bridge::ws_frames::WriteQueue;
+        use crate::acp_bridge::ws_protocol::pump_client_frames_with_transform;
 
         let request = r#"{"jsonrpc":"2.0","id":7,"method":"session/new","params":{}}"#;
         let mut bytes = client_frame(0x1, true, request.as_bytes());
