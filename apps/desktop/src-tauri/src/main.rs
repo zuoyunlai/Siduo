@@ -207,7 +207,6 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
-        external: Mutex::new(None),
         remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_ssh_child: Mutex::new(None),

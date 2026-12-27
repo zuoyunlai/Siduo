@@ -85,6 +85,10 @@ struct RuntimePools {
 pub struct RuntimeRegistry {
     entries: Mutex<HashMap<String, BackendRuntime>>,
     gates: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    /// The active stdio supervisor (bundled has its own sidecar handle).
+    /// Owned here so promotion/demotion and the death monitor go through one
+    /// registry instead of locking a `BackendState` field.
+    active_external: Mutex<Option<crate::backend::StdioSupervisor>>,
     /// Supervisors for pooled (currently non-active) stdio and SSH runtimes.
     /// The registry is the single owner of these maps; callers go through the
     /// methods below instead of locking fields on `BackendState`.
@@ -233,6 +237,53 @@ impl RuntimeRegistry {
         self.pools
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn active_external_slot(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<crate::backend::StdioSupervisor>> {
+        self.active_external
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn set_active_external(&self, supervisor: Option<crate::backend::StdioSupervisor>) {
+        *self.active_external_slot() = supervisor;
+    }
+
+    pub fn take_active_external(&self) -> Option<crate::backend::StdioSupervisor> {
+        self.active_external_slot().take()
+    }
+
+    #[cfg(test)]
+    pub fn has_active_external(&self) -> bool {
+        self.active_external_slot().is_some()
+    }
+
+    /// Removes the active stdio supervisor when its child has exited. Returns
+    /// true exactly when this call observed and cleared a dead supervisor.
+    pub fn take_exited_active_external(&self) -> bool {
+        let mut slot = self.active_external_slot();
+        let dead = slot
+            .as_mut()
+            .is_some_and(|supervisor| !supervisor.is_running());
+        if dead {
+            *slot = None;
+        }
+        dead
+    }
+
+    #[cfg(test)]
+    pub fn active_external_running(&self) -> bool {
+        let mut slot = self.active_external_slot();
+        slot.as_mut()
+            .is_some_and(|supervisor| supervisor.is_running())
+    }
+
+    #[cfg(test)]
+    pub fn active_external_pid(&self) -> Option<u32> {
+        let mut slot = self.active_external_slot();
+        slot.as_mut().and_then(|supervisor| supervisor.pid())
     }
 
     pub fn insert_pooled_external(

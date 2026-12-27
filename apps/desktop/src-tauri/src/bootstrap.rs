@@ -1129,11 +1129,7 @@ fn stop_running(state: &BackendState) {
 
     // Take the supervisor out and release the `external` lock before the kill and
     // wait: holding it would block the stdio death monitor for the whole teardown.
-    let taken = state
-        .external
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    let taken = state.runtimes.take_active_external();
     if let Some(mut supervisor) = taken {
         supervisor.stop();
     }
@@ -1409,10 +1405,7 @@ fn store_external_stdio(
         supervisor.stop();
         return Err(START_SUPERSEDED.to_string());
     }
-    *state
-        .external
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+    state.runtimes.set_active_external(Some(supervisor));
     state.set_proxy(Some(bridge));
     state.set_status(BackendRunStatus::Ready);
     Ok(())
@@ -1461,12 +1454,7 @@ fn demote_active_runtime(state: &BackendState) {
     let id = current.id().to_string();
     match current.kind() {
         "stdio" => {
-            let taken = state
-                .external
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
-            if let Some(supervisor) = taken {
+            if let Some(supervisor) = state.runtimes.take_active_external() {
                 state.runtimes.insert_pooled_external(id, supervisor);
             }
         }
@@ -1498,10 +1486,7 @@ fn promote_pooled_runtime(state: &BackendState, target: &SwitchTarget) -> bool {
                     let Some(supervisor) = state.runtimes.take_pooled_external(&profile.id) else {
                         return false;
                     };
-                    *state
-                        .external
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+                    state.runtimes.set_active_external(Some(supervisor));
                 }
                 backend::BackendTransport::Ssh { .. } => {
                     let Some(child) = state.runtimes.take_pooled_ssh(&profile.id) else {
@@ -3862,7 +3847,6 @@ mod tests {
             apply_epoch: std::sync::atomic::AtomicU64::new(0),
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
-            external: std::sync::Mutex::new(None),
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
             remote_ssh_child: std::sync::Mutex::new(None),
@@ -4230,14 +4214,7 @@ mod tests {
         let beta = long_lived_profile("beta", &root);
         switch_runtime(&state, &SwitchTarget::External(Box::new(alpha.clone())))
             .expect("alpha starts");
-        let alpha_pid = state
-            .external
-            .lock()
-            .unwrap()
-            .as_mut()
-            .expect("alpha supervisor")
-            .pid()
-            .expect("alpha pid");
+        let alpha_pid = state.runtimes.active_external_pid().expect("alpha pid");
         let alpha_port = state.proxy_port().expect("alpha bridge");
         let alpha_incarnation = state.active_incarnation();
         let alpha_generation = state.runtimes.generation("alpha");
@@ -4261,14 +4238,7 @@ mod tests {
             alpha_generation,
             "inactive runtime generation must stay unchanged"
         );
-        let beta_pid = state
-            .external
-            .lock()
-            .unwrap()
-            .as_mut()
-            .expect("beta supervisor")
-            .pid()
-            .expect("beta pid");
+        let beta_pid = state.runtimes.active_external_pid().expect("beta pid");
         let beta_port = state.proxy_port().expect("beta bridge");
         assert_ne!(beta_port, alpha_port);
 
@@ -4309,14 +4279,7 @@ mod tests {
         let alpha = long_lived_profile("alpha", &root);
         let beta = long_lived_profile("beta", &root);
         switch_runtime(&state, &SwitchTarget::External(Box::new(alpha))).expect("alpha starts");
-        let alpha_pid = state
-            .external
-            .lock()
-            .unwrap()
-            .as_mut()
-            .expect("alpha supervisor")
-            .pid()
-            .expect("alpha pid");
+        let alpha_pid = state.runtimes.active_external_pid().expect("alpha pid");
         switch_runtime_preserving_runtimes(&state, &SwitchTarget::External(Box::new(beta)))
             .expect("beta starts preserving alpha");
         assert!(process_alive(alpha_pid));
@@ -4333,14 +4296,7 @@ mod tests {
         );
         assert_eq!(state.active_backend().id(), "beta");
         assert!(state.proxy_port().is_some());
-        let beta_pid = state
-            .external
-            .lock()
-            .unwrap()
-            .as_mut()
-            .expect("beta supervisor")
-            .pid()
-            .expect("beta pid");
+        let beta_pid = state.runtimes.active_external_pid().expect("beta pid");
         assert!(process_alive(beta_pid));
         state.shutdown_all_runtimes();
         assert!(wait_until(|| !process_alive(beta_pid)));
@@ -4377,12 +4333,11 @@ mod tests {
                 kind: "stdio"
             }
         );
-        let pid = {
-            let mut guard = state.external.lock().unwrap();
-            let supervisor = guard.as_mut().expect("the supervisor must be recorded");
-            assert!(supervisor.is_running(), "the child exited immediately");
-            supervisor.pid().expect("pid")
-        };
+        assert!(
+            state.runtimes.active_external_running(),
+            "the child exited immediately"
+        );
+        let pid = state.runtimes.active_external_pid().expect("pid");
         let port = state.proxy_port().expect("a bridge must be up");
 
         // Ticket gate: without the ticket the bridge refuses, with it the
@@ -4421,7 +4376,7 @@ mod tests {
             "one switch must claim the runtime exactly once"
         );
         // The stdio supervisor was cleared and the SSH supervisor was recorded.
-        assert!(state.external.lock().unwrap().is_none());
+        assert!(!state.runtimes.has_active_external());
         assert!(state.remote_ssh_child.lock().unwrap().is_some());
         // The old bridge port stops accepting once the dropped bridge's accept
         // loop notices the stop flag (one 50 ms poll), and the child is dead.
@@ -4451,25 +4406,18 @@ mod tests {
 
         switch_runtime(&state, &SwitchTarget::External(Box::new(backend_profile)))
             .expect("the dummy backend must start");
-        let old_pid = {
-            let mut guard = state.external.lock().unwrap();
-            let supervisor = guard.as_mut().expect("the supervisor must be recorded");
-            supervisor.pid().expect("pid")
-        };
+        let old_pid = state.runtimes.active_external_pid().expect("pid");
         let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
 
         restart_runtime(&state, Some(&file))
             .expect("an external restart reports through the status, not the result");
 
-        let new_pid = {
-            let mut guard = state.external.lock().unwrap();
-            let supervisor = guard
-                .as_mut()
-                .expect("the restarted child must be recorded");
-            assert!(supervisor.is_running(), "the restarted child exited");
-            supervisor.pid().expect("pid")
-        };
+        assert!(
+            state.runtimes.active_external_running(),
+            "the restarted child exited"
+        );
+        let new_pid = state.runtimes.active_external_pid().expect("pid");
         assert_ne!(new_pid, old_pid, "the restart must spawn a new child");
         assert!(
             wait_until(|| !process_alive(old_pid)),
@@ -4742,10 +4690,7 @@ mod tests {
             .expect_err("a superseded store must be refused");
 
         assert!(is_superseded(&error), "{error}");
-        assert!(
-            state.external.lock().unwrap().is_none(),
-            "a supervisor leaked"
-        );
+        assert!(!state.runtimes.has_active_external(), "a supervisor leaked");
         assert_eq!(state.proxy_port(), None, "a bridge leaked");
         assert_eq!(state.run_status(), BackendRunStatus::Ready);
         assert!(
@@ -4794,13 +4739,12 @@ mod tests {
             BackendRunStatus::Ready,
             "the start must publish Ready"
         );
-        let port = {
-            let mut guard = state.external.lock().unwrap();
-            let supervisor = guard.as_mut().expect("the supervisor must be recorded");
-            assert!(supervisor.is_running(), "the child must still be running");
-            assert_eq!(supervisor.pid(), Some(pid));
-            state.proxy_port().expect("a bridge must be up")
-        };
+        assert!(
+            state.runtimes.active_external_running(),
+            "the child must still be running"
+        );
+        assert_eq!(state.runtimes.active_external_pid(), Some(pid));
+        let port = state.proxy_port().expect("a bridge must be up");
         // The bridge is live, not merely stored: the ticket handshake upgrades.
         let ticket = state.acp_target().expect("bridge target").1;
         let accepted = handshake_response(port, Some(&ticket));
@@ -4818,7 +4762,7 @@ mod tests {
         );
 
         // Cleanup: the supervisor's drop kills the child tree.
-        drop(state.external.lock().unwrap().take());
+        drop(state.runtimes.take_active_external());
         std::fs::remove_dir_all(root).ok();
     }
 

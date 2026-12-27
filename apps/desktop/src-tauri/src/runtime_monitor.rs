@@ -27,19 +27,11 @@ pub(crate) fn spawn_external_backend_monitor(app: &tauri::App) {
         {
             continue;
         }
-        let mut guard = match state.external.lock() {
-            Ok(guard) => guard,
-            Err(_) => continue,
-        };
-        if !guard
-            .as_mut()
-            .is_some_and(|supervisor| !supervisor.is_running())
-        {
+        // Drop the supervisor when its child is gone; dropping reaps the child
+        // and closes its job object before the status is published.
+        if !state.runtimes.take_exited_active_external() {
             continue;
         }
-        // Dropping the supervisor reaps the child and closes its job object.
-        *guard = None;
-        drop(guard);
         crate::log_error!("backend", "external backend exited on its own");
         state.set_status(BackendRunStatus::error("外部后端已退出"));
         state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);

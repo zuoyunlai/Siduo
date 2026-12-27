@@ -113,11 +113,8 @@ pub struct BackendState {
     pub active: std::sync::RwLock<ActiveBackend>,
     /// Runtime health of `active`; the UI reads it through `backend_status`.
     pub status: std::sync::RwLock<BackendRunStatus>,
-    /// The running stdio backend, if any. Stopping or dropping the supervisor
-    /// terminates its process tree (EB T003).
-    pub external: Mutex<Option<crate::backend::StdioSupervisor>>,
-    // Pooled stdio/SSH supervisors live in `RuntimeRegistry::pools` so runtime
-    // ownership is not split between BackendState fields and the registry.
+    // The active stdio supervisor and pooled stdio/SSH supervisors live in
+    // `RuntimeRegistry` so runtime ownership is not split across fields.
     /// Remote connection state for the `remote://changed` event (T004).
     pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
     /// Human-readable reason for the current remote state (T004).
@@ -322,14 +319,7 @@ impl BackendState {
     /// child or loopback listener outlives Zoder (NFR-002).
     pub fn shutdown_all_runtimes(&self) {
         drop(self.take_proxy());
-        let external = {
-            let mut guard = self
-                .external
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.take()
-        };
-        if let Some(mut supervisor) = external {
+        if let Some(mut supervisor) = self.runtimes.take_active_external() {
             supervisor.stop();
         }
         for mut supervisor in self.runtimes.drain_pooled_external() {
