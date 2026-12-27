@@ -250,6 +250,13 @@ export function BackendDiscoveryWizard() {
   const missingRows = candidates.filter(
     (candidate) => candidate.group === "not-found",
   );
+  // Manual re-open can land here with nothing addable (all configured): the
+  // detect step then offers a real terminal state instead of 下一步 into an
+  // empty select.
+  const configuredCount = candidates.filter(
+    (candidate) => candidate.group === "configured",
+  ).length;
+  const addableCount = discoveredRows.length;
 
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
@@ -332,11 +339,30 @@ export function BackendDiscoveryWizard() {
                 </div>
               ) : null}
               {!scanning && !scanError ? (
-                <p className="text-xs text-muted-foreground">
-                  {t("发现 {count} 个候选（本机探测，未启动任何程序）", {
-                    count: candidates.length,
-                  })}
-                </p>
+                <div className="text-xs text-muted-foreground">
+                  <p className="flex flex-wrap gap-x-4 gap-y-1">
+                    <span>
+                      {t("已配置 {count} 个", { count: configuredCount })}
+                    </span>
+                    <span>
+                      {t("可新增 {count} 个", { count: addableCount })}
+                    </span>
+                    {dependencyRows.length > 0 ? (
+                      <span>
+                        {t("需要依赖 {count} 个", { count: dependencyRows.length })}
+                      </span>
+                    ) : null}
+                    {missingRows.length > 0 ? (
+                      <span>{t("未找到 {count} 个", { count: missingRows.length })}</span>
+                    ) : null}
+                  </p>
+                  <p className="mt-1">{t("本机探测，未启动任何程序")}</p>
+                  {addableCount === 0 ? (
+                    <p className="mt-2">
+                      {t("本机没有可新增的后端；已配置的后端可随时在设置中查看。")}
+                    </p>
+                  ) : null}
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -612,14 +638,24 @@ export function BackendDiscoveryWizard() {
           </div>
           <div className="flex items-center gap-2">
             {step === "detect" ? (
-              <button
-                type="button"
-                disabled={scanning || scanError !== null}
-                onClick={() => setStep("select")}
-                className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
-              >
-                {t("下一步")}
-              </button>
+              addableCount === 0 && !scanning && scanError === null ? (
+                <button
+                  type="button"
+                  onClick={close}
+                  className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+                >
+                  {t("完成")}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={scanning || scanError !== null}
+                  onClick={() => setStep("select")}
+                  className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+                >
+                  {t("下一步")}
+                </button>
+              )
             ) : null}
             {step === "select" ? (
               <button

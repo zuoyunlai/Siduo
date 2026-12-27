@@ -87,8 +87,10 @@ describe("BackendDiscoveryWizard (P1 T019/T020)", () => {
     expect(screen.getByRole("dialog", { name: "发现本机后端" })).toBeInTheDocument();
 
     await waitFor(() =>
-      expect(screen.getByText(/发现 2 个候选/)).toBeInTheDocument(),
+      expect(screen.getByText("已配置 0 个")).toBeInTheDocument(),
     );
+    expect(screen.getByText("可新增 1 个")).toBeInTheDocument();
+    expect(screen.getByText("需要依赖 1 个")).toBeInTheDocument();
     const next = screen.getByRole("button", { name: "下一步" });
     expect(next).not.toBeDisabled();
     fireEvent.click(next);
@@ -222,5 +224,42 @@ describe("BackendDiscoveryWizard (P1 T019/T020)", () => {
     expect(saveMock).toHaveBeenCalledWith(
       expect.objectContaining({ trustedHash: "hash-2" }),
     );
+  });
+
+  it("offers a terminal 完成 state when nothing addable was found (FR-009)", async () => {
+    discoverMock.mockResolvedValue([
+      {
+        ...CANDIDATES[1],
+        group: "not-found",
+      },
+      {
+        presetId: "claude-code",
+        label: "Claude Code",
+        command: "npx",
+        args: ["-y", "@agentclientprotocol/claude-agent-acp@0.116.0"],
+        available: true,
+        group: "configured",
+        dependencies: CANDIDATES[0].dependencies,
+        surface: "structured",
+        authHint: "claude-login",
+        sourceUrl: CANDIDATES[0].sourceUrl,
+        verified: CANDIDATES[0].verified,
+      },
+    ]);
+    render(<BackendDiscoveryWizard />);
+
+    await waitFor(() =>
+      expect(screen.getByText("已配置 1 个")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("可新增 0 个")).toBeInTheDocument();
+    expect(
+      screen.getByText("本机没有可新增的后端；已配置的后端可随时在设置中查看。"),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "下一步" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "完成" }));
+    expect(useAppStore.getState().discoveryWizardOpen).toBe(false);
+    expect(loadOnboarding().shown).toBe(true);
+    expect(saveMock).not.toHaveBeenCalled();
   });
 });

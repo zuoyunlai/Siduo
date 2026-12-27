@@ -20,7 +20,7 @@ import type {
   ComposerMenuAction,
   MentionEntry,
 } from "./components/Composer";
-import { listBackends, selectBackend } from "./backendAdmin";
+import { discoverBackends, listBackends, selectBackend } from "./backendAdmin";
 import {
   backendLabel,
   isAcpBackendProfile,
@@ -214,6 +214,9 @@ export default function App() {
   const openDiscoveryWizard = useAppStore(
     (state) => state.openDiscoveryWizard,
   );
+  const markDiscoveryWizardSeen = useAppStore(
+    (state) => state.markDiscoveryWizardSeen,
+  );
   const [backendList, setBackendList] = useState<BackendListView | null>(null);
   const [collaborationOpen, setCollaborationOpen] = useState(false);
   const queued = useAppStore((state) => state.queued);
@@ -380,6 +383,9 @@ export default function App() {
   // the one-time setup guide after the capability guide closes.
   const [firstRunSetupOpen, setFirstRunSetupOpen] = useState(false);
   const [firstRunChecked, setFirstRunChecked] = useState(() => !isTauri());
+  // True when the first-run setup actually showed this launch: the discovery
+  // wizard then defers to the next launch instead of stacking a third modal.
+  const firstRunSetupShownRef = useRef(false);
 
   function closeFirstRunSetup() {
     markFirstRunSetupShown();
@@ -403,7 +409,10 @@ export default function App() {
         setFirstRunChecked(true);
         const hasSource =
           Array.isArray(providers) && providers.some((item) => item.hasKey);
-        if (!hasSource && !firstRunSetupSeen()) setFirstRunSetupOpen(true);
+        if (!hasSource && !firstRunSetupSeen()) {
+          firstRunSetupShownRef.current = true;
+          setFirstRunSetupOpen(true);
+        }
       })
       .catch(() => {
         if (!cancelled) setFirstRunChecked(true);
@@ -414,16 +423,40 @@ export default function App() {
   }, [capabilityGuideOpen, firstRunChecked]);
 
   // P1 T018 / FR-009: open the discovery wizard once per device when the
-  // MultiBackend capability is available.
+  // MultiBackend capability is available — but only when the read-only probe
+  // finds something addable. A device whose backends are all configured (or
+  // that has nothing installed) gets the "已展示" mark silently instead of a
+  // wizard whose only action is 跳过; a probe failure retries next launch.
   useEffect(() => {
     if (!multiBackendEnabled || discoveryWizardOpen) return;
-    if (capabilityGuideOpen || !firstRunChecked || firstRunSetupOpen) return;
+    if (
+      capabilityGuideOpen ||
+      !firstRunChecked ||
+      firstRunSetupOpen ||
+      firstRunSetupShownRef.current
+    )
+      return;
     if (!isTauri()) return;
-    if (!loadOnboarding().shown) openDiscoveryWizard();
+    if (loadOnboarding().shown) return;
+    let cancelled = false;
+    void discoverBackends()
+      .then((found) => {
+        if (cancelled) return;
+        const addable = found.filter((item) => item.group === "discovered");
+        if (addable.length > 0) openDiscoveryWizard();
+        else markDiscoveryWizardSeen();
+      })
+      .catch(() => {
+        // Probe failure: neither open nor mark; retry on the next launch.
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [
     multiBackendEnabled,
     discoveryWizardOpen,
     openDiscoveryWizard,
+    markDiscoveryWizardSeen,
     capabilityGuideOpen,
     firstRunChecked,
     firstRunSetupOpen,

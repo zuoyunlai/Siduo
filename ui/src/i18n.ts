@@ -1086,6 +1086,13 @@ const EN: Record<string, string> = {
   "生成审查包失败": "Could not generate the review package",
   "生成审查包失败：{error}": "Could not generate the review package: {error}",
   "生成验收单": "Generate acceptance sheet",
+  "已配置 {count} 个": "{count} configured",
+  "可新增 {count} 个": "{count} addable",
+  "需要依赖 {count} 个": "{count} need dependencies",
+  "未找到 {count} 个": "{count} not found",
+  "本机探测，未启动任何程序": "Local probe only; no program is started",
+  "本机没有可新增的后端；已配置的后端可随时在设置中查看。":
+    "No new backends to add on this machine; configured backends are always available in Settings.",
   "缺少 base/head，无法生成审查包或验收单":
     "Missing base/head: cannot generate the review package or acceptance sheet",
   "验收单已生成": "Acceptance sheet written",

@@ -85,3 +85,7 @@
 - [x] T054 [FR-018] 实现“在终端/对话中继续”复制流程（`ui/src/components/`、`ui/src/state/store.ts`）：仅在支持原生续接/可导入时启用，裁剪并标注有损、原会话保留，不支持禁用并说明，补 UI/e2e 测试。
 - [x] T055 [FR-018] [NFR-006] 在 `docs/compatibility/acp-backends.md` 增加终端托管能力层级与支持状态，验证 `TerminalBackend` 关闭时隐藏入口、停止新建 PTY 且不影响前四期行为。
 - [x] T056 [FR-013] [FR-017] 为 Zoder MCP 与服务上下文补真实装配集成测试：生产 `global_server()` 通过桥接注入的绑定令牌使用其 data root 逐请求加载线程与 `orchestration-policy.json`，覆盖策略文件热更新与真实回环 HTTP 工具调用（`apps/desktop/src-tauri/src/zoder_mcp.rs`）。
+
+## Phase 6: 首启体验修订
+
+- [x] T057 [FR-009] 自动弹出前先只读探测：无可新增候选（全部已配置/依赖缺失/未找到）不弹向导并静默记录已展示，探测失败不弹不记录；检测步按“已配置/可新增/需要依赖/未找到”给分组摘要；手动重开且无可新增时检测步提供“完成”终态；补组件测试。

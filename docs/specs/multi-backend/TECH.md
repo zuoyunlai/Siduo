@@ -18,6 +18,8 @@
 
 ## 方案要点
 
+- 自动弹出前的只读探测复用 `backend_discover`（`where.exe` 依赖探测，不启动进程）：由启动流程在打开向导前调用，按 `group === "discovered"` 判定可新增；向导自身的检测步复用同一数据展示分组摘要。自动路径不写 profile、不改 `backends.json`。
+
 - `pick_workspace_folder` 使用 `rfd::AsyncFileDialog` 在异步命令中等待，不再在线程上同步阻塞原生对话框；取消返回 `None`，界面据此解除 busy。
 
 整体按四个平面落地，详见设计文档第 5 节；本节只记录实现接口与迁移路径。跨规格引用带规格前缀（如 `external-backend FR-017`）。
