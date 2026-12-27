@@ -41,7 +41,7 @@ $ git status --porcelain
 ## 行为变化
 
 - `developer__write` / `developer__edit` 成功后，工具结果多出一个机器可读的
-  `structured_content`；所有 ACP 客户端（不限于 Zoder）收到 `ToolCallContent::Diff`，可在界面上
+  `structured_content`；所有 ACP 客户端（不限于司舵）收到 `ToolCallContent::Diff`，可在界面上
   直接渲染文件差异，而不再只能解析文本。
 - 任何工具只要返回的 `structured_content` 里带 `path` + `newText`，都会被当 diff 渲染（见“风险”）。
 - 新增序列化负担：`oldText`/`newText` 是整份文件内容，大文件编辑会让 ACP 通知体量翻倍。
@@ -95,11 +95,11 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 - 通过数 +1 = 新增的 `includes_diff_content_from_structured_output`；失败数不变（38 → 38）。
 - 两次运行的失败名单 `diff` 为空，失败集合完全相同（固定提交在 Windows 上的既有失败）。
 
-## Zoder 专属依赖
+## 司舵专属依赖
 
-无。全文检索 `ZODER_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
+无。全文检索 `SIDUO_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
 `SECRET_ENV` 仅命中 1 次 `TRUST`，出现在补丁上下文行 `TRUSTED_TOOL_UPDATE_META_KEY`（上游既有
-常量），不是补丁引入的语义。未依赖任何前置 Zoder 补丁。
+常量），不是补丁引入的语义。未依赖任何前置司舵补丁。
 
 ## 已发布的上游 issue（2026-12-25）
 

@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { parseLedger, type Ledger } from "./ledger";
 import { useT } from "./i18n";
 
-export const LEDGER_PATH = ".zoder/sdd/ledger.json";
+export const LEDGER_PATH = ".siduo/sdd/ledger.json";
 
 const MISSING_FILE =
   /not found|no such file|不存在|找不到指定的文件|找不到指定的路径|os error 2|os error 3/i;

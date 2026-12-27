@@ -1,4 +1,4 @@
-# Zoder 全仓代码审计报告
+# 司舵全仓代码审计报告
 
 - 日期：2026-12-06
 - 范围：`ui/`（React + Tauri 前端）、`apps/desktop/src-tauri/`（Rust 壳）、`patches/goose/`（30 个补丁）、`scripts/`（构建/发布/评测脚本）、根配置
@@ -112,7 +112,7 @@ const response = await Promise.race([conn.prompt(...), closedSignal ?? Promise.r
 
 | # | 位置 | 问题 | 方案 |
 |---|---|---|---|
-| P1-1 | `bootstrap.rs:39`、`main.rs:138-140, 199-212` | 单实例 `CreateMutexW` 失败直接 `return true`（`platform.rs:48-50`）→ 多实例互杀；`main.rs:138` 提前 return 跳过 stale sidecar 清理；`restart_backend` 无单飞，并发可留孤儿 sidecar；`setup` 错误 `.expect()` 在 release 下无控制台、静默崩溃 | 单实例失败改为聚焦已有窗口并退出（不 spawn）；所有 `expect` 换成 `?` + 写日志到 `%LOCALAPPDATA%\Zoder\zoder.log`；`restart_backend` 用 `tokio::sync::Mutex` 串行化；spawn 前持久化 pid 文件，退出时兜底 `taskkill /T` |
+| P1-1 | `bootstrap.rs:39`、`main.rs:138-140, 199-212` | 单实例 `CreateMutexW` 失败直接 `return true`（`platform.rs:48-50`）→ 多实例互杀；`main.rs:138` 提前 return 跳过 stale sidecar 清理；`restart_backend` 无单飞，并发可留孤儿 sidecar；`setup` 错误 `.expect()` 在 release 下无控制台、静默崩溃 | 单实例失败改为聚焦已有窗口并退出（不 spawn）；所有 `expect` 换成 `?` + 写日志到 `%LOCALAPPDATA%\Siduo\siduo.log`；`restart_backend` 用 `tokio::sync::Mutex` 串行化；spawn 前持久化 pid 文件，退出时兜底 `taskkill /T` |
 | P1-2 | `secrets.rs:26-36, 80-85`+`goose.rs:205-207` | 迁移旧凭据 `get_password().ok()?` 把读失败当不存在、`let _ = set_password` 吞错；6 个供应商 Key 全部注入 sidecar 环境，AI 调用的任何 shell 子进程都能读到 | 读失败时区分错误并提示用户手工确认后再迁移；sidecar 只注入**当前 provider** 的 key（前端切换 provider 时通过 ACP 请求更新），或改为请求时注入；迁移成功后删除旧 entry |
 | P1-3 | `pairing.rs:216, 292-297, 396-419, 516-519` | `TcpListener::bind("0.0.0.0:0")` 暴露全部网卡（公网网卡也可能被扫到）；token 明文在 URL；`/pair` 不校验 Origin、无限速；缺 Origin 时 `origin_allowed` 返回 `true`；每连接起 1~3 线程，未鉴权连接可堆积 | 默认绑 `0.0.0.0` 前先列出用户选中的网卡；`origin_allowed` 缺 Origin 返回 `false`（只放行同源/`http://127.0.0.1`）；token 常量时间比较 + 5 次失败后指数退避；限制并发未鉴权连接（Semaphore(16)）；HTTP 解析改用 `httparse` |
 | P1-4 | `workspace_watch.rs:44, 144-146, 267-271` | 150ms 合并无计数上限，一次 `npm install` 会触发海量 `on_change`；`let (flag, _handle)` 丢弃句柄；非 Windows 空实现却返回 `Ok` | 改为时间窗 + 上限（如 500ms 或 200 事件取先到者），并把变更路径集合批量化传给前端（前端再做增量刷新）；保存句柄，释放时 `join`；非 Windows 返回 `Err("unsupported")` |
@@ -151,7 +151,7 @@ const response = await Promise.race([conn.prompt(...), closedSignal ?? Promise.r
 
 ```powershell
 $Tag = 'v1.61.1'
-$Replay = Join-Path $env:TEMP "zoder-replay-$([guid]::NewGuid())"
+$Replay = Join-Path $env:TEMP "siduo-replay-$([guid]::NewGuid())"
 New-Item -ItemType Directory $Replay | Out-Null
 & (Join-Path $env:SystemRoot 'System32\tar.exe') -xf (git archive --format=tar $Tag -o (Join-Path $env:TEMP 'goose.tar')) -C $Replay
 # 依次 git apply 每个补丁，然后逐文件 SHA256 对比 $Replay 与 .build/goose
@@ -191,7 +191,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 - **P0-3 部分**：配对链接载荷移入 URL `#` 片段；生产/开发 CSP 放行 `https://api.github.com`，更新检查增加 8 秒超时。ACP 令牌仍经 WebSocket 查询串进入 WebView，需要 sidecar 鉴权补丁或本机代理，待与补丁会话协调。
 - **P1-3 剩余（已在后续轮次关闭）**：失败退避按来源 IP 隔离并限制跟踪表；`/pair` 仅接受 JSON；请求体与上游握手增加超时；套接字启用 TCP keepalive；`/acp` 精确匹配并同时校验 `Upgrade`/`Connection` 头。
-- **P1-7 部分**：安装脚本支持 `ZODER_WINDOWS_CERT_THUMBPRINT` / `ZODER_WINDOWS_TIMESTAMP_URL` / `ZODER_WINDOWS_SIGN_COMMAND`；新增发布工作流骨架与 `check-versions.ps1`；证书与自动更新密钥仍需用户提供。
+- **P1-7 部分**：安装脚本支持 `SIDUO_WINDOWS_CERT_THUMBPRINT` / `SIDUO_WINDOWS_TIMESTAMP_URL` / `SIDUO_WINDOWS_SIGN_COMMAND`；新增发布工作流骨架与 `check-versions.ps1`；证书与自动更新密钥仍需用户提供。
 - **P2-12 / CI**：新增 `ci.yml`（UI typecheck/单测、Rust clippy/test、版本一致性）；patch 测试与兼容检查在相关 patch/脚本变更时触发。
 - **UI 性能（P1-10）**：`MarkdownMessage` 改为 `memo` 并复用固定插件数组；App 级 `items` 订阅、`onBranch` 稳定性与 ChatPane 派生计算仍与进行中的会话分叉 UI 冲突，留待协调。
 - **hooks**：settings/plugin JSON 读取上限 1 MB；`truncate` 按字符截断。
@@ -276,7 +276,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 15. 第八轮修复（2026-12-07）
 
-- **ACP 票据移出 URL**：桌面端通过 `Sec-WebSocket-Protocol: zoder-ticket.<ticket>` 携带票据，代理校验后剥离该子协议再转发；查询串令牌仅保留为兼容路径。
+- **ACP 票据移出 URL**：桌面端通过 `Sec-WebSocket-Protocol: siduo-ticket.<ticket>` 携带票据，代理校验后剥离该子协议再转发；查询串令牌仅保留为兼容路径。
 - **代理空闲回收**：隧道建立后客户端读超时设为 30 分钟，超时即关闭双向连接，弥补没有 ping/pong 的僵尸连接问题。
 - **E2E 进 CI**：新增 `ci.yml` 的 `ui-e2e` 作业（`vite build` + Playwright）；本地 11 项通过。
 - **插件路径**：`installed_plugins.json` 的 `installPath` 增加绝对路径校验，相对路径不再被接受。
@@ -316,7 +316,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ## 21. 自动更新接入（2026-12-07）
 
 - 生成 Tauri updater 密钥对（公钥写入 `tauri.conf.json`，私钥保存在用户目录，不入库）。
-- 添加 `tauri-plugin-updater`、`updater:default` capability、`bundle.createUpdaterArtifacts`，端点指向 `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json`。
+- 添加 `tauri-plugin-updater`、`updater:default` capability、`bundle.createUpdaterArtifacts`，端点指向 `https://github.com/zuoyunlai/Siduo/releases/latest/download/latest.json`。
 - 新增 `check_update` / `install_update` Tauri 命令；桌面端检查更新改走签名 manifest，发现新版本可在「关于」页直接下载并安装，浏览器模式仍回退 GitHub API。
 - `release.yml` 增加 updater 签名 Secrets、`latest.json` 生成与 GitHub Release 发布步骤；需要用户配置 `TAURI_SIGNING_PRIVATE_KEY` 与密码。
 - 验证：临时 worktree 中 `cargo check --features custom-protocol` 通过，UI tsc 与 76 文件/522 项测试通过。
@@ -324,8 +324,8 @@ New-Item -ItemType Directory $Replay | Out-Null
 ## 22. v0.1.0 发布验证（2026-12-07）
 
 - `release` workflow `47758422020` 成功完成：`Build sidecar`、`Build installer`、`Compose updater manifest`、发布全部通过。
-- Release `v0.1.0` 资产：`Zoder_0.1.0_x64-setup.exe`（34,749,142 字节）、`.exe.sig`（432 字节）、`latest.json`（707 字节）。
-- `https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json` 返回 200，manifest 含 `windows-x86_64` 的 URL 与签名。
+- Release `v0.1.0` 资产：`Siduo_0.1.0_x64-setup.exe`（34,749,142 字节）、`.exe.sig`（432 字节）、`latest.json`（707 字节）。
+- `https://github.com/zuoyunlai/Siduo/releases/latest/download/latest.json` 返回 200，manifest 含 `windows-x86_64` 的 URL 与签名。
 
 ## 23. 完整第三方许可清单（2026-12-07）
 
@@ -335,7 +335,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 
 ## 24. 更新器复核修复（2026-12-07）
 
-- **24h 节流**：只有未发现新版本时才写入 `zoder.updateCheckedAt`；发现新版本后每次启动都会重新提示，避免“关掉应用再打开就看不到更新”。
+- **24h 节流**：只有未发现新版本时才写入 `siduo.updateCheckedAt`；发现新版本后每次启动都会重新提示，避免“关掉应用再打开就看不到更新”。
 - **检查超时**：Rust updater 使用 10 秒超时；前端 `invoke("check_update")` 同样 10 秒超时并回退 GitHub feed，避免永久卡在“检查中…”。
 - **安装按钮来源**：`ReleaseInfo.installable` 标记原生 updater 结果，GitHub 回退结果只显示下载链接，不再提供必然失败的“下载并安装”。
 - **测试**：补充无更新、双源失败、GitHub 回退不可安装断言；UI 76 文件 / 525 项、E2E 13 项通过，Rust `cargo check` 通过。
@@ -412,7 +412,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 - **修复**：新增 `prepare_app_html` / `release_app_html` 命令，把导出 HTML 写入临时目录并用本地预览服务器（独立令牌 origin，CSP 放行内联脚本）提供，iframe 改用 `src`；浏览器模式仍回退 `srcDoc`。预览关闭时释放令牌。
 - **验证**：UI `tsc -b`、构建通过，AppSettings 测试改为断言 `prepare_app_html` 调用、iframe `src` 与关闭释放；Rust 319 项、UI 165 文件 / 1124 项通过。
 
-- **收尾**：预览关闭或设置页卸载时释放令牌，并删除 `%TEMP%\zoder-app-preview` 下的导出 HTML，避免应用内容长期留在临时目录；新增清理测试。
+- **收尾**：预览关闭或设置页卸载时释放令牌，并删除 `%TEMP%\siduo-app-preview` 下的导出 HTML，避免应用内容长期留在临时目录；新增清理测试。
 
 ## 34. LSP 诊断强制刷新（2026-12-09）
 
@@ -436,7 +436,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ## 37. terminal 合入后的全量验证（2026-12-09）
 
 - 并行会话的 `terminal` 模块提交、工作区干净后，全量门禁恢复：`cargo fmt --check`、clippy `-D warnings` 干净；Rust 330 项（4 ignored）、UI `tsc -b` + 构建 + 167 文件 / 1147 项、e2e 29 项全部通过。
-- 未跑完整 `presubmit.ps1`：它需要先关闭正在运行的 Zoder，并包含补丁兼容检查；本轮以等价的分项命令覆盖。
+- 未跑完整 `presubmit.ps1`：它需要先关闭正在运行的司舵，并包含补丁兼容检查；本轮以等价的分项命令覆盖。
 
 ## 38. App 级 items 订阅下移（2026-12-09）
 
@@ -499,7 +499,7 @@ New-Item -ItemType Directory $Replay | Out-Null
 ## 47. 审计后新增功能复查：归档、分支与工作区身份（2026-12-09）
 
 - **分支菜单被裁剪**：`SessionBranchChip` 的下拉菜单用 `absolute` 渲染在 `overflow-y-auto` 的会话列表里，靠下的会话展开时菜单会被裁掉。改为视口固定定位并夹取坐标，新增全屏遮罩关闭与 Escape 关闭（与 SessionList 菜单一致）。
-- **工作区身份键不完整**：`canonicalWorkspaceKey` 已统一分隔符与大小写，但未去掉尾分隔符；`zoder.lastSessions` 仍按 `normalizeWorkspacePath` 存储，`C:\Work`、`c:\work\` 会被当成两个工作区，导致「上次打开的会话」丢失。现在键统一走 canonical 形式（尾分隔符折叠），读取时把旧键迁移到新键。
+- **工作区身份键不完整**：`canonicalWorkspaceKey` 已统一分隔符与大小写，但未去掉尾分隔符；`siduo.lastSessions` 仍按 `normalizeWorkspacePath` 存储，`C:\Work`、`c:\work\` 会被当成两个工作区，导致「上次打开的会话」丢失。现在键统一走 canonical 形式（尾分隔符折叠），读取时把旧键迁移到新键。
 - **项目查找区分大小写**：`projectForPath` 仍用 `normalizeWorkspacePath` 比较，同一目录以不同大小写出现时会重复创建项目；改用 `canonicalWorkspaceKey`。
 - **打开归档会话不关面板**：归档管理里点「打开」后会话在模态框背后加载，面板仍停留在最上层；现在选择后立即关闭面板。
 - **HTML 导出上限按字符而非字节**：`sessionToHtml` 的 5 MB 上限用 `string.length` 比较，中文内容最多可到上限的三倍字节数；改为 `TextEncoder` 计算 UTF-8 字节。

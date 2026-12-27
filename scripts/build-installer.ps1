@@ -2,16 +2,16 @@ $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
 $AppDir = Join-Path $Root 'apps\desktop\src-tauri'
-$Sidecar = Join-Path $AppDir 'binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
+$Sidecar = Join-Path $AppDir 'binaries\siduo-engine-x86_64-pc-windows-msvc.exe'
 
 if (-not (Test-Path $Sidecar)) {
     throw "goose sidecar missing; run scripts/build-goose.ps1 first"
 }
 
-$running = Get-Process zoder-desktop,zoder-engine -ErrorAction SilentlyContinue
+$running = Get-Process siduo-desktop, Siduo, siduo-engine -ErrorAction SilentlyContinue
 if ($running) {
     $names = ($running | Select-Object -ExpandProperty ProcessName -Unique) -join ' / '
-    throw "Zoder is running ($names); exit it before building so the release binaries can be replaced"
+    throw "Siduo is running ($names); exit it before building so the release binaries can be replaced"
 }
 
 $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:PATH"
@@ -31,14 +31,14 @@ Push-Location $AppDir
 try {
     $tauriArgs = @('build', '--config', 'tauri.conf.json')
     $signing = @{}
-    if ($env:ZODER_WINDOWS_CERT_THUMBPRINT) {
-        $signing.certificateThumbprint = $env:ZODER_WINDOWS_CERT_THUMBPRINT
-        if ($env:ZODER_WINDOWS_TIMESTAMP_URL) {
-            $signing.timestampUrl = $env:ZODER_WINDOWS_TIMESTAMP_URL
+    if ($env:SIDUO_WINDOWS_CERT_THUMBPRINT) {
+        $signing.certificateThumbprint = $env:SIDUO_WINDOWS_CERT_THUMBPRINT
+        if ($env:SIDUO_WINDOWS_TIMESTAMP_URL) {
+            $signing.timestampUrl = $env:SIDUO_WINDOWS_TIMESTAMP_URL
         }
     }
-    if ($env:ZODER_WINDOWS_SIGN_COMMAND) {
-        $signing.signCommand = $env:ZODER_WINDOWS_SIGN_COMMAND
+    if ($env:SIDUO_WINDOWS_SIGN_COMMAND) {
+        $signing.signCommand = $env:SIDUO_WINDOWS_SIGN_COMMAND
     }
     if ($signing.Count -gt 0) {
         $configPath = Join-Path $Temp 'signing.json'

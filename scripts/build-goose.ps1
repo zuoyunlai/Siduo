@@ -20,7 +20,7 @@ $Tag = 'v1.64.0'
 $Commit = '360f14ee4502bc815f57a632632dd516c983e816'
 $Clone = Join-Path $Root '.build\goose'
 $PatchDir = Join-Path $Root 'patches\goose'
-$Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
+$Target = Join-Path $Root 'apps\desktop\src-tauri\binaries\siduo-engine-x86_64-pc-windows-msvc.exe'
 
 $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
 if (-not (Test-Path -LiteralPath $Cargo)) {
@@ -163,7 +163,7 @@ try {
             try {
                 Move-Item -LiteralPath $temp -Destination $Target -Force
             } catch {
-                throw "failed to replace the sidecar; close Zoder and retry: $($_.Exception.Message)"
+                throw "failed to replace the sidecar; close Siduo and retry: $($_.Exception.Message)"
             }
         } finally {
             if (Test-Path -LiteralPath $temp) {

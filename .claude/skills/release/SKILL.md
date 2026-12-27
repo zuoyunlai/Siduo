@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when preparing a Zoder release — version bump, notices, sidecar build, installer, updater manifest, and tag checks.
+description: Use when preparing a Siduo release — version bump, notices, sidecar build, installer, updater manifest, and tag checks.
 allowed-tools: Read, Edit, Grep, Glob, Bash(git:*), Bash(powershell:*), Bash(npm:*), Bash(python:*)
 argument-hint: "[版本号，如 0.1.2]"
 ---
@@ -12,7 +12,7 @@ argument-hint: "[版本号，如 0.1.2]"
 1. 确认工作区干净：`git status`；未提交的改动先处理，不要在脏树上发版。
 2. 对齐版本号（根 `package.json`、`ui/package.json`、`apps/desktop/src-tauri/tauri.conf.json`、`Cargo.toml`）：
    `powershell -File scripts/check-versions.ps1`。
-3. 关闭 Zoder，跑完整预提交：`scripts/presubmit.ps1`。
+3. 关闭司舵，跑完整预提交：`scripts/presubmit.ps1`。
 4. 重建 sidecar：`powershell -File scripts/build-goose.ps1`。
 5. 刷新第三方声明：`python -I scripts/generate-notices.py`。
 6. 构建安装包：`powershell -File scripts/build-installer.ps1`。

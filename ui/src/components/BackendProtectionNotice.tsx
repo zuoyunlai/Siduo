@@ -34,7 +34,7 @@ const UNAVAILABLE_TEMPLATE = "不可用：{items}";
 const NOT_GUARANTEED_BUNDLED =
   "不保障：未标为完整的项不享有内置 goose 的进程内保证。";
 const NOT_GUARANTEED_EXTERNAL =
-  "不保障：不继承 Zoder 的 goose 深度能力，上述保护需由你自行把关。";
+  "不保障：不继承司舵的 goose 深度能力，上述保护需由你自行把关。";
 const NO_DEEP_CONTRACT =
   "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。";
 const TERMINAL_DEGRADED =

@@ -61,11 +61,11 @@ describe("CompanionPanel", () => {
 
     const iframe = await screen.findByTitle("可视化选项");
     expect(iframe.getAttribute("srcdoc")).toContain('data-choice="a"');
-    expect(iframe.getAttribute("srcdoc")).toContain("zoder-companion");
+    expect(iframe.getAttribute("srcdoc")).toContain("siduo-companion");
 
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "zoder-companion", choice: "a", label: "方案 A" },
+        data: { type: "siduo-companion", choice: "a", label: "方案 A" },
       }),
     );
 
@@ -73,7 +73,7 @@ describe("CompanionPanel", () => {
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith(
         "write_workspace_file",
-        expect.objectContaining({ relative: ".zoder/companion/events.jsonl" }),
+        expect.objectContaining({ relative: ".siduo/companion/events.jsonl" }),
       ),
     );
 

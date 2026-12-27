@@ -6,8 +6,8 @@ index a302211..1744518 100644
          goose.insert("localInference".to_string(), serde_json::json!({}));
      }
  
-+    let mut zoder = serde_json::Map::new();
-+    zoder.insert(
++    let mut siduo = serde_json::Map::new();
++    siduo.insert(
 +        "deepContract".to_string(),
 +        serde_json::json!({
 +            "version": "1.0.0",
@@ -25,7 +25,7 @@ index a302211..1744518 100644
 +
      let mut meta = serde_json::Map::new();
      meta.insert("goose".to_string(), serde_json::Value::Object(goose));
-+    meta.insert("zoder".to_string(), serde_json::Value::Object(zoder));
++    meta.insert("siduo".to_string(), serde_json::Value::Object(siduo));
      Some(meta)
  }
  
@@ -34,12 +34,12 @@ index a302211..1744518 100644
      }
  
 +    #[test]
-+    fn test_agent_capabilities_advertise_zoder_deep_contract() {
++    fn test_agent_capabilities_advertise_siduo_deep_contract() {
 +        let meta = agent_capabilities_meta().expect("capabilities meta");
 +        let contract = meta
-+            .get("zoder")
-+            .and_then(|zoder| zoder.get("deepContract"))
-+            .expect("zoder deepContract marker");
++            .get("siduo")
++            .and_then(|siduo| siduo.get("deepContract"))
++            .expect("siduo deepContract marker");
 +        assert_eq!(
 +            contract.get("version").and_then(|value| value.as_str()),
 +            Some("1.0.0")

@@ -5,29 +5,29 @@
  * Measures prompt -> first agent_message_chunk and prompt -> stopReason over a
  * real ACP WebSocket endpoint, using only Node built-ins. Run it against the
  * pre-change and post-change builds with the same model and network, then pass
- * the baseline file via ZODER_BENCH_BASELINE to check the <= 20% budget.
+ * the baseline file via SIDUO_BENCH_BASELINE to check the <= 20% budget.
  *
  * Env:
- *   ZODER_BENCH_ACP_URL   ACP WebSocket URL (required), e.g. ws://127.0.0.1:4399/acp?token=...
- *   ZODER_BENCH_PROMPT    prompt text (default "Reply with exactly: ok")
- *   ZODER_BENCH_SAMPLES   sample count (default 10)
- *   ZODER_BENCH_BASELINE  optional baseline JSON from an earlier run
- *   ZODER_BENCH_OUT       optional result JSON output path
+ *   SIDUO_BENCH_ACP_URL   ACP WebSocket URL (required), e.g. ws://127.0.0.1:4399/acp?token=...
+ *   SIDUO_BENCH_PROMPT    prompt text (default "Reply with exactly: ok")
+ *   SIDUO_BENCH_SAMPLES   sample count (default 10)
+ *   SIDUO_BENCH_BASELINE  optional baseline JSON from an earlier run
+ *   SIDUO_BENCH_OUT       optional result JSON output path
  */
 import { writeFileSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 
-const url = process.env.ZODER_BENCH_ACP_URL;
+const url = process.env.SIDUO_BENCH_ACP_URL;
 const stdioIndex = process.argv.indexOf("--stdio");
 const stdioCommand = stdioIndex >= 0 ? process.argv.slice(stdioIndex + 1) : null;
 if (!url && (!stdioCommand || stdioCommand.length === 0)) {
-  console.error("Set ZODER_BENCH_ACP_URL or pass --stdio <command> [args...]");
+  console.error("Set SIDUO_BENCH_ACP_URL or pass --stdio <command> [args...]");
   process.exit(2);
 }
-const prompt = process.env.ZODER_BENCH_PROMPT ?? "Reply with exactly: ok";
-const samples = Number(process.env.ZODER_BENCH_SAMPLES ?? 10);
-const baselinePath = process.env.ZODER_BENCH_BASELINE;
-const outPath = process.env.ZODER_BENCH_OUT;
+const prompt = process.env.SIDUO_BENCH_PROMPT ?? "Reply with exactly: ok";
+const samples = Number(process.env.SIDUO_BENCH_SAMPLES ?? 10);
+const baselinePath = process.env.SIDUO_BENCH_BASELINE;
+const outPath = process.env.SIDUO_BENCH_OUT;
 const budget = 1.2;
 
 function percentile(values, p) {
@@ -128,10 +128,10 @@ async function run() {
       terminal: false,
       elicitation: { form: {} },
     },
-    clientInfo: { name: "Zoder-Bench", version: "0.3.1" },
+    clientInfo: { name: "Siduo-Bench", version: "0.3.1" },
   });
   const created = await rpc("session/new", {
-    cwd: process.env.ZODER_BENCH_CWD ?? "C:\\",
+    cwd: process.env.SIDUO_BENCH_CWD ?? "C:\\",
     mcpServers: [],
   });
   const sessionId = created.sessionId;

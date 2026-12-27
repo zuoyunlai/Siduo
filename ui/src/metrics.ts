@@ -16,7 +16,7 @@ export interface LocalMetrics {
   collaborationTasks: number;
 }
 
-const STORAGE_KEY = "zoder.metrics";
+const STORAGE_KEY = "siduo.metrics";
 const MAX_BACKENDS = 32;
 const MAX_ID_LEN = 64;
 

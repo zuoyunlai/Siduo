@@ -65,7 +65,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
 
       # Patch compatibility runs in patch-compat.yml for patch changes and on a
       # daily schedule, so PRs do not clone goose twice.
@@ -102,7 +102,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
 
       - name: Coverage
         shell: pwsh

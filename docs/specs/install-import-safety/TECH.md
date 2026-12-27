@@ -28,7 +28,7 @@
 - 配方编辑在 `Draft` 中保存打开时的 `last_modified`；保存前重新 `listRecipes` 并比较，变化时确认，读取失败则阻止保存（FR-009）。
 - 编辑页提供「另存为副本」：清空 `id`、清空 `lastModified` 并给标题加“副本”，保存时创建新配方（FR-009）。
 - 删除配方前重新读取 `last_modified`；变化时使用更强确认，读取失败则阻止删除（FR-010）。
-- 技能合集下载成功后写入 `zoder.skillCollection.<url>` 缓存；失败时读取同一 URL 的缓存并询问是否使用（FR-011）。内置示例来自 `ui/src/builtinSkillCollection.ts`，不依赖网络。后端 `skill_collection.rs` 已提供 20 秒超时、1 MB 上限与内网/回环地址拦截。
+- 技能合集下载成功后写入 `siduo.skillCollection.<url>` 缓存；失败时读取同一 URL 的缓存并询问是否使用（FR-011）。内置示例来自 `ui/src/builtinSkillCollection.ts`，不依赖网络。后端 `skill_collection.rs` 已提供 20 秒超时、1 MB 上限与内网/回环地址拦截。
 - 配方来源存应用数据目录的 `recipe-sources.json`（Tauri `read_recipe_sources` / `write_recipe_sources`）：导入记录 `originalHash` / `savedHash` / `source` / `sourceKind`，编辑保存更新 `savedHash`，保留 `originalHash`（FR-012）。
 - 删除导入配方前比较当前哈希与 `savedHash`；不一致时拒绝删除（FR-013）。
 - 链接来源配方在编辑页提供「检查链接更新」：重新解码链接、比较哈希、确认后覆盖同一 id 并更新 `savedHash`（FR-017）。

@@ -39,8 +39,8 @@ function actionLabel(action: LibraryPlanAction, t: (text: string) => string): st
 
 /**
  * Shared Library skill projection panel (P2 T034): list canonical skills under
- * `.zoder/library/skills`, preview a plan per target, apply the exact reviewed
- * digest, and remove only untouched Zoder-owned copies.
+ * `.siduo/library/skills`, preview a plan per target, apply the exact reviewed
+ * digest, and remove only untouched Siduo-owned copies.
  */
 export function LibraryProjection({ workspace }: { workspace: string }) {
   const t = useT();
@@ -126,7 +126,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       <div>
         <h3 className="font-medium">{t("共享技能库投影")}</h3>
         <p className="text-xs text-muted-foreground">
-          {t("以工作区 .zoder/library/skills 为规范来源；更新前先查看计划，只覆盖 Zoder 写入且未被改动的副本。")}
+          {t("以工作区 .siduo/library/skills 为规范来源；更新前先查看计划，只覆盖司舵写入且未被改动的副本。")}
         </p>
       </div>
       <label className="block text-xs">
@@ -154,7 +154,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
         <span>
           {t("使用链接（junction，默认关闭）")}
           <span className="block text-[11px] text-muted-foreground">
-            {t("链接不可用时自动回退为复制；仅链接 Zoder 管理的目标，不覆盖已有同名文件夹。")}
+            {t("链接不可用时自动回退为复制；仅链接司舵管理的目标，不覆盖已有同名文件夹。")}
           </span>
         </span>
       </label>

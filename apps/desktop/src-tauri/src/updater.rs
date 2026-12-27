@@ -13,9 +13,9 @@ pub struct UpdateInfo {
 }
 
 const STABLE_MANIFEST: &str =
-    "https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json";
+    "https://github.com/zuoyunlai/Siduo/releases/latest/download/latest.json";
 const PREVIEW_MANIFEST: &str =
-    "https://github.com/zuoyunlai/Zoder/releases/download/preview/latest.json";
+    "https://github.com/zuoyunlai/Siduo/releases/download/preview/latest.json";
 
 fn channel_endpoint(channel: &str) -> Result<&'static str, String> {
     match channel {

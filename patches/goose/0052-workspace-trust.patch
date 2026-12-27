@@ -3543,11 +3543,11 @@ index 0000000..c87592c
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
 @@ -0,0 +1,352 @@
-+//! Workspace trust for Zoder.
++//! Workspace trust for Siduo.
 +//!
-+//! Zoder records per-workspace trust decisions in `workspace-trust.json` under
++//! Siduo records per-workspace trust decisions in `workspace-trust.json` under
 +//! its data root. This module reads that registry (through the
-+//! `ZODER_WORKSPACE_TRUST_FILE` environment variable) and exposes the decision
++//! `SIDUO_WORKSPACE_TRUST_FILE` environment variable) and exposes the decision
 +//! as a [`TrustSnapshot`] that loaders can thread through a call tree.
 +
 +use serde::Deserialize;
@@ -3557,7 +3557,7 @@ index 0000000..c87592c
 +
 +/// Environment variable naming the trust registry. Unset or empty means every
 +/// workspace is trusted, which preserves goose's standalone behavior.
-+pub const ENV_TRUST_FILE: &str = "ZODER_WORKSPACE_TRUST_FILE";
++pub const ENV_TRUST_FILE: &str = "SIDUO_WORKSPACE_TRUST_FILE";
 +
 +const REGISTRY_VERSION: u32 = 1;
 +
@@ -3608,7 +3608,7 @@ index 0000000..c87592c
 +
 +    /// Reads the registry and resolves the decision for `working_dir`.
 +    ///
-+    /// An unset or empty `ZODER_WORKSPACE_TRUST_FILE` trusts everything. A
++    /// An unset or empty `SIDUO_WORKSPACE_TRUST_FILE` trusts everything. A
 +    /// missing, unreadable, corrupt, or unknown-version registry, or one with
 +    /// no covering entry, is untrusted.
 +    pub fn for_dir(working_dir: &Path) -> Self {
@@ -3712,7 +3712,7 @@ index 0000000..c87592c
 +}
 +
 +/// Absolute, verbatim-prefix-free, trailing-separator-free key, lowercased on
-+/// Windows. Mirrors Zoder's registry normalization.
++/// Windows. Mirrors Siduo's registry normalization.
 +fn normalize_key(path: &Path) -> String {
 +    let absolute = path
 +        .canonicalize()
@@ -3786,7 +3786,7 @@ index 0000000..c87592c
 +        RegistryFile { _dir: dir, path }
 +    }
 +
-+    /// Sets `ZODER_WORKSPACE_TRUST_FILE` under the shared env lock for the
++    /// Sets `SIDUO_WORKSPACE_TRUST_FILE` under the shared env lock for the
 +    /// duration of `body`, so concurrent tests cannot observe the change.
 +    fn with_env<R>(value: Option<&str>, body: impl FnOnce() -> R) -> R {
 +        let _guard = env_lock::lock_env([(ENV_TRUST_FILE, value)]);

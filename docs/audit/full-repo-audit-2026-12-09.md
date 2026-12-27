@@ -1,4 +1,4 @@
-# Zoder 全仓深度审计（v0.2.0，2026-12-09）
+# 司舵全仓深度审计（v0.2.0，2026-12-09）
 
 - 基线：`main @ 604391e`（v0.2.0），工作树干净
 - 范围：`ui/`（React 19 + Tauri 前端）、`apps/desktop/src-tauri/`（48 个 Rust 模块）、`patches/goose/`（73 个补丁）、`scripts/`、`.github/workflows/`、`docs/`
@@ -186,12 +186,12 @@
 ## 8. 已核实为安全的控制（避免重复修）
 
 - **CSP**：`tauri.conf.json` 非 `null`，`connect-src` 仅放行 `127.0.0.1` 与 GitHub API，`frame-src` 限制本地预览源。
-- **ACP 票据**：桌面端走 `Sec-WebSocket-Protocol: zoder-ticket.<ticket>`，常量时间比较；代理再以 sidecar secret 转发；空闲 30 分钟断开。
+- **ACP 票据**：桌面端走 `Sec-WebSocket-Protocol: siduo-ticket.<ticket>`，常量时间比较；代理再以 sidecar secret 转发；空闲 30 分钟断开。
 - **配对**：Origin 必须精确匹配、token 常量时间、64 连接上限、失败退避、限制头/体大小。
 - **local_control**：仅 `127.0.0.1`、仅 `POST /rpc`、拒绝任何带 `Origin` 的请求、Bearer 常量时间、只读模式 + 能力分组双门控、16 KB 头 / 1 MB 体 / 16 连接、事件日志脱敏并限 4 KB。
 - **secret_broker**：仅回环、仅 GET、按白名单 env 名服务、16 连接上限。
 - **工作区写入链**：`open_dir_guard` 不共享 DELETE + 重解析点检查 + `GetFinalPathNameByHandleW` 复核；重命名/删除走句柄相对 NT API，junction 不会被下钻（本轮用 Rust 1.100.1 实测：junction 的 `FileType::is_symlink()` 为 `true`，walkdir 不会跟随）。
-- **终端**：启动前检查 8 个上限、输入 64 KB 上限、输出环形缓冲、作业对象 kill-on-close、环境变量剔除 `ZODER_*` 与 `GOOSE_SERVER__SECRET_KEY`。
+- **终端**：启动前检查 8 个上限、输入 64 KB 上限、输出环形缓冲、作业对象 kill-on-close、环境变量剔除 `SIDUO_*` 与 `GOOSE_SERVER__SECRET_KEY`。
 - **预览/HTML**：一次性 ticket、拒绝转发到代理/sidecar/local-control 端口、拒绝 `Transfer-Encoding`、按响应加 CSP、私钥类扩展名拦截。
 - **更新器**：固定 GitHub endpoint + minisign 公钥；debug 构建拒绝更新。
 - **无 ZIP 解包代码**：ZIP-slip 类问题不适用。
@@ -285,7 +285,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1
 - `cargo audit` 不可用，Rust 依赖漏洞未做数据库比对；npm 仅对生产依赖做了官方源审计。
 - 无覆盖率工具，测试充分性靠用例数量与抽样审查判断。
 - UI 共 7 万行，采用"热点优先 + 全量检索 + 子代理复核"，未逐行通读每个组件；Rust 48 个模块已全量审查，关键结论均回到源码复核。
-- 审计当时未复跑完整 `presubmit.ps1`（需关闭正在运行的 Zoder），测试数据来自分项执行；修订完成后已补跑全绿，见 §14。
+- 审计当时未复跑完整 `presubmit.ps1`（需关闭正在运行的司舵），测试数据来自分项执行；修订完成后已补跑全绿，见 §14。
 
 ## 14. 修订落实状态（2026-12-10）
 

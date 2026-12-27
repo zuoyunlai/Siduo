@@ -34,7 +34,7 @@ def default_db_path() -> Path:
     root = Path(local)
     current = (
         root
-        / "Zoder"
+        / "Siduo"
         / "goose-home"
         / "Block"
         / "goose"
@@ -149,7 +149,7 @@ def recover(db_path: Path, apply: bool, quarantine: bool) -> int:
             os.replace(target, backup_dir / (target.name + ".replaced"))
     os.replace(replacement, db_path)
     print(f"applied:       {db_path}")
-    print("restart Zoder to load the recovered sessions")
+    print("restart Siduo to load the recovered sessions")
     return 0
 
 

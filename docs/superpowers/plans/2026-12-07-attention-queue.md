@@ -15,7 +15,7 @@ The fix makes permission resolution session-scoped and adds an attention list fo
 
 ## Global Constraints
 
-- Do not copy Warp code; Zoder is MIT and Warp is AGPL.
+- Do not copy Warp code; Siduo is MIT and Warp is AGPL.
 - Keep existing current-session permission dialog behavior.
 - Keep `setWorkspace` and connection-close cancellation global; only session switching and `cancel()` become session-scoped.
 - The working tree already contains unrelated in-progress ticket-auth changes in `ui/src/acp/connection.ts` and `ui/src/state/store.ts`. Do not revert or commit them. Ruling: no commits for this plan; leave the working tree for the user to review.

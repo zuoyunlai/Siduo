@@ -103,7 +103,7 @@ mode === "companion" ? (
       onSend={onSend}
       empty={
         <p className="text-xs text-muted-foreground">
-          {t("还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。")}
+          {t("还没有可视化屏幕。智能体写入 .siduo/companion/screen.html 后会显示在这里。")}
         </p>
       }
     />
@@ -114,7 +114,7 @@ mode === "companion" ? (
 - Add a “可视化” `HomeItem` with description `t("智能体推送的可视化选项")`.
 - `CompanionPanel.tsx`: add `empty?: ReactNode`; change `if (!screen) return null;` to `if (!screen) return empty ?? null;`.
 - `App.tsx`: pass `onSend={(text) => void send(text, [])}` to `RightDock`.
-- `i18n.ts`: add zh/en pairs for `可视化`, `智能体推送的可视化选项`, `还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。`
+- `i18n.ts`: add zh/en pairs for `可视化`, `智能体推送的可视化选项`, `还没有可视化屏幕。智能体写入 .siduo/companion/screen.html 后会显示在这里。`
 - Ensure the mode is persisted like the others (`onModeChange` already writes `RIGHT_MODE_KEY`).
 
 - [ ] **Step 4: Run tests and build**

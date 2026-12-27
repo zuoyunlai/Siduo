@@ -6,7 +6,7 @@
 // `initialize`, `session/new` and `session/load` over the ACP WebSocket. No prompt
 // is ever sent, so the check needs no model credentials and no network.
 //
-// Usage: ZODER_ENGINE_BIN=<path to engine binary> npm --prefix ui run test:sidecar-contract
+// Usage: SIDUO_ENGINE_BIN=<path to engine binary> npm --prefix ui run test:sidecar-contract
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -212,22 +212,22 @@ function rpc(socket, id, method, params, limitMs) {
 }
 
 async function main() {
-  const raw = process.env.ZODER_ENGINE_BIN;
+  const raw = process.env.SIDUO_ENGINE_BIN;
   if (!raw || !raw.trim()) {
     console.error(
-      "ZODER_ENGINE_BIN is required; point it at a built zoder-engine binary " +
-        "(absolute, or repo-relative such as apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe)",
+      "SIDUO_ENGINE_BIN is required; point it at a built siduo-engine binary " +
+        "(absolute, or repo-relative such as apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe)",
     );
     process.exit(2);
   }
   const bin = resolveBinary(raw);
   if (!existsSync(bin)) {
-    console.error(`ZODER_ENGINE_BIN does not exist: ${bin}`);
+    console.error(`SIDUO_ENGINE_BIN does not exist: ${bin}`);
     process.exit(2);
   }
 
   token = randomBytes(16).toString("hex");
-  const home = mkdtempSync(join(tmpdir(), "zoder-sidecar-contract-"));
+  const home = mkdtempSync(join(tmpdir(), "siduo-sidecar-contract-"));
   let stderr = "";
   let socket = null;
   let child = null;
@@ -325,7 +325,7 @@ async function main() {
             },
           },
         },
-        clientInfo: { name: "Zoder", version: uiVersion },
+        clientInfo: { name: "Siduo", version: uiVersion },
       },
       WAIT_MS,
     );
@@ -341,7 +341,7 @@ async function main() {
       const manifest = JSON.parse(
         readFileSync(join(repoRoot, "ui", "src", "backendContract.json"), "utf8"),
       );
-      const declared = initialized.agentCapabilities?._meta?.zoder?.deepContract;
+      const declared = initialized.agentCapabilities?._meta?.siduo?.deepContract;
       const expected = (manifest.deepCapabilities ?? []).map((entry) => entry.id);
       const actual = Array.isArray(declared?.capabilities) ? declared.capabilities : [];
       if (
@@ -356,7 +356,7 @@ async function main() {
     }
     console.log("initialize ok (deepContract declared)");
 
-    // 2b) The app ships its Zoder methodology skills as ordinary files in
+    // 2b) The app ships its Siduo methodology skills as ordinary files in
     // `<goose config dir>/skills/<name>/SKILL.md` instead of compiled builtins
     // (see apps/desktop/src-tauri/src/skill_pack.rs). With GOOSE_PATH_ROOT set
     // above, the engine's config dir is `<home>/config`, so this proves the
@@ -364,11 +364,11 @@ async function main() {
     // an upstream upgrade ever stops scanning config_dir/skills, the bundled
     // methodology skills would silently disappear from the product.
     {
-      const skillDir = join(home, "config", "skills", "zoder-contract-skill");
+      const skillDir = join(home, "config", "skills", "siduo-contract-skill");
       mkdirSync(skillDir, { recursive: true });
       writeFileSync(
         join(skillDir, "SKILL.md"),
-        "---\nname: zoder-contract-skill\ndescription: Zoder sidecar contract smoke skill\n---\n\nSmoke pack body.\n",
+        "---\nname: siduo-contract-skill\ndescription: Siduo sidecar contract smoke skill\n---\n\nSmoke pack body.\n",
       );
       const listed = await rpc(
         socket,
@@ -378,7 +378,7 @@ async function main() {
         WAIT_MS,
       );
       const found = (listed?.sources ?? []).find(
-        (source) => source.name === "zoder-contract-skill",
+        (source) => source.name === "siduo-contract-skill",
       );
       if (!found) {
         throw new Error(

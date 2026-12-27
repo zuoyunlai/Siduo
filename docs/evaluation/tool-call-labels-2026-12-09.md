@@ -18,7 +18,7 @@ npm --prefix ui test -- --run src/acp/connection.test.ts src/components/settings
 
 ## 真实应用 A/B（2026-12-09）
 
-环境：运行中的桌面端，provider `zoder-deepseek` / `deepseek-chat`。每个 arm 一个会话，按顺序执行 6 个任务；切换标题开关后**重启应用**（而非仅刷新），确保 initialize 能力生效。任务文件位于临时目录 `.ab-smoke/`，结束后删除。
+环境：运行中的桌面端，provider `siduo-deepseek` / `deepseek-chat`。每个 arm 一个会话，按顺序执行 6 个任务；切换标题开关后**重启应用**（而非仅刷新），确保 initialize 能力生效。任务文件位于临时目录 `.ab-smoke/`，结束后删除。
 
 | 任务 | 标题开：工具/失败/费用/耗时 | 标题关：工具/失败/费用/耗时 |
 |---|---|---|

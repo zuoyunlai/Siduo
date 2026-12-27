@@ -97,7 +97,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir =
-            std::env::temp_dir().join(format!("zoder-log-viewer-{}-{name}", std::process::id()));
+            std::env::temp_dir().join(format!("siduo-log-viewer-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -105,28 +105,28 @@ mod tests {
 
     #[test]
     fn accepts_only_daily_log_names() {
-        assert_eq!(parse_log_day("zoder-20600.log"), Some(20600));
-        assert!(parse_log_day("zoder-2026-12-07.log").is_some());
-        assert_eq!(parse_log_day("zoder-2026-02-30.log"), None);
-        assert_eq!(parse_log_day("zoder-2026-13-01.log"), None);
-        assert_eq!(parse_log_day("zoder-1.log"), Some(1));
-        assert_eq!(parse_log_day("../zoder-1.log"), None);
-        assert_eq!(parse_log_day("zoder-1.log.bak"), None);
-        assert_eq!(parse_log_day("zoder-abc.log"), None);
+        assert_eq!(parse_log_day("siduo-20600.log"), Some(20600));
+        assert!(parse_log_day("siduo-2026-12-07.log").is_some());
+        assert_eq!(parse_log_day("siduo-2026-02-30.log"), None);
+        assert_eq!(parse_log_day("siduo-2026-13-01.log"), None);
+        assert_eq!(parse_log_day("siduo-1.log"), Some(1));
+        assert_eq!(parse_log_day("../siduo-1.log"), None);
+        assert_eq!(parse_log_day("siduo-1.log.bak"), None);
+        assert_eq!(parse_log_day("siduo-abc.log"), None);
     }
 
     #[test]
     fn lists_logs_newest_first_and_skips_other_files() {
         let dir = temp_dir("list");
-        std::fs::write(dir.join("zoder-10.log"), "ten").unwrap();
-        std::fs::write(dir.join("zoder-12.log"), "twelve").unwrap();
+        std::fs::write(dir.join("siduo-10.log"), "ten").unwrap();
+        std::fs::write(dir.join("siduo-12.log"), "twelve").unwrap();
         std::fs::write(dir.join("other.txt"), "x").unwrap();
 
         let logs = list_logs_in(&dir).unwrap();
 
         assert_eq!(
             logs.iter().map(|log| log.name.as_str()).collect::<Vec<_>>(),
-            vec!["zoder-12.log", "zoder-10.log"]
+            vec!["siduo-12.log", "siduo-10.log"]
         );
         assert_eq!(logs[0].size, 6);
         assert_eq!(logs[0].day, 12);
@@ -137,7 +137,7 @@ mod tests {
     #[test]
     fn reads_only_the_requested_tail_from_a_large_file() {
         let dir = temp_dir("large-tail");
-        let path = dir.join("zoder-2.log");
+        let path = dir.join("siduo-2.log");
         let mut content = "x".repeat(2 * 1024 * 1024);
         content.push_str("\nlast line\n");
         std::fs::write(&path, content).unwrap();
@@ -151,7 +151,7 @@ mod tests {
     #[test]
     fn reads_the_tail_on_a_line_boundary() {
         let dir = temp_dir("tail");
-        let path = dir.join("zoder-1.log");
+        let path = dir.join("siduo-1.log");
         std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
 
         assert_eq!(

@@ -3,9 +3,9 @@
 - 目的：验证模型是否会在写代码前主动加载技能，并找到“高触发、低误触发”的 bootstrap 措辞。
 - 评测器：`scripts/skill-trigger-eval.mjs`
 - 重复：每个用例 3 次；单次超时 60 秒
-- 引擎：`apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe`
+- 引擎：`apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe`
 - 技能包：项目内 `.agents/skills` 写入 3 个测试技能（brainstorm / debug / plan）
-- 标记：技能正文含 `ZODER_SKILL_LOADED: <name>`，用于确认加载的是测试包内容
+- 标记：技能正文含 `SIDUO_SKILL_LOADED: <name>`，用于确认加载的是测试包内容
 
 ## 对照组
 
@@ -82,7 +82,7 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 - 内置技能通过 goose 补丁 0054/0056 加入 `crates/goose/src/skills/builtins/`：
   brainstorm / debug / plan / tdd / verify。
 - 应用侧在 `prepare_goose_home` 写入 `AGENTS.md`；设置
-  `ZODER_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
+  `SIDUO_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
 - v4 在 v3 的窄例外之上增加 tdd / verify 映射，并要求“无论改动大小，
   声称完成前都要先加载 verify 并实际运行验证”。
 - 端到端验证（DeepSeek，1 次，仅内置技能 + 全局 v4）：
@@ -93,7 +93,7 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 
 ### SDD 账本
 
-- 约定文件：`.zoder/sdd/ledger.json`，任务包含 `id`、`title`、`status`、
+- 约定文件：`.siduo/sdd/ledger.json`，任务包含 `id`、`title`、`status`、
   `base`、`head`、`review`、`notes`。
 - 内置 `sdd` 技能（补丁 0058）说明账本格式和更新规则；`plan` 技能（补丁 0059）
   在多任务执行时引用该账本。
@@ -104,8 +104,8 @@ bootstrap 都通过工作区 `AGENTS.md` 注入；探针已确认模型能复述
 
 ### 可视化 companion
 
-- 约定：模型写 `.zoder/companion/screen.html`；用户在聊天区沙箱 iframe 中查看并点击；
-  点击事件追加到 `.zoder/companion/events.jsonl`。
+- 约定：模型写 `.siduo/companion/screen.html`；用户在聊天区沙箱 iframe 中查看并点击；
+  点击事件追加到 `.siduo/companion/events.jsonl`。
 - UI：`CompanionPanel` 注入 postMessage 桥，只接受带 `data-choice` 的点击；
   iframe 使用 `sandbox="allow-scripts"`，不启用同源；选择可一键发送给智能体。
 - 内置 `companion` 技能（补丁 0064）说明页面与事件约定。
@@ -157,22 +157,22 @@ $env:TMPDIR = "G:/tmp"; $env:TMP = "G:/tmp"; $env:TEMP = "G:/tmp"
 
 ```powershell
 # pack-only
-node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --timeout 60 --reps 3
+node scripts/skill-trigger-eval.mjs --target siduo-deepseek:deepseek-chat --timeout 60 --reps 3
 ```
 
 ```powershell
 # bootstrap v1 / v2 / v3
-node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --timeout 60 --reps 3 --bootstrap v3
+node scripts/skill-trigger-eval.mjs --target siduo-deepseek:deepseek-chat --timeout 60 --reps 3 --bootstrap v3
 ```
 
 ```powershell
 # 内置技能 + 全局 v4 + 隔离用户全局技能
-node scripts/skill-trigger-eval.mjs --target zoder-deepseek:deepseek-chat --cases G:/tmp/original-5.json --timeout 60 --reps 1 --baseline --bootstrap v4 --bootstrap-global --isolate-global-skills
+node scripts/skill-trigger-eval.mjs --target siduo-deepseek:deepseek-chat --cases G:/tmp/original-5.json --timeout 60 --reps 1 --baseline --bootstrap v4 --bootstrap-global --isolate-global-skills
 ```
 
 ```powershell
 # GLM Coding（需要在本机设置 ZHIPU_API_KEY）
-node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 --cases G:/tmp/original-5.json --timeout 60 --reps 1 --bootstrap v3
+node scripts/skill-trigger-eval.mjs --target siduo-glm-coding-anthropic:glm-5.4 --cases G:/tmp/original-5.json --timeout 60 --reps 1 --bootstrap v3
 ```
 
 结果 JSON 写在 `eval/skill-trigger-results/`（已忽略，不入库），bootstrap 报告带
@@ -191,5 +191,5 @@ node scripts/skill-trigger-eval.mjs --target zoder-glm-coding-anthropic:glm-5.4 
 
 ## 2026-12-25 注（机制变化，不改本文件的测量结果）
 
-- 上述「内置技能通过 goose 补丁 0054/0056/0058/0059/0064 加入」的机制已于 2026-12-25 外移：7 个方法论技能改由 Zoder 随包投放，写入 goose 配置目录 `skills/<name>/SKILL.md`（goose 全局技能根），技能探测工作区另有项目级副本。它们不再走 `builtin://`，UI 归入「全局」层。见 `docs/specs/skill-layers/PRODUCT.md` 修订与 `patches/goose/LEDGER.md`「外移内容型内置技能」。
+- 上述「内置技能通过 goose 补丁 0054/0056/0058/0059/0064 加入」的机制已于 2026-12-25 外移：7 个方法论技能改由司舵随包投放，写入 goose 配置目录 `skills/<name>/SKILL.md`（goose 全局技能根），技能探测工作区另有项目级副本。它们不再走 `builtin://`，UI 归入「全局」层。见 `docs/specs/skill-layers/PRODUCT.md` 修订与 `patches/goose/LEDGER.md`「外移内容型内置技能」。
 - 本文件的对比结论（bootstrap 措辞、pack-only 与全局隔离）是在 2026-12-08 的引擎上实测所得，保留原记录，不据此重算；评测器 `scripts/skill-trigger-eval.mjs` 自带的 7 个测试技能写在评测工作区 `.agents/skills`，不依赖 goose 内置技能，机制变化不影响其测试包。

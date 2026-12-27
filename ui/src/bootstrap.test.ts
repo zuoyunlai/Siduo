@@ -12,7 +12,7 @@ describe("browser bootstrap", () => {
   beforeEach(() => {
     sessionStorage.clear();
     window.history.replaceState({}, "", "/");
-    document.title = "Zoder";
+    document.title = "Siduo";
   });
 
   afterEach(() => {
@@ -82,7 +82,7 @@ describe("browser bootstrap", () => {
         ok: true,
         json: async () => ({
           version: "0.1.1",
-          branding: { name: "Team Zoder" },
+          branding: { name: "Team Siduo" },
           features: { Preview: false },
         }),
       });
@@ -98,7 +98,7 @@ describe("browser bootstrap", () => {
       }),
     );
     expect(isFeatureEnabled("Preview")).toBe(false);
-    expect(document.title).toBe("Team Zoder");
+    expect(document.title).toBe("Team Siduo");
   });
 
   it("still accepts legacy query-string links", async () => {    window.history.replaceState(
@@ -148,7 +148,7 @@ describe("browser bootstrap", () => {
 
   it("round-trips the backend id of a stored payload", () => {
     sessionStorage.setItem(
-      "zoder.bootstrap",
+      "siduo.bootstrap",
       JSON.stringify({
         acpUrl: "ws://192.168.0.5:51789/acp",
         token: "client-token",
@@ -167,7 +167,7 @@ describe("browser bootstrap", () => {
 
   it("round-trips the backend kind and reconnect generation of a stored payload", () => {
     sessionStorage.setItem(
-      "zoder.bootstrap",
+      "siduo.bootstrap",
       JSON.stringify({
         acpUrl: "ws://192.168.0.5:51789/acp",
         token: "client-token",
@@ -190,7 +190,7 @@ describe("browser bootstrap", () => {
 
   it("drops a malformed stored generation instead of trusting it", () => {
     sessionStorage.setItem(
-      "zoder.bootstrap",
+      "siduo.bootstrap",
       JSON.stringify({
         acpUrl: "ws://192.168.0.5:51789/acp",
         token: "client-token",

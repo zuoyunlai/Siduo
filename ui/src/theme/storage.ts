@@ -2,7 +2,7 @@ import type { ThemeRegistry } from "./types";
 import { createVersionedStorage } from "../settings/schema";
 import { validateTheme } from "./validate";
 
-export const THEME_STORAGE_KEY = "zoder.ztheme";
+export const THEME_STORAGE_KEY = "siduo.ztheme";
 
 const themeStorage = createVersionedStorage<ThemeRegistry | null>({
   key: THEME_STORAGE_KEY,

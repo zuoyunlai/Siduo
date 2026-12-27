@@ -41,7 +41,7 @@ import type {
 import { renderWithShortcuts as render } from "../../test-utils";
 
 const WARNING =
-  "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。";
+  "外部智能体以你的身份运行，不受司舵的工作区信任与命令策略保护。";
 
 const HASH = "9f2c1d4b7a6e5f8091a2b3c4d5e6f70819a2b3c4d5e6f708192a3b4c5d6e7f80";
 
@@ -239,13 +239,13 @@ describe("BackendTrustDialog", () => {
   it("refuses to confirm the bundled backend and says why", async () => {
     renderDialog({
       id: "bundled",
-      name: "Zoder",
+      name: "Siduo",
       transport: { kind: "bundled" },
     });
 
     expect(
       await screen.findByText(
-        "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
+        "goose（内置）不需要确认：它随司舵一起提供，不会运行外部命令。",
       ),
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "确认并保存" })).toBeDisabled();
@@ -503,7 +503,7 @@ describe("BackendTrustDialog", () => {
       transport: {
         kind: "ssh",
         host: "dev.example.com",
-        user: "zoder",
+        user: "siduo",
         port: 2222,
         identityFile: "C:\\keys\\id_ed25519",
         remoteCommand: "goose acp",
@@ -516,7 +516,7 @@ describe("BackendTrustDialog", () => {
         ? Promise.resolve({
             ok: true,
             problems: [],
-            resolved: "zoder@dev.example.com:2222",
+            resolved: "siduo@dev.example.com:2222",
             hash: HASH,
             confirmed: false,
           })
@@ -526,7 +526,7 @@ describe("BackendTrustDialog", () => {
     renderDialog(sshProfile);
 
     expect(
-      await screen.findByText("zoder@dev.example.com:2222"),
+      await screen.findByText("siduo@dev.example.com:2222"),
     ).toBeInTheDocument();
     expect(screen.getByText("远程目标")).toBeInTheDocument();
     expect(screen.getByText("goose acp")).toBeInTheDocument();
@@ -545,7 +545,7 @@ describe("BackendTrustDialog", () => {
       transport: {
         kind: "ssh",
         host: "dev.example.com",
-        user: "zoder",
+        user: "siduo",
         port: 2222,
         identityFile: "C:\\Users\\ops\\.ssh\\id_rsa",
         remoteCommand: "goose acp",
@@ -558,7 +558,7 @@ describe("BackendTrustDialog", () => {
         ? Promise.resolve({
             ok: true,
             problems: [],
-            resolved: "zoder@dev.example.com:2222",
+            resolved: "siduo@dev.example.com:2222",
             hash: HASH,
             confirmed: false,
           })
@@ -568,7 +568,7 @@ describe("BackendTrustDialog", () => {
     renderDialog(sshProfile);
 
     expect(
-      await screen.findByText("zoder@dev.example.com:2222"),
+      await screen.findByText("siduo@dev.example.com:2222"),
     ).toBeInTheDocument();
     const rendered = document.body.textContent ?? "";
     // Neither the path nor its basename reaches the screen.
@@ -645,7 +645,7 @@ const CLAUDE_TRANSPORT: BackendTransport = {
 const REMOTE_TRANSPORT: BackendTransport = {
   kind: "webSocket",
   url: "wss://agent.example.com/acp",
-  tokenRef: "zoder.backend.remote.ws.token",
+  tokenRef: "siduo.backend.remote.ws.token",
 };
 
 function claudeProfile(overrides: Partial<BackendProfile> = {}): BackendProfile {
@@ -1051,7 +1051,7 @@ describe("BackendSettings", () => {
     expect(saved.transport).toEqual({
       kind: "webSocket",
       url: "wss://agent.example.com/acp",
-      tokenRef: "zoder.backend.remote-acp.ws.token",
+      tokenRef: "siduo.backend.remote-acp.ws.token",
     });
     await waitFor(() => expect(callsTo("backend_token_set")).toHaveLength(1));
     expect(argumentOf("backend_token_set")).toEqual({
@@ -1120,7 +1120,7 @@ describe("BackendSettings", () => {
     const saved = argumentOf("backend_save").profile as BackendProfile;
     expect(
       saved.transport.kind === "webSocket" ? saved.transport.tokenRef : null,
-    ).toBe("zoder.backend.remote.ws.token");
+    ).toBe("siduo.backend.remote.ws.token");
   });
 
   it("hides 删除 token while a token is typed and restores it when cleared", async () => {
@@ -1532,7 +1532,7 @@ describe("BackendSettings", () => {
           transport: {
             kind: "ssh",
             host: "dev.example.com",
-            user: "zoder",
+            user: "siduo",
             port: 2222,
             remoteCommand: "goose acp",
             remoteWorkspace: "/srv/project",
@@ -1544,7 +1544,7 @@ describe("BackendSettings", () => {
     render(<BackendSettings />);
 
     expect(await screen.findByText("Dev box")).toBeInTheDocument();
-    expect(screen.getByText(/zoder@dev\.example\.com:2222/)).toBeInTheDocument();
+    expect(screen.getByText(/siduo@dev\.example\.com:2222/)).toBeInTheDocument();
     expect(screen.getByText("SSH")).toBeInTheDocument();
     expect(
       screen.getByText(

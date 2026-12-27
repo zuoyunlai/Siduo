@@ -230,7 +230,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-agents-{}-{}",
+            "siduo-agents-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -350,7 +350,7 @@ mod tests {
         let workspace = temp_workspace();
         fs::remove_dir_all(workspace.join(".claude")).unwrap();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-agents-outside-{}-{}",
+            "siduo-agents-outside-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -97,7 +97,7 @@ M2 keyboard-shortcuts（可立即并行；terminal scope 等 M1 落地后接线�
 - **MCP 外发**：外部/远程后端的 `session/new`/`session/load` 默认不携带本地 stdio MCP、env、headers 或本地路径；需要用户逐后端确认。
 - **SSH 配置边界**：启动参数必须包含 `-F none` 与禁用 `LocalCommand`/`ProxyCommand`/`ProxyJump`/转发的选项；用一份带 `LocalCommand`/`LocalForward` 的测试配置验证不会生效。
 - **WebView2 组合键**：M2 必须在 `tauri.conf.json` 设置 `browserAcceleratorKeys: false`，并逐项验证 `Ctrl+N/J/Shift+T/W/F` 确实到达分发器；若仍被拦截，立即更换默认绑定或逐键覆盖，不要用 `preventDefault` 硬抢。
-- **外部后端安全预期**：外部 agent 不继承 Zoder 的 goose 补丁；确认页与设置页必须明确警告，测试要覆盖“用户取消确认后不启动”。
+- **外部后端安全预期**：外部 agent 不继承司舵的 goose 补丁；确认页与设置页必须明确警告，测试要覆盖“用户取消确认后不启动”。
 - **工作区串线**：远程 POSIX 路径与本地 Windows 路径必须使用不同 scope key；任何 lower-case/反斜杠规范化都要有回归测试。
 - **当前工作树**：实施前先确认现有未提交改动归属；每个任务只 stage 自己列出的文件，不要把无关改动带进提交。
 

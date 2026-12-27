@@ -1,7 +1,7 @@
 const LEGACY_PREFIX = "rustcode.";
 const LEGACY_PROVIDER_PREFIX = "rustcode-";
-const PREFIX = "zoder.";
-const PROVIDER_PREFIX = "zoder-";
+const PREFIX = "siduo.";
+const PROVIDER_PREFIX = "siduo-";
 
 function migrateKey(key: string): string | null {
   if (!key.startsWith(LEGACY_PREFIX)) return null;

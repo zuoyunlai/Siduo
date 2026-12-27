@@ -1,6 +1,6 @@
-# Zoder Agent 指引
+# 司舵 Agent 指引
 
-Zoder 是 Tauri 2 + React 的桌面智能体，通过 ACP 连接内置 goose 后端。开发前先读：
+司舵是 Tauri 2 + React 的桌面智能体，通过 ACP 连接内置 goose 后端。开发前先读：
 
 - 项目宪法：`docs/specs/CONSTITUTION.md`
 - 规格约定：`docs/specs/README.md`
@@ -35,4 +35,4 @@ npm run analyze:specs
 - 澄清：`/spec-clarify <spec-id>`
 - 分析：`/spec-analyze [spec-id]`
 - 实现后收敛：`/spec-converge <spec-id>`
-- 规格技能位于 `.claude/skills/`；Zoder 运行时的项目技能放在 `.agents/skills/`。
+- 规格技能位于 `.claude/skills/`；司舵运行时的项目技能放在 `.agents/skills/`。

@@ -62,12 +62,12 @@ pub struct ProviderInput {
 }
 
 const PRESETS: &[(&str, &str, &str)] = &[
-    ("deepseek", "deepseek.json", "zoder-deepseek"),
-    ("qwen", "qwen.json", "zoder-qwen"),
-    ("glm", "glm.json", "zoder-glm"),
-    ("kimi", "kimi.json", "zoder-kimi"),
-    ("doubao", "doubao.json", "zoder-doubao"),
-    ("minimax", "minimax.json", "zoder-minimax"),
+    ("deepseek", "deepseek.json", "siduo-deepseek"),
+    ("qwen", "qwen.json", "siduo-qwen"),
+    ("glm", "glm.json", "siduo-glm"),
+    ("kimi", "kimi.json", "siduo-kimi"),
+    ("doubao", "doubao.json", "siduo-doubao"),
+    ("minimax", "minimax.json", "siduo-minimax"),
 ];
 
 const BUILTIN_API_KEY_ENVS: &[(&str, &str)] = &[
@@ -82,9 +82,9 @@ const BUILTIN_API_KEY_ENVS: &[(&str, &str)] = &[
 const RESERVED_API_KEY_ENVS: &[&str] = &[
     "TYPESAFE_API_KEY",
     "GOOSE_SERVER__SECRET_KEY",
-    "ZODER_SECRET_BROKER_TOKEN",
-    "ZODER_SECRET_BROKER_URL",
-    "ZODER_SECRET_ENV_NAMES",
+    "SIDUO_SECRET_BROKER_TOKEN",
+    "SIDUO_SECRET_BROKER_URL",
+    "SIDUO_SECRET_ENV_NAMES",
 ];
 
 const MAX_PROVIDER_FILE_BYTES: usize = 1024 * 1024;
@@ -886,7 +886,7 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-providers-{}-{}",
+            "siduo-providers-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1093,7 +1093,7 @@ mod tests {
     #[test]
     fn refuses_to_delete_builtin_providers() {
         let dir = temp_dir();
-        assert!(deletable_provider_path(&dir, "zoder-deepseek", None).is_err());
+        assert!(deletable_provider_path(&dir, "siduo-deepseek", None).is_err());
     }
 
     #[test]
@@ -1166,7 +1166,7 @@ mod tests {
     #[test]
     fn rejects_creating_a_provider_with_a_preset_name() {
         let dir = temp_dir();
-        assert!(save_to_dir(&dir, &input("zoder-deepseek")).is_err());
+        assert!(save_to_dir(&dir, &input("siduo-deepseek")).is_err());
         assert!(!dir.join("deepseek.json").exists());
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1176,16 +1176,16 @@ mod tests {
         let dir = temp_dir();
         std::fs::write(
             dir.join("deepseek.json"),
-            json!({"name": "zoder-deepseek", "display_name": "Builtin"}).to_string(),
+            json!({"name": "siduo-deepseek", "display_name": "Builtin"}).to_string(),
         )
         .unwrap();
         std::fs::write(
             dir.join("my.json"),
-            json!({"name": "zoder-deepseek", "display_name": "Copy"}).to_string(),
+            json!({"name": "siduo-deepseek", "display_name": "Copy"}).to_string(),
         )
         .unwrap();
 
-        let mut input = update_input("zoder-deepseek", "my.json");
+        let mut input = update_input("siduo-deepseek", "my.json");
         input.display_name = "Copy 2".into();
         save_to_dir(&dir, &input).unwrap();
 

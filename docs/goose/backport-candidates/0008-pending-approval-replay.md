@@ -1,6 +1,6 @@
 # 0008 断线后保留待审批（pending-approval-replay）上游对接草案
 
-> 后续（2026-12-25）：本仓已删除 `0008-pending-approval-replay.patch`，断线待审批改由 Zoder 桥在 `acp_bridge.rs::relay_sidecar` 中保持 sidecar 连接实现（见 `patches/goose/LEDGER.md`「外移 0008 断线待审批」与 `docs/specs/attention-queue/PRODUCT.md` 修订）。上游 #11684 的评论仍保留，只作外部证据；本文件以下内容保留为当时记录。
+> 后续（2026-12-25）：本仓已删除 `0008-pending-approval-replay.patch`，断线待审批改由司舵桥在 `acp_bridge.rs::relay_sidecar` 中保持 sidecar 连接实现（见 `patches/goose/LEDGER.md`「外移 0008 断线待审批」与 `docs/specs/attention-queue/PRODUCT.md` 修订）。上游 #11684 的评论仍保留，只作外部证据；本文件以下内容保留为当时记录。
 
 
 - 补丁：`patches/goose/0008-pending-approval-replay.patch`（+55/-9，1 个文件）
@@ -47,9 +47,9 @@
 
 `crates/goose/src/acp/server.rs`（仅 `handle_tool_permission_request` 错误分支与两个单测）。
 
-## Zoder 专属依赖
+## 司舵专属依赖
 
-无。补丁不含 `ZODER_` 前缀、端口、协议扩展或技能包，命中 0 次；不依赖任何前置 Zoder 补丁。
+无。补丁不含 `SIDUO_` 前缀、端口、协议扩展或技能包，命中 0 次；不依赖任何前置司舵补丁。
 
 ## 已发布的上游评论（2026-12-25）
 
@@ -75,4 +75,4 @@
 - **与 PR #11668 重复**：若上游最终合入 #11668 的形态，本补丁在升级到含该改动的 goose 后即可删除；在那之前必须保留，否则断线审批会退回“静默拒绝”。
 - **等待 vs 悬挂的取舍**：本补丁让请求保持 pending，语义上是“等重连重发”。若客户端永不重连，该请求会一直挂着；上游 #11684 要求的是“resolve without hanging”，这暗示需要一个兜底超时或降级判定（例如降级为 ask/deny）。本补丁没有兜底，只解决“不会被误判为已拒绝”。若上游采纳，需要补上兜底。
 - **重连路径依赖上游 `session/load` 重发**：本补丁假定上游的 `resend_pending_tool_permissions` 会重发未答复的请求（v1.63.0 与 v1.64.0 均存在该函数）。若上游改写该路径，本补丁需重新适配。
-- **本仓侧的实际收益有限**：Zoder 的桌面端在重连后本就会 `session/load` 重载会话，0008 让被断线打断的审批得以重放；这是桌面端体验的真实修复，但不是补丁数量上的减负（0008 已在 capability-map 中记为 `bridge-candidate`）。
+- **本仓侧的实际收益有限**：司舵的桌面端在重连后本就会 `session/load` 重载会话，0008 让被断线打断的审批得以重放；这是桌面端体验的真实修复，但不是补丁数量上的减负（0008 已在 capability-map 中记为 `bridge-candidate`）。

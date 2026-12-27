@@ -4,7 +4,7 @@ import { modeOptionLabel } from "./appViewState";
 const t = (source: string) => `T:${source}`;
 
 describe("modeOptionLabel", () => {
-  it("uses Zoder's translated labels for the built-in goose backend", () => {
+  it("uses Siduo's translated labels for the built-in goose backend", () => {
     expect(modeOptionLabel({ id: "auto", name: "auto" }, true, t)).toBe(
       "T:完全权限",
     );

@@ -2,7 +2,7 @@
 
 ## 背景与意图
 
-SDD 账本已经落在 `.zoder/sdd/ledger.json`，UI 能显示任务状态和审查结论；但实现者仍需要整份计划，审查者拿到的是主上下文里的 diff。两条都会在长会话里稀释注意力，且压缩后不可恢复。
+SDD 账本已经落在 `.siduo/sdd/ledger.json`，UI 能显示任务状态和审查结论；但实现者仍需要整份计划，审查者拿到的是主上下文里的 diff。两条都会在长会话里稀释注意力，且压缩后不可恢复。
 
 本次补两件文件化产物：
 
@@ -20,7 +20,7 @@ SDD 账本已经落在 `.zoder/sdd/ledger.json`，UI 能显示任务状态和审
 
 - 不做 UI 驱动的子代理编排循环（自动派发实现者/审查者、自动 fix loop）。
 - 不自动重写 `ledger.json`；账本仍由模型维护。
-- 不把 `.zoder/` 下的文件提交到 git（该目录已忽略）。
+- 不把 `.siduo/` 下的文件提交到 git（该目录已忽略）。
 
 ## 约束
 
@@ -42,8 +42,8 @@ SDD 账本已经落在 `.zoder/sdd/ledger.json`，UI 能显示任务状态和审
 
 | 文件 | 生成者 | 说明 |
 |---|---|---|
-| `.zoder/sdd/tasks/<id>.brief.md` | 模型 | 单个任务的目标、文件、接口、验收与验证命令 |
-| `.zoder/sdd/reviews/<id>.review.md` | 应用 | commit 列表、`--stat`、完整 diff（限长） |
+| `.siduo/sdd/tasks/<id>.brief.md` | 模型 | 单个任务的目标、文件、接口、验收与验证命令 |
+| `.siduo/sdd/reviews/<id>.review.md` | 应用 | commit 列表、`--stat`、完整 diff（限长） |
 
 账本任务新增可选字段 `brief`（相对工作区路径）。`parseLedger` 只读取已知字段，旧账本保持兼容。
 

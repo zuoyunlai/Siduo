@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 
-const STORAGE_KEY = "zoder.keybindings";
+const STORAGE_KEY = "siduo.keybindings";
 
 type StoreModule = typeof import("../../shortcuts/store");
 type DefaultsModule = typeof import("../../shortcuts/defaults");

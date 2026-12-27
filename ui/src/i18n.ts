@@ -3,9 +3,10 @@ import { createVersionedStorage } from "./settings/schema";
 
 export type Language = "zh" | "en";
 
-const STORAGE_KEY = "zoder.language";
+const STORAGE_KEY = "siduo.language";
 
 const EN: Record<string, string> = {
+  "司舵": "Siduo",
   "模型服务额度不足，请确认服务商账户余额后重新发送。":
     "The model provider is out of credits. Check the provider account balance, then resend your message.",
   "需要登录模型服务商，请检查设置中的 API Key 与账户状态后重试。":
@@ -212,7 +213,7 @@ const EN: Record<string, string> = {
   "已放回 {count} 个文件": "Put back {count} files",
 
   "输入消息，Enter 发送": "Message... Enter to send",
-  "发送消息，/ 调用指令": "Message Zoder, / for commands",
+  "发送消息，/ 调用指令": "Message Siduo, / for commands",
   "添加附件": "Add attachment",
   "移除附件 {name}": "Remove {name}",
   "仅支持图片和文本文件": "Only images and text files are supported",
@@ -748,8 +749,8 @@ const EN: Record<string, string> = {
   "配对已停止": "Pairing stopped",
   "停止配对": "Stop pairing",
   "浏览器配对链接": "Pairing link",
-  "手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 Zoder。拿到链接的人可以操作当前工作区，用完请停止配对。":
-    "The phone and computer must be on the same LAN; on first use Windows Firewall may need to allow Zoder. Anyone with the link can control the current workspace, so stop pairing when done.",
+  "手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许司舵。拿到链接的人可以操作当前工作区，用完请停止配对。":
+    "The phone and computer must be on the same LAN; on first use Windows Firewall may need to allow Siduo. Anyone with the link can control the current workspace, so stop pairing when done.",
   "已连接的客户端": "Connected clients",
   "还没有设备连接；打开配对链接后会出现在这里。":
     "No devices connected yet. They appear here after opening the pairing link.",
@@ -764,8 +765,8 @@ const EN: Record<string, string> = {
   "端口 {port}": "Port {port}",
   "本地控制已启动，端口 {port}": "Local control started on port {port}",
   "本地控制已停止": "Local control stopped",
-  "用法：scripts/zoderctl.ps1 session list":
-    "Usage: scripts/zoderctl.ps1 session list",
+  "用法：scripts/siduoctl.ps1 session list":
+    "Usage: scripts/siduoctl.ps1 session list",
   "每小时": "Hourly",
   "每天 9:00": "Daily at 9:00",
   "每周一 9:00": "Mondays at 9:00",
@@ -1127,8 +1128,8 @@ const EN: Record<string, string> = {
   "可视化选项": "Visual options",
   "可视化": "Visualization",
   "智能体推送的可视化选项": "Visual options pushed by the agent",
-  "还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。":
-    "No companion screen yet. It appears here after the agent writes .zoder/companion/screen.html.",
+  "还没有可视化屏幕。智能体写入 .siduo/companion/screen.html 后会显示在这里。":
+    "No companion screen yet. It appears here after the agent writes .siduo/companion/screen.html.",
   "已选择 {choice}": "Selected {choice}",
   "发送给智能体": "Send to agent",
   "可视化选择：{choice}": "Visual choice: {choice}",
@@ -1593,7 +1594,7 @@ const EN: Record<string, string> = {
     "Capabilities still being refined; behavior may change.",
   "立即生效；开启后仍受工作区信任、命令审批与密钥规则约束。":
     "Takes effect immediately; workspace trust, command approval and key rules still apply.",
-  "认识 Zoder 的差异化能力": "Meet Zoder's differentiating capabilities",
+  "认识司舵的差异化能力": "Meet Siduo's differentiating capabilities",
   "默认路径上可见的能力与保障范围。选择稍后再说也会记住，之后可在设置中随时调整。":
     "The capabilities and guarantees visible on the default path. Choosing Later is remembered too; you can adjust anytime in Settings.",
   "在同一个工作区并行使用 goose（内置）与已发现的外部后端，线程各自绑定后端。":
@@ -1669,8 +1670,8 @@ const EN: Record<string, string> = {
   "保存后自动重连内置后端生效。":
     "Saving reconnects the bundled backend automatically.",
   "反馈问题": "Report an issue",
-  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承 Zoder 命令策略。":
-    "Bridge notice: this request matches a high-risk command pattern ({matched}). Review the command before approving; external backends do not inherit Zoder's command policy.",
+  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承司舵命令策略。":
+    "Bridge notice: this request matches a high-risk command pattern ({matched}). Review the command before approving; external backends do not inherit Siduo's command policy.",
   "桥层提示：请核对工具请求后再批准。":
     "Bridge notice: review the tool request before approving.",
   "协作模板": "Collaboration template",
@@ -1709,8 +1710,8 @@ const EN: Record<string, string> = {
   "共享工作区": "Shared workspace",
   "打开线程": "Open thread",
   "团队资产": "Team assets",
-  "导出工作区 .zoder 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。":
-    "Export supported assets under the workspace .zoder directory and non-secret MCP structure; the package contains no credential values and import shows an itemized plan first.",
+  "导出工作区 .siduo 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。":
+    "Export supported assets under the workspace .siduo directory and non-secret MCP structure; the package contains no credential values and import shows an itemized plan first.",
   "导出团队资产包": "Export team asset package",
   "团队资产包 JSON": "Team asset package JSON",
   "选择 JSON 文件": "Choose JSON file",
@@ -1773,8 +1774,8 @@ const EN: Record<string, string> = {
   "搜索设置分类": "Search settings sections",
   "没有匹配的设置": "No matching settings",
   "关闭设置": "Close settings",
-  "数据目录：%LOCALAPPDATA%\\Zoder\\goose-home":
-    "Data folder: %LOCALAPPDATA%\\Zoder\\goose-home",
+  "数据目录：%LOCALAPPDATA%\\Siduo\\goose-home":
+    "Data folder: %LOCALAPPDATA%\\Siduo\\goose-home",
   "Provider Key 保存在 Windows 凭据管理器。":
     "Provider keys are stored in Windows Credential Manager.",
   "Key 变更后需要重启应用生效。": "Restart the app after changing a key.",
@@ -1893,8 +1894,8 @@ const EN: Record<string, string> = {
   "确认外部后端“{name}”": "Confirm external backend \"{name}\"",
   "保存前请核对这条命令就是你要运行的；确认后命令的任何改动都需要重新确认。":
     "Check that this is the command you mean to run; any later change to it needs a new confirmation.",
-  "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。":
-    "The external agent runs as you and is NOT protected by Zoder's workspace trust or command policy.",
+  "外部智能体以你的身份运行，不受司舵的工作区信任与命令策略保护。":
+    "The external agent runs as you and is NOT protected by Siduo's workspace trust or command policy.",
   "它可能读写你的文件并访问网络；请只确认你信任的命令。":
     "It can read and write your files and reach the network; confirm only commands you trust.",
   "（无）": "(none)",
@@ -1922,8 +1923,8 @@ const EN: Record<string, string> = {
     "A remote workspace reads text content only, so this shows metadata alone.",
   "条目过多，此目录仅显示部分结果":
     "Too many entries; this directory is showing only part of the listing",
-  "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。":
-    "goose (built-in) needs no confirmation: it ships with Zoder and runs no external command.",
+  "goose（内置）不需要确认：它随司舵一起提供，不会运行外部命令。":
+    "goose (built-in) needs no confirmation: it ships with Siduo and runs no external command.",
   "外部 ACP 后端": "External ACP backends",
   "后端": "Backend",
   "后端不可用": "Backend unavailable",
@@ -1963,7 +1964,7 @@ const EN: Record<string, string> = {
   "未确认": "Unconfirmed",
   "最低要求版本": "Minimum version",
   "形态": "Surface",
-  "外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁。": "External backends run with your user privileges and do not inherit Zoder's goose patches.",
+  "外部后端以当前用户权限运行，不继承司舵的 goose 补丁。": "External backends run with your user privileges and do not inherit Siduo's goose patches.",
   "确认并添加": "Confirm and add",
   "跳过这项": "Skip this",
   "已添加 {added} 个后端（跳过 {skipped} 个）": "Added {added} backend(s) (skipped {skipped})",
@@ -1996,22 +1997,22 @@ const EN: Record<string, string> = {
   "共享资产库": "Shared library",
   "集中管理 MCP 与技能，并按后端授权或投影；支持发现、计划式更新与 OAuth。":
     "Manage MCP servers and skills centrally, grant or project them per backend, with discovery, plan-based updates and OAuth.",
-  "Zoder MCP 协作": "Zoder MCP collaboration",
-  "向显式授权的后端提供 Zoder MCP 工具面（委派、线程与持久化任务）。":
-    "Offer the Zoder MCP tool surface (delegation, threads and durable tasks) to explicitly granted backends.",
+  "司舵 MCP 协作": "Siduo MCP collaboration",
+  "向显式授权的后端提供司舵 MCP 工具面（委派、线程与持久化任务）。":
+    "Offer the Siduo MCP tool surface (delegation, threads and durable tasks) to explicitly granted backends.",
   "终端托管后端": "Terminal-hosted backends",
   "允许没有 ACP 实现的 CLI 智能体以可见终端形态接入，并如实标注能力降级。":
     "Allow CLI agents without an ACP implementation to attach through a visible terminal and label degraded capabilities honestly.",
-  "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。":
-    "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Zoder uses.",
+  "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换司舵使用的后端。":
+    "Add third-party ACP agents (a local process or a WebSocket service) in settings and switch which backend Siduo uses.",
   "无法切换到 goose（内置）：{message}；外部后端开关保持开启。":
     "Could not switch to goose (built-in): {message}. The external backend flag stays on.",
   "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。":
     "External backends run as you; a command is confirmed before it is saved, and environment values and tokens live only in the system credential store.",
   "goose（内置）": "goose (built-in)",
   "预装": "Preinstalled",
-  "随 Zoder 一起提供的本地后端，无需确认。":
-    "The local backend that ships with Zoder; no confirmation needed.",
+  "随司舵一起提供的本地后端，无需确认。":
+    "The local backend that ships with Siduo; no confirmation needed.",
   "活动中": "Active",
   "新增后端": "Add backend",
   "编辑后端“{name}”": "Edit backend \"{name}\"",
@@ -2075,21 +2076,21 @@ const EN: Record<string, string> = {
     "The preset's command could not be filled in: install what it needs, or enter the command and arguments yourself.",
   "诊断：{detail}": "Diagnostic: {detail}",
   "来源": "Source",
-  "需要先在 goose 中配置 provider（模型与密钥）；Zoder 不代管这些凭据。":
-    "Configure a provider (model and key) in goose first; Zoder does not manage those credentials.",
+  "需要先在 goose 中配置 provider（模型与密钥）；司舵不代管这些凭据。":
+    "Configure a provider (model and key) in goose first; Siduo does not manage those credentials.",
   "需要先登录 Claude CLI；订阅额度与 Agent SDK 计费不同，请按需选择。":
     "Sign in to the Claude CLI first; subscription usage and Agent SDK billing differ, so choose what you need.",
   "需要 Codex 登录；适配器会启动并固定自己的 codex app-server 版本。":
     "Codex sign-in is required; the adapter starts its own pinned codex app-server version.",
   "需要先登录 Gemini CLI。": "Sign in to the Gemini CLI first.",
-  "需要先登录 Kimi Code CLI；Zoder 不代管登录凭据。":
-    "Sign in to Kimi Code CLI first; Zoder does not manage those credentials.",
-  "需要先登录 Qwen Code；Zoder 不代管登录凭据。":
-    "Sign in to Qwen Code first; Zoder does not manage those credentials.",
-  "需要先登录 Qoder CLI（可在终端运行 qoder login）；Zoder 不代管登录凭据。":
-    "Sign in to Qoder CLI first (run qoder login in a terminal); Zoder does not manage those credentials.",
-  "需要先登录 CodeBuddy Code；Zoder 不代管登录凭据。":
-    "Sign in to CodeBuddy Code first; Zoder does not manage those credentials.",
+  "需要先登录 Kimi Code CLI；司舵不代管登录凭据。":
+    "Sign in to Kimi Code CLI first; Siduo does not manage those credentials.",
+  "需要先登录 Qwen Code；司舵不代管登录凭据。":
+    "Sign in to Qwen Code first; Siduo does not manage those credentials.",
+  "需要先登录 Qoder CLI（可在终端运行 qoder login）；司舵不代管登录凭据。":
+    "Sign in to Qoder CLI first (run qoder login in a terminal); Siduo does not manage those credentials.",
+  "需要先登录 CodeBuddy Code；司舵不代管登录凭据。":
+    "Sign in to CodeBuddy Code first; Siduo does not manage those credentials.",
   "快捷键": "Shortcuts",
   "键盘": "Keyboard",
   "导航": "Navigation",
@@ -2132,8 +2133,8 @@ const EN: Record<string, string> = {
     "Host unreachable. Check network connection.",
   "本机没有 OpenSSH（ssh.exe）。请在 Windows「设置 → 应用 → 可选功能」中安装「OpenSSH 客户端」，或用 where.exe ssh 自查后重试。":
     "This machine has no OpenSSH (ssh.exe). Install the OpenSSH Client optional feature under Windows Settings > Apps > Optional features, or run where.exe ssh to check, then retry.",
-  "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。":
-    "This host key is not trusted, or it no longer matches the stored one. Zoder will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.",
+  "该主机的密钥未被信任，或与已有记录不一致。司舵不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。":
+    "This host key is not trusted, or it no longer matches the stored one. Siduo will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.",
   "远程主机上找不到要启动的命令（例如 goose）。请在该主机上确认它已安装并在 PATH 中；这与本机是否装有 OpenSSH 无关。":
     "The command to start (for example goose) was not found on the remote host. Confirm it is installed and on PATH there; whether OpenSSH is installed on this machine is unrelated.",
   "发生了未知错误。": "An unknown error occurred.",
@@ -2144,8 +2145,8 @@ const EN: Record<string, string> = {
   "主机": "Host",
   "主机不能为空。": "Host is required.",
   "删除 SSH 配置“{name}”？": "Delete the SSH profile “{name}”?",
-  "只保存路径；私钥由系统 OpenSSH 或 agent 读取，Zoder 不保存其内容。":
-    "Only the path is stored. Your system OpenSSH or agent reads the key; Zoder never stores its contents.",
+  "只保存路径；私钥由系统 OpenSSH 或 agent 读取，司舵不保存其内容。":
+    "Only the path is stored. Your system OpenSSH or agent reads the key; Siduo never stores its contents.",
   "只允许小写字母、数字与 . _ -。":
     "Lowercase letters, digits and . _ - only.",
   "名称不能为空。": "Name is required.",
@@ -2303,8 +2304,8 @@ const EN: Record<string, string> = {
   "未找到 OpenSSH 客户端：PATH 中没有 ssh.exe，请安装 Windows OpenSSH 客户端后重试":
     "OpenSSH client not found: no ssh.exe on PATH. Install the Windows OpenSSH client and retry.",
   "共享技能库投影": "Shared library projection",
-  "以工作区 .zoder/library/skills 为规范来源；更新前先查看计划，只覆盖 Zoder 写入且未被改动的副本。":
-    "Canonical skills live in the workspace's .zoder/library/skills; review the plan first, and only untouched copies Zoder wrote are overwritten.",
+  "以工作区 .siduo/library/skills 为规范来源；更新前先查看计划，只覆盖司舵写入且未被改动的副本。":
+    "Canonical skills live in the workspace's .siduo/library/skills; review the plan first, and only untouched copies Siduo wrote are overwritten.",
   "未找到可投影的规范技能": "No canonical skills found to project",
   "查看计划": "Review plan",
   "移除投影": "Remove projections",
@@ -2368,8 +2369,8 @@ const EN: Record<string, string> = {
   "在此工作区启用": "Enable in this workspace",
   "将链接": "Will link",
   "使用链接（junction，默认关闭）": "Use links (junction, off by default)",
-  "链接不可用时自动回退为复制；仅链接 Zoder 管理的目标，不覆盖已有同名文件夹。":
-    "Falls back to copying when links are unavailable; only links Zoder-managed targets and never replaces an existing folder with the same name.",
+  "链接不可用时自动回退为复制；仅链接司舵管理的目标，不覆盖已有同名文件夹。":
+    "Falls back to copying when links are unavailable; only links Siduo-managed targets and never replaces an existing folder with the same name.",
   "已更新 {updated} 个目标，链接 {linked} 个，回退复制 {fallback} 个，跳过 {skipped} 个":
     "Updated {updated}, linked {linked}, fallback copies {fallback}, skipped {skipped}",
   "技能投影矩阵": "Skill projection matrix",
@@ -2396,8 +2397,8 @@ const EN: Record<string, string> = {
   "检查状态": "Check status",
   "委派上限": "Delegation limits",
   "允许跨后端线程操作": "Allow cross-backend thread actions",
-  "允许 Zoder MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。":
-    "Allow Zoder MCP to read, message and interrupt threads owned by other backends inside this thread tree. Off by default and limited to this subtree.",
+  "允许司舵 MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。":
+    "Allow Siduo MCP to read, message and interrupt threads owned by other backends inside this thread tree. Off by default and limited to this subtree.",
   "最大子线程数": "Maximum child threads",
   "最大委派深度": "Maximum delegation depth",
   "最大并发委派数": "Maximum concurrent delegations",
@@ -2407,8 +2408,8 @@ const EN: Record<string, string> = {
     "Complete (bundled goose, in-process): {items}",
   "桥层部分：{items}": "Bridge partial: {items}",
   "不可用：{items}": "Unavailable: {items}",
-  "不保障：不继承 Zoder 的 goose 深度能力，上述保护需由你自行把关。":
-    "Not guaranteed: this backend does not inherit Zoder's deep goose capabilities; review the protections above yourself.",
+  "不保障：不继承司舵的 goose 深度能力，上述保护需由你自行把关。":
+    "Not guaranteed: this backend does not inherit Siduo's deep goose capabilities; review the protections above yourself.",
   "不保障：未标为完整的项不享有内置 goose 的进程内保证。":
     "Not guaranteed: items not marked complete do not have the bundled goose in-process guarantee.",
   "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。":
@@ -2417,21 +2418,21 @@ const EN: Record<string, string> = {
     "MCP credentials are resolved in the bridge and never logged",
   "方法级审计": "Method-level audit",
   "按后端隔离的审批路由": "Backend-isolated approval routing",
-  "Zoder MCP 授权": "Zoder MCP grants",
+  "司舵 MCP 授权": "Siduo MCP grants",
   "命令策略": "Command policy",
   "工具输出脱敏与密钥代理": "Tool-output redaction and secret broker",
   "Claude hooks 兼容": "Claude hooks compatibility",
   "技能与代理语义": "Skill and agent semantics",
   "ACP 会话与界面扩展": "ACP session and UI extensions",
   "模型与供应商可靠性": "Model and provider reliability",
-  "桥基线（所有后端）：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与 Zoder MCP 授权。":
-    "Bridge baseline (all backends): MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Zoder MCP grants.",
+  "桥基线（所有后端）：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与司舵 MCP 授权。":
+    "Bridge baseline (all backends): MCP credentials are resolved in the bridge without logging, method-level audit, backend-isolated approval routing and Siduo MCP grants.",
   "仅内置 goose 补丁提供：工作区信任、命令策略、工具输出脱敏与密钥代理。":
     "Bundled goose patches only: workspace trust, command policy, tool-output redaction and the secret broker.",
   "仅内置 goose 补丁提供（当前后端不保障）：工作区信任、命令策略与工具输出脱敏。":
     "Bundled goose patches only (not guaranteed for this backend): workspace trust, command policy and tool-output redaction.",
-  "不保障：不继承 Zoder 的 goose 补丁，上述保护需由你自行把关。":
-    "Not guaranteed: this backend does not inherit Zoder's goose patches; review the protections above yourself.",
+  "不保障：不继承司舵的 goose 补丁，上述保护需由你自行把关。":
+    "Not guaranteed: this backend does not inherit Siduo's goose patches; review the protections above yourself.",
   "不保障项：无。": "Not guaranteed: none.",
   "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。":
     "Terminal-hosted degradation: no structured approval cards, capability probing or tool cards; a lower capability tier than structured ACP backends.",
@@ -2500,8 +2501,8 @@ const EN: Record<string, string> = {
     "Capability tier: terminal-hosted (degraded); structured tier: ACP",
   "子线程 {name} 正在请求权限": "Child thread {name} is requesting permission",
   "后端委派策略": "Backend delegation policy",
-  "控制哪些后端可以被 Zoder MCP 委派任务；默认全部关闭。":
-    "Control which backends Zoder MCP may delegate tasks to. All are off by default.",
+  "控制哪些后端可以被司舵 MCP 委派任务；默认全部关闭。":
+    "Control which backends Siduo MCP may delegate tasks to. All are off by default.",
   "允许被委派": "Allow delegation",
   "需要先确认后端命令指纹": "Confirm the backend command fingerprint first",
   "可委派模型（逗号分隔，留空表示不限）":

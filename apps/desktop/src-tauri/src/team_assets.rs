@@ -1,7 +1,7 @@
 //! Team asset package export/import (R4-2).
 //!
 //! A package is one versioned JSON document containing supported files under
-//! the workspace `.zoder/` directory (command rules, shared skills, recipes,
+//! the workspace `.siduo/` directory (command rules, shared skills, recipes,
 //! context) and the non-secret structure of local-host MCP registry entries.
 //! Credential values never enter the package: asset contents pass through the
 //! existing token redaction patterns and MCP entries only keep names.
@@ -150,7 +150,7 @@ fn safe_relative_path(path: &str) -> Result<(String, PathBuf), String> {
                 }
                 out.push(part);
             }
-            _ => return Err(format!("资产路径必须位于 .zoder 内：{path}")),
+            _ => return Err(format!("资产路径必须位于 .siduo 内：{path}")),
         }
     }
     if !is_supported_relative(&normalized) {
@@ -160,12 +160,12 @@ fn safe_relative_path(path: &str) -> Result<(String, PathBuf), String> {
 }
 
 fn collect_file(
-    zoder_root: &Path,
+    siduo_root: &Path,
     root_canonical: &Path,
     path: &Path,
     assets: &mut Vec<TeamAsset>,
 ) -> Result<(), String> {
-    let _ = zoder_root;
+    let _ = siduo_root;
     if assets.len() >= MAX_FILES {
         return Err(format!("资产文件数量超过上限 {MAX_FILES}"));
     }
@@ -178,7 +178,7 @@ fn collect_file(
     }
     let canonical = path.canonicalize().map_err(|error| error.to_string())?;
     if !canonical.starts_with(root_canonical) {
-        return Err(format!("资产文件逃出 .zoder 目录：{}", path.display()));
+        return Err(format!("资产文件逃出 .siduo 目录：{}", path.display()));
     }
     let bytes = fs::read(&canonical).map_err(|error| error.to_string())?;
     let text = String::from_utf8(bytes).map_err(|_| "资产文件不是 UTF-8".to_string())?;
@@ -198,13 +198,13 @@ fn collect_file(
 }
 
 fn collect_dir(
-    zoder_root: &Path,
+    siduo_root: &Path,
     root_canonical: &Path,
     dir: &Path,
     depth: usize,
     assets: &mut Vec<TeamAsset>,
 ) -> Result<(), String> {
-    let _ = zoder_root;
+    let _ = siduo_root;
     if depth > 8 {
         return Err("资产目录层级过深".to_string());
     }
@@ -217,7 +217,7 @@ fn collect_dir(
     }
     let canonical_dir = dir.canonicalize().map_err(|error| error.to_string())?;
     if !canonical_dir.starts_with(root_canonical) {
-        return Err(format!("资产目录逃出 .zoder 目录：{}", dir.display()));
+        return Err(format!("资产目录逃出 .siduo 目录：{}", dir.display()));
     }
     let mut entries: Vec<PathBuf> = fs::read_dir(&canonical_dir)
         .map_err(|error| error.to_string())?
@@ -230,9 +230,9 @@ fn collect_dir(
             return Err(format!("资产目录内不允许符号链接：{}", entry.display()));
         }
         if metadata.is_dir() {
-            collect_dir(zoder_root, root_canonical, &entry, depth + 1, assets)?;
+            collect_dir(siduo_root, root_canonical, &entry, depth + 1, assets)?;
         } else if metadata.is_file() {
-            collect_file(zoder_root, root_canonical, &entry, assets)?;
+            collect_file(siduo_root, root_canonical, &entry, assets)?;
         }
     }
     Ok(())
@@ -243,22 +243,22 @@ fn redact_field(value: &str) -> String {
 }
 
 pub(crate) fn export_bundle(workspace: &Path, data_root: &Path) -> Result<String, String> {
-    let zoder_root = workspace.join(".zoder");
+    let siduo_root = workspace.join(".siduo");
     let mut assets = Vec::new();
-    if zoder_root.exists() {
-        let root_canonical = zoder_root
+    if siduo_root.exists() {
+        let root_canonical = siduo_root
             .canonicalize()
             .map_err(|error| error.to_string())?;
         for file in SUPPORTED_FILES {
-            let path = zoder_root.join(file);
+            let path = siduo_root.join(file);
             if path.exists() {
-                collect_file(&zoder_root, &root_canonical, &path, &mut assets)?;
+                collect_file(&siduo_root, &root_canonical, &path, &mut assets)?;
             }
         }
         for dir in SUPPORTED_DIRS {
-            let path = zoder_root.join(dir);
+            let path = siduo_root.join(dir);
             if path.exists() {
-                collect_dir(&zoder_root, &root_canonical, &path, 0, &mut assets)?;
+                collect_dir(&siduo_root, &root_canonical, &path, 0, &mut assets)?;
             }
         }
     }
@@ -351,24 +351,24 @@ fn parse_bundle(bundle: &str) -> Result<TeamAssetsBundle, String> {
     Ok(parsed)
 }
 
-fn ensure_within_zoder(workspace: &Path, relative: &Path) -> Result<PathBuf, String> {
+fn ensure_within_siduo(workspace: &Path, relative: &Path) -> Result<PathBuf, String> {
     let workspace_canonical = workspace
         .canonicalize()
         .map_err(|error| error.to_string())?;
-    let zoder_root = workspace.join(".zoder");
-    if zoder_root.exists() {
-        let metadata = fs::symlink_metadata(&zoder_root).map_err(|error| error.to_string())?;
+    let siduo_root = workspace.join(".siduo");
+    if siduo_root.exists() {
+        let metadata = fs::symlink_metadata(&siduo_root).map_err(|error| error.to_string())?;
         if metadata.file_type().is_symlink() {
-            return Err(".zoder 目录不能是符号链接".to_string());
+            return Err(".siduo 目录不能是符号链接".to_string());
         }
-        let canonical_root = zoder_root
+        let canonical_root = siduo_root
             .canonicalize()
             .map_err(|error| error.to_string())?;
         if !canonical_root.starts_with(&workspace_canonical) {
-            return Err(".zoder 目录逃出工作区".to_string());
+            return Err(".siduo 目录逃出工作区".to_string());
         }
     }
-    let target = zoder_root.join(relative);
+    let target = siduo_root.join(relative);
     // Check every existing ancestor below the workspace for symlink escape.
     let mut current = workspace.to_path_buf();
     for component in relative.components() {
@@ -395,7 +395,7 @@ fn build_plan(workspace: &Path, bundle: &TeamAssetsBundle) -> Result<TeamAssetsP
     let mut assets = Vec::new();
     for asset in &bundle.assets {
         let (_, relative) = safe_relative_path(&asset.path)?;
-        let target = ensure_within_zoder(workspace, &relative)?;
+        let target = ensure_within_siduo(workspace, &relative)?;
         let item = match fs::read(&target) {
             Ok(bytes) => {
                 let existing = String::from_utf8(bytes).unwrap_or_default();
@@ -459,7 +459,7 @@ fn apply_bundle(
     };
     for asset in &bundle.assets {
         let (_, relative) = safe_relative_path(&asset.path)?;
-        let target = ensure_within_zoder(workspace, &relative)?;
+        let target = ensure_within_siduo(workspace, &relative)?;
         let existing = fs::read(&target)
             .ok()
             .and_then(|bytes| String::from_utf8(bytes).ok());
@@ -473,7 +473,7 @@ fn apply_bundle(
                     continue;
                 }
                 let backup = workspace
-                    .join(".zoder")
+                    .join(".siduo")
                     .join(".team-assets-backup")
                     .join(backup_stamp.to_string())
                     .join(&relative);
@@ -494,7 +494,7 @@ fn apply_bundle(
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
                 // Re-check containment after creating directories.
-                let target = ensure_within_zoder(workspace, &relative)?;
+                let target = ensure_within_siduo(workspace, &relative)?;
                 crate::fsutil::atomic_write(&target, asset.content.as_bytes())
                     .map_err(|error| error.to_string())?;
                 result.written += 1;
@@ -588,7 +588,7 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-team-assets-{label}-{}-{}",
+            "siduo-team-assets-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -640,20 +640,20 @@ mod tests {
     fn exports_redacted_supported_assets_and_plans_additions() {
         let workspace = temp_root("export");
         let data = temp_root("export-data");
-        fs::create_dir_all(workspace.join(".zoder").join("library/skills/demo")).unwrap();
+        fs::create_dir_all(workspace.join(".siduo").join("library/skills/demo")).unwrap();
         let token = format!("sk-{}", "a".repeat(30));
         fs::write(
-            workspace.join(".zoder/command_rules.yaml"),
+            workspace.join(".siduo/command_rules.yaml"),
             format!("rules: []\n# {token}\n"),
         )
         .unwrap();
         fs::write(
-            workspace.join(".zoder/library/skills/demo/SKILL.md"),
+            workspace.join(".siduo/library/skills/demo/SKILL.md"),
             "# Demo\n",
         )
         .unwrap();
         // Unsupported file is not exported.
-        fs::write(workspace.join(".zoder/secret.txt"), "ignore").unwrap();
+        fs::write(workspace.join(".siduo/secret.txt"), "ignore").unwrap();
 
         let exported = export_bundle(&workspace, &data).unwrap();
         assert!(!exported.contains(&token));
@@ -671,7 +671,7 @@ mod tests {
         let applied = apply_bundle(&target, &bundle, &[]).unwrap();
         assert_eq!(applied.written, 2);
         assert_eq!(
-            fs::read_to_string(target.join(".zoder/library/skills/demo/SKILL.md")).unwrap(),
+            fs::read_to_string(target.join(".siduo/library/skills/demo/SKILL.md")).unwrap(),
             "# Demo\n"
         );
         fs::remove_dir_all(workspace).ok();
@@ -682,8 +682,8 @@ mod tests {
     #[test]
     fn conflicts_keep_user_files_until_confirmed_and_back_up_replacements() {
         let workspace = temp_root("conflict");
-        fs::create_dir_all(workspace.join(".zoder")).unwrap();
-        fs::write(workspace.join(".zoder/command_rules.yaml"), "user file").unwrap();
+        fs::create_dir_all(workspace.join(".siduo")).unwrap();
+        fs::write(workspace.join(".siduo/command_rules.yaml"), "user file").unwrap();
         let bundle = sample_bundle();
         let plan = build_plan(&workspace, &bundle).unwrap();
         let rules = plan
@@ -701,15 +701,15 @@ mod tests {
             apply_bundle(&workspace, &bundle, &["command_rules.yaml".to_string()]).unwrap();
         assert_eq!(forced.replaced, 1);
         assert_eq!(forced.backed_up, 1);
-        let content = fs::read_to_string(workspace.join(".zoder/command_rules.yaml")).unwrap();
+        let content = fs::read_to_string(workspace.join(".siduo/command_rules.yaml")).unwrap();
         assert!(content.contains("rules:"));
-        assert!(workspace.join(".zoder/.team-assets-backup").is_dir());
+        assert!(workspace.join(".siduo/.team-assets-backup").is_dir());
         fs::remove_dir_all(workspace).ok();
     }
 
     fn expect_user_file_kept(workspace: &Path) {
         assert_eq!(
-            fs::read_to_string(workspace.join(".zoder/command_rules.yaml")).unwrap(),
+            fs::read_to_string(workspace.join(".siduo/command_rules.yaml")).unwrap(),
             "user file"
         );
     }

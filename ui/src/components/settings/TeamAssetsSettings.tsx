@@ -21,7 +21,7 @@ const PLAN_STATUS_KEYS: Record<string, string> = {
 
 /**
  * Team asset package export/import (R4-2). Export is explicit and only covers
- * `.zoder/` supported assets plus non-secret MCP structure; import always shows
+ * `.siduo/` supported assets plus non-secret MCP structure; import always shows
  * a plan first and never overwrites conflicting files unless each conflict is
  * explicitly confirmed.
  */
@@ -52,7 +52,7 @@ export function TeamAssetsSettings() {
     try {
       const content = await exportTeamAssets(workspace);
       const path = await invoke<string | null>("save_file_as", {
-        defaultName: "zoder-team-assets.json",
+        defaultName: "siduo-team-assets.json",
         content,
         title: t("导出团队资产包"),
         filterLabel: t("JSON 文件"),
@@ -144,7 +144,7 @@ export function TeamAssetsSettings() {
         </h3>
         <p className="mt-1 text-xs text-muted-foreground">
           {t(
-            "导出工作区 .zoder 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。",
+            "导出工作区 .siduo 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。",
           )}
         </p>
       </div>

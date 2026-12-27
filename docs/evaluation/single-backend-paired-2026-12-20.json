@@ -1,6 +1,6 @@
 {
   "measuredAt": "2026-12-20",
-  "method": "alternating paired samples: direct goose acp vs current Zoder Rust AcpBridge over the same goose acp stdio child",
+  "method": "alternating paired samples: direct goose acp vs current Siduo Rust AcpBridge over the same goose acp stdio child",
   "prompt": "Reply with exactly: ok",
   "pairs": 12,
   "directFirstP50": 603.6213,

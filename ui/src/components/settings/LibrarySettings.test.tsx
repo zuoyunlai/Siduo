@@ -14,7 +14,7 @@ vi.mock("../../library", () => ({
         target: ".agents/skills",
         relativeFile: "demo/SKILL.md",
         action: "left-alone",
-        reason: "用户修改过该副本或该文件不是 Zoder 写入的",
+        reason: "用户修改过该副本或该文件不是司舵写入的",
       },
     ],
   })),

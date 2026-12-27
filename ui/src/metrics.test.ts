@@ -60,7 +60,7 @@ describe("local metrics (differentiation-visibility FR-008)", () => {
     const unsubscribe = subscribeLocalMetrics(listener);
     recordApproval(true);
     expect(listener).toHaveBeenCalledTimes(1);
-    const stored = JSON.parse(localStorage.getItem("zoder.metrics") ?? "{}");
+    const stored = JSON.parse(localStorage.getItem("siduo.metrics") ?? "{}");
     expect(stored.version).toBe(1);
     expect(stored.value.approvalsAllowed).toBe(1);
 

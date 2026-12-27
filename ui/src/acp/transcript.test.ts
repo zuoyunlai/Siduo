@@ -212,7 +212,7 @@ describe("applyUpdate", () => {
           type: "image",
           data: "AAAA",
           mimeType: "image/png",
-          uri: "zoder://attachment/shot.png",
+          uri: "siduo://attachment/shot.png",
         },
       }),
     );
@@ -223,7 +223,7 @@ describe("applyUpdate", () => {
         content: {
           type: "resource",
           resource: {
-            uri: "zoder://attachment/notes.md",
+            uri: "siduo://attachment/notes.md",
             mimeType: "text/markdown",
             text: "# hi",
           },
@@ -252,7 +252,7 @@ describe("applyUpdate", () => {
         sessionUpdate: "user_message_chunk",
         content: {
           type: "text",
-          text: "--- Resource: zoder://attachment/notes.md ---\n# hi\n---\n",
+          text: "--- Resource: siduo://attachment/notes.md ---\n# hi\n---\n",
         },
       }),
     );

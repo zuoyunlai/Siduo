@@ -20,9 +20,9 @@ function Step([string]$Name, [scriptblock]$Body) {
     }
 }
 
-$running = Get-Process zoder-desktop, zoder-engine -ErrorAction SilentlyContinue
+$running = Get-Process siduo-desktop, Siduo, siduo-engine -ErrorAction SilentlyContinue
 if ($running) {
-    throw 'Close Zoder (zoder-desktop / zoder-engine) before running presubmit: the Rust tests copy the sidecar and need the binaries unlocked.'
+    throw 'Close Siduo (Siduo / siduo-desktop / siduo-engine) before running presubmit: the Rust tests copy the sidecar and need the binaries unlocked.'
 }
 
 $env:AWS_LC_SYS_PREBUILT_NASM = '1'
@@ -51,7 +51,7 @@ Step 'workspace guard manifest' { & node scripts/check-workspace-guards.mjs }
 Step 'workspace guard manifest tests' { & node --test scripts/check-workspace-guards.test.mjs }
 Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.mjs }
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
-Step 'zoderctl events tests' { & node --test scripts/zoderctl-events.test.mjs }
+Step 'siduoctl events tests' { & node --test scripts/siduoctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
 Step 'patch weight gate' {
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression

@@ -15,7 +15,7 @@ export interface McpServerConfig {
   enabled?: boolean;
 }
 
-const STORAGE_KEY = "zoder.mcpServers";
+const STORAGE_KEY = "siduo.mcpServers";
 
 function record(value: unknown): Record<string, string> {
   if (!value || typeof value !== "object") return {};
@@ -357,7 +357,7 @@ export function legacyMcpEntry(server: McpServerConfig): McpRegistryEntry {
 }
 
 const migrationStorage = createVersionedStorage<{ migrated: boolean }>({
-  key: "zoder.mcpMigration",
+  key: "siduo.mcpMigration",
   version: 1,
   empty: () => ({ migrated: false }),
   parse: (value) => {

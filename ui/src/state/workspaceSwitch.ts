@@ -236,7 +236,7 @@ export function createWorkspaceSwitchActions({
         error: null,
         notice: null,
       });
-      // `zoder.workspace` is keyed by backend id only (`workspace.ts:scopedKey`),
+      // `siduo.workspace` is keyed by backend id only (`workspace.ts:scopedKey`),
       // so writing the remote path here would overwrite the local workspace in the
       // same slot. On the next boot the scope is `local` again — the ssh child died
       // with the app — and `ensureConnection` would open the remote path as a local

@@ -1,7 +1,7 @@
 import type { TranscriptItem } from "./acp/transcript";
 import { skillHits } from "./skillUsage";
 
-const STORAGE_KEY = "zoder.skillUsage.v1";
+const STORAGE_KEY = "siduo.skillUsage.v1";
 const SEEN_LIMIT = 2000;
 
 export interface SkillUsageTotals {

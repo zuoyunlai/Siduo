@@ -27,7 +27,7 @@ describe("queued messages", () => {
 
   it("ignores empty and malformed entries", () => {
     localStorage.setItem(
-      "zoder.queued",
+      "siduo.queued",
       JSON.stringify({
         s1: [
           { text: "  ", attachments: [] },
@@ -55,7 +55,7 @@ describe("queued messages", () => {
     );
     expect(loadQueued().get("s1")).toHaveLength(1);
 
-    localStorage.setItem("zoder.queued", "not json");
+    localStorage.setItem("siduo.queued", "not json");
     expect(loadQueued()).toEqual(new Map());
   });
 });

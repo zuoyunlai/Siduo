@@ -119,7 +119,7 @@ pub(crate) fn snapshots_root(home: &Path) -> PathBuf {
     // fail, and git writes loose objects with link(). Keep snapshots on the
     // profile volume instead, falling back to the app root when unavailable.
     if let Some(profile) = std::env::var_os("USERPROFILE") {
-        return PathBuf::from(profile).join(".zoder").join("snapshots");
+        return PathBuf::from(profile).join(".siduo").join("snapshots");
     }
     home.parent()
         .map(|root| root.join("snapshots"))
@@ -160,10 +160,10 @@ fn run_git(git_dir: &Path, work_tree: &Path, args: &[&str]) -> io::Result<Output
         ])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_AUTHOR_NAME", "Zoder Snapshots")
-        .env("GIT_AUTHOR_EMAIL", "snapshots@zoder.local")
-        .env("GIT_COMMITTER_NAME", "Zoder Snapshots")
-        .env("GIT_COMMITTER_EMAIL", "snapshots@zoder.local");
+        .env("GIT_AUTHOR_NAME", "Siduo Snapshots")
+        .env("GIT_AUTHOR_EMAIL", "snapshots@siduo.local")
+        .env("GIT_COMMITTER_NAME", "Siduo Snapshots")
+        .env("GIT_COMMITTER_EMAIL", "snapshots@siduo.local");
     // Snapshots commit a whole tree, so the deadline is generous; it still
     // bounds a hung git instead of blocking the turn forever (audit S10).
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
@@ -236,7 +236,7 @@ fn ensure_store(store: &Store) -> Result<(), String> {
 }
 
 fn scan_marker(store: &Store) -> PathBuf {
-    store.git_dir.join("info").join("zoder-scan")
+    store.git_dir.join("info").join("siduo-scan")
 }
 
 fn ensure_scanned(store: &Store) -> bool {
@@ -1275,7 +1275,7 @@ mod tests {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::env::temp_dir().join(format!(
-            "zoder-snapshots-{}-{}-{sequence}",
+            "siduo-snapshots-{}-{}-{sequence}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

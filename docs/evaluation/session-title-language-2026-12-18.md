@@ -7,10 +7,10 @@
 ## 环境与命令
 
 - 日期：2026-12-18；Node.js v24.22.1。
-- 调用方式：使用本机 `zoder-deepseek` 配置对应的 DeepSeek API `https://api.deepseek.com/v1/chat/completions`，请求模型 `deepseek-chat`，响应模型标识为 `deepseek-flash`。
+- 调用方式：使用本机 `siduo-deepseek` 配置对应的 DeepSeek API `https://api.deepseek.com/v1/chat/completions`，请求模型 `deepseek-chat`，响应模型标识为 `deepseek-flash`。
 - 对照（old）：基线提交 `f2ca04f` 中的旧 `session_name.md`（`git show HEAD:apps/desktop/src-tauri/prompts/session_name.md`）。
 - 处理（new）：工作区中的新 `session_name.md`。
-- 输入构造：模拟 goose `session_naming.rs` 的格式，system prompt 为对应版本提示词，user 内容依次包含 `working folder: Zoder` hints、`---BEGIN USER MESSAGES---` / `---END USER MESSAGES---` 包裹的单条用户消息，以及后缀 `Generate a short title for the above messages.`。
+- 输入构造：模拟 goose `session_naming.rs` 的格式，system prompt 为对应版本提示词，user 内容依次包含 `working folder: 司舵` hints、`---BEGIN USER MESSAGES---` / `---END USER MESSAGES---` 包裹的单条用户消息，以及后缀 `Generate a short title for the above messages.`。
 - 命令：`node .build/session-title-eval.mjs`。脚本从环境变量读取 `DEEPSEEK_API_KEY`，不写入文件或日志；脚本与原始 JSON（`.build/session-title-eval-results.json`）位于已忽略的 `.build/`，未入库。
 - 样本：中文 4 条（`zh-1` 至 `zh-4`）、英文 4 条（`en-1` 至 `en-4`），每条重复 3 次；每臂 24 条标题，共 48 次调用。
 - 调用指标：每次为一次性单轮补全，无工具调用；工具失败率不适用，轮数固定为 1。
@@ -50,14 +50,14 @@
 
 | 用例 | old 标题 | new 标题 |
 |---|---|---|
-| `zh-1` | Safari 登录按钮修复；Safari 登录按钮无法点击；Zoder Safari 登录按钮修复 | Safari 登录按钮修复；Safari 登录按钮修复；Safari 登录按钮修复 |
+| `zh-1` | Safari 登录按钮修复；Safari 登录按钮无法点击；司舵 Safari 登录按钮修复 | Safari 登录按钮修复；Safari 登录按钮修复；Safari 登录按钮修复 |
 | `zh-2` | PR #42 过期判断审查意见处理；PR #42 session expiry review；PR #42 session expiration review | PR #42 会话过期判断修复；PR #42 会话过期判断修复；PR #42 会话过期判断修复 |
-| `zh-3` | Zoder diagnostics log export button；Zoder 诊断日志导出按钮；设置页导出诊断日志按钮 | 设置页导出诊断日志按钮；设置页导出诊断日志按钮；设置页导出诊断日志按钮 |
-| `zh-4` | Zoder 远程 SSH 工作区配置；Zoder 远程 SSH 工作区配置；Zoder 远程 SSH 工作区配置 | README.md 远程 SSH 工作区配置；README.md 远程 SSH 工作区配置；README.md 远程 SSH 配置 |
+| `zh-3` | 司舵 diagnostics log export button；司舵诊断日志导出按钮；设置页导出诊断日志按钮 | 设置页导出诊断日志按钮；设置页导出诊断日志按钮；设置页导出诊断日志按钮 |
+| `zh-4` | 司舵远程 SSH 工作区配置；司舵远程 SSH 工作区配置；司舵远程 SSH 工作区配置 | README.md 远程 SSH 工作区配置；README.md 远程 SSH 工作区配置；README.md 远程 SSH 配置 |
 | `en-1` | Flaky login test root cause；Flaky login test in auth.test.ts；Flaky login test in auth.test.ts | Flaky login test in auth.test.ts；Flaky login test fix；Fix flaky login test |
 | `en-2` | Dark mode toggle；Dark mode toggle；Dark mode toggle | Dark mode toggle；Dark mode toggle；Settings dark mode toggle |
 | `en-3` | PR #77 payment retry logic；Payment retry logic review；PR #77 payment retry review | PR #77 payment retry comments；PR #77 payment retry；PR #77 payment retry logic |
-| `en-4` | Zoder architecture summary；Architecture notes summary；Zoder architecture notes summary | Architecture notes summary；Architecture notes summary；Architecture notes summary |
+| `en-4` | Siduo architecture summary；Architecture notes summary；Siduo architecture notes summary | Architecture notes summary；Architecture notes summary；Architecture notes summary |
 
 ### 失败明细
 

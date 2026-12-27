@@ -366,7 +366,7 @@ mod tests {
     #[test]
     fn reports_changes_in_the_workspace() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-watch-{}-{}",
+            "siduo-watch-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn change_filter_skips_ignored_trees() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-watch-filter-{}-{}",
+            "siduo-watch-filter-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -434,7 +434,7 @@ mod tests {
         }
 
         let root = std::env::temp_dir().join(format!(
-            "zoder-watch-paths-{}-{}",
+            "siduo-watch-paths-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn stops_while_the_workspace_is_idle() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-watch-stop-{}-{}",
+            "siduo-watch-stop-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

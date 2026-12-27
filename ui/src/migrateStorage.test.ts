@@ -13,17 +13,17 @@ describe("migrateStorage", () => {
 
     await import("./migrateStorage");
 
-    expect(localStorage.getItem("zoder.provider")).toBe("zoder-glm");
-    expect(localStorage.getItem("zoder.model.zoder-glm")).toBe("glm-4-plus");
-    expect(localStorage.getItem("zoder.workspace")).toBe("G:\\work");
+    expect(localStorage.getItem("siduo.provider")).toBe("siduo-glm");
+    expect(localStorage.getItem("siduo.model.siduo-glm")).toBe("glm-4-plus");
+    expect(localStorage.getItem("siduo.workspace")).toBe("G:\\work");
   });
 
   it("keeps an existing new key", async () => {
     localStorage.setItem("rustcode.provider", "rustcode-glm");
-    localStorage.setItem("zoder.provider", "zoder-deepseek");
+    localStorage.setItem("siduo.provider", "siduo-deepseek");
 
     await import("./migrateStorage");
 
-    expect(localStorage.getItem("zoder.provider")).toBe("zoder-deepseek");
+    expect(localStorage.getItem("siduo.provider")).toBe("siduo-deepseek");
   });
 });

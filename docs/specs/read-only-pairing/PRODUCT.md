@@ -30,7 +30,7 @@
 - **FR-004**：只读配对必须与普通配对共用监听端口和客户端管理。
 - **FR-005**：浏览器启动时必须请求 `GET /config.json`，校验版本、只读标记、品牌与可选 feature 覆盖；请求失败或配置非法时回退到配对链接与本地默认值，不阻塞启动。
 - **FR-006**：`/config.json` 不得包含 goose token、配对 token 或密钥；绝对工作区路径只在请求携带有效配对 token 时返回。
-- **FR-007**：可选的 `%LOCALAPPDATA%\Zoder\config.json` 可覆盖品牌名与 feature；服务端限制文件大小与字段格式，非法值回退默认。
+- **FR-007**：可选的 `%LOCALAPPDATA%\Siduo\config.json` 可覆盖品牌名与 feature；服务端限制文件大小与字段格式，非法值回退默认。
 - **NFR-001**：只读标记以网关为准，不由客户端请求体决定；客户端无法改回可写。
 - **NFR-002**：隧道上游只允许回环 ACP；token 与 goose token 不得暴露给浏览器。
 - **NFR-003**：`/config.json` 响应必须带 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy` 与 `Cache-Control: no-store`；前端只应用已知 feature，未知项忽略。

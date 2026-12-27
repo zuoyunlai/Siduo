@@ -12,7 +12,7 @@ import {
 } from "../delegationRuntime";
 
 /**
- * Delivers persisted orchestration wakes and dispatch work while Zoder MCP is
+ * Delivers persisted orchestration wakes and dispatch work while Siduo MCP is
  * enabled, independent of whether a thread is currently open or the lineage
  * dock is mounted. Renders nothing.
  */

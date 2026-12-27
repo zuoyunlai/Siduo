@@ -103,7 +103,7 @@ import {
   type ContinuationSourceKind,
   type ContinuationTarget,
 } from "../continuation";
-import { listThreads, upsertThread, type ThreadHandoff, type ZoderThread } from "../threads";
+import { listThreads, upsertThread, type ThreadHandoff, type SiduoThread } from "../threads";
 import { isFeatureEnabled } from "../features";
 import {
   bridgePolicyNotice,
@@ -258,7 +258,7 @@ export interface AppState {
   workspaceTrustPrompt: { path: string } | null;
   workspaceTrustError: string | null;
   currentId: string | null;
-  /** Zoder thread identity of `currentId` (P0 T007/T008); null when no session. */
+  /** Siduo thread identity of `currentId` (P0 T007/T008); null when no session. */
   currentThreadId: string | null;
   items: TranscriptItem[];
   usage: Usage | null;
@@ -284,7 +284,7 @@ export interface AppState {
     sessionId?: string;
     /** Backend owning the pending request (FR-004 routing). */
     backendId?: string;
-    /** Zoder thread owning the pending request. */
+    /** Siduo thread owning the pending request. */
     threadId?: string;
     /** Child thread name when a delegated child requests approval. */
     childThreadName?: string;
@@ -409,7 +409,7 @@ export interface AppState {
   deliverDelegationDispatches(
     tasks: DelegationTask[],
     dispatches: DelegationDispatch[],
-    threads: ZoderThread[],
+    threads: SiduoThread[],
   ): Promise<void>;
   openSession(id: string): Promise<void>;
   openSideChat(): Promise<void>;
@@ -559,7 +559,7 @@ function createState(
   const backendKinds = new Map<string, string>();
   let bootstrap: Bootstrap | null = null;
   let connecting: Promise<AcpConnection> | null = null;
-  /** Maps `(backendId, acpSessionId)` to the persisted ZoderThread id. */
+  /** Maps `(backendId, acpSessionId)` to the persisted SiduoThread id. */
   const threadIdBySession = new Map<string, string>();
   /** Sessions known to belong to each backend, for scoped failure cleanup. */
   const sessionsByBackend = new Map<string, Set<string>>();
@@ -638,7 +638,7 @@ function createState(
   let dialCancelRequested = false;
   const activeRunBySession = new Map<string, string>();
   const hiddenSessionIds = new Set<string>();
-  const SIDE_CHAT_KEY = "zoder.sideChat.session";
+  const SIDE_CHAT_KEY = "siduo.sideChat.session";
   let sideChatEpoch = 0;
 
   function storedSideSession(): string | null {
@@ -688,7 +688,7 @@ function createState(
     const state = get();
     const leaving = state.currentId;
     if (!leaving || leaving === targetId) return;
-    // Transcript snapshots are keyed by the Zoder thread id (P0 T007), so a
+    // Transcript snapshots are keyed by the Siduo thread id (P0 T007), so a
     // session restored under another binding still finds its view by thread.
     saveSnapshot(sessionSnapshots, threadIdFor(leaving), {
       items: state.items,
@@ -1519,7 +1519,7 @@ function createState(
     return `${backendId}:${sessionId}`;
   }
 
-  /** Stable Zoder thread id for an ACP session on a backend (defaults active). */
+  /** Stable Siduo thread id for an ACP session on a backend (defaults active). */
   function threadIdFor(
     sessionId: string,
     explicitBackendId?: string,
@@ -1601,7 +1601,7 @@ function createState(
   }
 
   /**
-   * Creates or finds the persisted ZoderThread binding for an ACP session
+   * Creates or finds the persisted SiduoThread binding for an ACP session
    * (FR-002). `acpSessionId` is replaceable; the thread id stays stable for
    * snapshots/attention. Falls back to the deterministic id outside Tauri.
    */
@@ -3030,7 +3030,7 @@ function createState(
         if (isTauri() && requestWorkspace) {
           try {
             const core = await import("@tauri-apps/api/core");
-            await core.invoke("zoder_stub_sync", { workspace: requestWorkspace });
+            await core.invoke("siduo_stub_sync", { workspace: requestWorkspace });
           } catch {
             // Untrusted/read-only workspaces simply skip stub projection.
           }
@@ -3788,7 +3788,7 @@ function createState(
               dispatchId: dispatch.dispatchId,
               state: "delivered",
             });
-            const delegationPrompt = `[Zoder delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
+            const delegationPrompt = `[Siduo delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
             await conn.prompt(sessionId, promptContent(delegationPrompt, []));
             await settleDelegationTurn(
               sessionId,
@@ -4648,7 +4648,7 @@ function createState(
         // `setWorkspace` is the *local* switcher: its own comment says every caller
         // hands it a local path, it disconnects the remote session first, and it then
         // persists under whatever scope is left — which is `local`. Feeding it a
-        // remote `session.cwd` therefore wrote the remote path into `zoder.workspace`
+        // remote `session.cwd` therefore wrote the remote path into `siduo.workspace`
         // (F-18). A remote session changes the workspace in memory only.
         if (get().workspaceScope === "remote") {
           await get().enterScope("remote", cwd);

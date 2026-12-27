@@ -5,8 +5,8 @@
 - 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**（当前值，与下方「补丁重量」实测一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
 - 依据：[ADR 0008](../../docs/adr/0008-acp-bridge-security-baseline.md)、[`docs/product-strategy.md`](../../docs/product-strategy.md)、2026-12-24 审计 §7.3。
 - 分类口径：
-  - **A 桥层可统一**：可在 Zoder ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
-  - **D 可提上游**：通用能力强于 Zoder 私有需求，适合向 goose 上游提交 PR/issue。
+  - **A 桥层可统一**：可在司舵 ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
+  - **D 可提上游**：通用能力强于司舵私有需求，适合向 goose 上游提交 PR/issue。
   - **C 测试/格式维护**：只修上游测试环境或格式化，上游更新后删除。
   - **H 只能 goose 内（hooks 兼容）**、**K 技能/代理**、**P ACP/会话/界面适配**、**M 模型/供应商/工具修复**、**S 安全/Windows/持久化/策略（进程内）**。
 - 回滚：任一补丁回滚均删除对应 `.patch` 后执行 `scripts/build-goose.ps1` 重建 sidecar；不涉及数据迁移。每个补丁的详细内容与人工验收见 [`README.md`](README.md)。
@@ -29,7 +29,7 @@
 ## 候选迁移/减负顺序（R3-2 ~ R3-4）
 
 1. **桥层显示/转录脱敏（已完成）**：`redact_server_payload` 与 `ServerFrameRedactor` 已覆盖内置 sidecar（`relay_server_frames`）、stdio 子进程（`pump_child_lines`）、远端明文 WebSocket（`pump_server_frames_redacted`）与 TLS WebSocket（`pump_tls_downstream`）。效果：外部后端工具输出/文本中的 token 模式在进入 UI 与转录前被等长掩码；不撤回已进入外部模型上下文的内容。
-2. **桥层审批策略提示（R3-3，已做非阻断提示）**：`bridge_policy.rs` 对上游 `session/request_permission` 的 shell 高危模式注入 `params._meta.zoder.bridgePolicy` 警告，审批框显示提示；不阻断（避免外部后端无等价确认路径时误伤）；阻断式策略仍待后续评估。
+2. **桥层审批策略提示（R3-3，已做非阻断提示）**：`bridge_policy.rs` 对上游 `session/request_permission` 的 shell 高危模式注入 `params._meta.siduo.bridgePolicy` 警告，审批框显示提示；不阻断（避免外部后端无等价确认路径时误伤）；阻断式策略仍待后续评估。
 3. **上游 PR（R3-4，2026-12-25 已发布）**：用 `gh` 核对了上游仍在线的线程并写了 3 份材料（见文末「上游吸收核查与对接草案」），**获 owner 明确批准后已于 2026-12-25 发布**：`0006`/`0076` 对应上游 #11399（维护者已定方向，与我方实现有四处冲突，**以评论形式贡献测试向量与 fail-open 缺陷确认，未提实现 PR**：[issuecomment-8057529472](https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472)）；`0008` 对应 #11684（已有未合并 PR #11668，**以评论形式补充最小可验证行为与两个回归用例，未另开 PR**：[issuecomment-8057530538](https://github.com/aaif-goose/goose/issues/11684#issuecomment-8057530538)）；`0010`/`0033`/`0035`/`0036`/`0038` 的 EFS/跨设备 rename 回退提案**以新 issue 提交**：[aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)（0035 依赖 0006 新增文件、未随簇提交）。
 4. **补丁预算**：目标 v0.6 前补丁数或新增行数较 2026-12-24 基线下降 ≥30%，v0.8 前 ≥50%；不通过删测试或降低安全边界达成。当前基线：77 个补丁（新增行数见 `scripts/check-patch-compat.ps1` 或 `git diff --stat` 记录）。
 
@@ -148,7 +148,7 @@
 
 ## 能力归属与私有增量预算（2026-12-25，backend-contract / ADR 0009）
 
-- 新增 `0078-deep-contract-handshake.patch`（acp-extensions）：`initialize` 握手在 `agentCapabilities._meta.zoder.deepContract` 声明契约版本 `1.0.0` 与 7 个深度能力 ID；与 `ui/src/backendContract.json`、`patches/goose/capability-map.json` 由 `scripts/check-backend-contract.mjs` 校验一致。
+- 新增 `0078-deep-contract-handshake.patch`（acp-extensions）：`initialize` 握手在 `agentCapabilities._meta.siduo.deepContract` 声明契约版本 `1.0.0` 与 7 个深度能力 ID；与 `ui/src/backendContract.json`、`patches/goose/capability-map.json` 由 `scripts/check-backend-contract.mjs` 校验一致。
 - 机器可读归属表：`patches/goose/capability-map.json`，覆盖当前全部 **51 个**补丁文件；`scripts/check-patch-weight.ps1` 校验：每个补丁必须且只能登记一个 `capabilityId`（属于 `ui/src/backendContract.json` 的 deep 清单）或一个维护类别，`upstreamStatus` ∈ {not-submitted, submitted, accepted, merged}；未归属即失败。
 - **私有进程内（计入补丁预算）**：37 个 / +15,003 / −983
   - 注：以下名单中合并后的文件以文件名列出（如 `0013-claude-hooks-core`），其包含的原子子补丁编号见文末「按子系统合并治理」。
@@ -164,8 +164,8 @@
 
 ### 外移 0040 与 0005（2026-12-25）
 
-- **0040-authenticated-ready-endpoint → 删除**：去掉 goose 的 `/ready` 端点；Zoder 就绪探测改走 goose 上游已有的鉴权路由 `GET /mcp-app-proxy?secret=<token>`（错误 token 返回 401；200 且页面含 `MCP App Sandbox` 才算就绪）。改动：`apps/desktop/src-tauri/src/goose.rs`、`ui/scripts/sidecar-contract.mjs`、`scripts/skill-trigger-eval.mjs`；上游 goose 不需任何改动。
-- **0005-acp-tauri-origin → 删除**：不再放宽 goose 的默认 Origin 策略；Zoder 桥在把 WebView 的握手转发给内置 sidecar 时，由 `apps/desktop/src-tauri/src/acp_bridge/ws_protocol.rs::rewrite_head` 丢弃客户端 `Origin` 头——桥本身就是本机回环客户端，goose 只看到非浏览器连接。其余外部后端与直连路径的 Origin 校验不受影响。
+- **0040-authenticated-ready-endpoint → 删除**：去掉 goose 的 `/ready` 端点；司舵就绪探测改走 goose 上游已有的鉴权路由 `GET /mcp-app-proxy?secret=<token>`（错误 token 返回 401；200 且页面含 `MCP App Sandbox` 才算就绪）。改动：`apps/desktop/src-tauri/src/goose.rs`、`ui/scripts/sidecar-contract.mjs`、`scripts/skill-trigger-eval.mjs`；上游 goose 不需任何改动。
+- **0005-acp-tauri-origin → 删除**：不再放宽 goose 的默认 Origin 策略；司舵桥在把 WebView 的握手转发给内置 sidecar 时，由 `apps/desktop/src-tauri/src/acp_bridge/ws_protocol.rs::rewrite_head` 丢弃客户端 `Origin` 头——桥本身就是本机回环客户端，goose 只看到非浏览器连接。其余外部后端与直连路径的 Origin 校验不受影响。
 - **效果**：补丁 78 → 76；私有进程内 63 → 61；新增行 15,543 → 15,503（私有 15,227 → 15,187，−40 行）；基线已同步。属于「先外移」第一批，不宣称已达成 −30% 预算。
 
 ### 上游吸收核查与对接草案（2026-12-25）
@@ -180,8 +180,8 @@
 ### 外移内容型内置技能（0054/0056/0058/0059/0064，2026-12-25）
 
 - **删除了 5 个内容补丁**：`0054-builtin-skill-pack`、`0056-methodology-skills`、`0058-sdd-ledger-skill`、`0059-plan-sdd-reference`、`0064-companion-skill`。它们只是往 `crates/goose/src/skills/builtins/` 写 7 个 Markdown 技能，不含逻辑。
-- **新投放方式**：Zoder 自持技能内容放在 `apps/desktop/src-tauri/skills/*.md`（Rust `skill_pack.rs` 用 `include_str!` 内嵌）；`goose::prepare_goose_home` 把它们写入 `<goose 配置目录>/skills/<name>/SKILL.md` —— 这是 goose 既有的全局技能根（`Paths::config_dir()/skills`），无需任何补丁。技能探测环境会设 `GOOSE_DISABLE_GLOBAL_SKILLS=1`，因此 `skill_probe::prepare_probe` 另外把 7 个技能写进探测工作区的 `.agents/skills`（跳过与草稿同名的目录）。
-- **托管规则**：`skills/.zoder-manifest.json` 记录上次写入的 sha256；文件缺失 → 写入；文件与上次写入一致 → 随新版本更新；文件被用户改过或不是 Zoder 写的 → 不覆盖。
+- **新投放方式**：司舵自持技能内容放在 `apps/desktop/src-tauri/skills/*.md`（Rust `skill_pack.rs` 用 `include_str!` 内嵌）；`goose::prepare_goose_home` 把它们写入 `<goose 配置目录>/skills/<name>/SKILL.md` —— 这是 goose 既有的全局技能根（`Paths::config_dir()/skills`），无需任何补丁。技能探测环境会设 `GOOSE_DISABLE_GLOBAL_SKILLS=1`，因此 `skill_probe::prepare_probe` 另外把 7 个技能写进探测工作区的 `.agents/skills`（跳过与草稿同名的目录）。
+- **托管规则**：`skills/.siduo-manifest.json` 记录上次写入的 sha256；文件缺失 → 写入；文件与上次写入一致 → 随新版本更新；文件被用户改过或不是司舵写的 → 不覆盖。
 - **语义变化**：7 个技能在 UI 里从「内置」层变为「全局」层（可编辑、可删除）；`~\.agents/skills` 的同名用户技能仍可覆盖它们；`~/.claude/skills` / `~/.config/agents/skills` 的同名技能则会被随包技能覆盖（此前内置层最低、用户技能胜出）。规格已同步：[skill-layers PRODUCT](../../docs/specs/skill-layers/PRODUCT.md)「修订（2026-12-25）」。
 - **效果**：补丁 76 → 71；私有进程内 61 → 56；私有新增行 15,187 → 15,061（−126）。基线已同步。
 
@@ -198,7 +198,7 @@
 - **连带修订**：`0013-claude-hooks-core.patch` 内原 0019 的 `server.rs` hunk 上下文原先基于 0008 改过的代码，已按无 0008 的上游代码重算 context 与 hunk 计数（补丁内容仍是「审批时发 Notification hook」）。`capability-map.json` 删除 0008 条目（登记 70 个补丁，维护类别 bridge-candidate 归零）。
 - **效果**：补丁 71 → 70；全部新增行 15,377 → 15,322（−55），删除行 1,129 → 1,120（−9）；私有进程内 56 个 / +15,061 / −1,041 不变（0008 原属维护类别 bridge-candidate，不计入私有预算）。
 - **测试**：`acp_bridge.rs` 新增 2 个单测——有未应答审批时客户端 Close/断开后 sidecar 连接保持打开、且 Close 帧不透传（700ms 断言 + `bridge_stop` 后关闭）；无待审批时客户端断开照旧立即关闭。
-- **2026-12-26 真实模型 e2e 复核（未通过）**：新增 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 用 `zoder-deepseek/deepseek-flash` 触发真实 shell 审批；旧连接断开后重连 `initialize + session/load` 收到回放与 load 响应，但**收不到 `session/request_permission`**。根因：桥 linger 保持旧 sidecar 连接 → 旧 prompt run 仍在共享 `services.runtime.runs`；`handle_load_session` 在 `already_running` 时跳过 `start_resumed_state_machine_turn`（`resend_pending_tool_permissions` 唯一调用点）。当前仅 socket 级保持/取消行为成立，**外移未闭环**；见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`。
+- **2026-12-26 真实模型 e2e 复核（未通过）**：新增 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 用 `siduo-deepseek/deepseek-flash` 触发真实 shell 审批；旧连接断开后重连 `initialize + session/load` 收到回放与 load 响应，但**收不到 `session/request_permission`**。根因：桥 linger 保持旧 sidecar 连接 → 旧 prompt run 仍在共享 `services.runtime.runs`；`handle_load_session` 在 `already_running` 时跳过 `start_resumed_state_machine_turn`（`resend_pending_tool_permissions` 唯一调用点）。当前仅 socket 级保持/取消行为成立，**外移未闭环**；见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`。
 
 ### 按子系统合并治理（2026-12-25）
 
@@ -225,10 +225,10 @@
 - 0079 并回/上游化评估（2026-12-26）：`declarative.rs` 的 3 个 retry 字段初始化依赖我方 0007，不能单独提上游；`tool_hooks.rs` 的失败调用 `tool_output` 语义是按 v1.64 新增测试的独立修复，可单列评估上游化。暂不并回 0007（两者语义不同、合并会降低上游化可行性），0079 保持独立补丁。
 - 10 个 CRLF 补丁统一改为 LF（LF 检出上的 `git apply` 兼容性）。
 - 重量基线更新：52 个补丁、+15,286 / -1,078；`scripts/patch-weight-baseline.json`、`patches/goose/capability-map.json`（0079 → model-reliability）同步；重量门禁 `-FailOnRegression` 通过。
-- 重建 sidecar：`scripts/build-goose.ps1` exit 0，`zoder-engine-x86_64-pc-windows-msvc.exe --version` = 1.64.0。
+- 重建 sidecar：`scripts/build-goose.ps1` exit 0，`siduo-engine-x86_64-pc-windows-msvc.exe --version` = 1.64.0。
 
-- 自动验证（2026-12-26）：scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Zoder/.build/goose → 52/52（tag v1.64.0）；	est-goose-patches.ps1 -Full 的目标套件全部通过（hooks_lifecycle 的 45 项、tool/skill/command-policy/permission 等）；全量 goose lib：2317 passed / 2 failed / 81 filtered，2 个失败为 compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop 与 proactive_and_manual_compaction_continue_with_replaced_usage（Network error），已在干净 v1.64.0 上复现同样失败，属上游基线问题，非补丁引入。
-- 全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Zoder/.build/goose`（2026-12-26）通过 exit=0（25 步）：Zoder Rust 944 passed / 0 failed / 7 ignored，UI 253 文件 2134 passed，e2e 54 passed，patch compatibility 52/52 @ v1.64.0。
+- 自动验证（2026-12-26）：scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Siduo/.build/goose → 52/52（tag v1.64.0）；	est-goose-patches.ps1 -Full 的目标套件全部通过（hooks_lifecycle 的 45 项、tool/skill/command-policy/permission 等）；全量 goose lib：2317 passed / 2 failed / 81 filtered，2 个失败为 compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop 与 proactive_and_manual_compaction_continue_with_replaced_usage（Network error），已在干净 v1.64.0 上复现同样失败，属上游基线问题，非补丁引入。
+- 全量 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`（2026-12-26）通过 exit=0（25 步）：司舵 Rust 944 passed / 0 failed / 7 ignored，UI 253 文件 2134 passed，e2e 54 passed，patch compatibility 52/52 @ v1.64.0。
 
 ## 2026-12-26 命令策略安全对齐（0076 重生成）
 

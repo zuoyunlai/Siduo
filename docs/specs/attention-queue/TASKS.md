@@ -9,7 +9,7 @@
 - [x] T002 [P] [FR-002] 在 `ui/src/components/AttentionCenter.tsx` 为后台审批请求生成可跳转条目，跳转后完成批准或拒绝。
 - [x] T003 [FR-003] 在 `ui/src/App.tsx` 为后台完成/失败生成条目，并仅在窗口失焦时调用 `invoke("notify_turn_done")`。
 - [x] T004 [P] [FR-004] 在 `ui/src/components/SessionList.tsx` 显示会话未读标记与数量；`AttentionCenter.tsx` 支持标记已读、全部已读、清理已读。
-- [x] T005 [FR-005] 在 `ui/src/state/attention.ts` 用 `localStorage` 键 `zoder.attention` 持久化历史条目，重载后显示且不补发系统通知。
+- [x] T005 [FR-005] 在 `ui/src/state/attention.ts` 用 `localStorage` 键 `siduo.attention` 持久化历史条目，重载后显示且不补发系统通知。
 - [x] T006 [NFR-001] 在 `ui/src/state/attention.ts` 的 `pruneAttentionItems` 保留上限 100 条非权限条目，待审批条目不计入也不被裁剪。
 - [x] T007 [NFR-002] 在 `ui/src/App.tsx` 用 `notifiedAttention` 与 `attentionBootAt` 保证每个条目最多通知一次、聚焦时不补发。
 

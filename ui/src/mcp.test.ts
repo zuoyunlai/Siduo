@@ -42,7 +42,7 @@ describe("mcp settings", () => {
     ]);
 
     localStorage.setItem(
-      "zoder.mcpServers",
+      "siduo.mcpServers",
       JSON.stringify([
         { name: "" },
         { name: "ok", command: "cmd", extra: true },

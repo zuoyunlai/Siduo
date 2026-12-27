@@ -99,7 +99,7 @@
 
 ### M3. `main()` 用 `expect` 构建失败即 panic；`setup` 的错误路径同样以 `Err` 终止
 - 证据
-  - `main.rs:199-200` → `.build(tauri::generate_context!()).expect("error while building Zoder")`
+  - `main.rs:199-200` → `.build(tauri::generate_context!()).expect("error while building Siduo")`
   - `main.rs:148-151` → 初始化失败 `return Err(...)`
 - 影响：构建/初始化失败只给出 panic 消息（release 下 `windows_subsystem="windows"` 无控制台，见 `main.rs:1`），用户看不到原因；且 `main.rs:1` 的 `windows_subsystem` 仅对 Windows 生效。
 - 建议：`.build()` 的 `Err` 转 `platform::show_error_dialog` 后优雅退出；初始化失败路径在弹框后移除 `GooseState`/Job（见 M5）。
@@ -114,7 +114,7 @@
   - `main.rs:109-111`（`Err(error) => { last_error = ...; }` 直接进入下一轮）
   - `bootstrap.rs:77-80` 同样直接 `continue`
 - 影响：二进制缺失/被杀毒软件瞬时锁定时无退避，快速耗尽重试；`spawn_goose` 返回 `Err` 前已创建日志文件句柄，虽随 drop 释放但无显式关闭确认。
-- 建议：引入指数退避（200ms→800ms），`Err` 时记录 `error.kind()`；对 `ZODER_GOOSE_BIN` 指定的路径先 `exists()` 校验并输出清晰错误。
+- 建议：引入指数退避（200ms→800ms），`Err` 时记录 `error.kind()`；对 `SIDUO_GOOSE_BIN` 指定的路径先 `exists()` 校验并输出清晰错误。
 
 ### M5. 重启与退出竞态：多个 `restart_backend` 可并发；退出只置 flag 不互斥，可能泄漏新 sidecar 之外的进程
 - 证据
@@ -192,9 +192,9 @@
 - 建议：临时名带 pid/随机后缀；启动时清理。
 
 ### L6. 环境变量未校验路径 / shell 注入面
-- 证据：`goose.rs:115-117` `std::env::var("ZODER_GOOSE_BIN")` 直接当可执行路径；`goose.rs:201-203` `GOOSE_SHELL` 可被用户环境覆盖为任意 shell。
+- 证据：`goose.rs:115-117` `std::env::var("SIDUO_GOOSE_BIN")` 直接当可执行路径；`goose.rs:201-203` `GOOSE_SHELL` 可被用户环境覆盖为任意 shell。
 - 影响：如果环境被污染（低风险，本地场景），会启动任意二进制并携带全部密钥环境变量。
-- 建议：`ZODER_GOOSE_BIN` 仅在 debug 构建或显式开启时生效，并校验 `is_file()`；`GOOSE_SHELL` 白名单。
+- 建议：`SIDUO_GOOSE_BIN` 仅在 debug 构建或显式开启时生效，并校验 `is_file()`；`GOOSE_SHELL` 白名单。
 
 ### L7. `generate_token` 用 `rand::random()` 而非 CSPRNG 显式声明（低）
 - 证据：`goose.rs:30-33`

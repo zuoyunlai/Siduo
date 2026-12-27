@@ -4,10 +4,10 @@
 
 ## 现状代码
 
-- 工作区共享技能根：`apps/desktop/src-tauri/src/library.rs`（`.zoder/library/skills`）与 `docs/specs/multi-backend/` 的技能投影规格。
+- 工作区共享技能根：`apps/desktop/src-tauri/src/library.rs`（`.siduo/library/skills`）与 `docs/specs/multi-backend/` 的技能投影规格。
 - MCP 注册表与授予：`apps/desktop/src-tauri/src/mcp_registry.rs`（host 级注册表、`${secret:name}` 引用、grant 确认哈希）。
 - 导入安全基线：`docs/specs/install-import-safety/`、`apps/desktop/src-tauri/src/skill_files.rs`、`mcp_import.rs`（冲突/哈希/备份/路径 containment）。
-- 已实现（2026-12-24，R4-2）：`apps/desktop/src-tauri/src/team_assets.rs`（导出、计划、应用；支持 `.zoder/command_rules.yaml`、`.zoder/library/skills/**`、`.zoder/recipes/**`、`.zoder/context/**` 的普通 UTF-8 文件并经 `redaction::redact` 脱敏；本地 host MCP 条目只导出命令/参数/URL/环境变量名/header 名称；版本/大小/文件数/校验和/路径穿越/符号链接校验；冲突默认跳过、逐项确认后先备份到 `.zoder/.team-assets-backup/<时间戳>/` 再替换；MCP 只追加缺失 serverId，不写凭据、不建 grant）；三条新命令已同步 `build.rs`/capabilities/权限文件（210/210/210/210）。UI：`ui/src/teamAssets.ts`、`ui/src/components/settings/TeamAssetsSettings.tsx` 与设置 → 团队资产分页（导出走 `save_file_as`，导入先预览计划、冲突逐项勾选覆盖后确认）。
+- 已实现（2026-12-24，R4-2）：`apps/desktop/src-tauri/src/team_assets.rs`（导出、计划、应用；支持 `.siduo/command_rules.yaml`、`.siduo/library/skills/**`、`.siduo/recipes/**`、`.siduo/context/**` 的普通 UTF-8 文件并经 `redaction::redact` 脱敏；本地 host MCP 条目只导出命令/参数/URL/环境变量名/header 名称；版本/大小/文件数/校验和/路径穿越/符号链接校验；冲突默认跳过、逐项确认后先备份到 `.siduo/.team-assets-backup/<时间戳>/` 再替换；MCP 只追加缺失 serverId，不写凭据、不建 grant）；三条新命令已同步 `build.rs`/capabilities/权限文件（210/210/210/210）。UI：`ui/src/teamAssets.ts`、`ui/src/components/settings/TeamAssetsSettings.tsx` 与设置 → 团队资产分页（导出走 `save_file_as`，导入先预览计划、冲突逐项勾选覆盖后确认）。
 - 未实现/未验证：真实 fake-agent/真实工作区端到端与 Windows junction 逃逸专项测试（当前单测覆盖路径穿越/绝对路径/不支持路径/版本/校验和/超大文件，未在单测构造 junction）；导入时的技能/配方授权仍由用户在既有页面显式操作（按规格不自动授权）。
 
 ## 方案要点
@@ -37,7 +37,7 @@
 
 ## 风险
 
-- `.zoder/` 内可能存在用户自有文件或未核实目录：实现前用事实基线限定受支持路径集合，未核实不导出。
+- `.siduo/` 内可能存在用户自有文件或未核实目录：实现前用事实基线限定受支持路径集合，未核实不导出。
 - 包体积与恶意超大 JSON：导出/导入都需在读取时用 `read_capped` 与上限（2 MiB/文件、16 MiB/包、500 文件）。
 - 符号链接/junction 逃逸：复用 `resolve_within` 与写前复核，测试覆盖 Windows junction。
 

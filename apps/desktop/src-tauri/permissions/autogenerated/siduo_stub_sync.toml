@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-siduo-stub-sync"
+description = "Enables the siduo_stub_sync command without any pre-configured scope."
+commands.allow = ["siduo_stub_sync"]
+
+[[permission]]
+identifier = "deny-siduo-stub-sync"
+description = "Denies the siduo_stub_sync command without any pre-configured scope."
+commands.deny = ["siduo_stub_sync"]

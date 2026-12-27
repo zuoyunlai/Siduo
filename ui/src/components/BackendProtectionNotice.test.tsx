@@ -17,7 +17,7 @@ function handshakeWith(declared: boolean) {
     agentCapabilities: (declared
       ? {
           _meta: {
-            zoder: { deepContract: bundledContractHandshake() },
+            siduo: { deepContract: bundledContractHandshake() },
           },
         }
       : {}) as unknown as AgentCapabilities,
@@ -39,7 +39,7 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     expect(notice.textContent).toContain("不可用：");
     expect(notice.textContent).toContain("Claude hooks 兼容");
     expect(notice.textContent).toContain(
-      "不保障：不继承 Zoder 的 goose 深度能力",
+      "不保障：不继承司舵的 goose 深度能力",
     );
     expect(notice.textContent).not.toContain("完整（内置 goose 进程内）");
   });

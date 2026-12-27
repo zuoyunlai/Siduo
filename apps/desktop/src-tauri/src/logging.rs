@@ -34,7 +34,7 @@ pub fn init(dir: PathBuf) {
     let _ = fs::create_dir_all(&dir);
     let day = current_day();
     let _ = prune_logs(&dir, day);
-    let level = std::env::var("ZODER_LOG_LEVEL")
+    let level = std::env::var("SIDUO_LOG_LEVEL")
         .ok()
         .and_then(|value| parse_level(&value))
         .unwrap_or(Level::Info);
@@ -57,7 +57,7 @@ fn enabled(level: Level) -> bool {
 }
 
 pub fn format_line(scope: &str, message: &str) -> String {
-    format!("[zoder:{scope}] {}", redact(message))
+    format!("[siduo:{scope}] {}", redact(message))
 }
 
 pub fn format_entry(level: Level, scope: &str, message: &str) -> String {
@@ -107,7 +107,7 @@ fn parse_date(value: &str) -> Option<u64> {
 }
 
 pub(crate) fn parse_log_day(name: &str) -> Option<u64> {
-    let value = name.strip_prefix("zoder-")?.strip_suffix(".log")?;
+    let value = name.strip_prefix("siduo-")?.strip_suffix(".log")?;
     let base = match value.rsplit_once('.') {
         Some((base, part)) if !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()) => base,
         _ => value,
@@ -137,11 +137,11 @@ fn current_day() -> u64 {
 }
 
 fn log_path(dir: &Path, date: &str) -> PathBuf {
-    dir.join(format!("zoder-{date}.log"))
+    dir.join(format!("siduo-{date}.log"))
 }
 
 fn part_path(dir: &Path, date: &str, part: u32) -> PathBuf {
-    dir.join(format!("zoder-{date}.{part}.log"))
+    dir.join(format!("siduo-{date}.{part}.log"))
 }
 
 fn rotate_log(dir: &Path, date: &str) -> std::io::Result<()> {
@@ -251,7 +251,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("zoder-logging-{}-{name}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("siduo-logging-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
@@ -261,7 +261,7 @@ mod tests {
     fn prefixes_the_scope() {
         assert_eq!(
             format_line("acp-proxy", "connection failed"),
-            "[zoder:acp-proxy] connection failed"
+            "[siduo:acp-proxy] connection failed"
         );
     }
 
@@ -292,41 +292,41 @@ mod tests {
             "token ghp_1234567890abcdefghijklmnopqrstuvwxyz",
         );
         assert!(output.starts_with("[WARN]"));
-        assert!(output.contains("[zoder:store]"));
+        assert!(output.contains("[siduo:store]"));
         assert!(!output.contains("ghp_1234567890abcdefghijklmnopqrstuvwxyz"));
     }
 
     #[test]
     fn parses_local_date_names_and_legacy_days() {
         assert_eq!(
-            parse_log_day("zoder-2026-12-07.log"),
+            parse_log_day("siduo-2026-12-07.log"),
             Some(days_from_civil(2026, 12, 7))
         );
-        assert_eq!(parse_log_day("zoder-10.log"), Some(10));
-        assert_eq!(parse_log_day("zoder-2026-02-30.log"), None);
-        assert_eq!(parse_log_day("zoder-2026-13-01.log"), None);
-        assert_eq!(parse_log_day("../zoder-2026-12-07.log"), None);
+        assert_eq!(parse_log_day("siduo-10.log"), Some(10));
+        assert_eq!(parse_log_day("siduo-2026-02-30.log"), None);
+        assert_eq!(parse_log_day("siduo-2026-13-01.log"), None);
+        assert_eq!(parse_log_day("../siduo-2026-12-07.log"), None);
         assert_eq!(
-            parse_log_day("zoder-2026-12-07.1.log"),
+            parse_log_day("siduo-2026-12-07.1.log"),
             Some(days_from_civil(2026, 12, 7))
         );
-        assert_eq!(parse_log_day("zoder-10.2.log"), Some(10));
-        assert_eq!(parse_log_day("zoder-2026-12-07.x.log"), None);
+        assert_eq!(parse_log_day("siduo-10.2.log"), Some(10));
+        assert_eq!(parse_log_day("siduo-2026-12-07.x.log"), None);
     }
 
     #[test]
     fn writes_daily_files_and_prunes_expired_ones() {
         let dir = temp_dir("rotate");
         write_entry(&dir, "1970-04-06", "first line").expect("write entry");
-        std::fs::write(dir.join("zoder-1970-01-01.log"), "old").expect("seed old log");
-        std::fs::write(dir.join("zoder-1970-01-01.1.log"), "old part").expect("seed rotated log");
+        std::fs::write(dir.join("siduo-1970-01-01.log"), "old").expect("seed old log");
+        std::fs::write(dir.join("siduo-1970-01-01.1.log"), "old part").expect("seed rotated log");
 
         prune_logs(&dir, 100).expect("prune");
 
-        let current = std::fs::read_to_string(dir.join("zoder-1970-04-06.log")).expect("read log");
+        let current = std::fs::read_to_string(dir.join("siduo-1970-04-06.log")).expect("read log");
         assert_eq!(current, "first line\n");
-        assert!(!dir.join("zoder-1970-01-01.log").exists());
-        assert!(!dir.join("zoder-1970-01-01.1.log").exists());
+        assert!(!dir.join("siduo-1970-01-01.log").exists());
+        assert!(!dir.join("siduo-1970-01-01.1.log").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn rotates_a_daily_file_that_reaches_the_size_cap() {
         let dir = temp_dir("size");
-        let path = dir.join("zoder-1970-04-06.log");
+        let path = dir.join("siduo-1970-04-06.log");
         let file = std::fs::File::create(&path).expect("seed log");
         file.set_len(MAX_LOG_BYTES).expect("grow log");
         drop(file);
@@ -345,7 +345,7 @@ mod tests {
             std::fs::read_to_string(&path).expect("read current"),
             "after rotation\n"
         );
-        assert!(dir.join("zoder-1970-04-06.1.log").exists());
+        assert!(dir.join("siduo-1970-04-06.1.log").exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -12,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { FirstRunSetup } from "./FirstRunSetup";
 
 const deepseek = {
-  id: "zoder-deepseek",
+  id: "siduo-deepseek",
   file: "deepseek.json",
   displayName: "DeepSeek",
   baseUrl: "https://api.deepseek.com/v1/chat/completions",
@@ -64,14 +64,14 @@ describe("FirstRunSetup (differentiation-visibility FR-006)", () => {
     expect(invokeMock).toHaveBeenCalledWith("fetch_provider_models", {
       baseUrl: deepseek.baseUrl,
       key: "sk-test",
-      providerId: "zoder-deepseek",
+      providerId: "siduo-deepseek",
       file: "deepseek.json",
     });
 
     fireEvent.click(screen.getByRole("button", { name: "保存并继续" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("set_model_provider_key", {
-        id: "zoder-deepseek",
+        id: "siduo-deepseek",
         key: "sk-test",
         file: "deepseek.json",
       }),

@@ -18,8 +18,8 @@ import { renderWithShortcuts as render } from "../test-utils";
 
 describe("SettingsDialog", () => {
   beforeEach(() => {
-    window.localStorage.removeItem("zoder.settingsSection");
-    window.localStorage.removeItem("zoder.updateChannel");
+    window.localStorage.removeItem("siduo.settingsSection");
+    window.localStorage.removeItem("siduo.updateChannel");
     setUpdateChannel("stable");
     setFeatureEnabled("ExternalBackend", false);
     invoke.mockReset();
@@ -277,7 +277,7 @@ describe("SettingsDialog", () => {
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith(
         [
-          "Zoder 0.1.0 (windows x86_64)",
+          "司舵 0.1.0 (windows x86_64)",
           "数据目录: C:\\Data",
           "后端目录: C:\\Goose",
           "后端日志: C:\\Log",
@@ -299,7 +299,7 @@ describe("SettingsDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "复制" }));
 
     await waitFor(() =>
-      expect(writeText).toHaveBeenCalledWith("Zoder 0.1.0"),
+      expect(writeText).toHaveBeenCalledWith("司舵 0.1.0"),
     );
   });
 
@@ -314,7 +314,7 @@ describe("SettingsDialog", () => {
     expect(screen.getByRole("button", { name: "下载并安装" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "查看并下载" })).toHaveAttribute(
       "href",
-      "https://github.com/zuoyunlai/Zoder/releases/latest",
+      "https://github.com/zuoyunlai/Siduo/releases/latest",
     );
   });
 

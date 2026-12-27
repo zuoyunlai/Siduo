@@ -13,7 +13,7 @@ export interface ThreadHandoff {
   sourceTitle?: string;
 }
 
-export interface ZoderThread {
+export interface SiduoThread {
   threadId: string;
   backendId: string;
   acpSessionId?: string;
@@ -32,7 +32,7 @@ export interface ZoderThread {
 
 export interface ThreadsFile {
   version: number;
-  threads: ZoderThread[];
+  threads: SiduoThread[];
 }
 
 export function emptyThreadsFile(): ThreadsFile {
@@ -49,7 +49,7 @@ export async function listThreads(): Promise<ThreadsFile> {
   return invoke<ThreadsFile>("thread_list");
 }
 
-export async function upsertThread(thread: ZoderThread): Promise<ThreadsFile> {
+export async function upsertThread(thread: SiduoThread): Promise<ThreadsFile> {
   return call<ThreadsFile>("thread_upsert", { thread });
 }
 

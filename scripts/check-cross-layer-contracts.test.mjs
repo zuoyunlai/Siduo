@@ -41,28 +41,28 @@ const rustFeatures = [
 ].join("\n");
 
 const uiThreads = [
-  "export interface ZoderThread {",
+  "export interface SiduoThread {",
   "  threadId: string;",
   "  acpSessionId?: string;",
   "  config?: { nestedField: string };",
   "}",
   "export interface ThreadsFile {",
   "  version: number;",
-  "  threads: ZoderThread[];",
+  "  threads: SiduoThread[];",
   "}",
 ].join("\n");
 
 const rustThreads = [
   "#[derive(Serialize)]",
   '#[serde(rename_all = "camelCase")]',
-  "pub struct ZoderThread {",
+  "pub struct SiduoThread {",
   "    pub thread_id: String,",
   "    pub acp_session_id: Option<String>,",
   "    pub config: Option<Value>,",
   "}",
   "pub struct ThreadsFile {",
   "    pub version: u32,",
-  "    pub threads: Vec<ZoderThread>,",
+  "    pub threads: Vec<SiduoThread>,",
   "}",
 ].join("\n");
 
@@ -74,7 +74,7 @@ test("current repository sources match (features and thread wire types)", () => 
   const result = checkCrossLayerContracts(actual);
   assert.deepEqual(result.errors, []);
   assert.equal(result.featureCount, 16);
-  assert.equal(result.threadCounts.ZoderThread, 14);
+  assert.equal(result.threadCounts.SiduoThread, 14);
   assert.equal(result.threadCounts.ThreadsFile, 2);
 });
 
@@ -135,7 +135,7 @@ test("a thread field missing on the Rust side is reported", () => {
 
 test("UI interface parsing ignores nested object fields and comments", () => {
   const parsed = parseUiThreadTypes(uiThreads);
-  assert.deepEqual(parsed.ZoderThread, ["threadId", "acpSessionId", "config"]);
+  assert.deepEqual(parsed.SiduoThread, ["threadId", "acpSessionId", "config"]);
   const withComment = uiFeatures.replace(
     '  { id: "Beta"',
     '  // { id: "Ghost", label: "g", defaultValue: true },\n  { id: "Beta"',

@@ -113,7 +113,7 @@ describe("promptContent", () => {
         type: "image",
         data: "AAAA",
         mimeType: "image/png",
-        uri: "zoder://attachment/shot.png",
+        uri: "siduo://attachment/shot.png",
       },
     ]);
   });
@@ -123,7 +123,7 @@ describe("promptContent", () => {
       {
         type: "resource",
         resource: {
-          uri: "zoder://attachment/notes.md",
+          uri: "siduo://attachment/notes.md",
           mimeType: "text/markdown",
           text: "# hi",
         },

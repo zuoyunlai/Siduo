@@ -39,7 +39,7 @@ function makeFixture({
   includeSecondSession = true,
   rawScanableUsageLedger = false,
 } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-recover-pages-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "siduo-recover-pages-"));
   const dbPath = path.join(dir, "sessions.db");
   const db = new DatabaseSync(dbPath);
   db.exec(`
@@ -375,7 +375,7 @@ test("apply replaces the active database and keeps the original", () => {
 });
 
 test("falls back to copy and delete when rename crosses devices", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-move-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "siduo-move-"));
   const source = path.join(dir, "source.db");
   const target = path.join(dir, "target.db");
   fs.writeFileSync(source, "payload");
@@ -395,7 +395,7 @@ test("falls back to copy and delete when rename crosses devices", () => {
 });
 
 test("rethrows non-EXDEV rename errors", () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "zoder-move-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "siduo-move-"));
   const source = path.join(dir, "source.db");
   const target = path.join(dir, "target.db");
   fs.writeFileSync(source, "payload");

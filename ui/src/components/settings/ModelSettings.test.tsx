@@ -34,7 +34,7 @@ import { ModelSettings } from "./ModelSettings";
 import { saveBackendModels } from "../../backendModels";
 
 const deepseek = {
-  id: "zoder-deepseek",
+  id: "siduo-deepseek",
   file: "deepseek.json",
   displayName: "DeepSeek",
   baseUrl: "https://api.deepseek.com/v1/chat/completions",
@@ -409,7 +409,7 @@ describe("ModelSettings", () => {
 
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
-        id: "zoder-deepseek",
+        id: "siduo-deepseek",
         file: "deepseek.json",
       }),
     );

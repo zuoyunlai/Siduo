@@ -5,7 +5,7 @@ import { createVersionedStorage } from "../settings/schema";
 
 export type ThemeMode = "light" | "dark" | "system";
 
-export const THEME_MODE_KEY = "zoder.theme-mode";
+export const THEME_MODE_KEY = "siduo.theme-mode";
 
 let systemMedia: MediaQueryList | null = null;
 

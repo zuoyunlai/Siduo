@@ -118,7 +118,7 @@ export interface AcpConnection {
     cwd: string,
     mcpServers?: McpServer[],
     recipeId?: string,
-    zoderThreadId?: string,
+    siduoThreadId?: string,
   ): Promise<NewSessionResponse>;
   loadSession(
     sessionId: string,
@@ -351,7 +351,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     ? parsed.toString()
     : `${acpUrl}?token=${encodeURIComponent(options.token)}`;
   const protocols = ticketAuth
-    ? [`zoder-ticket.${options.token}`]
+    ? [`siduo-ticket.${options.token}`]
     : undefined;
   const WebSocketCtor = options.WebSocketImpl ?? WebSocket;
   const retryDelay = options.retryDelayMs ?? 300;
@@ -385,7 +385,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     closedHandler();
   };
 
-  const conn = client({ name: "Zoder" })
+  const conn = client({ name: "Siduo" })
     .onRequest(methods.client.session.requestPermission, ({ params }) =>
       permissionHandler(params) as Promise<RequestPermissionResponse>,
     )
@@ -415,7 +415,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     conn.agent.request("_goose/unstable/session/system-prompt/set", {
       sessionId,
       mode: "append",
-      key: "zoder-language",
+      key: "siduo-language",
       text,
     });
 
@@ -438,7 +438,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
             },
           },
         },
-        clientInfo: { name: "Zoder", version: __APP_VERSION__ },
+        clientInfo: { name: "Siduo", version: __APP_VERSION__ },
       });
       return handshake;
     },
@@ -448,7 +448,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       conn.agent.request(methods.agent.session.list, {}),
     searchSessions: (query) =>
       conn.agent.request(methods.agent.session.list, { _meta: { query } }),
-    newSession: async (cwd, mcpServers = [], recipeId, zoderThreadId) => {
+    newSession: async (cwd, mcpServers = [], recipeId, siduoThreadId) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
       const created = await conn.agent.request(methods.agent.session.new, {
@@ -457,11 +457,11 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
         ...(instruction && transport === "standard"
           ? { systemPrompt: standardSystemPrompt(instruction) }
           : {}),
-        ...(recipeId || zoderThreadId
+        ...(recipeId || siduoThreadId
           ? {
               _meta: {
                 ...(recipeId ? { recipeId } : {}),
-                ...(zoderThreadId ? { zoder: { threadId: zoderThreadId } } : {}),
+                ...(siduoThreadId ? { siduo: { threadId: siduoThreadId } } : {}),
               },
             }
           : {}),

@@ -5,7 +5,7 @@
 ## 现状代码
 
 - 多后端线程绑定、隔离工作树与并行扇出：`ui/src/state/store.ts` 的 `submitFanout` / `workspace_git_worktree_create`、`docs/specs/multi-backend/`。
-- 委派任务与唤醒：`apps/desktop/src-tauri/src/orchestration.rs`、`apps/desktop/src-tauri/src/zoder_mcp.rs`、`docs/specs/multi-backend/` 的委派任务与唤醒规格。
+- 委派任务与唤醒：`apps/desktop/src-tauri/src/orchestration.rs`、`apps/desktop/src-tauri/src/siduo_mcp.rs`、`docs/specs/multi-backend/` 的委派任务与唤醒规格。
 - 审查包：`docs/specs/task-review-package/`、`apps/desktop/src-tauri/src/review_package.rs`。
 - 已实现（2026-12-24，R4-1）：`ui/src/collaboration.ts`（模板/运行记录模型、内置三阶段模板、2000 字引用块与 `{task}`/`{previous}` 构建、版本化存储与上限/损坏降级）；`ui/src/state/store.ts` 的 `runCollaborationTemplate` / `cancelCollaboration` / `openCollaborationStage`（顺序阶段执行、每阶段独立 worktree 或共享工作区、按阶段切后端、父/子线程 upsert、阶段状态与 token 持久化、取消级联）；`ui/src/components/CollaborationDialog.tsx`（新建线程入口、显式后端选择、模板另存/删除）、`ui/src/components/settings/CollaborationSettings.tsx`（阶段结果与打开线程）与设置 → 协作模板分页；Composer 可选「协作模板」入口仅在多后端开启且 ≥2 个已信任非 SSH ACP 后端时显示。
 - 未实现：自动生成审查包（首期仅保存审查摘要与阶段结果，规格 FR-006 已按此修订）；逐阶段重试按钮（可重新发起整次运行）；真实 fake-agent 三阶段端到端用例。

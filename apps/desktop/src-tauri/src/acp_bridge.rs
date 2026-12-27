@@ -842,7 +842,7 @@ mod tests {
         .unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
         let request = format!(
-            "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: zoder-ticket.{}\r\n\r\n",
+            "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: siduo-ticket.{}\r\n\r\n",
             proxy.port, proxy.ticket
         );
         client.write_all(request.as_bytes()).unwrap();
@@ -856,7 +856,7 @@ mod tests {
             "{head}"
         );
         assert!(
-            !head.to_ascii_lowercase().contains("zoder-ticket"),
+            !head.to_ascii_lowercase().contains("siduo-ticket"),
             "{head}"
         );
         assert!(!head.contains(&proxy.ticket), "{head}");
@@ -881,7 +881,7 @@ mod tests {
         )
         .unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
-        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        let protocol = format!("siduo-ticket.{}", proxy.ticket);
         let request = format!(
             "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\n\r\n",
             proxy.port
@@ -1625,7 +1625,7 @@ mod tests {
     fn echoes_the_ticket_subprotocol_on_a_child_stdio_handshake() {
         let (mut child, pipes) = echo_child();
         let proxy = AcpBridge::start_child_stdio(pipes).unwrap();
-        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        let protocol = format!("siduo-ticket.{}", proxy.ticket);
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
         client
             .write_all(
@@ -1909,7 +1909,7 @@ mod tests {
     fn strips_the_ticket_protocol_and_keeps_the_others() {
         let target = accepted("wss://example.com/acp");
         let head =
-            remote_client_head("Sec-WebSocket-Protocol: zoder-ticket.ticket-value, acp.v1\r\n");
+            remote_client_head("Sec-WebSocket-Protocol: siduo-ticket.ticket-value, acp.v1\r\n");
         let built = build_remote_head(&head, &target, None);
         assert!(
             built.contains("\r\nSec-WebSocket-Protocol: acp.v1\r\n"),
@@ -1917,14 +1917,14 @@ mod tests {
             redacted(&built)
         );
         assert!(
-            !built.to_ascii_lowercase().contains("zoder-ticket"),
+            !built.to_ascii_lowercase().contains("siduo-ticket"),
             "{}",
             redacted(&built)
         );
         assert!(!built.contains("ticket-value"), "{}", redacted(&built));
 
         let only_ticket =
-            remote_client_head("Sec-WebSocket-Protocol: zoder-ticket.ticket-value\r\n");
+            remote_client_head("Sec-WebSocket-Protocol: siduo-ticket.ticket-value\r\n");
         let built = build_remote_head(&only_ticket, &target, None);
         assert!(
             !built
@@ -2058,11 +2058,11 @@ mod tests {
         client
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let protocol = format!("zoder-ticket.{}, acp.v1", proxy.ticket);
+        let protocol = format!("siduo-ticket.{}, acp.v1", proxy.ticket);
         client
             .write_all(
                 format!(
-                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer client-secret\r\nX-Zoder-Test: keep-me\r\n\r\n",
+                    "GET /acp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: {protocol}\r\nAuthorization: Bearer client-secret\r\nX-Siduo-Test: keep-me\r\n\r\n",
                     proxy.port
                 )
                 .as_bytes(),
@@ -2107,7 +2107,7 @@ mod tests {
         );
         assert!(!head.contains("client-secret"), "{}", redacted(&head));
         assert!(
-            head.contains("\r\nX-Zoder-Test: keep-me\r\n"),
+            head.contains("\r\nX-Siduo-Test: keep-me\r\n"),
             "{}",
             redacted(&head)
         );
@@ -2118,7 +2118,7 @@ mod tests {
             redacted(&head)
         );
         assert!(
-            !head.to_ascii_lowercase().contains("zoder-ticket"),
+            !head.to_ascii_lowercase().contains("siduo-ticket"),
             "{}",
             redacted(&head)
         );
@@ -2142,7 +2142,7 @@ mod tests {
         client
             .set_read_timeout(Some(Duration::from_secs(10)))
             .unwrap();
-        let protocol = format!("zoder-ticket.{}", proxy.ticket);
+        let protocol = format!("siduo-ticket.{}", proxy.ticket);
         // The bare CR would split this line upstream, forging a second
         // Authorization ahead of the one the bridge injects.
         client
@@ -2335,8 +2335,8 @@ mod tests {
 
     #[test]
     fn rewrite_head_drops_webview_origin_and_rewrites_host_and_token() {
-        let head = "GET /acp?token=ticket HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nOrigin: http://tauri.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: acp, zoder-ticket.abc\r\n\r\n";
-        let rewritten = rewrite_head(head, 7000, "secret-token", Some("zoder-ticket.abc"));
+        let head = "GET /acp?token=ticket HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nOrigin: http://tauri.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: acp, siduo-ticket.abc\r\n\r\n";
+        let rewritten = rewrite_head(head, 7000, "secret-token", Some("siduo-ticket.abc"));
         assert!(rewritten.starts_with("GET /acp?token=secret-token HTTP/1.1\r\n"));
         assert!(rewritten.contains("Host: 127.0.0.1:7000\r\n"));
         assert!(!rewritten.to_ascii_lowercase().contains("origin:"));
@@ -2674,7 +2674,7 @@ mod tests {
     #[test]
     fn sidecar_credentials_transform_rejects_missing_secret_without_forwarding() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-bridge-creds-{}-{}",
+            "siduo-bridge-creds-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2771,9 +2771,9 @@ mod tests {
     }
 
     #[test]
-    fn t038_bridge_injects_zoder_mcp_entry_only_when_granted() {
+    fn t038_bridge_injects_siduo_mcp_entry_only_when_granted() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-bridge-zoder-mcp-{}-{}",
+            "siduo-bridge-siduo-mcp-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2782,9 +2782,9 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: crate::zoder_mcp::ZODER_SERVER_ID.to_string(),
+            server_id: crate::siduo_mcp::SIDUO_SERVER_ID.to_string(),
             host_id: "local".to_string(),
-            name: "Zoder".to_string(),
+            name: "Siduo".to_string(),
             transport: "http".to_string(),
             command: String::new(),
             args: Vec::new(),
@@ -2815,14 +2815,14 @@ mod tests {
         // Without a grant the line passes through unchanged.
         let unchanged = apply_bridge_credentials(&request, &context).unwrap();
         assert_eq!(unchanged, request);
-        assert!(!unchanged.contains(crate::zoder_mcp::ZODER_SERVER_ID));
+        assert!(!unchanged.contains(crate::siduo_mcp::SIDUO_SERVER_ID));
 
         crate::mcp_registry::grant_set(
             &root,
             "local",
             "bundled",
             None,
-            crate::zoder_mcp::ZODER_SERVER_ID,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
             None,
         )
         .unwrap();
@@ -2832,11 +2832,11 @@ mod tests {
             "method": "session/new",
             "params": {
                 "mcpServers": [],
-                "_meta": { "zoder": { "threadId": "t-meta-1" } }
+                "_meta": { "siduo": { "threadId": "t-meta-1" } }
             }
         })
         .to_string();
-        // Feature flag off: a grant alone must not inject Zoder MCP.
+        // Feature flag off: a grant alone must not inject Siduo MCP.
         let feature_off = apply_bridge_credentials(&threaded, &context).unwrap();
         let off_parsed: serde_json::Value = serde_json::from_str(&feature_off).unwrap();
         assert!(off_parsed["params"]["mcpServers"]
@@ -2845,17 +2845,17 @@ mod tests {
             .is_empty());
         crate::features::set_flags(
             &root,
-            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), true)]),
         )
         .unwrap();
         let injected = apply_bridge_credentials(&threaded, &context).unwrap();
         let parsed: serde_json::Value = serde_json::from_str(&injected).unwrap();
         let servers = parsed["params"]["mcpServers"].as_array().unwrap();
-        let zoder = servers
+        let siduo = servers
             .iter()
-            .find(|server| server["name"] == crate::zoder_mcp::ZODER_SERVER_ID)
-            .expect("granted backend receives the Zoder MCP entry");
-        let url = zoder["url"].as_str().unwrap();
+            .find(|server| server["name"] == crate::siduo_mcp::SIDUO_SERVER_ID)
+            .expect("granted backend receives the Siduo MCP entry");
+        let url = siduo["url"].as_str().unwrap();
         let port: u16 = url
             .trim_start_matches("http://127.0.0.1:")
             .split('/')
@@ -2863,8 +2863,8 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let token = zoder["headers"][0]["value"].as_str().unwrap();
-        let scope = crate::zoder_mcp::global_server()
+        let token = siduo["headers"][0]["value"].as_str().unwrap();
+        let scope = crate::siduo_mcp::global_server()
             .unwrap()
             .token_scope(token)
             .expect("injected token is issued by the global server");
@@ -2875,7 +2875,7 @@ mod tests {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;
         let http = format!(
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Zoder-Ticket: {token}\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Siduo-Ticket: {token}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         stream.write_all(http.as_bytes()).unwrap();
@@ -2936,7 +2936,7 @@ mod tests {
         client
             .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
-        let samples = std::env::var("ZODER_BRIDGE_BENCH_SAMPLES")
+        let samples = std::env::var("SIDUO_BRIDGE_BENCH_SAMPLES")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(20);
@@ -2961,7 +2961,7 @@ mod tests {
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-                "clientInfo": { "name": "Zoder-Bridge-Bench", "version": "0.3.1" }
+                "clientInfo": { "name": "Siduo-Bridge-Bench", "version": "0.3.1" }
             }),
         );
         assert!(init.get("result").is_some(), "{init}");
@@ -3071,7 +3071,7 @@ mod tests {
         let init_params = json!({
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-            "clientInfo": { "name": "Zoder-Paired-Bench", "version": "0.3.1" }
+            "clientInfo": { "name": "Siduo-Paired-Bench", "version": "0.3.1" }
         });
         let mut direct_rpc = |method: &str,
                               params: serde_json::Value|
@@ -3148,7 +3148,7 @@ mod tests {
         );
         let bridge_session = created["result"]["sessionId"].as_str().unwrap().to_string();
 
-        let pairs = std::env::var("ZODER_PAIRED_BENCH_PAIRS")
+        let pairs = std::env::var("SIDUO_PAIRED_BENCH_PAIRS")
             .ok()
             .and_then(|value| value.parse::<usize>().ok())
             .unwrap_or(12);
@@ -3221,7 +3221,7 @@ mod tests {
     #[test]
     fn granted_session_new_mcp_entry_roundtrips_through_bridge_to_upstream() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-bridge-mcp-forward-{}-{}",
+            "siduo-bridge-mcp-forward-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3309,7 +3309,7 @@ mod tests {
         let servers = seen["params"]["mcpServers"].as_array().unwrap();
         assert_eq!(servers[0]["name"], "Files");
         assert_eq!(servers[0]["command"], "npx");
-        assert!(servers.iter().all(|server| server["name"] != "Zoder"));
+        assert!(servers.iter().all(|server| server["name"] != "Siduo"));
         drop(proxy);
         server.join().unwrap();
         std::fs::remove_dir_all(root).ok();
@@ -3373,7 +3373,7 @@ mod tests {
         use std::fs;
 
         let root = std::env::temp_dir().join(format!(
-            "zoder-bridge-audit-{}-{}",
+            "siduo-bridge-audit-{}-{}",
             std::process::id(),
             bridge_now_secs()
         ));
@@ -3441,30 +3441,30 @@ mod tests {
     /// initialize + session/load gets the pending permission resent, can
     /// approve it, and the prompt finishes with the tool output.
     ///
-    /// Ignored by default. Requires ZODER_E2E_REAL_MODEL=1, the bundled
-    /// sidecar with a configured goose-home (ZODER_E2E_GOOSE_HOME, or
-    /// %LOCALAPPDATA%\\Zoder\\goose-home), GOOSE_PROVIDER/GOOSE_MODEL and the
+    /// Ignored by default. Requires SIDUO_E2E_REAL_MODEL=1, the bundled
+    /// sidecar with a configured goose-home (SIDUO_E2E_GOOSE_HOME, or
+    /// %LOCALAPPDATA%\\Siduo\\goose-home), GOOSE_PROVIDER/GOOSE_MODEL and the
     /// provider's API key in the environment. Never printed.
     #[test]
-    #[ignore = "real-model e2e; requires ZODER_E2E_REAL_MODEL=1 and provider credentials"]
+    #[ignore = "real-model e2e; requires SIDUO_E2E_REAL_MODEL=1 and provider credentials"]
     fn real_model_pending_permission_survives_bridge_reconnect() {
         use std::process::{Command, Stdio};
 
-        if std::env::var("ZODER_E2E_REAL_MODEL").ok().as_deref() != Some("1") {
+        if std::env::var("SIDUO_E2E_REAL_MODEL").ok().as_deref() != Some("1") {
             return;
         }
         let provider =
-            std::env::var("GOOSE_PROVIDER").unwrap_or_else(|_| "zoder-deepseek".to_string());
+            std::env::var("GOOSE_PROVIDER").unwrap_or_else(|_| "siduo-deepseek".to_string());
         let model = std::env::var("GOOSE_MODEL").unwrap_or_else(|_| "deepseek-flash".to_string());
-        let home = std::env::var("ZODER_E2E_GOOSE_HOME").unwrap_or_else(|_| {
+        let home = std::env::var("SIDUO_E2E_GOOSE_HOME").unwrap_or_else(|_| {
             let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
-            format!("{local}\\Zoder\\goose-home")
+            format!("{local}\\Siduo\\goose-home")
         });
-        let sidecar = std::env::var("ZODER_E2E_SIDECAR").unwrap_or_else(|_| {
+        let sidecar = std::env::var("SIDUO_E2E_SIDECAR").unwrap_or_else(|_| {
             let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
             manifest
                 .join("binaries")
-                .join("zoder-engine-x86_64-pc-windows-msvc.exe")
+                .join("siduo-engine-x86_64-pc-windows-msvc.exe")
                 .to_string_lossy()
                 .to_string()
         });
@@ -3476,8 +3476,8 @@ mod tests {
         let probe = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let sidecar_port = probe.local_addr().unwrap().port();
         drop(probe);
-        let secret = "zoder-real-model-e2e-secret".to_string();
-        let sidecar_stderr = std::env::var("ZODER_E2E_SIDECAR_LOG")
+        let secret = "siduo-real-model-e2e-secret".to_string();
+        let sidecar_stderr = std::env::var("SIDUO_E2E_SIDECAR_LOG")
             .ok()
             .and_then(|path| std::fs::File::create(path).ok())
             .map(Stdio::from)
@@ -3517,7 +3517,7 @@ mod tests {
         let proxy =
             AcpBridge::start(Arc::new(AtomicU16::new(sidecar_port)), secret.clone()).unwrap();
         let workspace = std::env::temp_dir().join(format!(
-            "zoder-real-e2e-{}-{}",
+            "siduo-real-e2e-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -3561,7 +3561,7 @@ mod tests {
         let init_params = json!({
             "protocolVersion": 1,
             "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-            "clientInfo": { "name": "Zoder-Real-E2E", "version": "0.5.0" }
+            "clientInfo": { "name": "Siduo-Real-E2E", "version": "0.5.0" }
         });
         let mut client = connect(proxy.port, &proxy.ticket, Duration::from_secs(120));
         send(

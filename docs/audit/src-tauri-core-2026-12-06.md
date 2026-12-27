@@ -1,4 +1,4 @@
-# Zoder 桌面端 src-tauri Rust 代码审计报告
+# 司舵桌面端 src-tauri Rust 代码审计报告
 
 - 范围：`apps/desktop/src-tauri/src/workspace.rs`(1068)、`workspace_watch.rs`(373)、`platform.rs`(392)、`session_db.rs`(401)、`provider_models.rs`(456)、`hooks_info.rs`(448)、`pairing.rs`(748)
 - 方式：只读静态审计（未修改任何文件）
@@ -297,7 +297,7 @@ fs::copy(&source, backup_dir.join(name))?;
 ## 七、第四轮修复（2026-12-06）
 
 - **P0-3/H1 部分关闭（2026-12-09 更新）**：新增 `acp_proxy.rs`。桌面 WebView 只拿到每次启动生成的票据；本机回环代理校验票据后注入 sidecar 密钥，且只接受 `GET /acp` 的 WebSocket 升级，其他路径/方法返回 4xx。sidecar 密钥不再进入 WebView 或日志，票据随进程生命周期失效。票据主路径已改用 `Sec-WebSocket-Protocol`，查询串仅保留兼容；若要求彻底不出现，可移除兼容路径。
-- **P2-9**：`build-goose.ps1` 增加跨进程锁、`-LiteralPath`、唯一临时文件与 `try/finally` 清理；补丁失败时报告已成功应用的补丁列表，sidecar 替换失败提示先退出 Zoder。
+- **P2-9**：`build-goose.ps1` 增加跨进程锁、`-LiteralPath`、唯一临时文件与 `try/finally` 清理；补丁失败时报告已成功应用的补丁列表，sidecar 替换失败提示先退出司舵。
 - **验证**：`cargo test` 111 通过（1 ignored），新增 3 个代理测试（密钥注入、坏票据、非 WebSocket）；`cargo clippy --all-targets` 无警告。
 - **仍未完成**：App 级 `items` 订阅与 `onBranch` 稳定性优化（与活动会话分叉 UI 冲突）、WebSocket 应用层心跳、代码签名证书与自动更新密钥、仓库清理。
 

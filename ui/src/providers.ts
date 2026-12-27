@@ -40,7 +40,7 @@ export const DEGRADATION_LADDER = [
 
 export const PROVIDERS: ProviderProfile[] = [
   {
-    id: "zoder-deepseek",
+    id: "siduo-deepseek",
     shortName: "deepseek",
     displayName: "DeepSeek",
     keyEnv: "DEEPSEEK_API_KEY",
@@ -54,7 +54,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "推理模型的工具调用需单独验证",
   },
   {
-    id: "zoder-qwen",
+    id: "siduo-qwen",
     shortName: "qwen",
     displayName: "通义千问",
     keyEnv: "DASHSCOPE_API_KEY",
@@ -68,7 +68,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "工具调用稳定性待评测",
   },
   {
-    id: "zoder-glm",
+    id: "siduo-glm",
     shortName: "glm",
     displayName: "智谱 GLM",
     keyEnv: "ZHIPU_API_KEY",
@@ -82,7 +82,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "工具调用稳定性待评测",
   },
   {
-    id: "zoder-kimi",
+    id: "siduo-kimi",
     shortName: "kimi",
     displayName: "Kimi",
     keyEnv: "MOONSHOT_API_KEY",
@@ -96,7 +96,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "长上下文与工具调用待评测",
   },
   {
-    id: "zoder-doubao",
+    id: "siduo-doubao",
     shortName: "doubao",
     displayName: "豆包（火山方舟）",
     keyEnv: "ARK_API_KEY",
@@ -110,7 +110,7 @@ export const PROVIDERS: ProviderProfile[] = [
     note: "模型名需填写方舟接入点 ID",
   },
   {
-    id: "zoder-minimax",
+    id: "siduo-minimax",
     shortName: "minimax",
     displayName: "MiniMax（编程套餐）",
     keyEnv: "MINIMAX_API_KEY",
@@ -135,9 +135,9 @@ export function providerByShortName(
   return PROVIDERS.find((provider) => provider.shortName === shortName);
 }
 
-const PROVIDER_STORAGE_KEY = "zoder.provider";
-const MODEL_STORAGE_KEY = "zoder.lastModels";
-const LEGACY_MODEL_STORAGE_PREFIX = "zoder.model.";
+const PROVIDER_STORAGE_KEY = "siduo.provider";
+const MODEL_STORAGE_KEY = "siduo.lastModels";
+const LEGACY_MODEL_STORAGE_PREFIX = "siduo.model.";
 
 function parseModelMap(
   value: unknown,

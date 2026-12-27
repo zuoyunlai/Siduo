@@ -27,12 +27,12 @@ describe("OrchestrationPolicySettings", () => {
   let policy: Policy;
 
   afterEach(() => {
-    setFeatureEnabled("ZoderMcp", false);
+    setFeatureEnabled("SiduoMcp", false);
     cleanup();
   });
 
   beforeEach(() => {
-    setFeatureEnabled("ZoderMcp", true);
+    setFeatureEnabled("SiduoMcp", true);
     invoke.mockReset();
     policy = { version: 1, targets: [] };
     invoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {

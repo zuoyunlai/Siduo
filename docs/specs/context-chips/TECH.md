@@ -14,7 +14,7 @@
 
 - `@` 查询并行合并文件、符号与 agent；agent 只匹配名称/描述/mention，最多 20 条。
 - 提及选择后调用 `attachMention` 读取内容；二进制/非文本文件不生成附件。
-- 附件在发送时由 `promptContent` 转成 ACP 内容块：文本附件 → `resource`（`zoder://attachment/<name>`），图片 → `image`。
+- 附件在发送时由 `promptContent` 转成 ACP 内容块：文本附件 → `resource`（`siduo://attachment/<name>`），图片 → `image`。
 - 选区行号来源：阅读视图优先用 `[data-line]`，否则按容器文本偏移计算；编辑器按 `selectionStart/End` 与换行计数。
 - Composer 通过 `forwardRef` 暴露 `addAttachments`，供文件查看器注入选区 chip；会话切换时 ChatPane 以 `key` 重建，chip 随会话清空。
 

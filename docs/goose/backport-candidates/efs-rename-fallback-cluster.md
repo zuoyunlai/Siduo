@@ -3,7 +3,7 @@
 - 补丁：`0010-config-save-fallback`（+13/-2）、`0033-permission-save-fallback`（+11/-3）、`0035-command-rule-save-fallback`（+10/-3）、`0036-efs-source-and-cache-fallbacks`（+37/-5）、`0038-plugin-move-efs-fallback`（+29/-10），合计 5 个文件、+100/-23
 - 上游提交（本仓固定基线）：`360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`）
 - 上游线程：无（2026-12-25 用 `gh` 检索 `EFS rename`、`ERROR_NOT_SAME_DEVICE`、`windows rename file save`、`encrypted file rename` 均无对应 issue/PR）→ **已于 2026-12-25 提交为 [aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)（OPEN）**
-- 结论：**可回推，且是当前最干净的普适候选**。同一失败模式在 5 个写入点重复出现，合并成一个上游提案价值最高；不依赖任何 Zoder 专属语义（0035 除外，见下）。
+- 结论：**可回推，且是当前最干净的普适候选**。同一失败模式在 5 个写入点重复出现，合并成一个上游提案价值最高；不依赖任何司舵专属语义（0035 除外，见下）。
 
 ## 失败模式
 
@@ -19,7 +19,7 @@ Windows 上，对位于**重定向目录**或**EFS 加密目录**的文件/目�
 
 ## 可回推的四个纯普适补丁与一个依赖补丁
 
-- **0010、0033、0036、0038**：只改上游既有文件，不含 `ZODER_`/broker/端口/技能包；在纯净 `v1.63.0` 上可直接应用，
+- **0010、0033、0036、0038**：只改上游既有文件，不含 `SIDUO_`/broker/端口/技能包；在纯净 `v1.63.0` 上可直接应用，
   且 **2026-12-25 实测这 5 个补丁在 `v1.64.0` 上全部仍可应用**（不在 40 个失败项内），是当前受上游重构影响最小的簇。
 - **0035**：依赖 0006 新增的 `permission/command_policy_manager.rs`，**不能单独提**。上游若只接受普适部分，
   该补丁自然消失（因为上游没有那个文件）。
@@ -33,10 +33,10 @@ Windows 上，对位于**重定向目录**或**EFS 加密目录**的文件/目�
   “复制后删除原件”，不是原子操作：中途失败会留下两份，上层需要能接受。
 - 目录回退（0036/0038）删除原件失败时只告警，不报错——上游可能要求把告警升级为返回值或明确文档化。
 
-## Zoder 专属依赖
+## 司舵专属依赖
 
-0010/0033/0036/0038：无（全文检索 `ZODER_`/broker/worktree/trust/`builtins/`/tauri/localhost/`X-Secret-Key`/`SECRET_ENV` 命中 0）。
-0035：无 Zoder 专属符号，但依赖 0006 新增文件，脱离 0006 无法应用。
+0010/0033/0036/0038：无（全文检索 `SIDUO_`/broker/worktree/trust/`builtins/`/tauri/localhost/`X-Secret-Key`/`SECRET_ENV` 命中 0）。
+0035：无司舵专属符号，但依赖 0006 新增文件，脱离 0006 无法应用。
 
 ## 已发布的上游 issue（2026-12-25）
 

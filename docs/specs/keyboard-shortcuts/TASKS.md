@@ -8,7 +8,7 @@
 - [x] T001 [FR-001] [FR-002] 新增 `ui/src/shortcuts/types.ts` 与 `ui/src/shortcuts/defaults.ts`，定义 `ShortcutBinding`、`ShortcutCommand`、作用域和首版默认绑定表。
 - [x] T002 [FR-006] [NFR-005] 新增 `ui/src/shortcuts/normalize.ts`、`format.ts`，实现事件归一化、`formatBinding`、`ariaBinding` 与 `bindingKey`；补纯函数测试。
 - [x] T003 [FR-004] 新增 `ui/src/shortcuts/conflicts.ts`，实现同作用域冲突检测、跨作用域提示与替换逻辑；补测试。
-- [x] T004 [FR-005] [NFR-004] 新增 `ui/src/shortcuts/store.ts`，实现 `zoder.keybindings` 版本化覆盖、未知 id 过滤、单条/全部恢复；补测试。
+- [x] T004 [FR-005] [NFR-004] 新增 `ui/src/shortcuts/store.ts`，实现 `siduo.keybindings` 版本化覆盖、未知 id 过滤、单条/全部恢复；补测试。
 
 ## Phase 2: 分发器与命令接入
 

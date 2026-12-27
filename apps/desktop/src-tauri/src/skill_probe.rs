@@ -247,7 +247,7 @@ pub fn probe_env() -> Vec<(&'static str, &'static str)> {
         ("GOOSE_DISABLE_GLOBAL_SKILLS", "1"),
         // The probe workspace is an app-created temp directory; an empty trust
         // file means "trust this workspace" so the draft skill is visible.
-        ("ZODER_WORKSPACE_TRUST_FILE", ""),
+        ("SIDUO_WORKSPACE_TRUST_FILE", ""),
     ]
 }
 
@@ -413,7 +413,7 @@ mod tests {
 
     fn unique_root() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "zoder-skill-probe-{}-{}",
+            "siduo-skill-probe-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -545,7 +545,7 @@ mod tests {
 
     #[test]
     fn probe_env_trusts_the_temporary_workspace() {
-        assert!(probe_env().contains(&("ZODER_WORKSPACE_TRUST_FILE", "")));
+        assert!(probe_env().contains(&("SIDUO_WORKSPACE_TRUST_FILE", "")));
     }
 
     #[test]

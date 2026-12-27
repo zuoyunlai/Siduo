@@ -52,14 +52,14 @@ describe("deep contract handshake (FR-002/FR-005)", () => {
     expect(
       readDeepContract(
         capsWith({
-          zoder: { deepContract: { version: "1.0.0", capabilities: ["command-policy", "command-policy"] } },
+          siduo: { deepContract: { version: "1.0.0", capabilities: ["command-policy", "command-policy"] } },
         }),
       ),
     ).toEqual({ version: "1.0.0", capabilities: ["command-policy"] });
     expect(readDeepContract(null)).toBeNull();
     expect(readDeepContract({} as AgentCapabilities)).toBeNull();
-    expect(readDeepContract(capsWith({ zoder: { deepContract: { version: "", capabilities: [] } } }))).toBeNull();
-    expect(readDeepContract(capsWith({ zoder: { deepContract: { version: "1.0.0", capabilities: "x" } } }))).toBeNull();
+    expect(readDeepContract(capsWith({ siduo: { deepContract: { version: "", capabilities: [] } } }))).toBeNull();
+    expect(readDeepContract(capsWith({ siduo: { deepContract: { version: "1.0.0", capabilities: "x" } } }))).toBeNull();
   });
 
   it("never grants full protection without the bundled backend and a declaration", () => {
@@ -100,7 +100,7 @@ describe("deep contract handshake (FR-002/FR-005)", () => {
 
   it("derives the three-state view and diagnostics snapshot from the handshake", () => {
     const handshake = bundledContractHandshake();
-    const caps = capsWith({ zoder: { deepContract: handshake } });
+    const caps = capsWith({ siduo: { deepContract: handshake } });
     const states = capabilityStates("bundled", readDeepContract(caps));
     expect(states.every((entry) => entry.state === "full")).toBe(true);
     const snapshot = contractSnapshot("bundled", caps);

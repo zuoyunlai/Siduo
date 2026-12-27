@@ -43,11 +43,11 @@ function rowsFromPolicy(
   });
 }
 
-/** Opt-in per-backend delegation switches for Zoder MCP `delegate_task`. */
+/** Opt-in per-backend delegation switches for Siduo MCP `delegate_task`. */
 export function OrchestrationPolicySettings() {
   const t = useT();
   const lang = useLanguage();
-  const zoderMcpEnabled = useFeature("ZoderMcp");
+  const siduoMcpEnabled = useFeature("SiduoMcp");
   const [rows, setRows] = useState<RowState[]>([]);
   const [extra, setExtra] = useState<DelegatePolicyTarget[]>([]);
   const [limits, setLimits] = useState<DelegateLimits>(DEFAULT_DELEGATE_LIMITS);
@@ -140,14 +140,14 @@ export function OrchestrationPolicySettings() {
     }
   }
 
-  if (!zoderMcpEnabled) return null;
+  if (!siduoMcpEnabled) return null;
 
   return (
     <section className="mt-6 space-y-3 rounded-lg border border-border/70 p-4">
       <div>
         <h3 className="text-sm font-semibold">{t("后端委派策略")}</h3>
         <p className="mt-1 text-xs text-muted-foreground">
-          {t("控制哪些后端可以被 Zoder MCP 委派任务；默认全部关闭。")}
+          {t("控制哪些后端可以被司舵 MCP 委派任务；默认全部关闭。")}
         </p>
       </div>
       {loading ? (
@@ -199,7 +199,7 @@ export function OrchestrationPolicySettings() {
               <span className="font-medium">{t("允许跨后端线程操作")}</span>
               <span className="mt-0.5 block text-muted-foreground">
                 {t(
-                  "允许 Zoder MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。",
+                  "允许司舵 MCP 对子线程树中其他后端的线程执行读取、发送与中断；默认关闭，仅限本线程子树。",
                 )}
               </span>
             </span>

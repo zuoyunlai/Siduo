@@ -32,13 +32,13 @@ describe("drafts", () => {
   });
 
   it("ignores invalid stored data", () => {
-    localStorage.setItem("zoder.drafts", "not json");
+    localStorage.setItem("siduo.drafts", "not json");
     expect(loadDrafts()).toEqual({});
 
-    localStorage.setItem("zoder.drafts", "[1,2]");
+    localStorage.setItem("siduo.drafts", "[1,2]");
     expect(loadDrafts()).toEqual({});
 
-    localStorage.setItem("zoder.drafts", JSON.stringify({ a: 1, b: "ok" }));
+    localStorage.setItem("siduo.drafts", JSON.stringify({ a: 1, b: "ok" }));
     expect(loadDrafts()).toEqual({ b: "ok" });
   });
 
@@ -386,7 +386,7 @@ describe("drafts", () => {
 
   function pairBrowser(readOnly = false) {
     sessionStorage.setItem(
-      "zoder.bootstrap",
+      "siduo.bootstrap",
       JSON.stringify({
         acpUrl: "ws://127.0.0.1:51789/acp",
         token: "client-token",

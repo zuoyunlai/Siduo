@@ -1,13 +1,13 @@
 //! Read-only SFTP v3 on top of the system `ssh` binary.
 //!
-//! T015 of the remote-workspace SDD (FR-007). Zoder speaks only the
+//! T015 of the remote-workspace SDD (FR-007). Siduo speaks only the
 //! file-transfer protocol: the transport, host key verification and every form
 //! of authentication belong to `ssh.exe`, which is spawned with the hardened
 //! argv from [`crate::remote_ssh`] plus `-T` (no pseudo-terminal) and
-//! `-s <user>@<host> sftp` (subsystem request). **Zoder never opens, reads or
+//! `-s <user>@<host> sftp` (subsystem request). **Siduo never opens, reads or
 //! parses a private key** — `identity_file` is handed to `ssh.exe` as the value
 //! of `-i` and nothing else, which is what
-//! [`zoder_never_opens_the_identity_file`](tests::zoder_never_opens_the_identity_file)
+//! [`siduo_never_opens_the_identity_file`](tests::siduo_never_opens_the_identity_file)
 //! pins down.
 //!
 //! The write side of the protocol (WRITE / REMOVE / RENAME / MKDIR / SETSTAT)
@@ -75,7 +75,7 @@ fn check_version(packet: RawPacket) -> Result<(), String> {
     let version = decode_version(&packet.body)?;
     if version != SFTP_VERSION {
         return Err(format!(
-            "remote sftp subsystem speaks version {version}, Zoder only speaks {SFTP_VERSION}"
+            "remote sftp subsystem speaks version {version}, Siduo only speaks {SFTP_VERSION}"
         ));
     }
     Ok(())
@@ -1628,7 +1628,7 @@ mod tests {
     #[test]
     fn sftp_handle_and_data_replies_decode() {
         // A HANDLE is a length-prefixed blob; the server's handle bytes are
-        // opaque to Zoder and only ever echoed back on READ / CLOSE.
+        // opaque to Siduo and only ever echoed back on READ / CLOSE.
         let mut handle_rest = Vec::new();
         handle_rest.extend_from_slice(&(b"abc".len() as u32).to_be_bytes());
         handle_rest.extend_from_slice(b"abc");
@@ -1738,7 +1738,7 @@ mod tests {
     }
 
     #[test]
-    fn zoder_never_opens_the_identity_file() {
+    fn siduo_never_opens_the_identity_file() {
         let argv = build_sftp_argv(&ssh_profile());
 
         // The key path reaches ssh.exe as the value of `-i` and nowhere else.
@@ -2104,7 +2104,7 @@ mod tests {
     /// the child is reaped — deleting it before `type` opens it would race.
     fn one_reply_channel(reply: &[u8]) -> (SftpChannel, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-remote-fs-{}-{}",
+            "siduo-remote-fs-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

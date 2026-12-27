@@ -12,7 +12,7 @@
 - `SkillSettings` 用 `layers` 状态展示被覆盖技能，普通列表仍使用生效条目。
 - `apps/desktop/src-tauri/src/skill_pack.rs`：随包方法论技能的内容（`include_str!` 自 `apps/desktop/src-tauri/skills/<name>.md`）与写入函数；`goose.rs::prepare_goose_home` 在写 `config.yaml`/`AGENTS.md` 之后调用它写入 `<goose 配置目录>/skills/<name>/SKILL.md`。
 - `apps/desktop/src-tauri/src/skill_probe.rs::prepare_probe` 在准备探测工作区时调用 `skill_pack::write_probe_pack`，把随包技能写入探测工作区 `.agents/skills`（跳过与草稿同名的技能），因为探测环境设置了 `GOOSE_DISABLE_GLOBAL_SKILLS=1`，全局目录中的随包技能不会被 goose 发现。
-- 记录托管清单的文件是 `<goose 配置目录>/skills/.zoder-manifest.json`（`{ "files": { "<name>": "<sha256>" } }`）；goose 只把 `skills/` 下的子目录当技能，点文件不参与扫描。
+- 记录托管清单的文件是 `<goose 配置目录>/skills/.siduo-manifest.json`（`{ "files": { "<name>": "<sha256>" } }`）；goose 只把 `skills/` 下的子目录当技能，点文件不参与扫描。
 
 ## 方案要点
 

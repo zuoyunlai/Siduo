@@ -1,7 +1,7 @@
 import { createVersionedStorage } from "../settings/schema";
 import { extensionRegistry } from "./registry";
 
-const STORAGE_KEY = "zoder.extensionPoints.disabled";
+const STORAGE_KEY = "siduo.extensionPoints.disabled";
 
 const storage = createVersionedStorage<string[]>({
   key: STORAGE_KEY,

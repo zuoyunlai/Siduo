@@ -8,13 +8,13 @@ function describeError(error: unknown): string {
 }
 
 export function logError(scope: string, error: unknown): void {
-  console.error(`[zoder:${scope}] ${describeError(error)}`);
+  console.error(`[siduo:${scope}] ${describeError(error)}`);
 }
 
 export function logWarn(scope: string, error: unknown): void {
-  console.warn(`[zoder:${scope}] ${describeError(error)}`);
+  console.warn(`[siduo:${scope}] ${describeError(error)}`);
 }
 
 export function logInfo(scope: string, message: string): void {
-  console.info(`[zoder:${scope}] ${redactText(message)}`);
+  console.info(`[siduo:${scope}] ${redactText(message)}`);
 }

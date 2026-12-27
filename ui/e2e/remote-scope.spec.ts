@@ -17,14 +17,14 @@ async function openRemoteScope(page: Page) {
   await page.goto(bootstrap);
   // The pairing branch writes the stored bootstrap while the app connects.
   await page.waitForFunction(
-    () => sessionStorage.getItem("zoder.bootstrap") !== null,
+    () => sessionStorage.getItem("siduo.bootstrap") !== null,
   );
   await page.evaluate(() => {
-    const raw = sessionStorage.getItem("zoder.bootstrap");
-    if (!raw) throw new Error("zoder.bootstrap was not stored");
+    const raw = sessionStorage.getItem("siduo.bootstrap");
+    if (!raw) throw new Error("siduo.bootstrap was not stored");
     const stored = JSON.parse(raw) as Record<string, unknown>;
     sessionStorage.setItem(
-      "zoder.bootstrap",
+      "siduo.bootstrap",
       JSON.stringify({ ...stored, workspaceScope: "remote" }),
     );
   });

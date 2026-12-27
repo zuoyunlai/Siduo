@@ -29,7 +29,7 @@ pub const EXTERNAL_BACKEND: &str = "ExternalBackend";
 pub const REMOTE_WORKSPACE: &str = "RemoteWorkspace";
 pub const MULTI_BACKEND: &str = "MultiBackend";
 pub const SHARED_LIBRARY: &str = "SharedLibrary";
-pub const ZODER_MCP: &str = "ZoderMcp";
+pub const SIDUO_MCP: &str = "SiduoMcp";
 pub const TERMINAL_BACKEND: &str = "TerminalBackend";
 
 /// Mirrors `ui/src/features.ts` (`FEATURE_DEFINITIONS` defaults).
@@ -48,7 +48,7 @@ pub const DEFAULTS: [(&str, bool); 16] = [
     (REMOTE_WORKSPACE, false),
     (MULTI_BACKEND, true),
     (SHARED_LIBRARY, true),
-    (ZODER_MCP, false),
+    (SIDUO_MCP, false),
     (TERMINAL_BACKEND, false),
 ];
 
@@ -272,7 +272,7 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-features-{label}-{}-{}",
+            "siduo-features-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -293,7 +293,7 @@ mod tests {
             assert!(require_enabled(&root, id).is_ok());
         }
         for id in [
-            ZODER_MCP,
+            SIDUO_MCP,
             TERMINAL_BACKEND,
             REMOTE_WORKSPACE,
             TERMINAL,
@@ -312,14 +312,14 @@ mod tests {
         let root = temp_root("migrate");
         fs::write(
             features_path(&root),
-            br#"{"version":1,"flags":{"ExternalBackend":false,"MultiBackend":false,"SharedLibrary":false,"ZoderMcp":true}}"#,
+            br#"{"version":1,"flags":{"ExternalBackend":false,"MultiBackend":false,"SharedLibrary":false,"SiduoMcp":true}}"#,
         )
         .unwrap();
         let flags = load_flags(&root).unwrap();
         for id in V2_RECOMMENDED {
             assert_eq!(flags.get(id), Some(&true), "{id}");
         }
-        assert_eq!(flags.get(ZODER_MCP), Some(&true));
+        assert_eq!(flags.get(SIDUO_MCP), Some(&true));
         // A version-2 explicit false is preserved on the next load.
         set_flags(&root, BTreeMap::from([(MULTI_BACKEND.to_string(), false)])).unwrap();
         assert!(!is_enabled(&root, MULTI_BACKEND));
@@ -358,7 +358,7 @@ mod tests {
             &root,
             BTreeMap::from([
                 (SHARED_LIBRARY.to_string(), true),
-                (ZODER_MCP.to_string(), true),
+                (SIDUO_MCP.to_string(), true),
             ]),
         )
         .unwrap();
@@ -380,7 +380,7 @@ mod tests {
         // Corrupt files fall back to the documented defaults: recommended on,
         // risky/new off.
         assert!(is_enabled(&root, MULTI_BACKEND));
-        assert!(!is_enabled(&root, ZODER_MCP));
+        assert!(!is_enabled(&root, SIDUO_MCP));
         // Loading a corrupt file backs it up and leaves it for inspection.
         assert!(fs::read_dir(&root).unwrap().flatten().any(|entry| entry
             .file_name()
@@ -390,7 +390,7 @@ mod tests {
         fs::write(features_path(&root), br#"{"version":99,"flags":{}}"#).unwrap();
         assert!(load_flags(&root).is_err());
         assert!(is_enabled(&root, MULTI_BACKEND));
-        assert!(!is_enabled(&root, ZODER_MCP));
+        assert!(!is_enabled(&root, SIDUO_MCP));
         fs::remove_dir_all(root).ok();
     }
 
@@ -400,7 +400,7 @@ mod tests {
         let ids = [
             (MULTI_BACKEND, true),
             (SHARED_LIBRARY, true),
-            (ZODER_MCP, true),
+            (SIDUO_MCP, true),
             (TERMINAL_BACKEND, true),
         ];
         let handles: Vec<_> = ids

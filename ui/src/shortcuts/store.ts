@@ -3,7 +3,7 @@ import { createVersionedStorage } from "../settings/schema";
 import { DEFAULT_SHORTCUT_COMMANDS } from "./defaults";
 import type { BindingOverrides, ShortcutBinding } from "./types";
 
-export const KEYBINDINGS_STORAGE_KEY = "zoder.keybindings";
+export const KEYBINDINGS_STORAGE_KEY = "siduo.keybindings";
 export const KEYBINDINGS_VERSION = 1;
 
 export interface KeybindingsState {

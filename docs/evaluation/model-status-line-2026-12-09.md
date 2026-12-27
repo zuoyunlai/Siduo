@@ -22,7 +22,7 @@ npm --prefix ui test -- --run src/state/store.test.ts src/harnessStatus.test.ts
 
 ## 真实模型 A/B
 
-环境：应用内 provider `zoder-deepseek` / `deepseek-chat`（本机配置）；工作区 `G:\tweakcn`；工具可读标题两臂均开启；release 构建（打包 dist，无 Vite HMR），避免开发模式热重载在长任务中途重置会话。每个任务使用同一组 6 个提示（读文件、shell、搜索、单文件编辑、重命名、失败重试），每臂一个新会话，任务文件在每臂开始前重置。
+环境：应用内 provider `siduo-deepseek` / `deepseek-chat`（本机配置）；工作区 `G:\tweakcn`；工具可读标题两臂均开启；release 构建（打包 dist，无 Vite HMR），避免开发模式热重载在长任务中途重置会话。每个任务使用同一组 6 个提示（读文件、shell、搜索、单文件编辑、重命名、失败重试），每臂一个新会话，任务文件在每臂开始前重置。
 
 操作：设置 → Chat 切换“发送时附加状态行”；通过 UI 自动化输入提示并点击发送，记录每轮成本（状态栏“本轮”）、已完成/失败工具计数与耗时。
 

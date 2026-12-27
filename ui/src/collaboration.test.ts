@@ -70,9 +70,9 @@ describe("collaboration templates (R4-1)", () => {
   });
 
   it("survives corrupt storage and bounds saved runs", () => {
-    localStorage.setItem("zoder.collaboration.templates", "{broken");
+    localStorage.setItem("siduo.collaboration.templates", "{broken");
     expect(loadTemplates()).toHaveLength(1);
-    localStorage.setItem("zoder.collaboration.runs", "{broken");
+    localStorage.setItem("siduo.collaboration.runs", "{broken");
     expect(loadCollaborationRuns()).toEqual([]);
 
     for (let index = 0; index < 25; index += 1) {

@@ -2,7 +2,7 @@
 //! reviewer needs to judge whether an agent task is actually done.
 //!
 //! The sheet never claims correctness. Every fact says where it came from, and
-//! anything Zoder did not observe stays "unknown" and lands in the unverified
+//! anything Siduo did not observe stays "unknown" and lands in the unverified
 //! list.
 
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::review_package;
 
-const LEDGER_RELATIVE: &str = ".zoder/sdd/ledger.json";
+const LEDGER_RELATIVE: &str = ".siduo/sdd/ledger.json";
 const MAX_BRIEF_CHARS: usize = 12_000;
 const MAX_TOOLS: usize = 200;
 const MAX_APPROVALS: usize = 100;
@@ -461,7 +461,7 @@ fn write_acceptance_sheet_with_limit(
         }
     }
     unverified.push(
-        "Zoder 未读取进程退出码，也未独立复跑测试；命令级结果只能依据工具状态与后端结构化 outcome。"
+        "司舵未读取进程退出码，也未独立复跑测试；命令级结果只能依据工具状态与后端结构化 outcome。"
             .to_string(),
     );
     unverified.push(
@@ -497,7 +497,7 @@ fn write_acceptance_sheet_with_limit(
         let mut body = String::new();
         body.push_str(&format!("# 验收单：{task_id}\n\n"));
         body.push_str(
-            "> 这是 Zoder 在本地聚合的交付证据记录，不是正确性证明。每条证据都标注来源；没有观测到的内容保持「未知」。\n\n",
+            "> 这是司舵在本地聚合的交付证据记录，不是正确性证明。每条证据都标注来源；没有观测到的内容保持「未知」。\n\n",
         );
         body.push_str(&format!("- 任务：{title}\n"));
         body.push_str(&format!("- 账本状态：{status}（agent 维护，未独立核验）\n"));
@@ -521,7 +521,7 @@ fn write_acceptance_sheet_with_limit(
         ) {
             (Some(path), Some(text)) => {
                 body.push_str(&format!(
-                    "- 来源：任务简报 `{}`（agent 撰写，Zoder 保持只读）\n\n{text}\n",
+                    "- 来源：任务简报 `{}`（agent 撰写，司舵保持只读）\n\n{text}\n",
                     md_cell(path, 200)
                 ));
                 if brief_truncated {
@@ -536,7 +536,7 @@ fn write_acceptance_sheet_with_limit(
         }
         body.push('\n');
 
-        body.push_str("## 变更事实（Zoder 观测：本地 git）\n\n");
+        body.push_str("## 变更事实（司舵观测：本地 git）\n\n");
         body.push_str(&format!("- 提交范围：`{base}..{head}`\n"));
         body.push_str(&format!(
             "- 提交列表是否截断：{}\n",
@@ -547,7 +547,7 @@ fn write_acceptance_sheet_with_limit(
             if package.stat_truncated { "是" } else { "否" }
         ));
         body.push_str(&format!(
-            "- 差异是否截断：{}（上限 256 KiB；本验收单不嵌入完整差异，见 `.zoder/sdd/reviews/{}.review.md`）\n\n",
+            "- 差异是否截断：{}（上限 256 KiB；本验收单不嵌入完整差异，见 `.siduo/sdd/reviews/{}.review.md`）\n\n",
             if package.diff_truncated { "是" } else { "否" },
             review_package::safe_task_id(task_id)
         ));
@@ -603,7 +603,7 @@ fn write_acceptance_sheet_with_limit(
                     None => "未提供".to_string(),
                 };
                 let source = if status_cell != "未知" || has_outcome {
-                    "Zoder 观测（ACP 工具事件）"
+                    "司舵观测（ACP 工具事件）"
                 } else {
                     "未知"
                 };
@@ -711,7 +711,7 @@ fn write_acceptance_sheet_with_limit(
     let content = format!("{body}{fingerprint_section}");
 
     let file_name = format!("{}.evidence.md", review_package::safe_task_id(task_id));
-    let relative = format!(".zoder/sdd/reviews/{file_name}");
+    let relative = format!(".siduo/sdd/reviews/{file_name}");
     let bytes = review_package::write_review_artifact(workspace, &relative, content.as_bytes())?;
 
     Ok(AcceptanceSheetResult {
@@ -747,7 +747,7 @@ mod tests {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::env::temp_dir().join(format!(
-            "zoder-acceptance-sheet-{}-{}-{}",
+            "siduo-acceptance-sheet-{}-{}-{}",
             std::process::id(),
             sequence,
             SystemTime::now()
@@ -763,9 +763,9 @@ mod tests {
             .arg(root)
             .args([
                 "-c",
-                "user.name=Zoder Test",
+                "user.name=Siduo Test",
                 "-c",
-                "user.email=test@zoder.local",
+                "user.email=test@siduo.local",
             ])
             .args(args)
             .output()
@@ -796,7 +796,7 @@ mod tests {
         fs::write(root.join("a.txt"), "two\n").unwrap();
         git(&root, &["commit", "-am", "second"]);
         let head = git(&root, &["rev-parse", "HEAD"]);
-        let sdd = root.join(".zoder/sdd");
+        let sdd = root.join(".siduo/sdd");
         fs::create_dir_all(sdd.join("tasks")).unwrap();
         fs::write(
             sdd.join("ledger.json"),
@@ -874,30 +874,30 @@ mod tests {
                 "review": "pending",
                 "base": "placeholder",
                 "head": "placeholder",
-                "brief": ".zoder/sdd/tasks/1.brief.md"
+                "brief": ".siduo/sdd/tasks/1.brief.md"
             }),
             Some("# Goal\n\nShip the acceptance sheet.\n"),
         );
         // Rewrite the ledger now that the real commit ids exist.
-        let ledger_path = repo.root.join(".zoder/sdd/ledger.json");
+        let ledger_path = repo.root.join(".siduo/sdd/ledger.json");
         let ledger_before = serde_json::to_string_pretty(&serde_json::json!({
             "version": 1,
-            "tasks": [task("task-1", &repo.base, &repo.head, Some(".zoder/sdd/tasks/1.brief.md"))]
+            "tasks": [task("task-1", &repo.base, &repo.head, Some(".siduo/sdd/tasks/1.brief.md"))]
         }))
         .unwrap();
         fs::write(&ledger_path, &ledger_before).unwrap();
-        let brief_path = repo.root.join(".zoder/sdd/tasks/1.brief.md");
+        let brief_path = repo.root.join(".siduo/sdd/tasks/1.brief.md");
         let brief_before = fs::read_to_string(&brief_path).unwrap();
 
         let result = write_acceptance_sheet_at(&repo.root, "task-1", &sample_evidence()).unwrap();
 
-        assert_eq!(result.path, ".zoder/sdd/reviews/task-1.evidence.md");
+        assert_eq!(result.path, ".siduo/sdd/reviews/task-1.evidence.md");
         let written = fs::read_to_string(repo.root.join(&result.path)).unwrap();
         assert_eq!(result.bytes, written.len());
         assert!(!result.truncated);
         for section in [
             "## 任务契约（agent 撰写）",
-            "## 变更事实（Zoder 观测：本地 git）",
+            "## 变更事实（司舵观测：本地 git）",
             "## 执行事实（当前会话转录）",
             "## 审批轨迹（本次运行内捕获）",
             "## 未验证清单",
@@ -939,7 +939,7 @@ mod tests {
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
                 "tasks": [task("task-1", &base, &head, None)]
@@ -983,17 +983,17 @@ mod tests {
                 "review": "pending",
                 "base": "placeholder",
                 "head": "placeholder",
-                "brief": ".zoder/sdd/tasks/1.brief.md"
+                "brief": ".siduo/sdd/tasks/1.brief.md"
             }),
             Some(&long_brief),
         );
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
-                "tasks": [task("task-1", &base, &head, Some(".zoder/sdd/tasks/1.brief.md"))]
+                "tasks": [task("task-1", &base, &head, Some(".siduo/sdd/tasks/1.brief.md"))]
             }))
             .unwrap(),
         )
@@ -1040,17 +1040,17 @@ mod tests {
                 "review": "pending",
                 "base": "placeholder",
                 "head": "placeholder",
-                "brief": ".zoder/sdd/tasks/1.brief.md"
+                "brief": ".siduo/sdd/tasks/1.brief.md"
             }),
             Some("brief text"),
         );
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
-                "tasks": [task("task-1", &base, &head, Some(".zoder/sdd/tasks/1.brief.md"))]
+                "tasks": [task("task-1", &base, &head, Some(".siduo/sdd/tasks/1.brief.md"))]
             }))
             .unwrap(),
         )
@@ -1089,7 +1089,7 @@ mod tests {
         ));
         fs::write(&outside, "outside secret").unwrap();
         let relative = format!("../{}", outside.file_name().unwrap().to_string_lossy());
-        let sdd = root.join(".zoder/sdd");
+        let sdd = root.join(".siduo/sdd");
         fs::create_dir_all(&sdd).unwrap();
         let ledger_before = serde_json::to_string_pretty(&serde_json::json!({
             "version": 1,
@@ -1100,7 +1100,7 @@ mod tests {
 
         let error = write_acceptance_sheet_at(&root, "task-1", &sample_evidence()).unwrap_err();
         assert!(error.contains("任务简报"), "{error}");
-        assert!(!root.join(".zoder/sdd/reviews/task-1.evidence.md").exists());
+        assert!(!root.join(".siduo/sdd/reviews/task-1.evidence.md").exists());
         assert_eq!(
             fs::read_to_string(sdd.join("ledger.json")).unwrap(),
             ledger_before
@@ -1124,7 +1124,7 @@ mod tests {
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
                 "tasks": [task("a/b c", &base, &head, None)]
@@ -1132,14 +1132,14 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let reviews = repo.root.join(".zoder/sdd/reviews");
+        let reviews = repo.root.join(".siduo/sdd/reviews");
         fs::create_dir_all(&reviews).unwrap();
         let review_path = reviews.join("a-b-c.review.md");
         fs::write(&review_path, "hand-written review").unwrap();
 
         let result = write_acceptance_sheet_at(&repo.root, "a/b c", &sample_evidence()).unwrap();
 
-        assert_eq!(result.path, ".zoder/sdd/reviews/a-b-c.evidence.md");
+        assert_eq!(result.path, ".siduo/sdd/reviews/a-b-c.evidence.md");
         assert_eq!(
             fs::read_to_string(&review_path).unwrap(),
             "hand-written review"
@@ -1186,7 +1186,7 @@ mod tests {
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
                 "tasks": [task("task-1", &base, &head, None)]
@@ -1244,7 +1244,7 @@ mod tests {
         let base = repo.base.clone();
         let head = repo.head.clone();
         fs::write(
-            repo.root.join(".zoder/sdd/ledger.json"),
+            repo.root.join(".siduo/sdd/ledger.json"),
             serde_json::to_string_pretty(&serde_json::json!({
                 "version": 1,
                 "tasks": [task("task-1", &base, &head, None)]
@@ -1271,23 +1271,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "local dogfood helper; set ZODER_ACCEPTANCE_DOGFOOD_DIR and ZODER_ACCEPTANCE_DOGFOOD_EVIDENCE"]
+    #[ignore = "local dogfood helper; set SIDUO_ACCEPTANCE_DOGFOOD_DIR and SIDUO_ACCEPTANCE_DOGFOOD_EVIDENCE"]
     fn dogfood_acceptance_sheet() {
-        let Some(dir) = std::env::var_os("ZODER_ACCEPTANCE_DOGFOOD_DIR") else {
+        let Some(dir) = std::env::var_os("SIDUO_ACCEPTANCE_DOGFOOD_DIR") else {
             return;
         };
         let workspace = PathBuf::from(dir);
         let task_id =
-            std::env::var("ZODER_ACCEPTANCE_DOGFOOD_TASK").unwrap_or_else(|_| "task-1".to_string());
-        let evidence_path = std::env::var("ZODER_ACCEPTANCE_DOGFOOD_EVIDENCE")
-            .expect("ZODER_ACCEPTANCE_DOGFOOD_EVIDENCE must point to a JSON evidence file");
+            std::env::var("SIDUO_ACCEPTANCE_DOGFOOD_TASK").unwrap_or_else(|_| "task-1".to_string());
+        let evidence_path = std::env::var("SIDUO_ACCEPTANCE_DOGFOOD_EVIDENCE")
+            .expect("SIDUO_ACCEPTANCE_DOGFOOD_EVIDENCE must point to a JSON evidence file");
         let evidence: AcceptanceEvidence =
             serde_json::from_str(&fs::read_to_string(evidence_path).expect("read evidence file"))
                 .expect("parse evidence file");
 
         let result = write_acceptance_sheet_at(&workspace, &task_id, &evidence)
             .expect("write acceptance sheet");
-        if std::env::var_os("ZODER_ACCEPTANCE_DOGFOOD_REVIEW").is_some() {
+        if std::env::var_os("SIDUO_ACCEPTANCE_DOGFOOD_REVIEW").is_some() {
             let ledger = read_ledger(&workspace).expect("read ledger");
             let task = ledger
                 .tasks

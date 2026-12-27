@@ -42,7 +42,7 @@
 
 - `ui/src/components/ConfirmDialog.test.tsx`：主题类名、确认/取消回调、`Escape`、焦点归还；`confirmDialog` 队列的 `true` / `false` / 取代 / 只生效一次。
 - 更新 17 个原 `vi.spyOn(window, "confirm")` 测试文件及 `FilePreview`、`RightPanel`、`SettingsDialog`：改为等待主题对话框出现并点击其中的确认/取消按钮；`AppScopeArchive.test.tsx` 继续断言 `window.confirm` 未被调用。
-- 运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs` 与 `scripts/presubmit.ps1`（若 Zoder 正在运行则如实记录无法执行）。
+- 运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs` 与 `scripts/presubmit.ps1`（若司舵正在运行则如实记录无法执行）。
 
 ## 回滚
 

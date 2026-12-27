@@ -11,6 +11,6 @@
 - [x] T004 [P] [FR-004, NFR-002] 只读配对与普通配对共用监听端口、客户端管理，隧道上游只允许回环 ACP，token 与 goose token 不暴露给浏览器。
 - [x] T005 [FR-005, NFR-004] 在 `ui/src/bootstrap.ts` 请求 `GET /config.json` 校验版本、只读标记、品牌与 feature，失败或超时回退到配对链接与本地默认值，不阻塞启动。
 - [x] T006 [FR-006] 在 `pairing.rs` 的 `/config.json` 响应不包含任何 token，绝对工作区路径仅在请求携带有效配对 token 时返回。
-- [x] T007 [FR-007] 支持可选 `%LOCALAPPDATA%\Zoder\config.json` 覆盖品牌名与 feature，服务端限制最多 16 KB、64 个 feature，非法值回退默认。
+- [x] T007 [FR-007] 支持可选 `%LOCALAPPDATA%\Siduo\config.json` 覆盖品牌名与 feature，服务端限制最多 16 KB、64 个 feature，非法值回退默认。
 - [x] T008 [P] [NFR-003] 在 `pairing.rs` 为 `/config.json` 添加 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Content-Security-Policy` 与 `Cache-Control: no-store`；`ui/src/runtimeConfig.ts` 只应用 `FEATURE_DEFINITIONS` 中已知 feature。
 - [x] T009 [FR-003] 停止配对时关闭所有客户端连接并清空 token。

@@ -22,7 +22,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseBranding(value: unknown): { name: string } | null {
-  if (value === undefined) return { name: "Zoder" };
+  if (value === undefined) return { name: "Siduo" };
   if (!isRecord(value) || typeof value.name !== "string") return null;
   const name = value.name.trim();
   if (

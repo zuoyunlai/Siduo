@@ -77,7 +77,7 @@
 | ID | 任务 | 规格 / 文件 | 验收 | 规模 |
 |---|---|---|---|---|
 | R4-1 | 协作模板：计划（强推理后端）→ 执行（低成本后端）→ 审查（另一后端），worktree 隔离、审查包、一键新建；默认不替用户选后端 | 新建规格 `collaboration-templates`（草稿）；复用 `multi-backend` FR-014/FR-016、`task-review-package` | 三后端模板 e2e 跑通（fake agent）；失败只影响子线程 | L |
-| R4-2 | 团队资产包：`.zoder/` 清单（命令规则/技能/配方/上下文）+ host MCP 注册表导出（只保留 `${secret:...}` 引用）；导入走信任与冲突规则 | 新建规格 `team-assets`（草稿）；复用 `install-import-safety`、`bundles-catalog` | 导出/导入往返一致；无秘密泄漏；未信任工作区不可导入；冲突不覆盖用户文件 | L |
+| R4-2 | 团队资产包：`.siduo/` 清单（命令规则/技能/配方/上下文）+ host MCP 注册表导出（只保留 `${secret:...}` 引用）；导入走信任与冲突规则 | 新建规格 `team-assets`（草稿）；复用 `install-import-safety`、`bundles-catalog` | 导出/导入往返一致；无秘密泄漏；未信任工作区不可导入；冲突不覆盖用户文件 | L |
 | R4-3 | 协作与共享资产指标接入本地面板，用使用率决定是否扩大投入 | `ui/src/metrics.ts`；`docs/evaluation/strategy-metrics.md` | 面板可见协作任务占比、≥2 后端用户占比 | S |
 | R4-4 | 阶段 1 决策评审（建议 2–3 个月后）：对照 `docs/product-strategy.md` 度量决定阶段 2 取舍 | 本计划「执行记录」 | 评审结论与依据落盘 | S |
 
@@ -126,14 +126,14 @@
 
 - **R3-1**：完成。新增 `patches/goose/LEDGER.md`，77 个补丁全覆盖（A 5 / D 5 / C 6 / H 21 / K 15 / P 9 / M 5 / S 11 = 77），包含分类口径、去向、候选迁移顺序、上游候选（0001/0011/0047/0072/0074）与回滚方式；`patches/goose/README.md` 已链接。
 - **R3-2**：完成（显示/转录面）。新增 `redaction::redact_if_secret`（低成本预筛 + 正则）与 `acp_bridge/ws_protocol.rs::{redact_server_payload, ServerFrameRedactor, pump_server_frames_redacted}`，覆盖内置 sidecar（`relay_server_frames`）、stdio 子进程（`pump_child_lines`）、远端明文 WebSocket（`pump_server_frames_redacted`）与 TLS WebSocket（`pump_tls_downstream` 的 `ServerFrameRedactor`，保留控制帧与拆帧边界），并补单测。**未完成**：桥内审批策略提示/阻断（R3-3）、跨后端命令策略/信任注入无等价实现；脱敏仅覆盖进入 UI/转录的内容，不撤回已进入外部模型上下文的内容。
-- **R3-3**：完成非阻断提示。新增 `apps/desktop/src-tauri/src/bridge_policy.rs`，对上游 `session/request_permission` 的 shell 类工具调用做保守高危模式识别（rm/format/msiexec/cscript 等、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等），向 `params._meta.zoder.bridgePolicy` 注入 `{level:"warning", reason:"destructive-command", matched}`（保留既有 `_meta.zoder` 字段）；`transform_server_payload` 统一做脱敏+策略标注，覆盖全部上游路径。UI 解析并在 PermissionDialog 显示非阻断提示（`bridgePolicyNotice.ts` + 测试）。**不做阻断**：外部后端没有等价的策略确认路径，误伤会剥夺用户批准合法命令的能力；阻断式策略留待后续评估。规格/台账/兼容基线已同步。
+- **R3-3**：完成非阻断提示。新增 `apps/desktop/src-tauri/src/bridge_policy.rs`，对上游 `session/request_permission` 的 shell 类工具调用做保守高危模式识别（rm/format/msiexec/cscript 等、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等），向 `params._meta.siduo.bridgePolicy` 注入 `{level:"warning", reason:"destructive-command", matched}`（保留既有 `_meta.siduo` 字段）；`transform_server_payload` 统一做脱敏+策略标注，覆盖全部上游路径。UI 解析并在 PermissionDialog 显示非阻断提示（`bridgePolicyNotice.ts` + 测试）。**不做阻断**：外部后端没有等价的策略确认路径，误伤会剥夺用户批准合法命令的能力；阻断式策略留待后续评估。规格/台账/兼容基线已同步。
 - **R3-4（部分完成）**：2026-12-25 已把 0001/0002/0003 按 goose issue 模板提交为 #14540 / #14541 / #14542（问题导向，无代码细节）；后续又提交 0011（#14556）、0070（#14557），0043 关联既有 #13003（维护者倾向移除按路径隐式上传，该补丁可能失效）；其余候选记录在 `docs/goose/upstream-triage.md`。
 - **R3-5**：完成。`docs/compatibility/acp-backends.md` 新增 §11「桥层安全与观测基线」，记录桥保障、显示面脱敏范围与未覆盖项、三类保护矩阵事实与尚未桥层化项。
 
 ### 2026-12-24 · R4（实现完成主体；规格保持草稿）
 
-- **R4-1 协作模板**：实现 `ui/src/collaboration.ts`（模板/运行模型、内置三阶段、2000 字不可信引用、版本化存储与上限）、[CollaborationDialog.tsx](G:/Zoder/ui/src/components/CollaborationDialog.tsx)（新建线程入口、显式后端选择、隔离方式、模板保存/删除）、[CollaborationSettings.tsx](G:/Zoder/ui/src/components/settings/CollaborationSettings.tsx)（设置 → 协作模板：阶段状态/耗时/token/打开线程）、Composer 入口（多后端开启且 ≥2 个已信任非 SSH ACP 后端时显示）与 store `runCollaborationTemplate` / `cancelCollaboration` / `openCollaborationStage`；阶段失败保留已完成结果与后续未开始状态。**未做**：自动生成审查包（首期仅保存审查摘要；规格 FR-006 已按此修订）、逐阶段重试、真实 fake-agent 端到端。
-- **R4-2 团队资产包**：实现 `apps/desktop/src-tauri/src/team_assets.rs`（`team_assets_export` / `team_assets_import_plan` / `team_assets_import_apply`，四条同步链已更新为 210/210/210/210）、[TeamAssetsSettings.tsx](G:/Zoder/ui/src/components/settings/TeamAssetsSettings.tsx)（设置 → 团队资产：导出经 `save_file_as`、导入预览计划、冲突逐项确认覆盖、备份与摘要）与 `ui/src/teamAssets.ts`；单测覆盖导出脱敏、冲突保留/确认替换备份、版本/路径/大小/校验和拒绝。**未做/未验证**：真实 e2e、Windows junction 逃逸专项测试。
+- **R4-1 协作模板**：实现 `ui/src/collaboration.ts`（模板/运行模型、内置三阶段、2000 字不可信引用、版本化存储与上限）、[CollaborationDialog.tsx](G:/Siduo/ui/src/components/CollaborationDialog.tsx)（新建线程入口、显式后端选择、隔离方式、模板保存/删除）、[CollaborationSettings.tsx](G:/Siduo/ui/src/components/settings/CollaborationSettings.tsx)（设置 → 协作模板：阶段状态/耗时/token/打开线程）、Composer 入口（多后端开启且 ≥2 个已信任非 SSH ACP 后端时显示）与 store `runCollaborationTemplate` / `cancelCollaboration` / `openCollaborationStage`；阶段失败保留已完成结果与后续未开始状态。**未做**：自动生成审查包（首期仅保存审查摘要；规格 FR-006 已按此修订）、逐阶段重试、真实 fake-agent 端到端。
+- **R4-2 团队资产包**：实现 `apps/desktop/src-tauri/src/team_assets.rs`（`team_assets_export` / `team_assets_import_plan` / `team_assets_import_apply`，四条同步链已更新为 210/210/210/210）、[TeamAssetsSettings.tsx](G:/Siduo/ui/src/components/settings/TeamAssetsSettings.tsx)（设置 → 团队资产：导出经 `save_file_as`、导入预览计划、冲突逐项确认覆盖、备份与摘要）与 `ui/src/teamAssets.ts`；单测覆盖导出脱敏、冲突保留/确认替换备份、版本/路径/大小/校验和拒绝。**未做/未验证**：真实 e2e、Windows junction 逃逸专项测试。
 - **R4-3/R4-4**：协作模板启动计入本地指标 `collaborationTasks`（并行扇出与模板各计数一次），阶段回合的 token/后端使用由既有指标记录覆盖；阶段 1 决策评审未到时间。
 - **R3-2 补齐**：远端明文/TLS WebSocket 也已接入帧级脱敏（`pump_server_frames_redacted` / `ServerFrameRedactor`）；`docs/compatibility/acp-backends.md` §11 与 `patches/goose/LEDGER.md` 已同步。
 
@@ -141,4 +141,4 @@
 
 - 完整步骤核对：`check-versions`、`check-redaction-parity`、`check-engine-settings`、`check-specs`、`analyze-specs --strict`（3 条既有 LOW，0 CRITICAL/HIGH）、`check-model-surface --strict`、`check-capabilities`（210/210）、脚本单测（72 passed）、Rust（933 passed / 7 ignored，fmt/clippy 通过）、UI（2125 passed，build 通过）、e2e（54 passed）。
 - e2e 修复：多后端 mock 种子补上能力发现/首次配置引导的已展示版本；browser preview 用例在点击「新建会话」后等待新会话标题就绪再输入，消除并发下的发送竞态。
-- 完整 `scripts/presubmit.ps1` 已通过（Zoder 关闭后运行；补丁兼容使用本地 `.build/goose` 源：`-GooseRepoUrl "G:/Zoder/.build/goose"`，77/77 补丁 `apply --check` 通过，`presubmit passed`）。
+- 完整 `scripts/presubmit.ps1` 已通过（司舵关闭后运行；补丁兼容使用本地 `.build/goose` 源：`-GooseRepoUrl "G:/Siduo/.build/goose"`，77/77 补丁 `apply --check` 通过，`presubmit passed`）。

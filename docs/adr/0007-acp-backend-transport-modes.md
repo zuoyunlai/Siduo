@@ -7,7 +7,7 @@
 
 ## 背景
 
-Zoder 的 UI 目前只通过 WebSocket 连接内置 sidecar：`bootstrap` 返回 `ws://127.0.0.1:<proxy>/acp#ticket-auth`，`acp_proxy` 的上游固定是 sidecar 端口与 secret。外部 ACP 后端有两种常见形态——本机进程的 stdio（如 `goose acp`）和 HTTP/WebSocket 服务（如 `goose serve`）——而 SSH 远程执行最自然的方式是把远端进程的 stdio 通过 `ssh -T` 接到本机。UI 侧同时受 CSP `connect-src` 只允许回环、以及不能把 token 暴露给 WebView 的约束。
+司舵的 UI 目前只通过 WebSocket 连接内置 sidecar：`bootstrap` 返回 `ws://127.0.0.1:<proxy>/acp#ticket-auth`，`acp_proxy` 的上游固定是 sidecar 端口与 secret。外部 ACP 后端有两种常见形态——本机进程的 stdio（如 `goose acp`）和 HTTP/WebSocket 服务（如 `goose serve`）——而 SSH 远程执行最自然的方式是把远端进程的 stdio 通过 `ssh -T` 接到本机。UI 侧同时受 CSP `connect-src` 只允许回环、以及不能把 token 暴露给 WebView 的约束。
 
 ## 决策
 
@@ -33,7 +33,7 @@ Zoder 的 UI 目前只通过 WebSocket 连接内置 sidecar：`bootstrap` 返回
 
 - 正面：UI 协议路径不变；外部/远程后端复用票据、心跳、限流与 CSP；token 不出 Rust；SSH 不需要远端监听。
 - 负面：新增通用子进程管理器与桥上游抽象；`restart_backend`、`pairing`、`local_control`、`sidecar_events` 需要逐个适配“非 sidecar”活动后端。
-- 外部后端不继承 Zoder 对 goose 的补丁行为（工作区信任、命令策略、脱敏、hooks）；必须在连接确认与设置页明确提示。
+- 外部后端不继承司舵对 goose 的补丁行为（工作区信任、命令策略、脱敏、hooks）；必须在连接确认与设置页明确提示。
 - 需要维护 `docs/compatibility/acp-backends.md` 能力矩阵，并在外部 ACP 版本变化时更新。
 - 阶段 B 的远程文件浏览复用系统 `ssh -s sftp`，只增加 SFTP 协议层；不引入读取私钥或自行认证的 SSH 库。
 

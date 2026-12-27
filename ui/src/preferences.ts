@@ -10,25 +10,25 @@ export type ReplyStyle = "detailed" | "compact";
 export type UpdateChannel = "stable" | "preview";
 export type DictationProviderChoice = "siliconflow" | "custom" | "model";
 
-const WIDTH_KEY = "zoder.chatWidth";
-const FONT_KEY = "zoder.fontSize";
-const EXPORT_KEY = "zoder.exportFormat";
-const THINKING_KEY = "zoder.showThinking";
-const PROMPT_LANGUAGE_KEY = "zoder.promptLanguage";
-const DEFAULT_MODE_KEY = "zoder.defaultMode";
-const REPLY_STYLE_KEY = "zoder.replyStyle";
-const SLASH_COMMANDS_KEY = "zoder.slashCommands";
-const SPELL_CHECK_KEY = "zoder.spellCheck";
-const LINE_NUMBERS_KEY = "zoder.lineNumbers";
-const WRAP_LINES_KEY = "zoder.wrapLines";
-const UPDATE_CHANNEL_KEY = "zoder.updateChannel";
-const GUARDRAILS_KEY = "zoder.guardrailsEnabled";
-const SESSION_BUDGET_KEY = "zoder.sessionBudgetUsd";
-const TURN_BUDGET_KEY = "zoder.turnBudgetUsd";
-const MODEL_STATUS_LINE_KEY = "zoder.modelStatusLine";
-const TOOL_CALL_TITLES_KEY = "zoder.toolCallTitles";
-const NEXT_QUESTION_KEY = "zoder.nextQuestion";
-const DICTATION_PROVIDER_KEY = "zoder.dictationProvider";
+const WIDTH_KEY = "siduo.chatWidth";
+const FONT_KEY = "siduo.fontSize";
+const EXPORT_KEY = "siduo.exportFormat";
+const THINKING_KEY = "siduo.showThinking";
+const PROMPT_LANGUAGE_KEY = "siduo.promptLanguage";
+const DEFAULT_MODE_KEY = "siduo.defaultMode";
+const REPLY_STYLE_KEY = "siduo.replyStyle";
+const SLASH_COMMANDS_KEY = "siduo.slashCommands";
+const SPELL_CHECK_KEY = "siduo.spellCheck";
+const LINE_NUMBERS_KEY = "siduo.lineNumbers";
+const WRAP_LINES_KEY = "siduo.wrapLines";
+const UPDATE_CHANNEL_KEY = "siduo.updateChannel";
+const GUARDRAILS_KEY = "siduo.guardrailsEnabled";
+const SESSION_BUDGET_KEY = "siduo.sessionBudgetUsd";
+const TURN_BUDGET_KEY = "siduo.turnBudgetUsd";
+const MODEL_STATUS_LINE_KEY = "siduo.modelStatusLine";
+const TOOL_CALL_TITLES_KEY = "siduo.toolCallTitles";
+const NEXT_QUESTION_KEY = "siduo.nextQuestion";
+const DICTATION_PROVIDER_KEY = "siduo.dictationProvider";
 const DEFAULT_WIDTH = 900;
 export const DEFAULT_CHAT_WIDTH = DEFAULT_WIDTH;
 
@@ -210,7 +210,7 @@ function readLegacySettings(): Partial<AppSettings> {
 }
 
 const settings = createSettingsStore<AppSettings>({
-  key: "zoder.settings",
+  key: "siduo.settings",
   version: 1,
   definitions,
   legacy: readLegacySettings,

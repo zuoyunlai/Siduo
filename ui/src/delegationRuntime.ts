@@ -1,4 +1,4 @@
-import type { ZoderThread } from "./threads";
+import type { SiduoThread } from "./threads";
 import type {
   DelegationAsk,
   DelegationDispatch,
@@ -41,7 +41,7 @@ export function deliverableMessages(
 }
 
 export function toDelegationNodes(
-  threads: ZoderThread[],
+  threads: SiduoThread[],
   rootThreadId?: string,
 ): DelegationThreadNode[] {
   return threads.map((thread) => ({
@@ -54,7 +54,7 @@ export function toDelegationNodes(
   }));
 }
 
-export function childThreadTitles(threads: ZoderThread[]): Record<string, string> {
+export function childThreadTitles(threads: SiduoThread[]): Record<string, string> {
   const childMap: Record<string, string> = {};
   for (const thread of threads) {
     if (thread.parentThreadId && thread.acpSessionId) {

@@ -1,4 +1,4 @@
-# Zoder 全仓审计：重复冗余 / 精简度 / 运行效率 / 资源占用（v0.3.0，2026-12-17）
+# 司舵全仓审计：重复冗余 / 精简度 / 运行效率 / 资源占用（v0.3.0，2026-12-17）
 
 - 基线：`main @ f2ca04f`（v0.3.0）
 - 范围：`ui/`、`apps/desktop/src-tauri/`、`patches/goose/`、`scripts/`、构建产物
@@ -30,7 +30,7 @@
 | `useAppStore(` 调用 | 171 处（`App.tsx` 68 处）；无返回对象的浅比较选择器 |
 | goose 补丁 | 73 个文件，约 2.37 万行 diff；最大 0052（3918 行）、0009（2393 行）、0006（1678 行） |
 | 依赖 | `Cargo.lock` 579 个包；`ui/package.json` 12 生产依赖 + 12 开发依赖 |
-| 产物 | 内嵌引擎 `zoder-engine-x86_64-pc-windows-msvc.exe` 141 MB；`ui/dist` 4.7 MB（44 个 JS 资源）；主包 `index-*.js` 1.70 MB（gzip 484 KB）；Shiki 按语言懒加载 33 种语言，cpp 块最大 797 KB |
+| 产物 | 内嵌引擎 `siduo-engine-x86_64-pc-windows-msvc.exe` 141 MB；`ui/dist` 4.7 MB（44 个 JS 资源）；主包 `index-*.js` 1.70 MB（gzip 484 KB）；Shiki 按语言懒加载 33 种语言，cpp 块最大 797 KB |
 
 ## 2. 问题总览
 
@@ -147,7 +147,7 @@
 ### D3 [P2] 宿主与 goose 补丁对 Claude hooks 配置的双重解析
 
 - **位置**：`apps/desktop/src-tauri/src/hooks_info.rs:1-60`（`hook_paths`/`read_json_limited`/`plugin_hook_paths` 解析项目 `.claude/settings.json`、`settings.local.json`、用户 settings 与插件 hooks）；`patches/goose/0009-claude-settings-hooks.patch`（2393 行，负责引擎侧加载与执行 hooks）。
-- **现状**：Zoder 宿主自行解析同一套 Claude 设置与插件目录来给设置页列出 hooks；引擎侧在补丁里再解析一次用于执行。两者共享文件格式与路径解析规则，但代码分属两个仓库/语言构建产物。
+- **现状**：司舵宿主自行解析同一套 Claude 设置与插件目录来给设置页列出 hooks；引擎侧在补丁里再解析一次用于执行。两者共享文件格式与路径解析规则，但代码分属两个仓库/语言构建产物。
 - **后果**：Claude 配置格式或 goose 补丁升级后，设置页列出的 hooks 与实际执行的 hooks 可能不一致（漏列、来源/事件名不匹配）；用户看到"无 hooks"而引擎实际执行了 hooks，属于误导性展示。本轮未定位到类似 redaction parity 的对齐门禁（待核实）。
 - **改法**：优先让宿主通过引擎侧已有能力/协议读取 hooks 列表（单一事实来源）；若必须保留宿主解析，补一条与 `check-model-surface` 同型的对齐测试 + 固定夹具，覆盖项目/本地/用户/插件四来源与 matcher 语法。
 
@@ -183,7 +183,7 @@
 
 ### S4 [P3] 产物体积
 
-- **位置**：`apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe` 141 MB；`ui/dist` 4.7 MB（44 个 JS 资产，主包 1.70 MB / gzip 484 KB）；`ui/src/highlight.ts` 懒加载 33 种 Shiki 语言，cpp 块 797 KB。
+- **位置**：`apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe` 141 MB；`ui/dist` 4.7 MB（44 个 JS 资产，主包 1.70 MB / gzip 484 KB）；`ui/src/highlight.ts` 懒加载 33 种 Shiki 语言，cpp 块 797 KB。
 - **现状**：安装包体积由内嵌引擎主导；前端已做按语言懒加载（运行时不一次性加载全部语言，做法正确），但 33 种语言块仍全部打包进安装产物。
 - **后果**：安装包与磁盘占用偏大；引擎未 strip/LTO 时体积可进一步压缩（本轮未构建 release 安装包实测，安装包总大小待核实）。
 - **改法**：在 build 脚本对 release profile 评估 `strip = true`、`lto = "thin"`、`opt-level = "s"`（先实测启动与体积变化，需更新 runbook）；前端可按需裁剪 Shiki 语言集合或改为运行期按需下载（需评估离线约束，非必要不建议）。

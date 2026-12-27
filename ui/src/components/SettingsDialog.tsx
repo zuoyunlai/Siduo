@@ -274,7 +274,7 @@ const SECTIONS = [
 export const SETTINGS_SECTIONS: Array<{ id: Section; label: string }> =
   SECTIONS.map(({ id, label }) => ({ id, label }));
 
-const SECTION_KEY = "zoder.settingsSection";
+const SECTION_KEY = "siduo.settingsSection";
 
 const sectionStorage = createVersionedStorage<Section>({
   key: SECTION_KEY,
@@ -546,7 +546,7 @@ function AboutSettings() {
   async function copyDiagnostics() {
     if (!diagnostics) return;
     const text = [
-      `Zoder ${diagnostics.version} (${diagnostics.platform})`,
+    `${t("司舵")} ${diagnostics.version} (${diagnostics.platform})`,
       `${t("数据目录")}: ${diagnostics.dataDir}`,
       `${t("后端目录")}: ${diagnostics.gooseHome}`,
       `${t("后端日志")}: ${diagnostics.sidecarLog}`,
@@ -563,7 +563,7 @@ function AboutSettings() {
 
   async function copyVersion() {
     try {
-      await navigator.clipboard.writeText(`Zoder ${version}`);
+    await navigator.clipboard.writeText(`${t("司舵")} ${version}`);
       setVersionCopied(true);
       window.setTimeout(() => setVersionCopied(false), 1500);
     } catch {
@@ -618,7 +618,7 @@ function AboutSettings() {
     setResult(null);
     setInstallError(null);
     try {
-      window.localStorage.removeItem("zoder.updateCheckedAt");
+      window.localStorage.removeItem("siduo.updateCheckedAt");
     } catch {
       // ignore
     }
@@ -627,7 +627,7 @@ function AboutSettings() {
   return (
     <div className="space-y-4 text-sm">
       <div className="flex flex-wrap items-center gap-3">
-        <p className="font-medium">Zoder {version}</p>
+        <p className="font-medium">{t("司舵")} {version}</p>
         <button
           type="button"
           aria-label={versionCopied ? t("已复制") : t("复制")}
@@ -819,7 +819,7 @@ function AboutSettings() {
       </div>
       <div className="flex flex-wrap gap-4 text-sm">
         <a
-          href="https://github.com/zuoyunlai/Zoder"
+          href="https://github.com/zuoyunlai/Siduo"
           target="_blank"
           rel="noreferrer"
           className="text-info underline underline-offset-2"
@@ -827,7 +827,7 @@ function AboutSettings() {
           {t("GitHub 仓库")}
         </a>
         <a
-          href="https://github.com/zuoyunlai/Zoder/releases"
+          href="https://github.com/zuoyunlai/Siduo/releases"
           target="_blank"
           rel="noreferrer"
           className="text-info underline underline-offset-2"
@@ -835,7 +835,7 @@ function AboutSettings() {
           {t("版本发布")}
         </a>
         <a
-          href="https://github.com/zuoyunlai/Zoder/issues/new/choose"
+          href="https://github.com/zuoyunlai/Siduo/issues/new/choose"
           target="_blank"
           rel="noreferrer"
           className="text-info underline underline-offset-2"

@@ -52,7 +52,7 @@ describe("native updater check", () => {
         status: 200,
         json: async () => ({
           tag_name: "v0.3.0",
-          html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.3.0",
+          html_url: "https://github.com/zuoyunlai/Siduo/releases/tag/v0.3.0",
           body: "fallback",
         }),
       })),

@@ -79,7 +79,7 @@ export const FEATURE_DEFINITIONS = [
     id: "ExternalBackend",
     label: "外部 ACP 后端",
     description:
-      "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换 Zoder 使用的后端。",
+      "在设置中添加第三方 ACP 智能体（本机进程或 WebSocket 服务），并切换司舵使用的后端。",
     defaultValue: true,
     group: "recommended",
   },
@@ -107,10 +107,10 @@ export const FEATURE_DEFINITIONS = [
     group: "recommended",
   },
   {
-    id: "ZoderMcp",
-    label: "Zoder MCP 协作",
+    id: "SiduoMcp",
+    label: "司舵 MCP 协作",
     description:
-      "向显式授权的后端提供 Zoder MCP 工具面（委派、线程与持久化任务）。",
+      "向显式授权的后端提供司舵 MCP 工具面（委派、线程与持久化任务）。",
     defaultValue: false,
     group: "advanced",
   },
@@ -146,7 +146,7 @@ const definitions = Object.fromEntries(
 ) as { [K in FeatureId]: SettingDefinition<boolean> };
 
 const store = createSettingsStore<FeatureSettings>({
-  key: "zoder.features",
+  key: "siduo.features",
   version: 2,
   definitions,
   migrate: (_values, fromVersion) => {

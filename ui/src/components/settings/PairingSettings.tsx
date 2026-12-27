@@ -30,7 +30,7 @@ export const localControlPrefs = createSettingsStore<{
   readOnly: boolean;
   groups: string[];
 }>({
-  key: "zoder.localControl",
+  key: "siduo.localControl",
   version: 2,
   definitions: {
     readOnly: {
@@ -300,7 +300,7 @@ export function PairingSettings() {
             </button>
           </div>
           <p className="text-xs text-muted-foreground">
-            {t("手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许 Zoder。拿到链接的人可以操作当前工作区，用完请停止配对。")}
+            {t("手机与电脑需在同一局域网；首次使用可能需要在 Windows 防火墙中允许司舵。拿到链接的人可以操作当前工作区，用完请停止配对。")}
           </p>
 
           <div>
@@ -430,7 +430,7 @@ export function PairingSettings() {
             ) : null}
           </div>
           <p className="mt-2 font-mono text-[11px] text-muted-foreground">
-            {t("用法：scripts/zoderctl.ps1 session list")}
+            {t("用法：scripts/siduoctl.ps1 session list")}
           </p>
         </div>
       ) : null}

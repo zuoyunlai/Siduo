@@ -19,7 +19,7 @@ describe("NewProjectDialog", () => {
 
   it("offers recently used folders", () => {
     localStorage.setItem(
-      "zoder.recentProjects",
+      "siduo.recentProjects",
       JSON.stringify(["G:\\projects\\old"]),
     );
     render(
@@ -46,7 +46,7 @@ describe("NewProjectDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "创建工作区" }));
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalled());
-    expect(JSON.parse(localStorage.getItem("zoder.recentProjects") ?? "{}").value).toEqual([
+    expect(JSON.parse(localStorage.getItem("siduo.recentProjects") ?? "{}").value).toEqual([
       "G:\\projects\\demo",
     ]);
   });

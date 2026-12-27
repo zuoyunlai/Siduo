@@ -129,7 +129,7 @@ export function PermissionDialog({
           >
             {permission.bridgeNotice.reason === "destructive-command"
               ? t(
-                  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承 Zoder 命令策略。",
+                  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承司舵命令策略。",
                   { matched: permission.bridgeNotice.matched ?? "—" },
                 )
               : t("桥层提示：请核对工具请求后再批准。")}

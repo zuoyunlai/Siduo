@@ -6,7 +6,7 @@ import { logWarn } from "./log";
 import { createVersionedStorage } from "./settings/schema";
 import { scopedSessionKey, splitScopedSessionKey } from "./sessionKeys";
 
-const STORAGE_KEY = "zoder.drafts";
+const STORAGE_KEY = "siduo.drafts";
 const MAX_DRAFTS = 200;
 const MAX_TOTAL_CHARS = 200_000;
 

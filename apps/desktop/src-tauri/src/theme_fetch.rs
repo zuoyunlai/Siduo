@@ -141,11 +141,11 @@ mod tests {
     }
 
     /// Live check against a real registry: run with
-    /// `ZODER_THEME_LIVE_URL=https://<host>/r/themes/<slug>`.
+    /// `SIDUO_THEME_LIVE_URL=https://<host>/r/themes/<slug>`.
     #[test]
-    #[ignore = "network test; set ZODER_THEME_LIVE_URL"]
+    #[ignore = "network test; set SIDUO_THEME_LIVE_URL"]
     fn fetches_a_live_registry_document() {
-        let Ok(url) = std::env::var("ZODER_THEME_LIVE_URL") else {
+        let Ok(url) = std::env::var("SIDUO_THEME_LIVE_URL") else {
             return;
         };
         let body = tauri::async_runtime::block_on(fetch_theme_url(url)).expect("fetch theme");

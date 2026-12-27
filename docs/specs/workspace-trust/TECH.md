@@ -11,7 +11,7 @@
 - `apps/desktop/src-tauri/src/lsp.rs`、`library.rs`、`mcp_import.rs`、`html_preview.rs`：受控入口复用统一判定（FR-011）。
 - `docs/security/workspace-trust-entrypoints.md`：宿主侧会执行工作区内容的入口清单。
 - `scripts/check-workspace-guards.mjs` + `scripts/workspace-guard-manifest.json`：Tauri 命令的工作区守卫清单门禁（2026-12-27）。当前 211 个注册命令中 81 个工作区相关命令列入清单（141 条 required guard links），130 个无路径参数且不可达工作区守卫的 host 命令不要求登记。缺口清单与逐条处置见 `docs/security/workspace-guard-gaps-20261227.md`。
-- `library.rs`：2026-12-27 第二至四轮为 `library_list`、`library_bindings_list`、`library_binding_set`、`library_plan`、`library_apply`、`library_remove`、`zoder_stub_sync` 补 local-scope + active-root 守卫（`require_library_workspace` / `require_trusted_library_workspace`）；`library_copy_remote` 源工作区用 `require_trusted_library_workspace`，`destination` 限定为当前活动工作区根（无 UI 调用方；未来同步远程文件夹需先设计目标根确认机制）。
+- `library.rs`：2026-12-27 第二至四轮为 `library_list`、`library_bindings_list`、`library_binding_set`、`library_plan`、`library_apply`、`library_remove`、`siduo_stub_sync` 补 local-scope + active-root 守卫（`require_library_workspace` / `require_trusted_library_workspace`）；`library_copy_remote` 源工作区用 `require_trusted_library_workspace`，`destination` 限定为当前活动工作区根（无 UI 调用方；未来同步远程文件夹需先设计目标根确认机制）。
 - `mcp_import.rs`：`mcp_import_scan` 仅在传入工作区参数时要求 local-scope + active-root（`require_mcp_scan_scope`）；不传工作区参数的 home-only 扫描保持可用。
 - `ui/src/workspace.ts`：`setActiveWorkspace` 在切换/加载工作区时同步活动根；`ui/src/workspaceTrust.ts`：信任查询与写入的界面封装。
 - `ui/src/state/store.ts`：工作区切换时的信任提示流程、快照状态与活动工作区同步。

@@ -145,7 +145,7 @@ describe("ThemeSettings", () => {
   });
 
   it("reports when there is no saved theme to copy", () => {
-    window.localStorage.removeItem("zoder.ztheme");
+    window.localStorage.removeItem("siduo.ztheme");
     render(<ThemeSettings />);
 
     fireEvent.click(screen.getByRole("button", { name: "复制当前主题" }));
@@ -167,7 +167,7 @@ describe("ThemeSettings", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => {});
     window.localStorage.setItem(
-      "zoder.ztheme",
+      "siduo.ztheme",
       JSON.stringify({
         name: "Ocean",
         cssVars: { light: { "--primary": "oklch(0.62 0.19 260)" } },

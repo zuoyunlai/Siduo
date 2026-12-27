@@ -143,7 +143,7 @@ Expected: 编译失败，`RestartHost`/`run_restart` 未定义。
 
 ```rust
 pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
-    let mut last_error = String::from("Zoder 后端未能重新启动");
+    let mut last_error = String::from("司舵后端未能重新启动");
     for attempt in 0..3 {
         if host.exiting() {
             return Err("应用正在退出".to_string());
@@ -152,17 +152,17 @@ pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
             host.sleep(std::time::Duration::from_millis(300 * attempt));
         }
         if let Err(error) = host.spawn() {
-            last_error = format!("无法启动 Zoder 后端：{error}");
+            last_error = format!("无法启动司舵后端：{error}");
             continue;
         }
         if let Err(error) = host.record_pid() {
             host.cleanup_child();
-            last_error = format!("无法记录 Zoder 后端进程：{error}");
+            last_error = format!("无法记录司舵后端进程：{error}");
             continue;
         }
         let Some(port) = host.wait_ready() else {
             host.cleanup_child();
-            last_error = "Zoder 后端未在启动超时内就绪".to_string();
+            last_error = "司舵后端未在启动超时内就绪".to_string();
             continue;
         };
         if host.exiting() {
@@ -550,9 +550,9 @@ done
 
 规则：
 
-- **通用**：只改上游既有文件、修复跨平台/协议/工具调用的普适缺陷、可写上游测试、不含 Zoder 专属 env/端口/技能包/协议扩展。
+- **通用**：只改上游既有文件、修复跨平台/协议/工具调用的普适缺陷、可写上游测试、不含司舵专属 env/端口/技能包/协议扩展。
 - **灰色**：上游未必接受，但依赖面小（例如对 goose server 的启动参数或健康检查的通用改进）。
-- **私有**：含 `ZODER_` 前缀、secret broker、技能包、worktree 隔离、信任文件、UI 协议扩展。
+- **私有**：含 `SIDUO_` 前缀、secret broker、技能包、worktree 隔离、信任文件、UI 协议扩展。
 
 表格列：补丁 | 触及文件 | 分类 | 上游是否已有相关 issue/PR | 回推价值（高/中/低） | 决策。
 
@@ -581,7 +581,7 @@ git -C .build/upstream-goose apply --check ../../../patches/goose/0001-windows-u
 
 - [ ] **Step 2: 在 goose 仓库内跑受影响 crate 的测试，记录命令与输出到候选说明**
 
-- [ ] **Step 3: 写候选说明：动机、行为变化、测试证据、与 Zoder 私有逻辑的边界**
+- [ ] **Step 3: 写候选说明：动机、行为变化、测试证据、与司舵私有逻辑的边界**
 
 - [ ] **Step 4: 仅在用户点名授权后，才向上游建 issue/PR；本规划只准备材料**
 
@@ -622,13 +622,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 
-const bin = process.env.ZODER_ENGINE_BIN;
+const bin = process.env.SIDUO_ENGINE_BIN;
 if (!bin) {
-  console.error("ZODER_ENGINE_BIN is required");
+  console.error("SIDUO_ENGINE_BIN is required");
   process.exit(2);
 }
 
-const home = mkdtempSync(join(tmpdir(), "zoder-sidecar-contract-"));
+const home = mkdtempSync(join(tmpdir(), "siduo-sidecar-contract-"));
 const token = crypto.randomBytes(16).toString("hex");
 const child = spawn(bin, ["serve", "--host", "127.0.0.1", "--port", "0", "--enable-scheduler"], {
   cwd: home,
@@ -654,7 +654,7 @@ const child = spawn(bin, ["serve", "--host", "127.0.0.1", "--port", "0", "--enab
 - [ ] **Step 2: 本地用已构建的二进制跑一次**
 
 ```powershell
-$env:ZODER_ENGINE_BIN = "apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe"
+$env:SIDUO_ENGINE_BIN = "apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe"
 npm --prefix ui run test:sidecar-contract
 ```
 
@@ -709,7 +709,7 @@ jobs:
       - name: Contract smoke
         shell: pwsh
         env:
-          ZODER_ENGINE_BIN: apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe
+          SIDUO_ENGINE_BIN: apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe
         run: npm --prefix ui run test:sidecar-contract
       - name: Upload sidecar log
         if: always()
@@ -717,7 +717,7 @@ jobs:
         with:
           name: sidecar-contract-log
           path: |
-            ${{ runner.temp }}/zoder-sidecar-contract-*/goose-sidecar.log
+            ${{ runner.temp }}/siduo-sidecar-contract-*/goose-sidecar.log
           if-no-files-found: warn
 ```
 

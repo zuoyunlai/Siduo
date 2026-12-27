@@ -302,14 +302,14 @@ export function McpRegistrySettings() {
         });
       }
       if (
-        entry.serverId === "zoder" &&
+        entry.serverId === "siduo" &&
         entry.hostId === "local" &&
         workspace
       ) {
         try {
-          await invoke("zoder_stub_sync", { workspace });
+          await invoke("siduo_stub_sync", { workspace });
         } catch (syncError) {
-          logError("zoder-stub-sync", syncError);
+          logError("siduo-stub-sync", syncError);
         }
       }
     });

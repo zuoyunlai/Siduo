@@ -10,7 +10,7 @@
 - 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx` 的 `protectionLines` 由 `ui/src/backendContract.json` 与当前后端握手生成三类保护态；`PROTECTION_MATRIX_KINDS` 只保留三个后端种类的显示标签。
 - 深度能力载体：`patches/goose/*.patch` 共 53 个（v1.64.0；2026-12-25 外移与按子系统合并后，含 0078 深度契约握手），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
 - 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 53 个补丁；`scripts/check-backend-contract.mjs` 校验清单、0078 握手与归属表一致并接入 presubmit。
-- 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/zoder-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
+- 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
 - 状态（2026-12-25）：能力清单、0078 握手声明、三态保护矩阵（`BackendProtectionNotice` 与 `CapabilityGuide`）、补丁归属与私有增量预算已落地并有单测/门禁；设置-诊断页与“关于”页已单独展示后端契约版本（清单 `CONTRACT_VERSION`；当前后端在握手声明时同时显示声明版本，诊断导出同样包含）；安全边界不提供用户关闭开关，能力缺失只做如实降级（FR-009 于 2026-12-25 收敛为宪法 III 兼容的降级语义）。
 
 ## 方案要点
@@ -23,7 +23,7 @@
    - 清单以版本化清单文件维护（建议放 `ui/src/`，由脚本校验/生成 Rust 侧可读副本），避免两端手写漂移；Rust 桥只消费 capabilityId 与版本用于握手校验和诊断，不复制业务文案。
    - 保护矩阵 `BackendProtectionNotice.tsx` 改为从清单 + 当前后端握手/探测结果生成，删除静态文案列表（AC-001、AC-004）。
 2. **绑定与握手（FR-002、FR-003、FR-005）**
-   - 随包 goose 在 ACP `initialize` 的 `_meta.zoder.deepContract` 中返回 `{ version, capabilities: [{ id, level }] }`；桥记录最近一次握手并按 `(backendId, generation)` fencing（复用 `multi-backend` 的 generation 规则）。
+   - 随包 goose 在 ACP `initialize` 的 `_meta.siduo.deepContract` 中返回 `{ version, capabilities: [{ id, level }] }`；桥记录最近一次握手并按 `(backendId, generation)` fencing（复用 `multi-backend` 的 generation 规则）。
    - 三态计算：`完整` = 当前是随包 sidecar ∧ 握手声明包含该能力 ∧ 探测通过；`部分` = 桥层有对应基线能力且已启用；`不可用` = 其余。外部/远程/终端后端跳过进程内分支，最多为 `部分`。
    - 契约版本与 goose 版本分别记录在诊断信息；goose 版本升级不改门控，只有契约版本或能力 ID 变化才改。
 3. **交付校验（FR-004）**
@@ -34,11 +34,11 @@
    - 新增预算字段：`privateInProcessAdded`（排除测试/格式与上游已接受补丁）；v0.6/v0.8 预算只看该字段；C 类单独清单输出。
    - 新补丁评审模板加三问：桥层可观察？上游会要？能力 ID？缺一不得进补丁目录。
 5. **减负路径（与 ADR 0009 一致）**
-   - 先外移：已外移 0040（就绪探测改走上游 `/mcp-app-proxy` 鉴权路由）与 0005（桥转发内置 sidecar 时丢弃 `Origin`，不再放宽 goose 默认策略）；已外移内容型内置技能 0054/0056/0058/0059/0064（7 个方法论技能改由 Zoder `skill_pack` 投放到 goose 配置目录 `skills/`，语义与回滚见 `docs/specs/skill-layers/TECH.md` 修订）；已外移 0008 断线待审批重放（`acp_bridge.rs::relay_sidecar` 在存在未应答 `session/request_permission` 时保持 sidecar 连接并读空服务端帧，最多 600s；重连后 UI 的 `session/load` 走上游 `resend_pending_tool_permissions`，规格见 `attention-queue` 修订）。
+   - 先外移：已外移 0040（就绪探测改走上游 `/mcp-app-proxy` 鉴权路由）与 0005（桥转发内置 sidecar 时丢弃 `Origin`，不再放宽 goose 默认策略）；已外移内容型内置技能 0054/0056/0058/0059/0064（7 个方法论技能改由司舵 `skill_pack` 投放到 goose 配置目录 `skills/`，语义与回滚见 `docs/specs/skill-layers/TECH.md` 修订）；已外移 0008 断线待审批重放（`acp_bridge.rs::relay_sidecar` 在存在未应答 `session/request_permission` 时保持 sidecar 连接并读空服务端帧，最多 600s；重连后 UI 的 `session/load` 走上游 `resend_pending_tool_permissions`，规格见 `attention-queue` 修订）。
 - 2026-12-26 真实模型 e2e 复核：0008 断线审批重放初测未闭环（旧 run 仍 active 时 session/load 跳过重发），已由新增补丁 0080-pending-approval-reconnect-routing.patch 修复——旧 run 保留、待审批重发到新连接并把后续事件路由到最新连接，真实模型 e2e 通过（见 docs/evaluation/real-model-0008-reconnect-2026-12-26.md）。
    - 再上游化：Windows/持久化修复（0001、0010、0033、0035、0036、0038、0043、0011）、provider 可靠性 0007、hooks/技能通用修复按主题提 PR。
    - 剩下的私有进程内补丁按子系统合并治理（hooks、skills、policy/trust、acp-ui、windows-persist），目标减补丁数而不动安全边界。已完成第一轮（2026-12-25）：把连续且同能力归属的 19 个私有补丁合并为 5 个文件（claude-hooks 18→3、secret-hygiene 2→1、skill-agent-semantics 4→1），补丁文件 70→51、私有进程内 56→37，行为不变；映射见 `patches/goose/LEDGER.md`「按子系统合并治理」。
-   - 终极形态：上游 tag + 少量缝隙补丁 + Zoder 第一方扩展（向上游争取拦截口后迁移私有逻辑）。
+   - 终极形态：上游 tag + 少量缝隙补丁 + 司舵第一方扩展（向上游争取拦截口后迁移私有逻辑）。
 
 ## 宪法检查
 
@@ -61,7 +61,7 @@
 ## 测试
 
 - 清单与三态：`ui/src/backendCapabilities.test.ts`（清单 schema、重复 ID、三态计算、按能力门控）；`ui/src/components/BackendProtectionNotice.test.tsx` 增加矩阵来自清单的用例（AC-001、AC-002、AC-003）。
-- 握手：Rust 桥测试覆盖 `_meta.zoder.deepContract` 解析、缺失/畸形时的降级与 `(backendId, generation)` fencing；fake backend 不声明契约时不得完整（AC-002、AC-005）。
+- 握手：Rust 桥测试覆盖 `_meta.siduo.deepContract` 解析、缺失/畸形时的降级与 `(backendId, generation)` fencing；fake backend 不声明契约时不得完整（AC-002、AC-005）。
 - 交付校验：启动路径测试覆盖 sidecar 缺失/损坏/握手失败三种情形，断言没有 PATH goose 启动（AC-004）。
 - 台账与预算：`scripts/check-patch-weight.ps1` 与 `scripts/check-backend-contract.mjs` 覆盖当前全部补丁（53/53）归属校验、预算口径（`privateInProcessAdded`）与维护类别单独清单（AC-006、AC-007、AC-008）。
 - 降级回退：部分声明/缺失契约测试断言只降级缺项、其余保持完整、会话可用、数据保留（AC-009）。

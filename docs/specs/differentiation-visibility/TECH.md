@@ -12,7 +12,7 @@
 - 启动与重连：`apps/desktop/src-tauri/src/bootstrap.rs` 的 sidecar 重启路径；`goose.rs` 启动时注入 provider 环境变量。
 - 设置与引导存储：`ui/src/settings/schema.ts` 的版本化设置模式；`ui/src/onboarding.ts` 已扩展 `guideShownVersion`、`setupShownVersion` 版本化记录。
 - 已实现（2026-12-24）：`ui/src/components/onboarding/CapabilityGuide.tsx`、`FirstRunSetup.tsx`、`ui/src/examples.ts`、`apps/desktop/src-tauri/src/example_workspace.rs`（`prepare_example_workspace`，只创建缺失文件）、`ui/src/providerReload.ts` 与 `state/store.ts::reloadAfterProviderChange`（含 `softReconnectAfterRestart` 与忙碌延后）；`BackendProtectionNotice.tsx` 导出三类保障分类；`features.ts` / `features.rs` 版本 2 迁移。
-- 已实现（2026-12-24，R2）：`ui/src/metrics.ts`（`zoder.metrics` 版本 1 本地指标，store 在回合完成/失败、新会话、审批回答与并行扇出处记录）、`ui/src/components/settings/MetricsPanel.tsx`（设置 → 本地指标）、`ui/src/diagnosticsExport.ts` + `DiagnosticsSettings` 的「导出诊断包」（复用 `save_file_as`，已扩展可选 `extension` 参数并保存 `.json`）；`.github/ISSUE_TEMPLATE/` 与关于页「反馈问题」链接；`docs/evaluation/strategy-metrics.md` 指标定义与访谈提纲。
+- 已实现（2026-12-24，R2）：`ui/src/metrics.ts`（`siduo.metrics` 版本 1 本地指标，store 在回合完成/失败、新会话、审批回答与并行扇出处记录）、`ui/src/components/settings/MetricsPanel.tsx`（设置 → 本地指标）、`ui/src/diagnosticsExport.ts` + `DiagnosticsSettings` 的「导出诊断包」（复用 `save_file_as`，已扩展可选 `extension` 参数并保存 `.json`）；`.github/ISSUE_TEMPLATE/` 与关于页「反馈问题」链接；`docs/evaluation/strategy-metrics.md` 指标定义与访谈提纲。
 
 ## 方案要点
 
@@ -26,8 +26,8 @@
 - **本地指标（FR-008）**：新增轻量本地指标模块，复用版本化存储（版本、大小上限、原子写）；事件来源复用现有会话、审批与用量状态；成本按 provider 已有价格与用量估算，缺少价格时只显示 token 数并标注未估算；设置页只读面板与清除动作；诊断包导出复用现有脱敏（工具输出与密钥规则），打包版本、开关状态、后端配置摘要（不含秘密）与有上限的日志尾部。
 - **引导顺序**：`App.tsx` 串行化三个一次性界面——能力发现引导（`CapabilityGuide`）→ 无可用模型来源时的首次配置引导（`FirstRunSetup`）→ 后端发现向导；后两者在前一个关闭后才评估，避免模态叠层。首次配置引导保存密钥后复用 `reloadAfterProviderChange` 热重连；工作区步骤调用 `pick_workspace_folder` 后经 `setWorkspace` 打开（触发既有信任提示）。
 - **热重连实现**：`store.ts` 的 `reloadAfterProviderChange` 仅在活动后端为 `bundled` 时调用现有 `restart_backend`；`applyBackendStatus` 在受控重连期间跳过 `resetBackend` 硬重置，由 `softReconnectAfterRestart` 重新建立连接、刷新会话列表并调用 `openSession(currentId)` 重放当前会话；忙碌（流式生成、待审批或结构化提问）时用 500ms UI 定时器延后到空闲再执行，不新增后台服务。重连失败置 `status=error` 并返回错误原因；已保存的配置不回退。
-- **示例工作区**：`prepare_example_workspace` 在 `%LOCALAPPDATA%\\Zoder\\examples\\hello-3min` 写入 README、`package.json`、`src/greeting.js`、`test.js`，只创建缺失文件，保留用户修改；命令加入 `build.rs` 基线组、capabilities 与生成权限。
-- **本地指标（FR-008）**：`ui/src/metrics.ts` 用 `createVersionedStorage`（`zoder.metrics`，version 1）保存固定字段与最多 32 个后端 ID（每个 ≤64 字符）；解析时把负值/非有限数重置、数值上限 1e12/1e15，损坏回退空快照。记录点：`promptNow`/`regenerate` 的响应（`stopReason` 非 `cancelled` 记完成并取回合 token/成本，异常记失败）、`newSession` 成功、`answerPermissionForSession`（允许/拒绝选项计数）、`submitFanout` 创建的线程数。面板订阅模块级 listener，清除需 `window.confirm`。
+- **示例工作区**：`prepare_example_workspace` 在 `%LOCALAPPDATA%\\Siduo\\examples\\hello-3min` 写入 README、`package.json`、`src/greeting.js`、`test.js`，只创建缺失文件，保留用户修改；命令加入 `build.rs` 基线组、capabilities 与生成权限。
+- **本地指标（FR-008）**：`ui/src/metrics.ts` 用 `createVersionedStorage`（`siduo.metrics`，version 1）保存固定字段与最多 32 个后端 ID（每个 ≤64 字符）；解析时把负值/非有限数重置、数值上限 1e12/1e15，损坏回退空快照。记录点：`promptNow`/`regenerate` 的响应（`stopReason` 非 `cancelled` 记完成并取回合 token/成本，异常记失败）、`newSession` 成功、`answerPermissionForSession`（允许/拒绝选项计数）、`submitFanout` 创建的线程数。面板订阅模块级 listener，清除需 `window.confirm`。
 - **诊断包（FR-008 / R2-4）**：`buildDiagnosticsExport` 输出 `{version, exportedAt, metrics, features, diagnostics}`，始终经 `redactText`；超过 512 KiB 时先丢弃 `diagnostics.logs`，仍超限则丢弃 `diagnostics` 并置 `truncated`。`save_file_as` 增加可选 `extension` 参数（仅接受 ASCII 字母数字，默认 `html`），诊断导出保存为 `.json`。
 - **反馈入口（R2-5）**：`.github/ISSUE_TEMPLATE/{bug_report,feature_request}.md` 要求不粘贴密钥；关于页新增 GitHub Issues 链接，应用不发起自动上报。
 - **未选方案**：把能力发现引导做成不可关闭的模态（打扰用户，否决）；把开关默认变更交给后端发现向导统一携带（向导需要探测与确认，启动路径更长，否决）；在 goose 进程内热加载环境变量（broker 缓存无失效通道、补丁面更大，否决）；为示例工作区引入 Tauri resource 打包（增加打包面，按需生成更简单，否决）；把指标放 Rust 侧持久化（需要新增命令与权限，UI localStorage 版本化信封已满足本机、有上限与可清除要求，否决）。

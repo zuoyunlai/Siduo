@@ -72,12 +72,12 @@
 | `integrated-terminal/` | 已实现 | 右侧 dock 集成终端（ConPTY + xterm.js） |
 | `integrated-terminal-tabs/` | 已实现 | 集成终端多标签（独立进程、标签栏与切换回放） |
 | `external-backend/` | 已实现 | 可执行任意本机命令的 profile + 非回环明文 ws 拒绝 |
-| `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，Zoder 不加沙箱 |
-| `multi-backend/` | 已实现 | 多后端运行时、共享资产（Library/MCP）、Zoder MCP 协作与后端发现向导 |
+| `remote-workspace/` | 草稿 | 远端命令在远端用户权限内执行，司舵不加沙箱 |
+| `multi-backend/` | 已实现 | 多后端运行时、共享资产（Library/MCP）、司舵 MCP 协作与后端发现向导 |
 | `backend-contract/` | 已实现 | 后端契约分层、深度能力三态协商与补丁归属/预算 |
 | `differentiation-visibility/` | 草稿 | 差异化能力可见与首次体验（开关默认与分组、能力发现引导、保护矩阵、热生效、示例、本地指标） |
 | `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果） |
-| `team-assets/` | 草稿 | 团队资产包导出/导入（`.zoder/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
+| `team-assets/` | 草稿 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 | `themed-confirm-dialog/` | 已实现 | ui/src 全部确认交互改用跟随主题的应用内模态框（ConfirmDialog + ConfirmHost 队列） |
 | `native-control-theming/` | 已实现 | 复选框强调色、文件选择入口与窗口标题栏跟随应用主题 |
@@ -107,4 +107,5 @@
 - 分析：`/spec-analyze [id]`
 - 收敛：`/spec-converge <id>`
 
-技能定义位于 `.claude/skills/`；Zoder 运行时的项目技能放在 `.agents/skills/`。
+技能定义位于 `.claude/skills/`；司舵运行时的项目技能放在 `.agents/skills/`。
+| `brand-rename/` | 已实现 | 品牌更名司舵（Siduo）：全量标识更名、舵轮图标与仓库改名 |

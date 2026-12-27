@@ -470,7 +470,7 @@ mod tests {
 
     #[test]
     fn reads_request_heads_in_bounded_chunks_and_keeps_the_body() {
-        let request = b"POST /submit HTTP/1.1\r\nHost: example\r\nX-Padding: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nContent-Length: 10\r\n\r\nname=zoder";
+        let request = b"POST /submit HTTP/1.1\r\nHost: example\r\nX-Padding: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\nContent-Length: 10\r\n\r\nname=siduo";
         let mut reader = CountingReader {
             data: request.to_vec(),
             offset: 0,
@@ -479,7 +479,7 @@ mod tests {
         let (head, body) = read_request(&mut reader).unwrap();
         assert!(head.starts_with("POST /submit HTTP/1.1"));
         assert!(head.ends_with("\r\n\r\n"));
-        assert_eq!(body, b"name=zoder");
+        assert_eq!(body, b"name=siduo");
         assert!(
             reader.reads <= 2,
             "request head took {} read calls",
@@ -662,7 +662,7 @@ mod tests {
         let proxy = PreviewProxy::start().unwrap();
         let target = proxy.register(upstream_port, &[]).unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", proxy.port)).unwrap();
-        let body = "name=zoder";
+        let body = "name=siduo";
         let request = format!(
             "POST /{}/submit HTTP/1.1\r\nHost: example\r\nContent-Length: {}\r\n\r\n{}",
             target.ticket,

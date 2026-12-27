@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn rejects_oversized_config_and_prompt_files() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-engine-settings-{}-{}",
+            "siduo-engine-settings-{}-{}",
             std::process::id(),
             crate::goose::generate_token()
         ));

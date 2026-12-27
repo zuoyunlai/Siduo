@@ -20,7 +20,7 @@ export function defaultDbPath() {
   if (!local) {
     throw new Error("LOCALAPPDATA is not set; pass --db <path>");
   }
-  const root = path.join(local, "Zoder", "goose-home");
+  const root = path.join(local, "Siduo", "goose-home");
   const current = path.join(
     root,
     "Block",
@@ -666,13 +666,13 @@ export function recoverSessionDb({
 function printHelp() {
   console.log(`usage: node scripts/recover-sessions-db-pages.mjs [options]
 
-  --db <path>       sessions.db path (default: %LOCALAPPDATA%\\Zoder\\goose-home\\...)
+  --db <path>       sessions.db path (default: %LOCALAPPDATA%\\Siduo\\goose-home\\...)
   --out <path>      recovered database path (default: <backup>/recovered.db)
   --apply           replace the active database after a successful recovery
   --no-synthesize   do not create session rows from orphaned messages
   --help            show this message
 
-Close Zoder before using --apply. The original database, WAL and SHM are
+Close Siduo before using --apply. The original database, WAL and SHM are
 copied to recovery-pages-<timestamp>/original before anything is read.`);
 }
 

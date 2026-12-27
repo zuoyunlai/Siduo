@@ -553,7 +553,7 @@ fn start_session(
                 "method": "initialize",
                 "params": {
                     "processId": null,
-                    "clientInfo": { "name": "zoder" },
+                    "clientInfo": { "name": "siduo" },
                     "rootUri": root_uri,
                     "workspaceFolders": [{ "uri": root_uri, "name": workspace_name }],
                     "capabilities": {
@@ -1051,7 +1051,7 @@ mod tests {
 
     #[test]
     fn finds_executables_on_path() {
-        let dir = std::env::temp_dir().join(format!("zoder-lsp-find-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("siduo-lsp-find-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("fake-lsp.exe"), b"").unwrap();
@@ -1203,7 +1203,7 @@ process.stdin.on("data", (chunk) => {
         if find_executable("node").is_none() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("zoder-lsp-fake-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("siduo-lsp-fake-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("server.mjs"), FAKE_SERVER).unwrap();
@@ -1244,7 +1244,7 @@ process.stdin.on("data", (chunk) => {
         if find_executable("rust-analyzer").is_none() {
             return;
         }
-        let dir = std::env::temp_dir().join(format!("zoder-lsp-fixture-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("siduo-lsp-fixture-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(

@@ -16,8 +16,8 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-/// The only environment variables an SSH child inherits from Zoder. Everything
-/// else (`ZODER_*`, provider API keys, the secret-broker token) is dropped by
+/// The only environment variables an SSH child inherits from Siduo. Everything
+/// else (`SIDUO_*`, provider API keys, the secret-broker token) is dropped by
 /// `env_clear`; nothing from the host may leak into the remote session.
 ///
 /// `PROGRAMDATA` and `SystemRoot` are not conveniences; measured on the product
@@ -40,7 +40,7 @@ const SSH_ENV_WHITELIST: &[&str] = &[
     "SystemRoot",
 ];
 
-/// The flags shared by every Zoder-initiated `ssh` invocation: the hardening
+/// The flags shared by every Siduo-initiated `ssh` invocation: the hardening
 /// options plus the connection parameters (port, identity file). Both the
 /// backend transport (T002) and the SFTP subsystem channel (T015) are built on
 /// this list so the hardening cannot drift between them. Empty for a profile
@@ -188,7 +188,7 @@ pub fn build_ssh_terminal_argv(
 
 /// Filters an environment slice to only the whitelisted variables. Anything
 /// else is dropped: SSH children must not inherit provider API keys, the
-/// secret-broker token, or any other sensitive variable from Zoder's
+/// secret-broker token, or any other sensitive variable from Siduo's
 /// environment.
 ///
 /// The comparison is case-insensitive on purpose. Windows environment names are
@@ -239,7 +239,7 @@ pub fn missing_ssh_error() -> String {
 ///
 /// Non-absolute components are skipped rather than resolved against the current
 /// directory: a relative entry would let a stray `ssh.exe` sitting next to
-/// Zoder's working directory satisfy the probe. A missing or unreadable
+/// Siduo's working directory satisfy the probe. A missing or unreadable
 /// component simply does not match, so this never panics.
 fn ssh_in_path(dirs: impl Iterator<Item = std::path::PathBuf>) -> Option<std::path::PathBuf> {
     dirs.filter(|dir| dir.is_absolute())
@@ -503,7 +503,7 @@ pub fn drain_child_exit_stderr(pipe: &mut Option<ChildStderr>) -> String {
     String::from_utf8_lossy(&collected).into_owned()
 }
 
-/// Applies the environment whitelist to an SSH child: nothing from Zoder's own
+/// Applies the environment whitelist to an SSH child: nothing from Siduo's own
 /// environment reaches the process except the whitelisted names, and a value
 /// the caller passed explicitly is never overwritten by the host one. Shared
 /// by the backend transport and the SFTP channel so the allowlist cannot drift.
@@ -563,7 +563,7 @@ pub fn build_ssh_command(
 /// and job handling, except that stdin is a real pipe instead of `NUL`.
 ///
 /// The distinction is not cosmetic. `TECH.md` (:42, :97) makes the child's stdin
-/// the transport for Zoder's own ACP frames -- the direction every
+/// the transport for Siduo's own ACP frames -- the direction every
 /// `initialize`, `session/new` and prompt travels in -- so a session child whose
 /// stdin is `NUL` can be read from but never written to. The dial probe, the
 /// one-shot remote commands and the interactive terminal child keep the null
@@ -713,7 +713,7 @@ impl SshSupervisor {
         if job.is_none() {
             crate::log_warn!(
                 "remote_ssh",
-                "SSH child is not attached to a job object; its process tree may outlive Zoder"
+                "SSH child is not attached to a job object; its process tree may outlive Siduo"
             );
         }
 
@@ -1109,7 +1109,7 @@ mod tests {
             ("USERPROFILE".to_string(), "C:\\Users\\deploy".to_string()),
             ("TERM".to_string(), "xterm-256color".to_string()),
             ("SECRET_KEY".to_string(), "s3cret".to_string()),
-            ("ZODER_TOKEN".to_string(), "abc123".to_string()),
+            ("SIDUO_TOKEN".to_string(), "abc123".to_string()),
             ("API_KEY".to_string(), "key".to_string()),
         ];
         let filtered = filter_env_vars(&env);
@@ -1120,7 +1120,7 @@ mod tests {
         assert!(filtered.iter().any(|(k, _)| k == "USERPROFILE"));
         assert!(filtered.iter().any(|(k, _)| k == "TERM"));
         assert!(!filtered.iter().any(|(k, _)| k == "SECRET_KEY"));
-        assert!(!filtered.iter().any(|(k, _)| k == "ZODER_TOKEN"));
+        assert!(!filtered.iter().any(|(k, _)| k == "SIDUO_TOKEN"));
         assert!(!filtered.iter().any(|(k, _)| k == "API_KEY"));
     }
 
@@ -1293,7 +1293,7 @@ mod tests {
     /// cannot make two of them collide. Nothing here touches the process
     /// environment: the probe is driven through a synthetic iterator instead.
     fn probe_root(name: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!("zoder-t019a-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("siduo-t019a-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).expect("a fresh temp root");
         root
@@ -1560,7 +1560,7 @@ mod tests {
     /// silently degrading the classification back to `unknown`.
     #[test]
     fn a_bare_unresolvable_program_reports_the_measured_os_string() {
-        let error = std::process::Command::new("zoder-t019a-definitely-not-a-real-binary")
+        let error = std::process::Command::new("siduo-t019a-definitely-not-a-real-binary")
             .spawn()
             .expect_err("nothing on PATH may carry this name");
         assert_eq!(
@@ -2055,7 +2055,7 @@ mod tests {
     /// problem. Spawn failure text is produced in exactly one place now.
     #[test]
     fn the_spawn_seam_keeps_the_prefix_the_classifier_gates_on() {
-        let mut command = crate::platform::quiet_command("zoder-no-such-program-t019b");
+        let mut command = crate::platform::quiet_command("siduo-no-such-program-t019b");
         command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2168,7 +2168,7 @@ mod tests {
     fn widened_env_whitelist_still_drops_everything_else() {
         let env = vec![
             ("PROGRAMDATA".to_string(), "C:\\caller-wins".to_string()),
-            ("ZODER_SECRET_BROKER_TOKEN".to_string(), "tok".to_string()),
+            ("SIDUO_SECRET_BROKER_TOKEN".to_string(), "tok".to_string()),
             ("SSH_AUTH_SOCK".to_string(), "/x/y/S.x".to_string()),
         ];
         let mut command = Command::new("ssh");
@@ -2186,8 +2186,8 @@ mod tests {
             .collect();
 
         assert!(
-            !kept.iter().any(|(name, _)| name.starts_with("ZODER_")),
-            "a ZODER_* name reached the SSH child: {kept:?}"
+            !kept.iter().any(|(name, _)| name.starts_with("SIDUO_")),
+            "a SIDUO_* name reached the SSH child: {kept:?}"
         );
         assert!(
             !kept.iter().any(|(name, _)| name == "SSH_AUTH_SOCK"),

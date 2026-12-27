@@ -1,8 +1,8 @@
 //! Bridge-layer permission policy hint (ADR 0008 / R3-3).
 //!
 //! The bridge sees every `session/request_permission` request from external
-//! backends, which do not inherit Zoder's goose command policy. This module
-//! adds a non-blocking warning annotation under `params._meta.zoder.bridgePolicy`
+//! backends, which do not inherit Siduo's goose command policy. This module
+//! adds a non-blocking warning annotation under `params._meta.siduo.bridgePolicy`
 //! when a shell tool call matches a conservative built-in high-risk command
 //! pattern. It never answers the request and never changes the user's options;
 //! blocking was deliberately not enabled first because external backends have
@@ -121,7 +121,7 @@ fn command_for_request(value: &Value) -> Option<String> {
     extract_command(tool.get("rawInput")?)
 }
 
-/// Adds `params._meta.zoder.bridgePolicy` to a `session/request_permission`
+/// Adds `params._meta.siduo.bridgePolicy` to a `session/request_permission`
 /// request line when it carries a high-risk shell command. Returns `None` when
 /// the line is not a matching request or already carries the annotation, so
 /// ordinary traffic pays only a substring check.
@@ -145,18 +145,18 @@ pub fn annotate_permission_request(text: &str) -> Option<String> {
     if !meta.is_object() {
         *meta = json!({});
     }
-    let zoder = meta
+    let siduo = meta
         .as_object_mut()?
-        .entry("zoder")
+        .entry("siduo")
         .or_insert_with(|| json!({}));
-    if !zoder.is_object() {
-        *zoder = json!({});
+    if !siduo.is_object() {
+        *siduo = json!({});
     }
-    let zoder = zoder.as_object_mut()?;
-    if zoder.contains_key(NOTICE_KEY) {
+    let siduo = siduo.as_object_mut()?;
+    if siduo.contains_key(NOTICE_KEY) {
         return None;
     }
-    zoder.insert(
+    siduo.insert(
         NOTICE_KEY.to_string(),
         json!({
             "level": "warning",
@@ -196,7 +196,7 @@ mod tests {
             "method": "session/request_permission",
             "params": {
                 "sessionId": "s1",
-                "_meta": { "zoder": { "threadId": "th-1" } },
+                "_meta": { "siduo": { "threadId": "th-1" } },
                 "toolCall": {
                     "toolCallId": "t1",
                     "title": "run",
@@ -209,12 +209,12 @@ mod tests {
         .to_string();
         let annotated = annotate_permission_request(&line).expect("annotated");
         let parsed: Value = serde_json::from_str(&annotated).unwrap();
-        let notice = &parsed["params"]["_meta"]["zoder"]["bridgePolicy"];
+        let notice = &parsed["params"]["_meta"]["siduo"]["bridgePolicy"];
         assert_eq!(notice["reason"], "destructive-command");
         assert_eq!(notice["matched"], "git");
         assert_eq!(
-            parsed["params"]["_meta"]["zoder"]["threadId"], "th-1",
-            "existing zoder metadata must survive"
+            parsed["params"]["_meta"]["siduo"]["threadId"], "th-1",
+            "existing siduo metadata must survive"
         );
         // Idempotent: an already annotated request is not changed again.
         assert!(annotate_permission_request(&annotated).is_none());

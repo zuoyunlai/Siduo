@@ -2,7 +2,7 @@
 
 ## 现状代码
 
-- `ui/src/state/attention.ts`：条目模型与纯函数（`addAttentionItem`、`pruneAttentionItems` 上限 100、`markRead`、`removeAttentionForSession`、`unreadAttentionCount`、`attentionKindsBySession`），以及 `localStorage` 持久化（`zoder.attention`）。
+- `ui/src/state/attention.ts`：条目模型与纯函数（`addAttentionItem`、`pruneAttentionItems` 上限 100、`markRead`、`removeAttentionForSession`、`unreadAttentionCount`、`attentionKindsBySession`），以及 `localStorage` 持久化（`siduo.attention`）。
 - `ui/src/state/store.ts`：`pendingPermissions` 数组保存跨会话权限请求（含 `attentionId` 与 `resolve`）；`attentionItems` 为模块级状态并投影到 store；会话切换不取消请求，`syncPermissions` 只投影当前会话；断线/关闭统一取消；运行结束移除对应条目。
 - `ui/src/components/AttentionCenter.tsx`：通知中心列表、已读/全部已读、跳转会话。
 - `ui/src/components/SessionList.tsx`：会话行未读标记与数量。
@@ -19,7 +19,7 @@
 
 ## 风险
 
-- 断线重连时审批请求由 Zoder 桥保持 sidecar 连接后经上游 `resend_pending_tool_permissions` 重放（2026-12-25 起不再用补丁 0008；见 `acp_bridge.rs::relay_sidecar` 的 linger 逻辑）；若重放与本地队列同时存在，需要按请求标识去重。**2026-12-26 真实模型 e2e 初测未通过**（桥 linger 使旧连接 run 仍 active，新连接 `session/load` 在 `already_running` 时跳过重发）→ 已由新增补丁 `0080-pending-approval-reconnect-routing.patch` 修复：`load_session.rs` 在 `already_running` 时也向新连接重发待审批（旧 run 的 cancel token 传入）；`server.rs` 记录每会话最新客户端连接，`forward_agent_stream` 与 `on_prompt` 完成通知/usage 发给最新连接；真实模型 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 通过（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
+- 断线重连时审批请求由司舵桥保持 sidecar 连接后经上游 `resend_pending_tool_permissions` 重放（2026-12-25 起不再用补丁 0008；见 `acp_bridge.rs::relay_sidecar` 的 linger 逻辑）；若重放与本地队列同时存在，需要按请求标识去重。**2026-12-26 真实模型 e2e 初测未通过**（桥 linger 使旧连接 run 仍 active，新连接 `session/load` 在 `already_running` 时跳过重发）→ 已由新增补丁 `0080-pending-approval-reconnect-routing.patch` 修复：`load_session.rs` 在 `already_running` 时也向新连接重发待审批（旧 run 的 cancel token 传入）；`server.rs` 记录每会话最新客户端连接，`forward_agent_stream` 与 `on_prompt` 完成通知/usage 发给最新连接；真实模型 ignored 测试 `real_model_pending_permission_survives_bridge_reconnect` 通过（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
 - 系统通知依赖桌面命令；浏览器模式下静默跳过。
 - 通知策略依赖窗口焦点，WebView 层失焦检测在个别平台上可能滞后。
 

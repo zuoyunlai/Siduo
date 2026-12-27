@@ -18,11 +18,11 @@ describe("planFanout", () => {
       backendId: "claude",
       model: "sonnet",
       threadId: "fanout-run1-claude",
-      workspace: "C:\\work/.worktrees/zoder-claude-run1",
+      workspace: "C:\\work/.worktrees/siduo-claude-run1",
       isolation: {
         kind: "worktree",
-        path: "C:\\work/.worktrees/zoder-claude-run1",
-        branch: "zoder/fanout-claude-run1",
+        path: "C:\\work/.worktrees/siduo-claude-run1",
+        branch: "siduo/fanout-claude-run1",
       },
     });
     expect(plan.lanes[0].workspace).not.toBe(plan.lanes[1].workspace);

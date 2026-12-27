@@ -37,7 +37,7 @@
   - `terminal://output`：`{ id, data }`，读取线程按 16 KB 或 16 ms 合并后发送。
   - `terminal://exit`：`{ id, code }`。
 - 读取线程：用 `PeekNamedPipe` 每 10 ms 轮询输出，读取到数据后追加环形缓冲（上限 262144 字节，超出丢弃最旧字节）；子进程退出后再等待 300 ms 排空尾部输出。数据通过有界通道交给合并线程，按 16 KB 或 16 ms 合并后 `app.emit`。
-- 启动参数：`powershell.exe -NoLogo -NoExit -Command "[Console]::InputEncoding=…;[Console]::OutputEncoding=…"`；合并用户环境，移除 `GOOSE_SERVER__SECRET_KEY` 与所有 `ZODER_*`。
+- 启动参数：`powershell.exe -NoLogo -NoExit -Command "[Console]::InputEncoding=…;[Console]::OutputEncoding=…"`；合并用户环境，移除 `GOOSE_SERVER__SECRET_KEY` 与所有 `SIDUO_*`。
 - 关键 FFI 细节：`STARTF_USESTDHANDLES` 的三个标准句柄设为 `INVALID_HANDLE_VALUE`（否则子进程会继承父进程的 stdout）；`UpdateProcThreadAttribute` 的 pseudoconsole 值直接传 HPCON 值，而不是它的地址。
 - 安全：工作区路径经 `workspace::validate_workspace`（或等价校验）限制为存在目录；shell 固定，不接受前端参数；不读取或转发终端输出到任何模型路径。
 
@@ -90,7 +90,7 @@
 - Rust 集成测试（`terminal.rs`）：
   - 启动 `cmd.exe /C "echo hello"` 读取输出并退出（输入、输出、退出）。
   - 运行 PowerShell 打印 `$Host.UI.RawUI.WindowSize`，resize 后断言 120×40（尺寸）。
-  - 环境变量断言：`GOOSE_SERVER__SECRET_KEY`、`ZODER_*` 不存在（环境净化）。
+  - 环境变量断言：`GOOSE_SERVER__SECRET_KEY`、`SIDUO_*` 不存在（环境净化）。
   - `terminal_stop` 后进程结束（清理）。
   - 环形缓冲超过 256 KB 时只保留末尾（缓冲上限）。
   - 非法工作区被拒绝（路径校验）。

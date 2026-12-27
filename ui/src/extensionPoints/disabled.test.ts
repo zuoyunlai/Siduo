@@ -33,7 +33,7 @@ describe("disabled extension persistence", () => {
     ]);
 
     const stored = JSON.parse(
-      localStorage.getItem("zoder.extensionPoints.disabled") ?? "{}",
+      localStorage.getItem("siduo.extensionPoints.disabled") ?? "{}",
     );
     expect(stored.value).toEqual(["core.subagent-tasks"]);
   });

@@ -61,9 +61,9 @@ describe("tauri bootstrap", () => {
     await resolveBootstrap();
 
     // The desktop branch is a pass-through of the Rust payload; the two web
-    // branches are the only ones that write `zoder.bootstrap`, and they are
+    // branches are the only ones that write `siduo.bootstrap`, and they are
     // the only ones that read it back through `storedBootstrap()`. The desktop
     // path must not drop the pairing token into web storage on its way past.
-    expect(sessionStorage.getItem("zoder.bootstrap")).toBeNull();
+    expect(sessionStorage.getItem("siduo.bootstrap")).toBeNull();
   });
 });

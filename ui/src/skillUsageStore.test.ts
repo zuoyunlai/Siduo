@@ -58,7 +58,7 @@ describe("skillUsageStore", () => {
   });
 
   it("ignores malformed storage", () => {
-    window.localStorage.setItem("zoder.skillUsage.v1", "{not json");
+    window.localStorage.setItem("siduo.skillUsage.v1", "{not json");
     expect(loadSkillUsage()).toEqual({ counts: {}, seen: [] });
   });
 

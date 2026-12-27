@@ -49,7 +49,7 @@ function parseFeedback(value: unknown): SkillFeedbackMap {
 }
 
 const storage = createVersionedStorage<SkillFeedbackMap>({
-  key: "zoder.skillFeedback.v1",
+  key: "siduo.skillFeedback.v1",
   version: 1,
   empty: () => ({}),
   parse: parseFeedback,

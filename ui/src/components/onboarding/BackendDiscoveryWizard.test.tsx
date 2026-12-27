@@ -104,7 +104,7 @@ describe("BackendDiscoveryWizard (P1 T019/T020)", () => {
     );
     expect(screen.getByText("最低要求版本")).toBeInTheDocument();
     expect(
-      screen.getByText("外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁。"),
+      screen.getByText("外部后端以当前用户权限运行，不继承司舵的 goose 补丁。"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "确认并添加" }));

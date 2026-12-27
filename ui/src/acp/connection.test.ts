@@ -126,7 +126,7 @@ describe("connectAcp", () => {
     const socket = FakeWebSocket.instances[0];
 
     expect(socket.url).toBe("ws://127.0.0.1:3284/acp");
-    expect(socket.protocols).toEqual(["zoder-ticket.ticket-123"]);
+    expect(socket.protocols).toEqual(["siduo-ticket.ticket-123"]);
   });
 
   it("reports the bundled app version in clientInfo", async () => {
@@ -137,7 +137,7 @@ describe("connectAcp", () => {
     const frame = socket.lastFrame();
 
     expect(frame.params.clientInfo).toEqual({
-      name: "Zoder",
+      name: "Siduo",
       version: __APP_VERSION__,
     });
 
@@ -326,7 +326,7 @@ describe("connectAcp", () => {
         type: "image",
         data: "AAAA",
         mimeType: "image/png",
-        uri: "zoder://attachment/shot.png",
+        uri: "siduo://attachment/shot.png",
       },
     ]);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -338,7 +338,7 @@ describe("connectAcp", () => {
         type: "image",
         data: "AAAA",
         mimeType: "image/png",
-        uri: "zoder://attachment/shot.png",
+        uri: "siduo://attachment/shot.png",
       },
     ]);
 
@@ -364,7 +364,7 @@ describe("connectAcp", () => {
       recipe: {
         version: "1.0.0",
         title: "每日巡检",
-        description: "由 Zoder 创建的定时任务",
+        description: "由司舵创建的定时任务",
         prompt: "检查构建",
       },
     });
@@ -689,7 +689,7 @@ describe("connectAcp", () => {
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
   });
 
-  it("carries the preallocated Zoder thread id in session/new metadata", async () => {
+  it("carries the preallocated Siduo thread id in session/new metadata", async () => {
     const { connection, socket } = await connect();
 
     const pending = connection.newSession(
@@ -707,7 +707,7 @@ describe("connectAcp", () => {
       mcpServers: [],
       _meta: {
         recipeId: "code-review",
-        zoder: { threadId: "t-thread-1" },
+        siduo: { threadId: "t-thread-1" },
       },
     });
 
@@ -736,7 +736,7 @@ describe("connectAcp", () => {
       expect(promptFrame.params).toEqual({
         sessionId: "s-lang",
         mode: "append",
-        key: "zoder-language",
+        key: "siduo-language",
         text: promptLanguageInstruction("zh", "zh"),
       });
 
@@ -804,7 +804,7 @@ describe("connectAcp", () => {
     expect(promptFrame.params).toEqual({
       sessionId: "s1",
       mode: "append",
-      key: "zoder-language",
+      key: "siduo-language",
       text: "",
     });
     socket.respond(promptFrame, {});

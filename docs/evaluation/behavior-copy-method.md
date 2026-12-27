@@ -45,7 +45,7 @@
 `scripts/behavior-copy-eval.mjs` 把上面的流程做成一条命令：
 
 ```powershell
-node scripts/behavior-copy-eval.mjs --copy <文案文件> --cases <用例.json> --target zoder-deepseek:deepseek-chat --reps 5 --timeout 60 --require-control-failure
+node scripts/behavior-copy-eval.mjs --copy <文案文件> --cases <用例.json> --target siduo-deepseek:deepseek-chat --reps 5 --timeout 60 --require-control-failure
 ```
 
 - 文案文件：要测试的整段文案；处理组写入工作区 `AGENTS.md`，对照组不写。

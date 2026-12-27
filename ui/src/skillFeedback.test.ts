@@ -52,20 +52,20 @@ describe("skillFeedback", () => {
 
     expect(totalFor(loadSkillUsage(), "verify")).toBe(4);
     expect(loadSkillUsage().seen).toEqual(["a"]);
-    expect(window.localStorage.getItem("zoder.skillUsage.v1")).toContain(
+    expect(window.localStorage.getItem("siduo.skillUsage.v1")).toContain(
       '"counts"',
     );
-    expect(window.localStorage.getItem("zoder.skillFeedback.v1")).toContain(
+    expect(window.localStorage.getItem("siduo.skillFeedback.v1")).toContain(
       '"useful":1',
     );
   });
 
   it("sanitizes malformed storage and ignores invalid entries", () => {
-    window.localStorage.setItem("zoder.skillFeedback.v1", "{not json");
+    window.localStorage.setItem("siduo.skillFeedback.v1", "{not json");
     expect(loadSkillFeedback()).toEqual({});
 
     window.localStorage.setItem(
-      "zoder.skillFeedback.v1",
+      "siduo.skillFeedback.v1",
       JSON.stringify({
         version: 1,
         value: {
@@ -108,7 +108,7 @@ describe("skillFeedback", () => {
       Date.parse("2026-12-27T12:00:00.000Z"),
     );
     const raw = JSON.parse(
-      window.localStorage.getItem("zoder.skillFeedback.v1") ?? "{}",
+      window.localStorage.getItem("siduo.skillFeedback.v1") ?? "{}",
     );
     expect(raw).toEqual({
       version: 1,

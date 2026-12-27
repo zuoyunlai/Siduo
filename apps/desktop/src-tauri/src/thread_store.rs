@@ -1,7 +1,7 @@
-//! Durable Zoder thread index (P0 T006 / FR-002).
+//! Durable Siduo thread index (P0 T006 / FR-002).
 //!
 //! `threads.json` lives in the app data root next to `backends.json`. The thread
-//! is owned by Zoder; `acp_session_id` is a replaceable runtime binding. P0 ships
+//! is owned by Siduo; `acp_session_id` is a replaceable runtime binding. P0 ships
 //! the store and its Tauri commands; the UI switches to it in the P1 window.
 
 use serde::{Deserialize, Serialize};
@@ -44,7 +44,7 @@ pub struct ThreadHandoff {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ZoderThread {
+pub struct SiduoThread {
     pub thread_id: String,
     pub backend_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,7 +72,7 @@ pub struct ZoderThread {
 #[serde(rename_all = "camelCase")]
 pub struct ThreadsFile {
     pub version: u32,
-    pub threads: Vec<ZoderThread>,
+    pub threads: Vec<SiduoThread>,
 }
 
 impl Default for ThreadsFile {
@@ -98,7 +98,7 @@ pub fn now_iso() -> String {
     format!("{secs}")
 }
 
-pub fn validate_thread(thread: &ZoderThread) -> Result<(), String> {
+pub fn validate_thread(thread: &SiduoThread) -> Result<(), String> {
     let valid_id = |value: &str| {
         !value.is_empty()
             && value.len() <= 64
@@ -185,7 +185,7 @@ fn edit<R>(
 }
 
 /// Inserts or replaces a thread by id.
-pub fn upsert(root: &Path, thread: ZoderThread) -> Result<ThreadsFile, String> {
+pub fn upsert(root: &Path, thread: SiduoThread) -> Result<ThreadsFile, String> {
     validate_thread(&thread)?;
     let (_, file) = edit(root, |file| {
         if let Some(existing) = file
@@ -242,7 +242,7 @@ pub fn thread_list() -> Result<ThreadsFile, String> {
 }
 
 #[tauri::command]
-pub fn thread_upsert(thread: ZoderThread) -> Result<ThreadsFile, String> {
+pub fn thread_upsert(thread: SiduoThread) -> Result<ThreadsFile, String> {
     upsert(&crate::data_root()?, thread)
 }
 
@@ -266,7 +266,7 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-threads-{name}-{}-{}",
+            "siduo-threads-{name}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -277,8 +277,8 @@ mod tests {
         root
     }
 
-    fn sample(thread_id: &str, backend_id: &str) -> ZoderThread {
-        ZoderThread {
+    fn sample(thread_id: &str, backend_id: &str) -> SiduoThread {
+        SiduoThread {
             thread_id: thread_id.to_string(),
             backend_id: backend_id.to_string(),
             acp_session_id: None,

@@ -215,7 +215,7 @@ describe("multi-backend active switch", () => {
           return { version: 1, entries: [] };
         case "mcp_grants_list":
           return { version: 1, grants: [] };
-        case "zoder_stub_sync":
+        case "siduo_stub_sync":
           return null;
         default:
           return undefined;
@@ -733,7 +733,7 @@ describe("multi-backend active switch", () => {
     expect(beta.prompts).toEqual([
       {
         sessionId: "beta-child-session",
-        text: "[Zoder delegation task t1, dispatch d1; call worker_done with these IDs when done]\ndo work",
+        text: "[Siduo delegation task t1, dispatch d1; call worker_done with these IDs when done]\ndo work",
       },
     ]);
   });
@@ -741,7 +741,7 @@ describe("multi-backend active switch", () => {
   it("fails closed for bundled MCP when grant resolution errors under SharedLibrary", async () => {
     setFeatureEnabled("SharedLibrary", true);
     localStorage.setItem(
-      "zoder.mcpServers",
+      "siduo.mcpServers",
       JSON.stringify([
         { name: "fs", command: "npx", args: ["-y", "server"], env: {} },
       ]),

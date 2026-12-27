@@ -1,8 +1,9 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Zoder",
+  "productName": "司舵",
+  "mainBinaryName": "Siduo",
   "version": "0.5.0",
-  "identifier": "com.zoder.desktop",
+  "identifier": "com.siduo.desktop",
   "build": {
     "devUrl": "http://localhost:5199",
     "frontendDist": "../../../ui/dist"
@@ -11,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Zoder",
+        "title": "司舵",
         "width": 1280,
         "height": 800,
         "browserAcceleratorKeys": false
@@ -33,18 +34,18 @@
       "icons/icon.png"
     ],
     "externalBin": [
-      "binaries/zoder-engine"
+      "binaries/siduo-engine"
     ],
     "resources": {
       "../../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../../../licenses/goose-LICENSE": "licenses/goose-LICENSE",
       "../../../licenses/THIRD_PARTY_NOTICES.generated.md": "licenses/THIRD_PARTY_NOTICES.generated.md"
     },
-    "publisher": "Zoder",
-    "copyright": "Copyright © 2026 Zoder",
+    "publisher": "Siduo",
+    "copyright": "Copyright © 2026 Siduo",
     "category": "DeveloperTool",
     "shortDescription": "中文优先的桌面编码智能体",
-    "longDescription": "Zoder 是一个通过 ACP 接入内置智能体后端的桌面编码应用。",
+    "longDescription": "司舵是一个通过 ACP 接入内置智能体后端的桌面编码应用。",
     "windows": {
       "nsis": {
         "languages": [
@@ -58,7 +59,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU3QTk5RDRCQjhEOUM1MjgKUldRb3hkbTRTNTJwVnlPMjYyRlFOUUp4K1hvRWE3K1pTaVBzMFU0dzdyMTFZZDNKa3VieXhSLzUK",
       "endpoints": [
-        "https://github.com/zuoyunlai/Zoder/releases/latest/download/latest.json"
+        "https://github.com/zuoyunlai/Siduo/releases/latest/download/latest.json"
       ]
     }
   }

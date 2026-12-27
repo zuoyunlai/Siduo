@@ -14,12 +14,12 @@ docs/evaluation/**/m2-runs/
 .superpowers/
 .worktrees/
 .claude/worktrees/
-.claude/focus-zoder.ps1
+.claude/focus-siduo.ps1
 .claude/*.png
 .playwright-mcp/
 .tmp_*
 .tmp/
-.zoder/
+.siduo/
 .video_agent/
 
 # node
@@ -38,7 +38,7 @@ target/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/gen/schemas/
 apps/desktop/src-tauri/binaries/goose-*
-apps/desktop/src-tauri/binaries/zoder-engine-*
+apps/desktop/src-tauri/binaries/siduo-engine-*
 
 # local build scratch
 .build/

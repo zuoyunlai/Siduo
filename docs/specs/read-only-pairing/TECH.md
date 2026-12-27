@@ -17,7 +17,7 @@
 - 服务端帧按帧读取并在写锁下转发，避免与错误帧交错。
 - 浏览器端 `Bootstrap.readOnly` 进入 store；`ChatPane` 显示提示并隐藏 Composer，store 对写操作返回错误。
 - `/config.json` 返回 `version`、`readOnly`、`branding`、`features`；只有请求带有效客户端 token 时才附加 `workspace`。响应带配对安全头与 `Cache-Control: no-store`。
-- 可选文件 `%LOCALAPPDATA%\Zoder\config.json` 提供 `branding.name` 与 `features` 覆盖；最多 16 KB、64 个 feature，键名与布尔值校验失败时忽略该文件/项。
+- 可选文件 `%LOCALAPPDATA%\Siduo\config.json` 提供 `branding.name` 与 `features` 覆盖；最多 16 KB、64 个 feature，键名与布尔值校验失败时忽略该文件/项。
 - `runtimeConfig.ts` 只应用 `FEATURE_DEFINITIONS` 中存在的 feature；请求超时 1.5 秒或校验失败时返回 `null`，bootstrap 继续使用 hash/本地默认值。
 
 ## 风险
@@ -39,7 +39,7 @@
 - 使用普通“开始局域网配对”即可恢复可写共享。
 - 停止配对会关闭所有连接并清空 token。
 - 若过滤逻辑出现问题，可暂时只使用普通配对；只读入口不影响现有功能。
-- 运行时配置出问题：删除或改名 `%LOCALAPPDATA%\Zoder\config.json`，刷新配对页即回到默认品牌与本地 feature；不需要重新构建。
+- 运行时配置出问题：删除或改名 `%LOCALAPPDATA%\Siduo\config.json`，刷新配对页即回到默认品牌与本地 feature；不需要重新构建。
 
 ## 宪法检查
 

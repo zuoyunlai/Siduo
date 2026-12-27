@@ -79,7 +79,7 @@ function runCli({
   extraCapabilities = {},
   permissionOverrides = {},
 }) {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-capabilities-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-capabilities-"));
   try {
     const scripts = join(dir, "scripts");
     const crate = join(dir, "apps", "desktop", "src-tauri");

@@ -45,7 +45,7 @@ describe("TeamAssetsSettings (R4-2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出团队资产包" }));
     await waitFor(() =>
       expect(invokeMock).toHaveBeenCalledWith("save_file_as", {
-        defaultName: "zoder-team-assets.json",
+        defaultName: "siduo-team-assets.json",
         content: '{"version":1}',
         title: "导出团队资产包",
         filterLabel: "JSON 文件",

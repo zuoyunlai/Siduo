@@ -5,7 +5,7 @@
 
 - 补丁：`patches/goose/0001-windows-utf8-shell.patch`（64 行，1 个文件）
 - 上游提交：`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）
-- 结论：**可回推**。在固定提交上干净应用，受影响模块与整 crate 测试均无新增失败，无 Zoder 专属依赖。
+- 结论：**可回推**。在固定提交上干净应用，受影响模块与整 crate 测试均无新增失败，无司舵专属依赖。
 
 ## 应用结果
 
@@ -98,10 +98,10 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
   （hooks 生命周期、plugins/sources 分隔符、`providers::command_auth`、`summarize` 绝对路径等），
   与本补丁无关。
 
-## Zoder 专属依赖
+## 司舵专属依赖
 
-无。全文检索 `ZODER_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
-`SECRET_ENV` 命中 0 次；未依赖任何前置 Zoder 补丁（在纯净 `v1.62.0` 上可直接应用与测试）。
+无。全文检索 `SIDUO_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
+`SECRET_ENV` 命中 0 次；未依赖任何前置司舵补丁（在纯净 `v1.62.0` 上可直接应用与测试）。
 `GOOSE_SHELL` 等命名出现在补丁上下文里，但属上游既有代码，补丁本身未引入环境变量。
 
 ## 已发布的上游 issue（2026-12-25）

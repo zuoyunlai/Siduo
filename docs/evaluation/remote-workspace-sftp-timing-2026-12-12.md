@@ -11,7 +11,7 @@
 1. **协议与服务端成本远低于阈值**：复用通道下一次 600 条目目录列取 p95 = **15.62 ms**
    （NFR-008 的 2 s 分句，约 128× 余量）；冷路径「建通道 + 认证 + 一次完整列取」p95 =
    **260.54 ms**（对应 10 s 分句，约 38× 余量）。**这两个余量都是协议 + 服务端成本**——
-   非局域网、不含 Zoder 自己的 framing/timeout 层、也不含产品路径每次列取的 REALPATH 往返，
+   非局域网、不含司舵自己的 framing/timeout 层、也不含产品路径每次列取的 REALPATH 往返，
    因此不能当作端到端产品余量引用（见「测量条件与不覆盖项」）。
 2. **冷路径有约 200 ms 的固定底座，与数据量无关**。600 条目与 5 MiB `cat` 的差值只有十几毫秒，
    说明底座是 `ssh.exe` 进程启动 + 认证。这就是 `SftpState::with_channel` 通道复用存在的量化理由：
@@ -19,15 +19,15 @@
 3. **两份 `ssh.exe` 在暖列取 med 上差约 13×（152.71 / 11.54），不是噪声**；同一轮冷路径两行只差
    1.6×（418.24 / 260.54），暖路径 p95 差 10.0×、max 差 7.3×，所以「13×」只描述暖列取中位数。
    产品默认命中**快的那份**（System32），见「哪份 ssh.exe 是产品默认」。
-4. **Zoder 实际不会测到 602 条**：命令层 `MAX_LIST_ENTRIES = 500` 会中途停止并置 `truncated`，
-   因此上表是该目录的**成本上界**，不是 Zoder 的实测值。
+4. **司舵实际不会测到 602 条**：命令层 `MAX_LIST_ENTRIES = 500` 会中途停止并置 `truncated`，
+   因此上表是该目录的**成本上界**，不是司舵的实测值。
 
 ## 测量方法与数据
 
 Harness：`.build/sftp-cold-timing.js`（冷：spawn→kex→pubkey auth→`sftp` 子系统→INIT→OPENDIR→
 READDIR\*→CLOSE→kill，每次重开子进程）与 `.build/sftp-timing.js`（暖：一条持久 `ssh -s sftp`
-通道，INIT 一次，重复 OPENDIR→READDIR\*→CLOSE）。目标目录 `/home/zuoyunlai/zoder-remote-ws/sub`
-（600 个文件）。两份二进制通过 `ZODER_TEST_SSH` 切换，其余参数逐字节相同。**同一次跑内做 A/B
+通道，INIT 一次，重复 OPENDIR→READDIR\*→CLOSE）。目标目录 `/home/zuoyunlai/siduo-remote-ws/sub`
+（600 个文件）。两份二进制通过 `SIDUO_TEST_SSH` 切换，其余参数逐字节相同。**同一次跑内做 A/B
 才有意义**，因此每种二进制各跑一整轮 n=60。
 
 | 场景 | 二进制 | min | med | p95 | max | n |
@@ -64,7 +64,7 @@ harness 描述重建）。
 
 **记账纪律**：冷路径那一行衡量的是「建通道 + 认证 + 一次完整列取」，只能对 **10 s** 那个分句，
 不能按 2 s 分句记账——那会同时低估连接余量并误用条款。**每行都还有第二个缺口**：这些数字只是
-协议 + 服务端成本，不含 Zoder 自己的 framing/timeout 层，也不含产品路径每次列取的 REALPATH 往返
+协议 + 服务端成本，不含司舵自己的 framing/timeout 层，也不含产品路径每次列取的 REALPATH 往返
 （产品路径 `read_dir` 先做一次 `resolve_via_server` 往返才发 OPENDIR——按符号定位，
 见 `remote_fs.rs` 里 `read_dir` 上方的 AC-007 注释），
 所以「余量」是成本上界的余量，不是端到端产品 p95 的余量。
@@ -75,7 +75,7 @@ harness 描述重建）。
   网卡地址）。因此这些数字是「本机回环 + WSL 调度」下的耗时，**不含真实 LAN RTT**。它们能界定
   协议与服务端成本，**不能**据此宣布 NFR-008 或 AC-015 达标。AC-015 要求的「局域网测试主机 20 次
   连接与断开 + 远程终端首字节时间」仍未完成，排在 T020。
-- **只是协议 + 服务端成本**。除上一条之外，harness 也不含 Zoder 自己的 framing/timeout 层，
+- **只是协议 + 服务端成本**。除上一条之外，harness 也不含司舵自己的 framing/timeout 层，
   且产品路径每次列取多一次 `read_dir` → `resolve_via_server` 的 REALPATH 往返。
 - **不是产品调用路径**。harness 直接起 `ssh.exe`，带完整进程环境（两份脚本都 `spawn` 时不传
   `env`，已核对）。产品的 `apply_env_whitelist` 做 `env_clear()` 后只回灌白名单成员——
@@ -106,9 +106,9 @@ harness 描述重建）。
 
 ## 哪份 ssh.exe 是产品默认（此前记录纠正过一次）
 
-测量笔记与三份任务 brief 曾断言「Git 的 `usr\bin` 在 PATH 里排在 System32 之前，所以 Zoder 命中 Git 那份」
+测量笔记与三份任务 brief 曾断言「Git 的 `usr\bin` 在 PATH 里排在 System32 之前，所以司舵命中 Git 那份」
 （错误前提的波及面见收敛台账 C11：`task-18-brief.md`、`task-20-brief.md`、`task-21-brief.md`）。
-**那句是错的**，因为证据取自 Git Bash 会话的 `process.env.PATH`，而 Zoder 是 GUI 进程、读的是
+**那句是错的**，因为证据取自 Git Bash 会话的 `process.env.PATH`，而司舵是 GUI 进程、读的是
 **注册表 PATH**。改读注册表后（`.build/pathtable.txt` = Machine + User 原样转写，合并 67 个分量）：
 
 1. `Git\usr\bin` **不在 Windows PATH 中**；PATH 里两个 Git 分量是 `d:\Program Files\Git\cmd`
@@ -139,7 +139,7 @@ harness 描述重建）。
 **残余不确定性（随第 4 点更正而变向）**：原先担心「应用目录/CWD 里存在 `ssh.exe` 会优先于
 System32」——按更正后的顺序，孩子进程显式设的 PATH 排在 exe 目录**之前**，而产品一定显式设 PATH，
 所以那条抢占在实践里走不到。活着的风险换成另一条：**任何把 `Git\usr\bin` 之类排在 PATH 前面的
-环境**（包含直接从开发 shell 启动 Zoder，不只是手工改 PATH 的用户）都会让产品命中非 System32
+环境**（包含直接从开发 shell 启动司舵，不只是手工改 PATH 的用户）都会让产品命中非 System32
 那份，即上表里慢 13× 的暖列取，且那份不做私钥 ACL 校验。因此**默认路径是环境相关的观测值**：
 连接期间用 `Get-CimInstance Win32_Process -Filter "Name='ssh.exe'"` 读 `ExecutablePath`（比
 `Get-Process ssh | Select -Expand Path` 还能同时拿到命令行），T020b 已按此实测。与 T019a 记录的

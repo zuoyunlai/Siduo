@@ -420,13 +420,13 @@ mod tests {
     }
 
     #[test]
-    fn carries_no_credential_or_zoder_owned_field() {
+    fn carries_no_credential_or_siduo_owned_field() {
         for preset in &BACKEND_PRESETS {
             // Serializes the whole row, like the TS suite's `JSON.stringify`,
             // so a field added later is swept without touching this test.
             let serialized = serde_json::to_string(preset).expect("preset serializes");
             let lower = serialized.to_ascii_lowercase();
-            for forbidden in ["zoder_", "secret", "token", "api_key", "apikey", "password"] {
+            for forbidden in ["siduo_", "secret", "token", "api_key", "apikey", "password"] {
                 assert!(
                     !lower.contains(forbidden),
                     "{} carries {forbidden}",
@@ -460,7 +460,7 @@ mod tests {
         // `.cmd`, which is EB T030's wrapper.
         assert_eq!(Dependency::Npx.where_name(), "npx");
         assert_eq!(Dependency::from_token("npx.cmd"), None);
-        assert_eq!(Dependency::from_token("ZODER_GOOSE"), None);
+        assert_eq!(Dependency::from_token("SIDUO_GOOSE"), None);
     }
 
     #[test]

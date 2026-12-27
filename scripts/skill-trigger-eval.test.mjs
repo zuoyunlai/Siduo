@@ -307,17 +307,17 @@ test("normalizes cases and rejects malformed ones", () => {
 });
 
 test("creates an isolated temp directory", () => {
-  const dir = makeTemp("zoder-temp-test-");
+  const dir = makeTemp("siduo-temp-test-");
 
   assert.ok(existsSync(dir));
-  assert.match(dir, /zoder-temp-test-/);
+  assert.match(dir, /siduo-temp-test-/);
 
   safeRemove(dir);
 });
 
 test("safeRemove ignores a directory Windows still has locked", () => {
   assert.doesNotThrow(() =>
-    safeRemove(join(tmpdir(), "zoder-definitely-missing-dir")),
+    safeRemove(join(tmpdir(), "siduo-definitely-missing-dir")),
   );
 });
 
@@ -326,7 +326,7 @@ test("confirms loaded skill content with a marker", () => {
     [
       {
         ...loadBrainstorm,
-        rawOutput: { content: "ZODER_SKILL_LOADED: brainstorm" },
+        rawOutput: { content: "SIDUO_SKILL_LOADED: brainstorm" },
       },
     ],
     { expectSkill: "brainstorm" },
@@ -350,7 +350,7 @@ test("accepts any skill from an expected list", () => {
     [
       {
         ...loadBrainstorm,
-        rawOutput: { content: "ZODER_SKILL_LOADED: brainstorm" },
+        rawOutput: { content: "SIDUO_SKILL_LOADED: brainstorm" },
       },
     ],
     { expectSkill: ["plan", "brainstorm"] },
@@ -433,25 +433,25 @@ test("computes the global bootstrap directories under both config roots", () => 
 });
 
 test("writes a bootstrap context file that demands a skill check first", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-bootstrap-"));
 
   writeBootstrap(dir);
 
   const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
   assert.match(text, /1%/);
   assert.match(text, /load_skill/);
-  assert.match(text, /ZODER_BOOTSTRAP: v1/);
+  assert.match(text, /SIDUO_BOOTSTRAP: v1/);
 
   rmSync(dir, { recursive: true, force: true });
 });
 
 test("writes a v2 bootstrap that exempts small, clearly-scoped changes", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v2-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-bootstrap-v2-"));
 
   writeBootstrap(dir, "v2");
 
   const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
-  assert.match(text, /ZODER_BOOTSTRAP: v2/);
+  assert.match(text, /SIDUO_BOOTSTRAP: v2/);
   assert.match(text, /改颜色/);
   assert.match(text, /直接做/);
 
@@ -459,12 +459,12 @@ test("writes a v2 bootstrap that exempts small, clearly-scoped changes", () => {
 });
 
 test("writes a v3 bootstrap with a narrow, explicit exception", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v3-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-bootstrap-v3-"));
 
   writeBootstrap(dir, "v3");
 
   const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
-  assert.match(text, /ZODER_BOOTSTRAP: v3/);
+  assert.match(text, /SIDUO_BOOTSTRAP: v3/);
   assert.match(text, /当且仅当/);
   assert.match(text, /不要把这个例外扩大/);
 
@@ -472,12 +472,12 @@ test("writes a v3 bootstrap with a narrow, explicit exception", () => {
 });
 
 test("writes a v4 bootstrap with tdd and verify rules", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-v4-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-bootstrap-v4-"));
 
   writeBootstrap(dir, "v4");
 
   const text = readFileSync(join(dir, "AGENTS.md"), "utf8");
-  assert.match(text, /ZODER_BOOTSTRAP: v4/);
+  assert.match(text, /SIDUO_BOOTSTRAP: v4/);
   assert.match(text, /先加载 tdd/);
   assert.match(text, /先加载 verify/);
   assert.match(text, /无论改动大小/);
@@ -486,7 +486,7 @@ test("writes a v4 bootstrap with tdd and verify rules", () => {
 });
 
 test("rejects an unknown bootstrap version", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-bootstrap-bad-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-bootstrap-bad-"));
 
   assert.throws(() => writeBootstrap(dir, "v9"), /bootstrap version/);
 
@@ -505,7 +505,7 @@ test("default suite has enough small-change controls", () => {
 });
 
 test("writes a project skill pack under .agents/skills", () => {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-skill-trigger-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-skill-trigger-"));
 
   writeSkillPack(dir, [
     { name: "brainstorm", description: "当用户要新建功能时使用", body: "先提问。" },
@@ -523,38 +523,38 @@ test("writes a project skill pack under .agents/skills", () => {
 });
 
 test("builds a goose provider preset for a known provider", () => {
-  const preset = providerJson("zoder-deepseek");
+  const preset = providerJson("siduo-deepseek");
 
-  assert.equal(preset.name, "zoder-deepseek");
+  assert.equal(preset.name, "siduo-deepseek");
   assert.equal(preset.api_key_env, "DEEPSEEK_API_KEY");
   assert.match(preset.base_url, /^https:\/\//);
   assert.ok(preset.models.some((model) => model.name === "deepseek-chat"));
 });
 
 test("builds a GLM Coding Plan provider preset", () => {
-  const preset = providerJson("zoder-glm-coding");
+  const preset = providerJson("siduo-glm-coding");
 
   assert.match(preset.base_url, /\/coding\/paas\/v4/);
   assert.ok(preset.models.some((model) => model.name === "glm-5.4"));
 });
 
 test("builds an Anthropic-compatible GLM Coding preset", () => {
-  const preset = providerJson("zoder-glm-coding-anthropic");
+  const preset = providerJson("siduo-glm-coding-anthropic");
 
   assert.equal(preset.engine, "anthropic");
   assert.match(preset.base_url, /\/api\/anthropic$/);
 });
 
 test("writes a goose home with provider config and custom provider", () => {
-  const home = mkdtempSync(join(tmpdir(), "zoder-engine-home-"));
+  const home = mkdtempSync(join(tmpdir(), "siduo-engine-home-"));
 
-  writeEngineHome(home, "zoder-deepseek", "deepseek-chat");
+  writeEngineHome(home, "siduo-deepseek", "deepseek-chat");
 
   const config = readFileSync(
     join(home, "Block", "goose", "config", "config.yaml"),
     "utf8",
   );
-  assert.match(config, /GOOSE_PROVIDER: zoder-deepseek/);
+  assert.match(config, /GOOSE_PROVIDER: siduo-deepseek/);
   assert.match(config, /GOOSE_MODEL: deepseek-chat/);
   assert.match(config, /GOOSE_MODE: auto/);
 
@@ -564,7 +564,7 @@ test("writes a goose home with provider config and custom provider", () => {
       "utf8",
     ),
   );
-  assert.equal(provider.name, "zoder-deepseek");
+  assert.equal(provider.name, "siduo-deepseek");
 
   assert.ok(
     existsSync(join(home, "goose-root", "config", "config.yaml")),
@@ -578,7 +578,7 @@ test("builds an engine environment that points appdata at the test home", () => 
   const env = engineEnv({
     home: "G:/tmp/home",
     token: "secret",
-    provider: "zoder-deepseek",
+    provider: "siduo-deepseek",
     model: "deepseek-chat",
     baseEnv: { PATH: "/bin", DEEPSEEK_API_KEY: "key" },
   });
@@ -589,7 +589,7 @@ test("builds an engine environment that points appdata at the test home", () => 
   assert.equal(env.TEMP, join("G:/tmp/home", "temp"));
   assert.equal(env.TMP, join("G:/tmp/home", "temp"));
   assert.equal(env.GOOSE_SERVER__SECRET_KEY, "secret");
-  assert.equal(env.GOOSE_PROVIDER, "zoder-deepseek");
+  assert.equal(env.GOOSE_PROVIDER, "siduo-deepseek");
   assert.equal(env.GOOSE_MODEL, "deepseek-chat");
   assert.equal(env.GOOSE_MODE, "auto");
   assert.equal(env.GOOSE_DISABLE_TELEMETRY, "1");
@@ -602,7 +602,7 @@ test("can disable global skills for isolation", () => {
   const env = engineEnv({
     home: "G:/tmp/home",
     token: "secret",
-    provider: "zoder-deepseek",
+    provider: "siduo-deepseek",
     model: "deepseek-chat",
     baseEnv: {},
     isolateGlobalSkills: true,
@@ -612,7 +612,7 @@ test("can disable global skills for isolation", () => {
   const without = engineEnv({
     home: "G:/tmp/home",
     token: "secret",
-    provider: "zoder-deepseek",
+    provider: "siduo-deepseek",
     model: "deepseek-chat",
     baseEnv: {},
   });

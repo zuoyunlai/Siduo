@@ -34,7 +34,7 @@ $lock = [IO.File]::ReadAllText(
     (Join-Path $Root 'apps\desktop\src-tauri\Cargo.lock'),
     [Text.Encoding]::UTF8
 )
-if ($lock -notmatch '(?ms)^\[\[package\]\]\r?\nname = "zoder-desktop"\r?\nversion = "([^"]+)"') {
+if ($lock -notmatch '(?ms)^\[\[package\]\]\r?\nname = "siduo-desktop"\r?\nversion = "([^"]+)"') {
     throw 'cannot read version from apps/desktop/src-tauri/Cargo.lock'
 }
 $versions += @{ Name = 'Cargo.lock'; Value = $Matches[1] }

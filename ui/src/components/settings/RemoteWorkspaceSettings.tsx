@@ -713,7 +713,7 @@ function SshProfileForm({
       label: t("私钥文件路径（可选）"),
       value: identityFile,
       onChange: setIdentityFile,
-      hint: t("只保存路径；私钥由系统 OpenSSH 或 agent 读取，Zoder 不保存其内容。"),
+      hint: t("只保存路径；私钥由系统 OpenSSH 或 agent 读取，司舵不保存其内容。"),
     },
     {
       key: "remoteCommand",

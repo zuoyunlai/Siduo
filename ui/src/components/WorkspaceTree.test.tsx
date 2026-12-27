@@ -62,7 +62,7 @@ describe("WorkspaceTree", () => {
 
   it("restores expanded directories from storage", async () => {
     window.localStorage.setItem(
-      "zoder.treeExpanded",
+      "siduo.treeExpanded",
       JSON.stringify({ "C:/proj": ["src"] }),
     );
     const listDir = makeLoader();
@@ -85,7 +85,7 @@ describe("WorkspaceTree", () => {
 
     expect(screen.queryByText("main.rs")).not.toBeInTheDocument();
     expect(
-      JSON.parse(window.localStorage.getItem("zoder.treeExpanded") ?? "{}").value[
+      JSON.parse(window.localStorage.getItem("siduo.treeExpanded") ?? "{}").value[
         "C:/proj"
       ],
     ).toEqual([]);
@@ -299,7 +299,7 @@ describe("WorkspaceTree", () => {
 
       // Nothing is written at all in remote scope, so the key may be absent;
       // asserting "no remote path landed" is the property, not the shape.
-      const stored = window.localStorage.getItem("zoder.treeExpanded");
+      const stored = window.localStorage.getItem("siduo.treeExpanded");
       const persisted = stored ? (JSON.parse(stored).value ?? {}) : {};
       expect(persisted).toEqual({});
     } finally {

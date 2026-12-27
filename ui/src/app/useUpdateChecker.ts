@@ -9,7 +9,7 @@ import {
 } from "../update";
 
 const updateCheckStorage = createVersionedStorage<number>({
-  key: "zoder.updateCheckedAt",
+  key: "siduo.updateCheckedAt",
   version: 1,
   empty: () => 0,
   parse: (value) =>

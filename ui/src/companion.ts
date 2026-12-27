@@ -1,5 +1,5 @@
-export const COMPANION_SCREEN_PATH = ".zoder/companion/screen.html";
-export const COMPANION_EVENTS_PATH = ".zoder/companion/events.jsonl";
+export const COMPANION_SCREEN_PATH = ".siduo/companion/screen.html";
+export const COMPANION_EVENTS_PATH = ".siduo/companion/events.jsonl";
 
 export interface CompanionEvent {
   choice: string;
@@ -14,7 +14,7 @@ export interface CompanionEvent {
 // receiving side checks `event.source === iframe.contentWindow` and
 // normalizes the payload (see CompanionPanel), so only this frame's messages
 // are accepted. Do not drop the source check there.
-const BRIDGE_SCRIPT = `<script data-zoder-companion="1">
+const BRIDGE_SCRIPT = `<script data-siduo-companion="1">
 document.addEventListener("click", function (event) {
   var target = event.target && event.target.closest
     ? event.target.closest("[data-choice]")
@@ -22,7 +22,7 @@ document.addEventListener("click", function (event) {
   if (!target) return;
   event.preventDefault();
   window.parent.postMessage({
-    type: "zoder-companion",
+    type: "siduo-companion",
     choice: target.getAttribute("data-choice") || "",
     label: (target.textContent || "").trim().slice(0, 200)
   }, "*");
@@ -62,7 +62,7 @@ export function normalizeCompanionEvent(
 ): CompanionEvent | null {
   if (!data || typeof data !== "object" || Array.isArray(data)) return null;
   const record = data as Record<string, unknown>;
-  if (record.type !== "zoder-companion") return null;
+  if (record.type !== "siduo-companion") return null;
   if (typeof record.choice !== "string") return null;
   const choice = record.choice.trim().slice(0, 500);
   if (!choice) return null;

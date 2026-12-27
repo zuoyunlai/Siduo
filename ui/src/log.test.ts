@@ -16,7 +16,7 @@ describe("logError", () => {
 
     expect(spy).toHaveBeenCalledTimes(1);
     const line = String(spy.mock.calls[0][0]);
-    expect(line).toContain("[zoder:store]");
+    expect(line).toContain("[siduo:store]");
     expect(line).toContain(masked);
     expect(line).not.toContain(token);
   });
@@ -38,7 +38,7 @@ describe("logError", () => {
 
     expect(String(warn.mock.calls[0][0])).not.toContain(token);
     expect(String(info.mock.calls[0][0])).not.toContain(token);
-    expect(String(info.mock.calls[0][0])).toContain("[zoder:sync]");
+    expect(String(info.mock.calls[0][0])).toContain("[siduo:sync]");
 
     warn.mockRestore();
     info.mockRestore();

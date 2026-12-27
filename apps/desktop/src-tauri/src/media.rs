@@ -304,7 +304,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-media-{}-{}",
+            "siduo-media-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

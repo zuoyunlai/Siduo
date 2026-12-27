@@ -36,13 +36,13 @@ describe("workspace storage", () => {
 
   it("migrates a legacy last-session key to the canonical spelling", () => {
     window.localStorage.setItem(
-      "zoder.lastSessions",
+      "siduo.lastSessions",
       JSON.stringify({ version: 1, value: { "C:\\Work": "s1" } }),
     );
 
     expect(loadLastSession("c:\\work")).toBe("s1");
     expect(
-      JSON.parse(window.localStorage.getItem("zoder.lastSessions") ?? "").value,
+      JSON.parse(window.localStorage.getItem("siduo.lastSessions") ?? "").value,
     ).toEqual({ "c:\\work": "s1" });
   });
 
@@ -80,8 +80,8 @@ describe("per-backend workspace storage", () => {
 
     expect(loadWorkspace("C:\\fallback")).toBe("C:\\fallback");
     expect(loadWorkspace("C:\\fallback", "alpha")).toBe("D:\\alpha-project");
-    expect(window.localStorage.getItem("zoder.workspace:alpha")).not.toBeNull();
-    expect(window.localStorage.getItem("zoder.workspace")).toBeNull();
+    expect(window.localStorage.getItem("siduo.workspace:alpha")).not.toBeNull();
+    expect(window.localStorage.getItem("siduo.workspace")).toBeNull();
 
     saveWorkspace("E:\\bundled-project");
 
@@ -110,7 +110,7 @@ describe("per-backend workspace storage", () => {
 
   it("resolves a legacy unscoped last-session map for bundled only", () => {
     window.localStorage.setItem(
-      "zoder.lastSessions",
+      "siduo.lastSessions",
       JSON.stringify({ version: 1, value: { "C:\\Work": "s1" } }),
     );
 
@@ -126,14 +126,14 @@ describe("per-backend workspace storage", () => {
     expect(loadArchivedWorkspaces()).toEqual(["C:\\alpha"]);
     expect(loadArchivedWorkspaces("beta")).toEqual(["D:\\beta"]);
     expect(loadArchivedWorkspaces("alpha")).toEqual([]);
-    expect(window.localStorage.getItem("zoder.archivedWorkspaces:beta")).not.toBeNull();
+    expect(window.localStorage.getItem("siduo.archivedWorkspaces:beta")).not.toBeNull();
   });
 
   it("normalizes archived paths with the given scope before saving and loading", () => {
     saveArchivedWorkspaces(["\\\\?\\C:\\work"], "alpha");
     expect(
       JSON.parse(
-        window.localStorage.getItem("zoder.archivedWorkspaces:alpha") ?? "",
+        window.localStorage.getItem("siduo.archivedWorkspaces:alpha") ?? "",
       ).value,
     ).toEqual(["C:\\work"]);
     expect(loadArchivedWorkspaces("alpha")).toEqual(["C:\\work"]);

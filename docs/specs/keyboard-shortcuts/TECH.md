@@ -128,7 +128,7 @@ const scopeStack: ScopeEntry[] = []; // 由 useShortcutScope 压栈/出栈
   - `findConflicts(commands, overrides, scope)` 按 `scope + bindingKey` 分组；同组大于 1 即冲突。
   - 用户录制新绑定时，若与同作用域命令冲突，显示冲突命令名并要求“替换/取消”；跨作用域冲突只提示优先级。
 - `ui/src/shortcuts/store.ts`：
-  - 存储 key `zoder.keybindings`，版本 1，形状 `{ overrides: Record<string, ShortcutBinding[] | null> }`；`null` 表示解绑。
+  - 存储 key `siduo.keybindings`，版本 1，形状 `{ overrides: Record<string, ShortcutBinding[] | null> }`；`null` 表示解绑。
   - 读取时过滤未知 id、非法 key、非数组值；保留其余覆盖；损坏时回到空覆盖（NFR-004）。
   - 提供 `useShortcutBindings`、`setBinding`、`resetBinding`、`resetAll`；通过 `useSyncExternalStore` 订阅。
 - 有效绑定 = 默认绑定 + 覆盖（覆盖为空数组或 null 时视为未绑定）；设置页显示“默认/已修改/未绑定”。
@@ -203,7 +203,7 @@ const scopeStack: ScopeEntry[] = []; // 由 useShortcutScope 压栈/出栈
 ## 回滚
 
 - 删除 `ShortcutProvider` 并恢复各组件原有监听即可回到旧行为；注册表与设置页可保留但不挂载。
-- 清空 `zoder.keybindings` 或调用“恢复全部默认”回到默认绑定；默认表始终可用。
+- 清空 `siduo.keybindings` 或调用“恢复全部默认”回到默认绑定；默认表始终可用。
 - 迁移按命令分批提交，任何一批出问题可单独回退该命令，不影响其他快捷键。
 - 不涉及后端、数据或补丁；无迁移脚本，无持久化破坏性变更。
 

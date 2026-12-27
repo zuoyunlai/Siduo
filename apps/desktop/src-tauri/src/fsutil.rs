@@ -176,7 +176,7 @@ mod tests {
     #[test]
     fn writes_and_replaces_without_leaving_temp_files() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-{}-{}",
+            "siduo-fsutil-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -205,7 +205,7 @@ mod tests {
         const FILE_SHARE_READ: u32 = 0x1;
         const FILE_SHARE_WRITE: u32 = 0x2;
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-blocked-{}-{}",
+            "siduo-fsutil-blocked-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -239,7 +239,7 @@ mod tests {
     #[test]
     fn concurrent_writes_do_not_interleave() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-race-{}-{}",
+            "siduo-fsutil-race-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn read_capped_returns_missing_loaded_and_too_large() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-capped-{}-{}",
+            "siduo-fsutil-capped-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -305,7 +305,7 @@ mod tests {
     #[test]
     fn atomic_copy_streams_and_replaces_without_leaving_temp_files() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-copy-{}-{}",
+            "siduo-fsutil-copy-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -337,7 +337,7 @@ mod tests {
         use std::os::windows::ffi::OsStrExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-efs-{}-{}",
+            "siduo-fsutil-efs-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -379,7 +379,7 @@ mod tests {
     #[test]
     fn copy_allowed_replace_overwrites_the_destination() {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-fsutil-copy-allowed-{}-{}",
+            "siduo-fsutil-copy-allowed-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

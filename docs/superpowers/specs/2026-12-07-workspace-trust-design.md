@@ -2,12 +2,12 @@
 
 - 日期：2026-12-07
 - 状态：待批准
-- 范围：Zoder 桌面端 + 内置 goose sidecar
+- 范围：司舵桌面端 + 内置 goose sidecar
 - 相关：`docs/freehand-borrowing-report.md` P0-2
 
 ## 1. 意图
 
-Zoder 现在对任何工作区都会把 `AGENTS.md` / `CLAUDE.md` / `.goosehints` 交给模型，并且 goose 还会从工作区加载项目技能、`.claude/settings.json` 的 command hooks、`.agents/plugins` 的 hooks/MCP/skills。克隆或下载一个仓库，就可能把指令注入模型上下文，甚至让项目 hooks 执行命令。
+司舵现在对任何工作区都会把 `AGENTS.md` / `CLAUDE.md` / `.goosehints` 交给模型，并且 goose 还会从工作区加载项目技能、`.claude/settings.json` 的 command hooks、`.agents/plugins` 的 hooks/MCP/skills。克隆或下载一个仓库，就可能把指令注入模型上下文，甚至让项目 hooks 执行命令。
 
 本设计加一道**工作区信任门**：第一次打开工作区时询问是否信任；只有受信任的工作区才加载项目可控的指令、技能、hooks、插件与 MCP。信任记录在应用数据目录，仓库本身不能修改它。
 
@@ -41,7 +41,7 @@ Zoder 现在对任何工作区都会把 `AGENTS.md` / `CLAUDE.md` / `.goosehints
 
 ## 5. 约束
 
-- Zoder 仅支持 Windows；路径需处理盘符、UNC、`\\?\` 前缀、大小写不敏感、尾部分隔符。
+- 司舵仅支持 Windows；路径需处理盘符、UNC、`\\?\` 前缀、大小写不敏感、尾部分隔符。
 - goose 是单进程、多会话；`session/new` / `session/load` 每个会话带自己的 `cwd`。
 - goose 的 `CONTEXT_FILE_NAMES` 是全局配置，不能按工作区切换；必须在加载时按 `working_dir` 判断。
 - 项目 hooks 与插件 MCP 能执行命令，必须与指令文件一起挡。
@@ -52,7 +52,7 @@ Zoder 现在对任何工作区都会把 `AGENTS.md` / `CLAUDE.md` / `.goosehints
 
 ### A. 信任注册表文件 + goose 补丁（采用）
 
-Zoder 在应用数据目录维护 `workspace-trust.json`；启动 sidecar 时通过环境变量 `ZODER_WORKSPACE_TRUST_FILE` 告诉 goose。goose 打一个补丁：会话创建时读取注册表，把结果写进 `Session.workspace_trusted`；之后所有“从工作区加载项目内容”的入口都读会话快照，而不是实时查表。
+司舵在应用数据目录维护 `workspace-trust.json`；启动 sidecar 时通过环境变量 `SIDUO_WORKSPACE_TRUST_FILE` 告诉 goose。goose 打一个补丁：会话创建时读取注册表，把结果写进 `Session.workspace_trusted`；之后所有“从工作区加载项目内容”的入口都读会话快照，而不是实时查表。
 
 - 覆盖所有会话创建路径，包括 ACP、fork、scheduler、CLI；`session/load` 读持久化快照。
 - 同一 sidecar 内不同工作区、不同会话可不同。
@@ -116,7 +116,7 @@ Zoder 在应用数据目录维护 `workspace-trust.json`；启动 sidecar 时通
 pub fn is_trusted(working_dir: &Path) -> bool   // 读注册表，供会话创建时快照
 ```
 
-- `ZODER_WORKSPACE_TRUST_FILE` 未设置 → `true`（保持上游行为）。
+- `SIDUO_WORKSPACE_TRUST_FILE` 未设置 → `true`（保持上游行为）。
 - 已设置但文件不存在/损坏/无条目 → `false`。
 - 条目为 `"trusted"` → `true`；`"untrusted"` → `false`。
 - 按文件 `mtime + len` 缓存解析结果。
@@ -139,7 +139,7 @@ pub fn is_trusted(working_dir: &Path) -> bool   // 读注册表，供会话创�
 | `agents/state_machine/ops_skills.rs` | 经 `skills_for_session(working_dir)` 自动受技能门控制 |
 | `agents/prompt_manager.rs` | 经 `load_hint_files` 自动受提示门控制 |
 | `acp/server.rs::initial_session_extensions` | 传入 `session.workspace_trusted` 给 `enabled_plugin_mcp_servers` |
-| `agents/platform_extensions/summon.rs::discover_filesystem_sources` | 未信任时跳过 `.goose/recipes`、`.agents/recipes`、`.goose/agents`、`.claude/agents`、`.agents/agents`；全局来源保留。summon 在 Zoder 默认关闭，仍设门 |
+| `agents/platform_extensions/summon.rs::discover_filesystem_sources` | 未信任时跳过 `.goose/recipes`、`.agents/recipes`、`.goose/agents`、`.claude/agents`、`.agents/agents`；全局来源保留。summon 在司舵默认关闭，仍设门 |
 | `sources.rs::list_agent_dirs` | 未信任时不列出项目 agent 目录（只影响项目来源，全局来源保留） |
 | `checks/mod.rs` 的发现函数 | 未信任时跳过 `.agents/checks/*.md` 与 `**/.agents/REVIEW.md` |
 
@@ -147,7 +147,7 @@ pub fn is_trusted(working_dir: &Path) -> bool   // 读注册表，供会话创�
 
 不改：用户级 `~/.claude/settings.json`、`~/.agents/skills`、用户安装的插件、用户配置的 MCP、`permission.yaml`、`command_rules.yaml`（均在用户配置目录）。
 
-### 7.3 Zoder 后端
+### 7.3 司舵后端
 
 新增 `apps/desktop/src-tauri/src/workspace_trust.rs`：
 
@@ -166,7 +166,7 @@ Tauri 命令：
 
 启动：
 
-- `goose::spawn_goose` 增加环境变量 `ZODER_WORKSPACE_TRUST_FILE=<data_root>/workspace-trust.json`。
+- `goose::spawn_goose` 增加环境变量 `SIDUO_WORKSPACE_TRUST_FILE=<data_root>/workspace-trust.json`。
 - 不因信任变化重启 sidecar；goose 在会话创建时读取注册表一次，之后用会话快照。
 
 goose 会话快照：
@@ -240,7 +240,7 @@ goose 会话快照：
 - 会话快照：`create_session` 写入当前注册表；`session/load` 不重读；老会话默认 true；fork 读当前注册表。
 - 额外通道：untrusted 时 `.agents/recipes` / `.agents/agents` / `.agents/checks` / `REVIEW.md` 不出现；trusted 时出现。
 
-### Zoder 后端
+### 司舵后端
 
 - 注册表读写、原子写、损坏恢复、路径规范化、列表排序。
 - `spawn_goose` 设置环境变量（抽成可测的 `trust_env()`）。
@@ -287,7 +287,7 @@ goose 会话快照：
 | `sessions` 表迁移失败/旧行默认值 | 迁移前备份；旧行默认 `1`；新增列可空并有应用层 fallback |
 | 浏览器模式无法改信任 | 桌面端管理；浏览器只读展示 |
 
-回滚：删除 `0052` 补丁并不再设置环境变量；goose 回到默认信任；Zoder 的注册表与 UI 可保留但不再生效。
+回滚：删除 `0052` 补丁并不再设置环境变量；goose 回到默认信任；司舵的注册表与 UI 可保留但不再生效。
 
 ## 11. 留给实施者
 
@@ -316,11 +316,11 @@ goose 会话快照：
 - 项目 agents/recipes：`.build/goose/crates/goose/src/agents/platform_extensions/summon.rs:255-295`
 - 项目 checks：`.build/goose/crates/goose/src/checks/mod.rs:1-2,283-360`
 - 项目 agent 来源：`.build/goose/crates/goose/src/sources.rs:509-560`
-- Zoder 工作区命令：`apps/desktop/src-tauri/src/workspace.rs:644-663`
-- Zoder 原子写：`apps/desktop/src-tauri/src/fsutil.rs`
-- Zoder sidecar 启动：`apps/desktop/src-tauri/src/goose.rs:311-364`
-- Zoder 工作区切换：`ui/src/state/store.ts:1862-1900`
-- Zoder 启动恢复：`ui/src/state/store.ts:719-727`
+- 司舵工作区命令：`apps/desktop/src-tauri/src/workspace.rs:644-663`
+- 司舵原子写：`apps/desktop/src-tauri/src/fsutil.rs`
+- 司舵 sidecar 启动：`apps/desktop/src-tauri/src/goose.rs:311-364`
+- 司舵工作区切换：`ui/src/state/store.ts:1862-1900`
+- 司舵启动恢复：`ui/src/state/store.ts:719-727`
 - 设置分区：`ui/src/components/SettingsDialog.tsx:45-63`
 - 对话框样式：`ui/src/components/NewProjectDialog.tsx:92-107`
 - i18n：`ui/src/i18n.ts:7+`

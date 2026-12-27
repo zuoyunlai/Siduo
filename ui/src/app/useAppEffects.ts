@@ -67,12 +67,14 @@ export function useWindowTitle(
   currentId: string | null,
   currentTitle: string,
 ): void {
+  const t = useT();
   useEffect(() => {
     if (!isTauri()) return;
+    const brand = t("司舵");
     void invoke("set_window_title", {
-      title: currentId ? `${currentTitle} — Zoder` : "Zoder",
+      title: currentId ? `${currentTitle} — ${brand}` : brand,
     }).catch((error) => logError("set-window-title", error));
-  }, [currentId, currentTitle]);
+  }, [currentId, currentTitle, t]);
 }
 
 export function useTurnDoneNotification(

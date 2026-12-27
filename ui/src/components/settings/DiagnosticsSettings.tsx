@@ -132,7 +132,7 @@ export function DiagnosticsSettings() {
         .slice(0, 19)
         .replace(/[:T]/g, "-");
       const path = await invoke<string | null>("save_file_as", {
-        defaultName: `zoder-diagnostics-${stamp}.json`,
+        defaultName: `siduo-diagnostics-${stamp}.json`,
         content,
         title: t("导出诊断包"),
         filterLabel: t("JSON 文件"),

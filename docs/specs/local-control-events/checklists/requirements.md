@@ -12,7 +12,7 @@
 - [x] CHK001 FR-001/FR-002 定义 `events.poll` 参数（`after` / `session` / `limit`）与响应字段（`schema` / `seq` / `events` / `resync`）？[Completeness]
 - [x] CHK002 FR-003 将事件类型限定为 5 类并规定未知类型拒绝；FR-006 列出 UI 的发布时机？[Completeness]
 - [x] CHK003 FR-004/FR-005 给出环形缓冲容量（2000 条）、淘汰后返回 `resync` 与 4096 字节上限？[Completeness]
-- [x] CHK004 FR-007/FR-008 覆盖只读模式、group 过滤 `-32002` 与 `zoderctl events` 的轮询/`resync` 行为？[Completeness]
+- [x] CHK004 FR-007/FR-008 覆盖只读模式、group 过滤 `-32002` 与 `siduoctl events` 的轮询/`resync` 行为？[Completeness]
 - [x] CHK005 非目标明确不向浏览器回放事件、不持久化、不保证断线不丢事件、不写密钥？[Completeness]
 
 ## 清晰性
@@ -31,7 +31,7 @@
 
 - [x] CHK012 AC-003 用容量 2 写 3 条、`after: 0` / `after: 2` 给出可复现的 `resync` 断言？[Measurability]
 - [x] CHK013 SC-001~SC-004 用 5 类、100%、4096 字节、4 类验证量化？[Measurability]
-- [x] CHK014 Rust 单测、前端 `localEvents.test.ts`、`zoderctl` 与完整 presubmit 的验证分工已在 TECH 测试中列出？[Measurability]
+- [x] CHK014 Rust 单测、前端 `localEvents.test.ts`、`siduoctl` 与完整 presubmit 的验证分工已在 TECH 测试中列出？[Measurability]
 
 ## 边界与风险
 

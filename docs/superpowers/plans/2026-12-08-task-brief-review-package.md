@@ -4,7 +4,7 @@
 
 **Goal:** Add model-authored task briefs and app-generated review packages to the SDD ledger, with view/generate affordances in `TaskLedger` and a ledger summary in `SubagentPanel`.
 
-**Architecture:** A new Rust module builds review-package Markdown from git (`log`, `stat`, bounded `diff`) and writes it under `.zoder/sdd/reviews/`. The UI reads a task's optional `brief` path and invokes the new command for `base..head` tasks. A shared `useLedger` hook feeds both panels. Builtin `sdd` / `plan` skills document the conventions.
+**Architecture:** A new Rust module builds review-package Markdown from git (`log`, `stat`, bounded `diff`) and writes it under `.siduo/sdd/reviews/`. The UI reads a task's optional `brief` path and invokes the new command for `base..head` tasks. A shared `useLedger` hook feeds both panels. Builtin `sdd` / `plan` skills document the conventions.
 
 **Tech Stack:** Tauri 2 commands (Rust), React + TypeScript + Zustand UI, Vitest + Testing Library, goose builtin skill patches.
 
@@ -22,7 +22,7 @@
 ## Review Focus
 
 - A multi-megabyte diff must not balloon memory or the main context: the file is capped and the result reports `truncated`.
-- A task id containing `/`, `..`, or spaces must never escape `.zoder/sdd/reviews/`.
+- A task id containing `/`, `..`, or spaces must never escape `.siduo/sdd/reviews/`.
 - A ref beginning with `-` or containing `..` must be rejected before git runs.
 - A missing workspace or non-git directory must return a clear error, not a panic.
 - A model-supplied `brief` path outside the workspace must be rejected by the existing `read_workspace_file` validation, and the UI must show the error rather than crash.
@@ -59,7 +59,7 @@ mod tests {
 
     fn unique_root() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "zoder-review-package-{}-{}",
+            "siduo-review-package-{}-{}",
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
         ))
@@ -68,7 +68,7 @@ mod tests {
     fn git(root: &Path, args: &[&str]) {
         let status = Command::new("git")
             .arg("-C").arg(root)
-            .args(["-c", "user.name=Zoder Test", "-c", "user.email=test@zoder.local"])
+            .args(["-c", "user.name=Siduo Test", "-c", "user.email=test@siduo.local"])
             .args(args)
             .status()
             .unwrap();
@@ -98,7 +98,7 @@ mod tests {
         let (root, base, head) = repo_with_two_commits();
         let package = review_package(&root, "task-1", &base, &head).unwrap();
 
-        assert_eq!(package.relative, ".zoder/sdd/reviews/task-1.review.md");
+        assert_eq!(package.relative, ".siduo/sdd/reviews/task-1.review.md");
         assert!(package.content.contains("second"));
         assert!(package.content.contains("a.txt"));
         assert!(package.content.contains("-one"));
@@ -172,7 +172,7 @@ Implement in `apps/desktop/src-tauri/src/review_package.rs`:
 ```
 
 - Truncate only the diff section at `max_diff_bytes` bytes on a char boundary, append `\n\n[已截断：diff 超过 {max_diff_bytes} 字节]\n`, set `truncated`.
-- `relative = format!(".zoder/sdd/reviews/{}.review.md", safe_task_id(task_id))`.
+- `relative = format!(".siduo/sdd/reviews/{}.review.md", safe_task_id(task_id))`.
 - `review_package` calls it with `MAX_DIFF_BYTES`.
 
 - [ ] **Step 4: Run tests to verify they pass**
@@ -210,7 +210,7 @@ fn writes_the_package_under_the_workspace() {
     let (root, base, head) = repo_with_two_commits();
     let result = write_review_package_at(&root, "task 1", &base, &head).unwrap();
 
-    assert_eq!(result.path, ".zoder/sdd/reviews/task-1.review.md");
+    assert_eq!(result.path, ".siduo/sdd/reviews/task-1.review.md");
     assert!(result.bytes > 0);
     let written = fs::read_to_string(root.join(&result.path)).unwrap();
     assert!(written.contains("## 差异"));
@@ -225,7 +225,7 @@ Expected: FAIL — `write_review_package_at` not defined.
 
 - [ ] **Step 3: Implement and register**
 
-- `write_review_package_at`: call `review_package`, `fs::create_dir_all(workspace.join(".zoder/sdd/reviews"))`, write `workspace.join(&package.relative)`, return `ReviewPackageResult { path: package.relative, bytes: package.content.len(), truncated: package.truncated }`.
+- `write_review_package_at`: call `review_package`, `fs::create_dir_all(workspace.join(".siduo/sdd/reviews"))`, write `workspace.join(&package.relative)`, return `ReviewPackageResult { path: package.relative, bytes: package.content.len(), truncated: package.truncated }`.
 - Tauri wrapper delegates to it with `Path::new(&workspace)`.
 - In `main.rs`: add `mod review_package;` next to the other modules and `review_package::write_review_package,` to the `invoke_handler` list near `workspace::write_workspace_file`.
 
@@ -260,19 +260,19 @@ git commit -m "feat: add the write_review_package command"
 
 - [ ] **Step 1: Write the failing tests**
 
-In `ui/src/ledger.test.ts`, add a task with `brief: ".zoder/sdd/tasks/1.brief.md"` and assert `parseLedger(...)` keeps it; a ledger without `brief` still parses.
+In `ui/src/ledger.test.ts`, add a task with `brief: ".siduo/sdd/tasks/1.brief.md"` and assert `parseLedger(...)` keeps it; a ledger without `brief` still parses.
 
 In `ui/src/components/TaskLedger.test.tsx`:
 
 ```tsx
 it("loads and shows a task brief", async () => {
   invokeMock.mockImplementation((command: string, args: { relative?: string }) => {
-    if (command === "read_workspace_file" && args.relative === ".zoder/sdd/ledger.json") {
+    if (command === "read_workspace_file" && args.relative === ".siduo/sdd/ledger.json") {
       return Promise.resolve(JSON.stringify({
         version: 1,
         tasks: [{
           id: "1", title: "Task one", status: "in_progress",
-          brief: ".zoder/sdd/tasks/1.brief.md",
+          brief: ".siduo/sdd/tasks/1.brief.md",
         }],
       }));
     }
@@ -327,14 +327,14 @@ git commit -m "feat: show task briefs from the ledger"
 ```tsx
 it("generates a review package for a task with a range", async () => {
   invokeMock.mockImplementation((command: string, args: Record<string, string>) => {
-    if (command === "read_workspace_file" && args.relative === ".zoder/sdd/ledger.json") {
+    if (command === "read_workspace_file" && args.relative === ".siduo/sdd/ledger.json") {
       return Promise.resolve(JSON.stringify({
         version: 1,
         tasks: [{ id: "1", title: "Task one", status: "done", base: "abc1234", head: "def5678" }],
       }));
     }
     if (command === "write_review_package") {
-      return Promise.resolve({ path: ".zoder/sdd/reviews/1.review.md", bytes: 120, truncated: true });
+      return Promise.resolve({ path: ".siduo/sdd/reviews/1.review.md", bytes: 120, truncated: true });
     }
     return Promise.reject(new Error("unexpected"));
   });
@@ -342,7 +342,7 @@ it("generates a review package for a task with a range", async () => {
   render(<TaskLedger workspace="G:\\work" revision={1} />);
   fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
 
-  expect(await screen.findByText(".zoder/sdd/reviews/1.review.md")).toBeInTheDocument();
+  expect(await screen.findByText(".siduo/sdd/reviews/1.review.md")).toBeInTheDocument();
   expect(screen.getByText(/已截断/)).toBeInTheDocument();
   expect(invokeMock).toHaveBeenCalledWith("write_review_package", {
     workspace: "G:\\work", taskId: "1", base: "abc1234", head: "def5678",
@@ -450,20 +450,20 @@ Append to the skill body:
 ```markdown
 ## 任务简报
 
-开始一个任务前，把该任务写成 `.zoder/sdd/tasks/<id>.brief.md`：目标、涉及文件、
+开始一个任务前，把该任务写成 `.siduo/sdd/tasks/<id>.brief.md`：目标、涉及文件、
 接口/类型、验收标准、验证命令。派发实现者时只给这个文件路径，不粘贴整份计划；
-账本任务加上 `"brief": ".zoder/sdd/tasks/<id>.brief.md"`。
+账本任务加上 `"brief": ".siduo/sdd/tasks/<id>.brief.md"`。
 
 ## 审查包
 
-实现完成后，把 `base` / `head` commit 写进账本任务；在 Zoder 的任务账本里点
-“生成审查包”，应用会写出 `.zoder/sdd/reviews/<id>.review.md`。审查者只读该文件，
+实现完成后，把 `base` / `head` commit 写进账本任务；在司舵的任务账本里点
+“生成审查包”，应用会写出 `.siduo/sdd/reviews/<id>.review.md`。审查者只读该文件，
 不要把 diff 贴回主上下文。审查结论写入账本 `review` 字段。
 ```
 
 - [ ] **Step 2: Add one line to `plan.md` in patch 0059**
 
-Add: 每个任务的输出必须包含一份可直接落成 `.zoder/sdd/tasks/<id>.brief.md` 的简报。
+Add: 每个任务的输出必须包含一份可直接落成 `.siduo/sdd/tasks/<id>.brief.md` 的简报。
 
 - [ ] **Step 3: Rebuild and test**
 

@@ -31,7 +31,7 @@ import { remoteBrowseProfileId } from "../remoteStatus";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { useAppStore } from "../state/store";
 
-const EXPANDED_KEY = "zoder.treeExpanded";
+const EXPANDED_KEY = "siduo.treeExpanded";
 
 function parseExpanded(
   value: unknown,
@@ -62,7 +62,7 @@ function loadExpanded(root: string): Record<string, boolean> {
 
 /**
  * Remembered per workspace key, and a remote session's keys are remote absolute
- * paths that are dead the moment the connection drops — `zoder.workspace` is
+ * paths that are dead the moment the connection drops — `siduo.workspace` is
  * deliberately not written for a remote scope (`enterScope` calls `saveWorkspace`
  * only under its `scope === "local"` guard), and neither is the tree state.
  * Collapsing on reconnect is the honest cost of that rule.

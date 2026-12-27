@@ -83,6 +83,6 @@
     "write_acceptance_sheet": {"file":"acceptance_sheet.rs","requires":["require_local_scope"]},
     "write_review_package": {"file":"review_package.rs","requires":["require_local_scope"]},
     "write_workspace_file": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
-    "zoder_stub_sync": {"file":"library.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]}
+    "siduo_stub_sync": {"file":"library.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]}
   }
 }

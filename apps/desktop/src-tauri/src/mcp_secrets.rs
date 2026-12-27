@@ -237,7 +237,7 @@ mod tests {
 
     fn temp_root(name: &str) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-mcp-secrets-{name}-{}-{}",
+            "siduo-mcp-secrets-{name}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

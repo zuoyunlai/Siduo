@@ -1345,7 +1345,7 @@ mod tests {
     #[test]
     fn replaces_an_oversized_token_file_instead_of_reading_it() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-local-control-{}-{}",
+            "siduo-local-control-{}-{}",
             std::process::id(),
             crate::goose::generate_token()
         ));

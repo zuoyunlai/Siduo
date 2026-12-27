@@ -53,7 +53,7 @@ describe("preferences", () => {
     setUpdateChannel("preview");
 
     expect(getUpdateChannel()).toBe("preview");
-    expect(window.localStorage.getItem("zoder.updateChannel")).toBe("preview");
+    expect(window.localStorage.getItem("siduo.updateChannel")).toBe("preview");
   });
 
   it("defaults the model status line off and persists it", () => {
@@ -62,9 +62,9 @@ describe("preferences", () => {
     setModelStatusLineEnabled(true);
 
     expect(getModelStatusLineEnabled()).toBe(true);
-    expect(window.localStorage.getItem("zoder.modelStatusLine")).toBe("true");
+    expect(window.localStorage.getItem("siduo.modelStatusLine")).toBe("true");
     const stored = JSON.parse(
-      window.localStorage.getItem("zoder.settings") ?? "{}",
+      window.localStorage.getItem("siduo.settings") ?? "{}",
     );
     expect(stored.values.modelStatusLine).toBe(true);
   });
@@ -75,9 +75,9 @@ describe("preferences", () => {
     setToolCallTitlesEnabled(false);
 
     expect(getToolCallTitlesEnabled()).toBe(false);
-    expect(window.localStorage.getItem("zoder.toolCallTitles")).toBe("false");
+    expect(window.localStorage.getItem("siduo.toolCallTitles")).toBe("false");
     const stored = JSON.parse(
-      window.localStorage.getItem("zoder.settings") ?? "{}",
+      window.localStorage.getItem("siduo.settings") ?? "{}",
     );
     expect(stored.values.toolCallTitles).toBe(false);
   });
@@ -88,7 +88,7 @@ describe("preferences", () => {
     setDictationProvider("custom");
 
     expect(getDictationProvider()).toBe("custom");
-    expect(window.localStorage.getItem("zoder.dictationProvider")).toBe(
+    expect(window.localStorage.getItem("siduo.dictationProvider")).toBe(
       "custom",
     );
   });
@@ -96,7 +96,7 @@ describe("preferences", () => {
   it("mirrors preferences into the versioned settings schema", () => {    setChatWidth(720);
 
     const stored = JSON.parse(
-      window.localStorage.getItem("zoder.settings") ?? "{}",
+      window.localStorage.getItem("siduo.settings") ?? "{}",
     );
     expect(stored.version).toBe(1);
     expect(stored.values.chatWidth).toBe(720);
@@ -105,11 +105,11 @@ describe("preferences", () => {
   it("persists chat width and font size", () => {
     setChatWidth(720);
     expect(getChatWidth()).toBe(720);
-    expect(window.localStorage.getItem("zoder.chatWidth")).toBe("720");
+    expect(window.localStorage.getItem("siduo.chatWidth")).toBe("720");
 
     setFontSize("large");
     expect(getFontSize()).toBe("large");
-    expect(window.localStorage.getItem("zoder.fontSize")).toBe("large");
+    expect(window.localStorage.getItem("siduo.fontSize")).toBe("large");
     expect(document.documentElement.style.fontSize).toBe("18px");
   });
 
@@ -122,16 +122,16 @@ describe("preferences", () => {
     expect(getShowThinking()).toBe(false);
     setShowThinking(true);
     expect(getShowThinking()).toBe(true);
-    expect(window.localStorage.getItem("zoder.showThinking")).toBe("true");
+    expect(window.localStorage.getItem("siduo.showThinking")).toBe("true");
   });
 
   it("defaults the prompt language off and persists the choice", () => {
     expect(getPromptLanguage()).toBe("off");
     setPromptLanguage("zh");
     expect(getPromptLanguage()).toBe("zh");
-    expect(window.localStorage.getItem("zoder.promptLanguage")).toBe("zh");
+    expect(window.localStorage.getItem("siduo.promptLanguage")).toBe("zh");
     const stored = JSON.parse(
-      window.localStorage.getItem("zoder.settings") ?? "{}",
+      window.localStorage.getItem("siduo.settings") ?? "{}",
     );
     expect(stored.values.promptLanguage).toBe("zh");
   });
@@ -140,7 +140,7 @@ describe("preferences", () => {
     expect(getExportFormat()).toBe("markdown");
     setExportFormat("json");
     expect(getExportFormat()).toBe("json");
-    expect(window.localStorage.getItem("zoder.exportFormat")).toBe("json");
+    expect(window.localStorage.getItem("siduo.exportFormat")).toBe("json");
   });
 
   it("persists guardrail settings and clearing a budget", () => {
@@ -154,10 +154,10 @@ describe("preferences", () => {
     expect(getGuardrailsEnabled()).toBe(false);
     expect(getSessionBudgetUsd()).toBe(5);
     expect(getTurnBudgetUsd()).toBe(0.5);
-    expect(window.localStorage.getItem("zoder.sessionBudgetUsd")).toBe("5");
+    expect(window.localStorage.getItem("siduo.sessionBudgetUsd")).toBe("5");
 
     setSessionBudgetUsd(null);
     expect(getSessionBudgetUsd()).toBeNull();
-    expect(window.localStorage.getItem("zoder.sessionBudgetUsd")).toBeNull();
+    expect(window.localStorage.getItem("siduo.sessionBudgetUsd")).toBeNull();
   });
 });

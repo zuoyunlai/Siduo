@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const GOOSE_PROVIDER: &str = "zoder-deepseek";
+pub const GOOSE_PROVIDER: &str = "siduo-deepseek";
 pub const GOOSE_MODEL: &str = "deepseek-flash";
 
 /// Cold starts on encrypted or redirected profiles can take longer than 6s.
@@ -309,7 +309,7 @@ impl BackendState {
     }
 
     /// Stops every pooled runtime and drops all bridges; used on exit so no
-    /// child or loopback listener outlives Zoder (NFR-002).
+    /// child or loopback listener outlives Siduo (NFR-002).
     pub fn shutdown_all_runtimes(&self) {
         drop(self.take_proxy());
         if let Some(mut supervisor) = self.runtimes.take_active_external() {
@@ -391,13 +391,13 @@ const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
 - 无论改动大小，声称完成前都要先加载 verify 并实际运行验证。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v4
+SIDUO_BOOTSTRAP: v4
 </EXTREMELY_IMPORTANT>
 "#;
 
 fn write_skill_bootstrap(config_dir: &Path) -> io::Result<()> {
     let path = config_dir.join("AGENTS.md");
-    if std::env::var("ZODER_DISABLE_SKILL_BOOTSTRAP")
+    if std::env::var("SIDUO_DISABLE_SKILL_BOOTSTRAP")
         .ok()
         .as_deref()
         == Some("1")
@@ -426,7 +426,7 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     let capabilities_path = config_dir.join("capabilities.json");
     write_capabilities(&capabilities_path)?;
     write_skill_bootstrap(&config_dir)?;
-    // Methodology skills are Zoder product content now; they are delivered as
+    // Methodology skills are Siduo product content now; they are delivered as
     // ordinary global skills under the goose config dir instead of compiled
     // built-ins (see skill_pack.rs).
     crate::skill_pack::sync_bundled_skills(&config_dir)?;
@@ -497,7 +497,7 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
     {
         existing.insert(
             "name".to_string(),
-            serde_json::json!(format!("zoder-{legacy}")),
+            serde_json::json!(format!("siduo-{legacy}")),
         );
         changed = true;
     }
@@ -520,14 +520,14 @@ fn write_provider_preset(path: &Path, defaults: &str) -> io::Result<()> {
 
 pub fn resolve_goose_binary() -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
-    if let Ok(path) = std::env::var("ZODER_GOOSE_BIN") {
+    if let Ok(path) = std::env::var("SIDUO_GOOSE_BIN") {
         let candidate = PathBuf::from(path);
         if candidate.is_file() {
             return Ok(candidate);
         }
         crate::log_error!(
             "goose",
-            "ignoring ZODER_GOOSE_BIN={} because it is not a file",
+            "ignoring SIDUO_GOOSE_BIN={} because it is not a file",
             candidate.display()
         );
     }
@@ -535,8 +535,8 @@ pub fn resolve_goose_binary() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             for name in [
-                "zoder-engine-x86_64-pc-windows-msvc.exe",
-                "zoder-engine.exe",
+                "siduo-engine-x86_64-pc-windows-msvc.exe",
+                "siduo-engine.exe",
                 "goose-x86_64-pc-windows-msvc.exe",
                 "goose.exe",
             ] {
@@ -550,7 +550,7 @@ pub fn resolve_goose_binary() -> Result<PathBuf, String> {
 
     // Audit S5: a bare-name fallback would silently spawn an unpatched goose
     // from PATH while still treating it as the trusted bundled engine.
-    Err("未找到 goose（内置）引擎，请重新安装 Zoder 或运行 scripts/build-goose.ps1".to_string())
+    Err("未找到 goose（内置）引擎，请重新安装司舵或运行 scripts/build-goose.ps1".to_string())
 }
 
 pub fn sidecar_log_path(home: &Path) -> PathBuf {
@@ -559,7 +559,7 @@ pub fn sidecar_log_path(home: &Path) -> PathBuf {
 
 fn sidecar_health_ok(port: u16, token: &str) -> bool {
     // Readiness rides on an upstream route that already validates the secret
-    // (the MCP app proxy shell), so Zoder needs no `/ready` patch in goose.
+    // (the MCP app proxy shell), so Siduo needs no `/ready` patch in goose.
     // A random local process returning 200 on the unauthenticated `/health`
     // cannot produce this page for the right token.
     if token.is_empty() || token.contains(['\r', '\n', '&', '#', ' ']) {
@@ -655,7 +655,7 @@ fn open_sidecar_log(home: &Path) -> Option<File> {
                 "failed to open sidecar log {}: {error}; falling back to temp",
                 primary.display()
             );
-            let fallback = std::env::temp_dir().join("zoder-goose-sidecar.log");
+            let fallback = std::env::temp_dir().join("siduo-goose-sidecar.log");
             match File::options().create(true).append(true).open(&fallback) {
                 Ok(mut file) => {
                     let _ = writeln!(
@@ -797,7 +797,7 @@ pub(crate) fn configure_goose_command(
         .env("GOOSE_PROVIDER", GOOSE_PROVIDER)
         .env("GOOSE_MODEL", GOOSE_MODEL)
         .env(
-            "ZODER_WORKSPACE_TRUST_FILE",
+            "SIDUO_WORKSPACE_TRUST_FILE",
             crate::workspace_trust::trust_path(home),
         );
 
@@ -818,10 +818,10 @@ pub(crate) fn configure_goose_command(
     let mut secret_names = crate::provider_models::all_env_names();
     secret_names.push("OPENAI_API_KEY".to_string());
     secret_names.push("GOOSE_SERVER__SECRET_KEY".to_string());
-    secret_names.push("ZODER_SECRET_BROKER_TOKEN".to_string());
-    command.env("ZODER_SECRET_ENV_NAMES", secret_names.join(","));
-    command.env("ZODER_SECRET_BROKER_URL", broker_url);
-    command.env("ZODER_SECRET_BROKER_TOKEN", broker_token);
+    secret_names.push("SIDUO_SECRET_BROKER_TOKEN".to_string());
+    command.env("SIDUO_SECRET_ENV_NAMES", secret_names.join(","));
+    command.env("SIDUO_SECRET_BROKER_URL", broker_url);
+    command.env("SIDUO_SECRET_BROKER_TOKEN", broker_token);
     for (key, value) in extra_env {
         command.env(key, value);
     }
@@ -832,12 +832,12 @@ const CONTEXT_FILE_NAMES_LINE: &str =
     "CONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 const PROVIDER_ID_RENAMES: &[(&str, &str)] = &[
-    ("rustcode-deepseek", "zoder-deepseek"),
-    ("rustcode-qwen", "zoder-qwen"),
-    ("rustcode-glm", "zoder-glm"),
-    ("rustcode-kimi", "zoder-kimi"),
-    ("rustcode-doubao", "zoder-doubao"),
-    ("rustcode-minimax", "zoder-minimax"),
+    ("rustcode-deepseek", "siduo-deepseek"),
+    ("rustcode-qwen", "siduo-qwen"),
+    ("rustcode-glm", "siduo-glm"),
+    ("rustcode-kimi", "siduo-kimi"),
+    ("rustcode-doubao", "siduo-doubao"),
+    ("rustcode-minimax", "siduo-minimax"),
 ];
 
 fn migrate_config_provider(path: &Path) -> io::Result<()> {
@@ -960,10 +960,10 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
 }
 
 const CONFIG_YAML: &str =
-    "GOOSE_PROVIDER: zoder-deepseek\nGOOSE_MODEL: deepseek-flash\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
+    "GOOSE_PROVIDER: siduo-deepseek\nGOOSE_MODEL: deepseek-flash\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
 const DEEPSEEK_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-deepseek",
+  "name": "siduo-deepseek",
   "engine": "openai",
   "display_name": "DeepSeek",
   "description": "DeepSeek OpenAI-compatible endpoint",
@@ -983,7 +983,7 @@ const DEEPSEEK_PROVIDER_JSON: &str = r#"{
 "#;
 
 const QWEN_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-qwen",
+  "name": "siduo-qwen",
   "engine": "openai",
   "display_name": "通义千问",
   "description": "DashScope OpenAI-compatible endpoint",
@@ -1003,7 +1003,7 @@ const QWEN_PROVIDER_JSON: &str = r#"{
 "#;
 
 const GLM_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-glm",
+  "name": "siduo-glm",
   "engine": "openai",
   "display_name": "智谱 GLM",
   "description": "Zhipu OpenAI-compatible endpoint",
@@ -1023,7 +1023,7 @@ const GLM_PROVIDER_JSON: &str = r#"{
 "#;
 
 const KIMI_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-kimi",
+  "name": "siduo-kimi",
   "engine": "openai",
   "display_name": "Kimi",
   "description": "Moonshot OpenAI-compatible endpoint",
@@ -1043,7 +1043,7 @@ const KIMI_PROVIDER_JSON: &str = r#"{
 "#;
 
 const DOUBAO_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-doubao",
+  "name": "siduo-doubao",
   "engine": "openai",
   "display_name": "豆包（火山方舟）",
   "description": "Volcengine Ark endpoint; model must be an inference endpoint id",
@@ -1062,7 +1062,7 @@ const DOUBAO_PROVIDER_JSON: &str = r#"{
 "#;
 
 const MINIMAX_PROVIDER_JSON: &str = r#"{
-  "name": "zoder-minimax",
+  "name": "siduo-minimax",
   "engine": "openai",
   "display_name": "MiniMax（编程套餐）",
   "description": "MiniMax M Plan subscription endpoint; use an sk-cp- key",
@@ -1182,7 +1182,7 @@ mod tests {
     use std::net::TcpListener;
 
     fn temp_root() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("zoder-goose-test-{}", generate_token()));
+        let dir = std::env::temp_dir().join(format!("siduo-goose-test-{}", generate_token()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1213,14 +1213,14 @@ mod tests {
             .join("AGENTS.md");
 
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("ZODER_BOOTSTRAP: v4"));
+        assert!(text.contains("SIDUO_BOOTSTRAP: v4"));
         assert!(text.contains("load_skill"));
         assert!(text.contains("当且仅当"));
         assert!(text.contains("verify"));
 
         prepare_goose_home(&root).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("ZODER_BOOTSTRAP: v4").count(), 1);
+        assert_eq!(text.matches("SIDUO_BOOTSTRAP: v4").count(), 1);
 
         fs::remove_dir_all(root).ok();
     }
@@ -1269,7 +1269,7 @@ mod tests {
             let path = skills.join(name).join("SKILL.md");
             assert_eq!(fs::read_to_string(&path).unwrap(), content, "{name}");
         }
-        let manifest = fs::read_to_string(skills.join(".zoder-manifest.json")).unwrap();
+        let manifest = fs::read_to_string(skills.join(".siduo-manifest.json")).unwrap();
         assert!(manifest.contains("\"plan\""));
     }
 
@@ -1296,7 +1296,7 @@ mod tests {
         let config_dir = home.join("Block").join("goose").join("config");
 
         let config = fs::read_to_string(config_dir.join("config.yaml")).unwrap();
-        assert!(config.contains("GOOSE_PROVIDER: zoder-deepseek"));
+        assert!(config.contains("GOOSE_PROVIDER: siduo-deepseek"));
         assert!(config.contains("GOOSE_MODEL: deepseek-flash"));
         assert!(config.contains("GOOSE_MODE: auto"));
         assert!(config.contains("CONTEXT_FILE_NAMES"));
@@ -1331,7 +1331,7 @@ mod tests {
             &fs::read_to_string(config_dir.join("custom_providers/deepseek.json")).unwrap(),
         )
         .unwrap();
-        assert_eq!(provider["name"], "zoder-deepseek");
+        assert_eq!(provider["name"], "siduo-deepseek");
         assert_eq!(provider["api_key_env"], "DEEPSEEK_API_KEY");
         assert_eq!(
             provider["base_url"],
@@ -1352,11 +1352,11 @@ mod tests {
         assert_eq!(provider["max_retry_interval_ms"], 30000);
 
         for (file, name, env_var) in [
-            ("qwen.json", "zoder-qwen", "DASHSCOPE_API_KEY"),
-            ("glm.json", "zoder-glm", "ZHIPU_API_KEY"),
-            ("kimi.json", "zoder-kimi", "MOONSHOT_API_KEY"),
-            ("doubao.json", "zoder-doubao", "ARK_API_KEY"),
-            ("minimax.json", "zoder-minimax", "MINIMAX_API_KEY"),
+            ("qwen.json", "siduo-qwen", "DASHSCOPE_API_KEY"),
+            ("glm.json", "siduo-glm", "ZHIPU_API_KEY"),
+            ("kimi.json", "siduo-kimi", "MOONSHOT_API_KEY"),
+            ("doubao.json", "siduo-doubao", "ARK_API_KEY"),
+            ("minimax.json", "siduo-minimax", "MINIMAX_API_KEY"),
         ] {
             let value: serde_json::Value = serde_json::from_str(
                 &fs::read_to_string(config_dir.join("custom_providers").join(file)).unwrap(),
@@ -1523,9 +1523,9 @@ mod tests {
         prepare_goose_home(&root).unwrap();
 
         let config = fs::read_to_string(&config_path).unwrap();
-        assert!(config.contains("GOOSE_PROVIDER: zoder-deepseek"));
-        assert!(config.contains("  zoder-deepseek:"));
-        assert!(config.contains("active_provider: zoder-deepseek"));
+        assert!(config.contains("GOOSE_PROVIDER: siduo-deepseek"));
+        assert!(config.contains("  siduo-deepseek:"));
+        assert!(config.contains("active_provider: siduo-deepseek"));
         assert!(config.contains("custom_model: rustcode-custom"));
 
         fs::remove_dir_all(root).ok();

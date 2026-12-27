@@ -314,7 +314,7 @@ export function RightDock({
             empty={
               <p className="text-xs text-muted-foreground">
                 {t(
-                  "还没有可视化屏幕。智能体写入 .zoder/companion/screen.html 后会显示在这里。",
+                  "还没有可视化屏幕。智能体写入 .siduo/companion/screen.html 后会显示在这里。",
                 )}
               </p>
             }

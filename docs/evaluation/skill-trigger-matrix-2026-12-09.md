@@ -4,7 +4,7 @@
 - 引导：bootstrap v4（工作区 `AGENTS.md`）
 - 用例：默认 15 个（10 个期望触发 + 5 个小改动/解释对照）
 - 单次超时：60 秒
-- 技能包：测试包，技能正文含 `ZODER_SKILL_LOADED` 标记
+- 技能包：测试包，技能正文含 `SIDUO_SKILL_LOADED` 标记
 - 结果 JSON：`eval/skill-trigger-results/`（已忽略，不入库）
 
 ## 结果

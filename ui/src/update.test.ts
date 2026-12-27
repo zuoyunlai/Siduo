@@ -92,8 +92,8 @@ describe("fetchLatestRelease", () => {
       status: 200,
       json: async () => ({
         tag_name: "v0.2.0",
-        html_url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.2.0",
-        name: "Zoder 0.2.0",
+        html_url: "https://github.com/zuoyunlai/Siduo/releases/tag/v0.2.0",
+        name: "Siduo 0.2.0",
         body: "更新内容",
         published_at: "2026-12-06T00:00:00Z",
       }),
@@ -102,13 +102,13 @@ describe("fetchLatestRelease", () => {
     const release = await fetchLatestRelease(fetcher);
 
     expect(fetcher).toHaveBeenCalledWith(
-      "https://api.github.com/repos/zuoyunlai/Zoder/releases/latest",
+      "https://api.github.com/repos/zuoyunlai/Siduo/releases/latest",
       expect.objectContaining({ headers: expect.any(Object) }),
     );
     expect(release).toEqual({
       version: "0.2.0",
-      url: "https://github.com/zuoyunlai/Zoder/releases/tag/v0.2.0",
-      name: "Zoder 0.2.0",
+      url: "https://github.com/zuoyunlai/Siduo/releases/tag/v0.2.0",
+      name: "Siduo 0.2.0",
       notes: "更新内容",
       publishedAt: "2026-12-06T00:00:00Z",
       installable: false,

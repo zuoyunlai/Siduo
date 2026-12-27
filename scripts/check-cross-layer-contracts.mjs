@@ -5,7 +5,7 @@
 // 1. Feature switches: `ui/src/features.ts` (`FEATURE_DEFINITIONS`, id +
 //    defaultValue) must match Rust's `DEFAULTS` in `features.rs`, which is the
 //    gate used by Tauri commands.
-// 2. Thread wire shape: the fields of `ZoderThread` / `ThreadsFile` in
+// 2. Thread wire shape: the fields of `SiduoThread` / `ThreadsFile` in
 //    `ui/src/threads.ts` must match the serde structs in `thread_store.rs`
 //    (camelCase on the wire).
 //
@@ -118,7 +118,7 @@ function topLevelFields(body) {
 
 export function parseUiThreadTypes(source) {
   return {
-    ZoderThread: topLevelFields(interfaceBody(source, "ZoderThread")),
+    SiduoThread: topLevelFields(interfaceBody(source, "SiduoThread")),
     ThreadsFile: topLevelFields(interfaceBody(source, "ThreadsFile")),
   };
 }
@@ -139,7 +139,7 @@ export function parseRustThreadTypes(source) {
       (match) => toCamel(match[1]),
     );
   return {
-    ZoderThread: fieldsOf("ZoderThread"),
+    SiduoThread: fieldsOf("SiduoThread"),
     ThreadsFile: fieldsOf("ThreadsFile"),
   };
 }
@@ -197,14 +197,14 @@ export function checkCrossLayerContracts({ uiFeatures, rustFeatures, uiThreads, 
 
   const uiThreadTypes = parseUiThreadTypes(uiThreads);
   const rustThreadTypes = parseRustThreadTypes(rustThreads);
-  for (const name of ["ZoderThread", "ThreadsFile"]) {
+  for (const name of ["SiduoThread", "ThreadsFile"]) {
     compareNamedSet(`threads.${name}`, uiThreadTypes[name], rustThreadTypes[name], errors);
   }
   return {
     errors,
     featureCount: uiFeatureEntries.length,
     threadCounts: {
-      ZoderThread: uiThreadTypes.ZoderThread.length,
+      SiduoThread: uiThreadTypes.SiduoThread.length,
       ThreadsFile: uiThreadTypes.ThreadsFile.length,
     },
   };
@@ -242,7 +242,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   console.log(
     `cross-layer-contracts ok: ${result.featureCount} feature flags, ` +
-      `ZoderThread ${result.threadCounts.ZoderThread} fields, ` +
+      `SiduoThread ${result.threadCounts.SiduoThread} fields, ` +
       `ThreadsFile ${result.threadCounts.ThreadsFile} fields`,
   );
 }

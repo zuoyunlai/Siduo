@@ -3,7 +3,7 @@ name: sdd
 description: 当执行多任务实现计划，或需要在上下文压缩后恢复任务状态时使用。
 ---
 
-在项目根目录维护 `.zoder/sdd/ledger.json`，作为跨轮次、跨压缩的任务账本。
+在项目根目录维护 `.siduo/sdd/ledger.json`，作为跨轮次、跨压缩的任务账本。
 
 格式：
 
@@ -20,7 +20,7 @@ description: 当执行多任务实现计划，或需要在上下文压缩后恢�
       "base": "起始 commit",
       "head": "结束 commit",
       "review": "pending|clean|issues",
-      "brief": ".zoder/sdd/tasks/<id>.brief.md",
+      "brief": ".siduo/sdd/tasks/<id>.brief.md",
       "notes": "简短说明"
     }
   ]
@@ -36,12 +36,12 @@ description: 当执行多任务实现计划，或需要在上下文压缩后恢�
 
 ## 任务简报
 
-开始一个任务前，把该任务写成 `.zoder/sdd/tasks/<id>.brief.md`：目标、涉及文件、
+开始一个任务前，把该任务写成 `.siduo/sdd/tasks/<id>.brief.md`：目标、涉及文件、
 接口/类型、验收标准、验证命令。派发实现者时只给这个文件路径，不粘贴整份计划；
-账本任务加上 `"brief": ".zoder/sdd/tasks/<id>.brief.md"`。
+账本任务加上 `"brief": ".siduo/sdd/tasks/<id>.brief.md"`。
 
 ## 审查包
 
-实现完成后，把 `base` / `head` commit 写进账本任务；在 Zoder 的任务账本里点
-“生成审查包”，应用会写出 `.zoder/sdd/reviews/<id>.review.md`。审查者只读该文件，
+实现完成后，把 `base` / `head` commit 写进账本任务；在司舵的任务账本里点
+“生成审查包”，应用会写出 `.siduo/sdd/reviews/<id>.review.md`。审查者只读该文件，
 不要把 diff 贴回主上下文。审查结论写入账本 `review` 字段。

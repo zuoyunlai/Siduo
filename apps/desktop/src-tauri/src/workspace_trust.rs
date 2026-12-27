@@ -354,7 +354,7 @@ mod tests {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let root = std::env::temp_dir().join(format!(
-            "zoder-workspace-trust-{}-{}-{sequence}",
+            "siduo-workspace-trust-{}-{}-{sequence}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -630,10 +630,10 @@ mod tests {
                 "apply_plan",
             ),
             (
-                "zoder_stub_sync",
-                command_body(&library, "pub fn zoder_stub_sync("),
+                "siduo_stub_sync",
+                command_body(&library, "pub fn siduo_stub_sync("),
                 "require_trusted_library_workspace",
-                "sync_zoder_stub",
+                "sync_siduo_stub",
             ),
             (
                 "lsp_diagnostics",

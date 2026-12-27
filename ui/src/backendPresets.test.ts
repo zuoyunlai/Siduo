@@ -134,10 +134,10 @@ describe("BACKEND_PRESETS", () => {
     }
   });
 
-  it("carries no credential or Zoder-owned field", () => {
+  it("carries no credential or Siduo-owned field", () => {
     for (const preset of BACKEND_PRESETS) {
       const text = JSON.stringify(preset).toLowerCase();
-      expect(text).not.toMatch(/zoder_|secret|token|api_key|apikey|password/);
+      expect(text).not.toMatch(/siduo_|secret|token|api_key|apikey|password/);
     }
   });
 

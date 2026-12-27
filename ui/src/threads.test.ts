@@ -6,7 +6,7 @@ import {
   setThreadBinding,
   upsertThread,
   type ThreadsFile,
-  type ZoderThread,
+  type SiduoThread,
 } from "./threads";
 
 const invokeMock = vi.fn();
@@ -16,7 +16,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
 }));
 
-const SAMPLE: ZoderThread = {
+const SAMPLE: SiduoThread = {
   threadId: "t1",
   backendId: "bundled",
   workspace: "C:\\work",

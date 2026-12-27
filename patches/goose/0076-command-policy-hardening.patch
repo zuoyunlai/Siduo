@@ -228,11 +228,11 @@ index c1fe46a..41e6161 100644
 +/// Runtime rules learned from "always allow / deny" approvals. Kept out of
 +/// the human rule file so an approval can never rewrite human policy.
 +const LEARNED_RULES_FILE: &str = "command_rules_learned.yaml";
-+/// Project rules live in `.zoder/`. `.rustcode/` is the pre-2026-12
++/// Project rules live in `.siduo/`. `.rustcode/` is the pre-2026-12
 +/// directory name and is read only as a fallback: the desktop README
-+/// documented `.zoder` while the engine read `.rustcode`, so rules placed
++/// documented `.siduo` while the engine read `.rustcode`, so rules placed
 +/// per the docs silently never applied (audit S2).
-+const PROJECT_RULES_DIR: &str = ".zoder";
++const PROJECT_RULES_DIR: &str = ".siduo";
 +const LEGACY_PROJECT_RULES_DIR: &str = ".rustcode";
  const MAX_RULES_BYTES: u64 = 64 * 1024;
  const MAX_LEARNED_PATTERN: usize = 4;
@@ -495,7 +495,7 @@ index c1fe46a..41e6161 100644
  
 +
 +    #[test]
-+    fn project_rules_read_zoder_first_with_legacy_fallback() {
++    fn project_rules_read_siduo_first_with_legacy_fallback() {
 +        let config = tempfile::tempdir().unwrap();
 +        let workspace = tempfile::tempdir().unwrap();
 +        let manager = CommandPolicyManager::new(config.path().to_path_buf());
@@ -520,9 +520,9 @@ index c1fe46a..41e6161 100644
 +        );
 +
 +        // The primary directory wins once it exists, for a new session snapshot.
-+        std::fs::create_dir_all(workspace.path().join(".zoder")).unwrap();
++        std::fs::create_dir_all(workspace.path().join(".siduo")).unwrap();
 +        write_rules(
-+            &workspace.path().join(".zoder"),
++            &workspace.path().join(".siduo"),
 +            "command_rules.yaml",
 +            "version: 1
 +rules:

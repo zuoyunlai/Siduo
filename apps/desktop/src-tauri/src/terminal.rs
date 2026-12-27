@@ -367,7 +367,7 @@ where
     let mut entries: Vec<(String, OsString)> = vars
         .filter(|(name, _)| {
             let name = name.to_string_lossy();
-            !name.starts_with("ZODER_") && !INTERNAL_ENV_NAMES.contains(&name.as_ref())
+            !name.starts_with("SIDUO_") && !INTERNAL_ENV_NAMES.contains(&name.as_ref())
         })
         .map(|(name, value)| (name.to_string_lossy().into_owned(), value))
         .collect();
@@ -860,7 +860,7 @@ where
         let reader_stop_flag = Arc::clone(&reader_stop);
         let (reader_done_tx, reader_done) = std::sync::mpsc::channel::<()>();
         let reader = std::thread::Builder::new()
-            .name("zoder-terminal-reader".to_string())
+            .name("siduo-terminal-reader".to_string())
             .spawn(move || {
                 let output = SendHandle(reader_output);
                 let mut stderr = reader_stderr;
@@ -969,7 +969,7 @@ where
         let flusher_running = Arc::clone(&running);
         let flusher_exit = Arc::clone(&exit_code);
         std::thread::Builder::new()
-            .name("zoder-terminal-flusher".to_string())
+            .name("siduo-terminal-flusher".to_string())
             .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
             .map_err(|error| {
                 reader_stop.store(true, Ordering::SeqCst);
@@ -1348,7 +1348,7 @@ where
     let pump_child = Arc::clone(child);
     let pump_stop = Arc::clone(stop);
     std::thread::Builder::new()
-        .name("zoder-ssh-reader".to_string())
+        .name("siduo-ssh-reader".to_string())
         .spawn(move || {
             let mut buffer = vec![0u8; READ_CHUNK];
             let mut stdout = stdout;
@@ -1417,7 +1417,7 @@ where
     let flusher_running = Arc::clone(&terminal.running);
     let flusher_exit = Arc::clone(&terminal.exit_code);
     std::thread::Builder::new()
-        .name("zoder-ssh-flusher".to_string())
+        .name("siduo-ssh-flusher".to_string())
         .spawn(move || flush_loop(receiver, on_output, on_exit, flusher_running, flusher_exit))
         .map_err(|error| {
             stop.store(true, Ordering::SeqCst);
@@ -1894,14 +1894,14 @@ mod tests {
     #[test]
     fn sanitizes_the_environment_block() {
         let vars = [
-            ("ZODER_SECRET_BROKER_TOKEN".into(), "secret".into()),
+            ("SIDUO_SECRET_BROKER_TOKEN".into(), "secret".into()),
             ("GOOSE_SERVER__SECRET_KEY".into(), "secret".into()),
             ("PATH".into(), "C:\\bin".into()),
         ];
         let block = sanitized_env_block(vars.into_iter());
         let text = String::from_utf16_lossy(&block);
         assert!(text.contains("PATH=C:\\bin"));
-        assert!(!text.contains("ZODER_"));
+        assert!(!text.contains("SIDUO_"));
         assert!(!text.contains("GOOSE_SERVER__SECRET_KEY"));
     }
 
@@ -2129,7 +2129,7 @@ mod tests {
     #[test]
     fn rejects_invalid_workspaces() {
         assert!(validate_workspace("").is_err());
-        assert!(validate_workspace("C:\\__zoder_missing_workspace__").is_err());
+        assert!(validate_workspace("C:\\__siduo_missing_workspace__").is_err());
     }
 
     #[test]

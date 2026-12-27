@@ -34,7 +34,7 @@ export interface Bootstrap {
   readOnly?: boolean;
 }
 
-const STORAGE_KEY = "zoder.bootstrap";
+const STORAGE_KEY = "siduo.bootstrap";
 
 function httpBaseUrl(acpUrl: string): string {
   return acpUrl.replace(/^ws/, "http");

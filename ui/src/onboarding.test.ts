@@ -24,7 +24,7 @@ describe("onboarding state (P1 T018 / FR-009)", () => {
   });
 
   it("survives corrupt storage by falling back to not shown", () => {
-    localStorage.setItem("zoder.onboarding", "{broken");
+    localStorage.setItem("siduo.onboarding", "{broken");
     expect(loadOnboarding().shown).toBe(false);
   });
 

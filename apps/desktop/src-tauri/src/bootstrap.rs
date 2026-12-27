@@ -142,7 +142,7 @@ pub(crate) trait RestartHost {
 }
 
 pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
-    let mut last_error = String::from("Zoder 后端未能重新启动");
+    let mut last_error = String::from("司舵后端未能重新启动");
     for attempt in 0..3 {
         if host.exiting() {
             return Err("应用正在退出".to_string());
@@ -151,12 +151,12 @@ pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
             host.sleep(std::time::Duration::from_millis(300 * attempt));
         }
         if let Err(error) = host.spawn() {
-            last_error = format!("无法启动 Zoder 后端：{error}");
+            last_error = format!("无法启动司舵后端：{error}");
             continue;
         }
         if let Err(error) = host.record_pid() {
             host.cleanup_child();
-            last_error = format!("无法记录 Zoder 后端进程：{error}");
+            last_error = format!("无法记录司舵后端进程：{error}");
             continue;
         }
         if host.exiting() {
@@ -165,7 +165,7 @@ pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
         }
         let Some(port) = host.wait_ready() else {
             host.cleanup_child();
-            last_error = format!("Zoder 后端未在启动超时内就绪{}", host.exit_detail());
+            last_error = format!("司舵后端未在启动超时内就绪{}", host.exit_detail());
             continue;
         };
         if host.exiting() {
@@ -193,7 +193,7 @@ impl RealRestartHost<'_> {
                 crate::log_error!("backend", "no bundled engine found: {error}");
                 // The restart will fail to spawn and surface the error via
                 // `exit_detail`; there is no sidecar to run without it.
-                std::path::PathBuf::from("zoder-engine-missing")
+                std::path::PathBuf::from("siduo-engine-missing")
             }),
             child: None,
             exit_detail: None,
@@ -516,12 +516,12 @@ pub struct BackendListEntry {
     pub name: String,
     pub transport: backend::BackendTransport,
     pub trusted_hash: Option<String>,
-    /// True only for the goose backend that ships with Zoder.
+    /// True only for the goose backend that ships with Siduo.
     pub builtin: bool,
     /// True when no confirmation is needed: the bundled backend, or a profile
     /// whose stored trusted hash vouches for its current target.
     pub trusted: bool,
-    /// True when Zoder's model-provider page owns this backend's providers and
+    /// True when Siduo's model-provider page owns this backend's providers and
     /// API keys. External backends keep their own provider configuration.
     pub provider_config: bool,
     /// Adapter preset declared by the profile (`goose` for the bundled backend).
@@ -1090,7 +1090,7 @@ fn fail_start(state: &BackendState, expected_apply_epoch: u64, reason: String) -
     reason
 }
 
-/// Stops whatever backend is running and leaves no child of Zoder's behind
+/// Stops whatever backend is running and leaves no child of Siduo's behind
 /// (NFR-002).
 ///
 /// Teardown failures are logged, not propagated: a pid-file or job hiccup must
@@ -2261,7 +2261,7 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-bootstrap-{}-{}-{name}",
+            "siduo-bootstrap-{}-{}-{name}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -2506,7 +2506,7 @@ mod tests {
                 "remote",
                 BackendTransport::WebSocket {
                     url: "wss://agent.example.com/acp".to_string(),
-                    token_ref: Some("zoder.backend.ws.token".to_string()),
+                    token_ref: Some("siduo.backend.ws.token".to_string()),
                 },
             ),
             (
@@ -2514,7 +2514,7 @@ mod tests {
                 "ssh-dev",
                 BackendTransport::Ssh {
                     host: "dev.example.com".to_string(),
-                    user: "zoder".to_string(),
+                    user: "siduo".to_string(),
                     port: 2222,
                     identity_file: None,
                     remote_command: "goose acp".to_string(),
@@ -2580,7 +2580,7 @@ mod tests {
     fn dial_transport(host: &str, port: u16, connect_timeout_ms: u64) -> BackendTransport {
         BackendTransport::Ssh {
             host: host.to_string(),
-            user: "zoder".to_string(),
+            user: "siduo".to_string(),
             port,
             identity_file: None,
             remote_command: "goose acp".to_string(),
@@ -3362,7 +3362,7 @@ mod tests {
     }
 
     /// Every live process named `name`, as `pid:path` lines, read from the OS
-    /// rather than from any of Zoder's own bookkeeping. `Get-Process` with no
+    /// rather than from any of Siduo's own bookkeeping. `Get-Process` with no
     /// match prints nothing, so an empty `Vec` is the scan working and finding
     /// nobody, which is why the callers assert an empty baseline first.
     #[cfg(windows)]
@@ -3402,7 +3402,7 @@ mod tests {
             &id,
             BackendTransport::WebSocket {
                 url: "wss://agent.example.com/acp".to_string(),
-                token_ref: Some("zoder.backend.ws.token".to_string()),
+                token_ref: Some("siduo.backend.ws.token".to_string()),
             },
         );
 
@@ -3458,7 +3458,7 @@ mod tests {
             "remote",
             BackendTransport::WebSocket {
                 url: "wss://agent.example.com/acp".to_string(),
-                token_ref: Some("zoder.backend.remote.ws.token".to_string()),
+                token_ref: Some("siduo.backend.remote.ws.token".to_string()),
             },
         );
         assert_eq!(credential_cleanup_plan(&remote), (Vec::new(), true));
@@ -4295,7 +4295,7 @@ mod tests {
                 "ssh-dev",
                 BackendTransport::Ssh {
                     host: "dev.example.com".to_string(),
-                    user: "zoder".to_string(),
+                    user: "siduo".to_string(),
                     port: 2222,
                     identity_file: None,
                     remote_command: "goose acp".to_string(),
@@ -4411,7 +4411,7 @@ mod tests {
                 "ssh-dev",
                 BackendTransport::Ssh {
                     host: "dev.example.com".to_string(),
-                    user: "zoder".to_string(),
+                    user: "siduo".to_string(),
                     port: 2222,
                     identity_file: None,
                     remote_command: "goose acp".to_string(),

@@ -13,7 +13,7 @@ fn clean_text(value: &str, limit: usize) -> String {
 fn notification_title(value: &str) -> String {
     let title = clean_text(&redact(value), 64);
     if title.trim().is_empty() {
-        "Zoder".to_string()
+        "司舵".to_string()
     } else {
         title
     }
@@ -55,7 +55,7 @@ mod tests {
 
     #[test]
     fn caps_and_strips_control_characters() {
-        assert_eq!(notification_title("  "), "Zoder");
+        assert_eq!(notification_title("  "), "司舵");
         assert_eq!(notification_body("ok\u{7}"), "ok");
         assert_eq!(notification_body(&"x".repeat(300)).chars().count(), 256);
         assert_eq!(notification_title(&"t".repeat(100)).chars().count(), 64);

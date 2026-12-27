@@ -6,7 +6,7 @@ describe("bridgePolicyNotice", () => {
     expect(
       bridgePolicyNotice({
         _meta: {
-          zoder: {
+          siduo: {
             threadId: "th-1",
             bridgePolicy: {
               level: "warning",
@@ -23,16 +23,16 @@ describe("bridgePolicyNotice", () => {
     expect(bridgePolicyNotice(null)).toBeUndefined();
     expect(bridgePolicyNotice({})).toBeUndefined();
     expect(bridgePolicyNotice({ _meta: "x" })).toBeUndefined();
-    expect(bridgePolicyNotice({ _meta: { zoder: { bridgePolicy: {} } } })).toBeUndefined();
+    expect(bridgePolicyNotice({ _meta: { siduo: { bridgePolicy: {} } } })).toBeUndefined();
     expect(
-      bridgePolicyNotice({ _meta: { zoder: { bridgePolicy: { reason: 7 } } } }),
+      bridgePolicyNotice({ _meta: { siduo: { bridgePolicy: { reason: 7 } } } }),
     ).toBeUndefined();
   });
 
   it("truncates an oversized matched token", () => {
     const notice = bridgePolicyNotice({
       _meta: {
-        zoder: {
+        siduo: {
           bridgePolicy: { reason: "destructive-command", matched: "x".repeat(200) },
         },
       },

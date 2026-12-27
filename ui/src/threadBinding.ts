@@ -1,7 +1,7 @@
 /**
- * Stable Zoder thread identity for an ACP session (P0 T007/T008).
+ * Stable Siduo thread identity for an ACP session (P0 T007/T008).
  *
- * The thread id is owned by Zoder and derived from `(backendId, acpSessionId)`
+ * The thread id is owned by Siduo and derived from `(backendId, acpSessionId)`
  * until the thread store hands out its own ids in P1. It is valid for the Rust
  * `thread_store` id rule (ASCII alphanumeric plus `. _ -`, length 1–64) and is
  * deterministic across reloads so attribution survives a reconnect.
@@ -32,7 +32,7 @@ export function isThreadId(value: string): boolean {
   return /^[A-Za-z0-9._-]{1,64}$/.test(value);
 }
 
-/** Pre-allocates a Zoder-owned thread id before session/new (FR-002). */
+/** Pre-allocates a Siduo-owned thread id before session/new (FR-002). */
 export function newThreadId(): string {
   const random =
     typeof globalThis.crypto?.randomUUID === "function"

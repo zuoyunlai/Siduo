@@ -8,7 +8,7 @@
 //! missing `worker_done` fails the attempt, an unverifiable/lost runtime blocks
 //! it instead of failing it, and three consecutive failures open the circuit.
 
-#![allow(dead_code)] // wired into Zoder MCP tools in T041/T042
+#![allow(dead_code)] // wired into Siduo MCP tools in T041/T042
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,7 @@ const MAX_MESSAGES: usize = 200;
 
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-/// Registers the app handle so background Zoder MCP tool calls can wake the UI
+/// Registers the app handle so background Siduo MCP tool calls can wake the UI
 /// immediately instead of waiting for the next poll tick.
 pub fn register_app_handle(handle: tauri::AppHandle) {
     let _ = APP_HANDLE.set(handle);
@@ -1060,7 +1060,7 @@ pub fn orchestration_answer_ask(message_id: String, answer: String) -> Result<Me
 
 #[tauri::command]
 pub fn orchestration_claim_dispatch(dispatch_id: String) -> Result<Option<Dispatch>, String> {
-    crate::features::require(crate::features::ZODER_MCP)?;
+    crate::features::require(crate::features::SIDUO_MCP)?;
     claim_dispatch(
         &crate::data_root()?,
         &dispatch_id,
@@ -1073,7 +1073,7 @@ pub fn orchestration_ack_dispatch(
     dispatch_id: String,
     state: String,
 ) -> Result<Option<Dispatch>, String> {
-    crate::features::require(crate::features::ZODER_MCP)?;
+    crate::features::require(crate::features::SIDUO_MCP)?;
     ack_dispatch(&crate::data_root()?, &dispatch_id, &state)
 }
 
@@ -1105,7 +1105,7 @@ pub fn orchestration_ack_wake(
 
 /// Persistent delegation allowlist (`orchestration-policy.json`, FR-013).
 /// Every target defaults to `delegable: false`; the UI must opt a backend in
-/// explicitly before Zoder MCP `delegate_task` can route to it.
+/// explicitly before Siduo MCP `delegate_task` can route to it.
 pub const POLICY_FILE: &str = "orchestration-policy.json";
 pub const POLICY_VERSION: u32 = 1;
 const POLICY_CORRUPT_PREFIX: &str = "orchestration-policy.corrupt-";
@@ -1127,15 +1127,15 @@ pub struct DelegatePolicyTarget {
 }
 
 fn default_max_children() -> usize {
-    crate::zoder_mcp::MAX_CHILDREN
+    crate::siduo_mcp::MAX_CHILDREN
 }
 
 fn default_max_depth() -> usize {
-    crate::zoder_mcp::MAX_DEPTH
+    crate::siduo_mcp::MAX_DEPTH
 }
 
 fn default_max_concurrency() -> usize {
-    crate::zoder_mcp::MAX_CONCURRENCY
+    crate::siduo_mcp::MAX_CONCURRENCY
 }
 
 /// Configurable delegation limits (FR-014). Defaults remain 8 / 2 / 4.
@@ -1181,7 +1181,7 @@ pub struct DelegatePolicyFile {
     pub targets: Vec<DelegatePolicyTarget>,
     #[serde(default)]
     pub limits: DelegateLimits,
-    /// Explicit opt-in for Zoder MCP cross-backend thread operations
+    /// Explicit opt-in for Siduo MCP cross-backend thread operations
     /// (FR-013). Defaults off; each request re-checks this policy flag.
     #[serde(default)]
     pub allow_cross_backend_threads: bool,
@@ -1301,7 +1301,7 @@ pub fn orchestration_policy_set(
     limits: Option<DelegateLimits>,
     allow_cross_backend_threads: Option<bool>,
 ) -> Result<DelegatePolicyFile, String> {
-    crate::features::require(crate::features::ZODER_MCP)?;
+    crate::features::require(crate::features::SIDUO_MCP)?;
     let root = crate::data_root()?;
     let existing = load_policy(&root).ok();
     let limits = limits
@@ -1321,7 +1321,7 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-orch-{label}-{}-{}",
+            "siduo-orch-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1371,9 +1371,9 @@ mod tests {
         assert_eq!(
             empty.limits,
             DelegateLimits {
-                max_children: crate::zoder_mcp::MAX_CHILDREN,
-                max_depth: crate::zoder_mcp::MAX_DEPTH,
-                max_concurrency: crate::zoder_mcp::MAX_CONCURRENCY,
+                max_children: crate::siduo_mcp::MAX_CHILDREN,
+                max_depth: crate::siduo_mcp::MAX_DEPTH,
+                max_concurrency: crate::siduo_mcp::MAX_CONCURRENCY,
             }
         );
 
@@ -1426,7 +1426,7 @@ mod tests {
         fs::write(policy_path(&root), b"{not-json").unwrap();
         assert!(load_policy(&root).is_err());
         // The MCP server fails closed to an empty allowlist on corrupt policy.
-        assert!(crate::zoder_mcp::load_delegate_targets(&root).is_empty());
+        assert!(crate::siduo_mcp::load_delegate_targets(&root).is_empty());
         let backups = fs::read_dir(&root)
             .unwrap()
             .filter_map(Result::ok)
@@ -1672,7 +1672,7 @@ mod tests {
     #[test]
     fn wake_outbox_claims_once_and_fails_closed_for_missing_parent() {
         let root = temp_root("wake-outbox");
-        let parent = crate::thread_store::ZoderThread {
+        let parent = crate::thread_store::SiduoThread {
             thread_id: "p1".to_string(),
             backend_id: "bundled".to_string(),
             acp_session_id: Some("s1".to_string()),

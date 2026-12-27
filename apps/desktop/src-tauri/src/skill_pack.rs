@@ -1,4 +1,4 @@
-//! Zoder-shipped methodology skills, delivered as ordinary goose global skills.
+//! Siduo-shipped methodology skills, delivered as ordinary goose global skills.
 //!
 //! The seven skills used to live in goose as compiled built-ins (patches
 //! 0054/0056/0058/0059/0064 under `crates/goose/src/skills/builtins/`). They
@@ -8,7 +8,7 @@
 //! as a global skill root, so no goose patch is needed to ship them.
 //!
 //! Ownership rule: a file is only replaced when it is absent or still byte-for-
-//! byte what Zoder last wrote (tracked in `.zoder-manifest.json`). A skill the
+//! byte what Siduo last wrote (tracked in `.siduo-manifest.json`). A skill the
 //! user edited (or created themselves) is left alone.
 
 use std::collections::BTreeMap;
@@ -29,7 +29,7 @@ pub const BUNDLED_SKILLS: [(&str, &str); 7] = [
     ("verify", include_str!("../skills/verify.md")),
 ];
 
-const MANIFEST_NAME: &str = ".zoder-manifest.json";
+const MANIFEST_NAME: &str = ".siduo-manifest.json";
 
 #[derive(Default, Serialize, Deserialize)]
 struct Manifest {
@@ -68,7 +68,7 @@ fn sync_with(config_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
         let previous = manifest.files.get(*name).cloned();
         let new_hash = crate::backend_profile::sha256_hex(bytes);
         let should_write = match (&existing, &previous) {
-            // Absent: first install, or the user deleted it and Zoder restores it.
+            // Absent: first install, or the user deleted it and Siduo restores it.
             (None, _) => true,
             // Present and recorded by us: only rewrite while it is unchanged
             // since our last write (or already the new bytes).
@@ -121,7 +121,7 @@ mod tests {
 
     fn temp_dir(label: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-skill-pack-{label}-{}",
+            "siduo-skill-pack-{label}-{}",
             crate::goose::generate_token()
         ));
         fs::create_dir_all(&dir).unwrap();

@@ -59,12 +59,12 @@
 | `cargo fmt -- --check` | exit 0 |
 | `cargo clippy --all-targets -- -D warnings` | exit 0 |
 | `cargo test` | exit 0，964 通过 / 0 失败 / 10 忽略（原 955 / 9，新增 9） |
-| `powershell -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` | **未能执行**：脚本第 23–26 行检测到 `zoder-desktop` / `zoder-engine` 进程在运行即 throw（Rust 测试要复制 sidecar 需解锁二进制）。未替用户关闭正在使用的 Zoder，改为按该脚本步骤清单逐项单独执行（见下） |
+| `powershell -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` | **未能执行**：脚本第 23–26 行检测到 `siduo-desktop` / `siduo-engine` 进程在运行即 throw（Rust 测试要复制 sidecar 需解锁二进制）。未替用户关闭正在使用的司舵，改为按该脚本步骤清单逐项单独执行（见下） |
 | 逐项替代：`check-model-surface --strict` / `check-capabilities` / `check-backend-contract` / `check-engine-settings` / `check-patch-weight -FailOnRegression` | 全部 exit 0：`no model-visible surfaces changed`；`capabilities in sync`（211/211/211/211）；`7 deep capabilities, 53 patches attributed`；`13 keys`；`result=PASS`（新增私有补丁 0） |
 
 ### 门禁运行记录
 
-- 未执行：完整 `presubmit.ps1`（含 e2e 与 patch 兼容）、`build-goose.ps1` 重建、`test-goose-patches.ps1 -Full`、`cargo deny check`（本机未安装 cargo-deny）。原因：`presubmit.ps1` 因 Zoder 进程在运行在第一步即被拒绝；e2e 需本机 Chrome 且耗时；patch 兼容/重建需拉取 goose 上游；cargo-deny 本机未装（CI 有执行）。`presubmit.ps1` 中除 e2e/patch 兼容外的每个步骤已逐项单独执行并通过。这些应在关闭 Zoder 后由完整 presubmit 或 CI 补齐。
+- 未执行：完整 `presubmit.ps1`（含 e2e 与 patch 兼容）、`build-goose.ps1` 重建、`test-goose-patches.ps1 -Full`、`cargo deny check`（本机未安装 cargo-deny）。原因：`presubmit.ps1` 因司舵进程在运行在第一步即被拒绝；e2e 需本机 Chrome 且耗时；patch 兼容/重建需拉取 goose 上游；cargo-deny 本机未装（CI 有执行）。`presubmit.ps1` 中除 e2e/patch 兼容外的每个步骤已逐项单独执行并通过。这些应在关闭司舵后由完整 presubmit 或 CI 补齐。
 - 本机 `npm audit --prefix ui --registry=https://registry.npmjs.org`：0 vulnerabilities。
 
 ## 变更文件概览

@@ -165,7 +165,7 @@ fn review_package_with_limits(
     }
 
     Ok(ReviewPackage {
-        relative: format!(".zoder/sdd/reviews/{}.review.md", safe_task_id(task_id)),
+        relative: format!(".siduo/sdd/reviews/{}.review.md", safe_task_id(task_id)),
         content,
         truncated: log_truncated || stat_truncated || diff_truncated,
         log_truncated,
@@ -192,7 +192,7 @@ fn ensure_review_directory(
         return Err("工作区不是目录".to_string());
     }
     let mut directory = root.clone();
-    for component in [".zoder", "sdd", "reviews"] {
+    for component in [".siduo", "sdd", "reviews"] {
         let candidate = directory.join(component);
         match fs::symlink_metadata(&candidate) {
             Ok(metadata) => {
@@ -219,7 +219,7 @@ fn ensure_review_directory(
     Ok((root, directory))
 }
 
-/// Writes one review artifact under `.zoder/sdd/reviews/` after the shared
+/// Writes one review artifact under `.siduo/sdd/reviews/` after the shared
 /// directory guards. Both the review package and the acceptance sheet go
 /// through here, so neither can bypass the symlink/junction checks.
 pub(crate) fn write_review_artifact(
@@ -286,7 +286,7 @@ mod tests {
 
     fn unique_root() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "zoder-review-package-{}-{}",
+            "siduo-review-package-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -301,9 +301,9 @@ mod tests {
             .arg(root)
             .args([
                 "-c",
-                "user.name=Zoder Test",
+                "user.name=Siduo Test",
                 "-c",
-                "user.email=test@zoder.local",
+                "user.email=test@siduo.local",
             ])
             .args(args)
             .status()
@@ -352,7 +352,7 @@ mod tests {
         let (root, base, head) = repo_with_two_commits();
         let package = review_package(&root, "task-1", &base, &head).unwrap();
 
-        assert_eq!(package.relative, ".zoder/sdd/reviews/task-1.review.md");
+        assert_eq!(package.relative, ".siduo/sdd/reviews/task-1.review.md");
         assert!(package.content.contains("second"));
         assert!(package.content.contains("a.txt"));
         assert!(package.content.contains("-one"));
@@ -411,11 +411,11 @@ mod tests {
             .unwrap()
             .as_nanos();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-review-junction-outside-{}-{stamp}",
+            "siduo-review-junction-outside-{}-{stamp}",
             std::process::id()
         ));
         fs::create_dir_all(&outside).unwrap();
-        let junction = root.join(".zoder");
+        let junction = root.join(".siduo");
         let created = std::process::Command::new("cmd")
             .args(["/c", "mklink", "/J"])
             .arg(&junction)
@@ -446,7 +446,7 @@ mod tests {
         let (root, base, head) = repo_with_two_commits();
         let result = write_review_package_at(&root, "task 1", &base, &head).unwrap();
 
-        assert_eq!(result.path, ".zoder/sdd/reviews/task-1.review.md");
+        assert_eq!(result.path, ".siduo/sdd/reviews/task-1.review.md");
         assert!(result.bytes > 0);
         let written = fs::read_to_string(root.join(&result.path)).unwrap();
         assert!(written.contains("## 差异"));

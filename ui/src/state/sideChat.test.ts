@@ -123,7 +123,7 @@ describe("side chat", () => {
     expect(
       store.getState().sessions.map((session) => session.sessionId),
     ).toEqual(["s1"]);
-    expect(window.localStorage.getItem("zoder.sideChat.session")).toBe("side1");
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side1");
   });
 
   it("routes side updates into the side transcript only", async () => {
@@ -179,7 +179,7 @@ describe("side chat", () => {
 
     expect(store.getState().sideChat).toBeNull();
     expect(connection.deleted).toEqual(["side1"]);
-    expect(window.localStorage.getItem("zoder.sideChat.session")).toBeNull();
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
   });
 
   it("drops the side chat when the main session switches", async () => {

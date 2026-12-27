@@ -140,7 +140,7 @@ export function resolveSshErrorMessage(
       // No hint that the key was recorded or trusted for the user: the client
       // performs no host-key comparison and never writes known_hosts (T012).
       return t(
-        "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
+        "该主机的密钥未被信任，或与已有记录不一致。司舵不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
       );
     case "remote_command_missing":
       return t(

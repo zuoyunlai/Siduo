@@ -2,7 +2,7 @@
  * The three ports one e2e run needs, resolved from a single env var.
  *
  * The defaults are preview 4173, fake agent 4399 and bridge 4400.
- * `ZODER_E2E_PORT` lets one value move all three listeners off that default
+ * `SIDUO_E2E_PORT` lets one value move all three listeners off that default
  * triple, so two worktrees running the e2e lane in parallel no longer fight
  * over the same ports:
  *
@@ -11,7 +11,7 @@
  * - `<p>,<f>,<b>`      -> the three ports spelled out, in that order
  *
  * One value moves every listener away from the default triple, e.g.
- * `ZODER_E2E_PORT=4520` resolves to 4520/4521/4522. The presubmit script
+ * `SIDUO_E2E_PORT=4520` resolves to 4520/4521/4522. The presubmit script
  * leaves the variable unset unless the caller exports it.
  */
 
@@ -22,13 +22,13 @@ const DEFAULT_BRIDGE_AGENT_PORT = 4400;
 function parsePort(value, label) {
   const port = Number(value);
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
-    throw new Error(`invalid ${label} port in ZODER_E2E_PORT: ${value}`);
+    throw new Error(`invalid ${label} port in SIDUO_E2E_PORT: ${value}`);
   }
   return port;
 }
 
 /**
- * @param {string | undefined | null} raw the raw `ZODER_E2E_PORT` value
+ * @param {string | undefined | null} raw the raw `SIDUO_E2E_PORT` value
  * @returns {{preview: number, fake: number, bridge: number}}
  */
 export function resolvePorts(raw) {
@@ -56,11 +56,11 @@ export function resolvePorts(raw) {
     };
   }
   throw new Error(
-    `ZODER_E2E_PORT must be one port or three comma-separated ports: ${value}`,
+    `SIDUO_E2E_PORT must be one port or three comma-separated ports: ${value}`,
   );
 }
 
-const ports = resolvePorts(process.env.ZODER_E2E_PORT);
+const ports = resolvePorts(process.env.SIDUO_E2E_PORT);
 
 export const PREVIEW_PORT = ports.preview;
 export const FAKE_AGENT_PORT = ports.fake;

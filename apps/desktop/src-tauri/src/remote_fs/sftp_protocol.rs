@@ -50,7 +50,7 @@ pub(crate) const MODE_IFREG: u32 = 0o100000;
 /// OPEN pflags. Only READ is defined here: anything else would be a write.
 pub(crate) const FXF_READ: u32 = 0x0000_0001;
 
-/// Largest packet Zoder will accept from the server. A real v3 packet carries
+/// Largest packet Siduo will accept from the server. A real v3 packet carries
 /// at most a 32 KiB data chunk or a name list, so this is far above any
 /// legitimate reply while still bounding an allocation from a hostile stream.
 pub(crate) const MAX_PACKET_LEN: usize = 128 * 1024;
@@ -59,7 +59,7 @@ pub const MAX_READ_LEN: u32 = 32 * 1024;
 /// Largest directory listing [`decode_names`] will parse. A sanity bound on one
 /// NAME packet; callers pick their own, much smaller, cap.
 pub(crate) const MAX_DIR_ENTRIES: usize = 10_000;
-/// Longest path Zoder will put in a request (POSIX `PATH_MAX`). Without it a
+/// Longest path Siduo will put in a request (POSIX `PATH_MAX`). Without it a
 /// caller could hand us a megabyte-long path whose packet overflows the child's
 /// stdin pipe buffer, and the write would block with nobody draining the other
 /// end.

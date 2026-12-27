@@ -16,11 +16,11 @@ export function bridgePolicyNotice(
   }
   const meta = (request as Record<string, unknown>)._meta;
   if (!meta || typeof meta !== "object" || Array.isArray(meta)) return undefined;
-  const zoder = (meta as Record<string, unknown>).zoder;
-  if (!zoder || typeof zoder !== "object" || Array.isArray(zoder)) {
+  const siduo = (meta as Record<string, unknown>).siduo;
+  if (!siduo || typeof siduo !== "object" || Array.isArray(siduo)) {
     return undefined;
   }
-  const policy = (zoder as Record<string, unknown>).bridgePolicy;
+  const policy = (siduo as Record<string, unknown>).bridgePolicy;
   if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
     return undefined;
   }

@@ -32,7 +32,7 @@ describe("ThemeSettings", () => {
       "true",
     );
     expect(document.documentElement.dataset.palette).toBe("forest");
-    expect(localStorage.getItem("zoder.theme-palette")).toContain("forest");
+    expect(localStorage.getItem("siduo.theme-palette")).toContain("forest");
     expect(screen.getByText("已切换配色：苔绿")).toBeInTheDocument();
   });
 

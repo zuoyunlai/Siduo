@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
-export const OAUTH_EVENT = "zoder://oauth";
+export const OAUTH_EVENT = "siduo://oauth";
 
 export async function listenForOAuthUrls(
   handler: (url: string) => void,

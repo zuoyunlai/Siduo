@@ -98,7 +98,7 @@ export function scheduleRecipe(input: CreateScheduleInput) {
   return {
     version: "1.0.0",
     title: input.id,
-    description: "由 Zoder 创建的定时任务",
+    description: "由司舵创建的定时任务",
     prompt: input.prompt,
   };
 }

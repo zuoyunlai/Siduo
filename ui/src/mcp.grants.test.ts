@@ -122,7 +122,7 @@ describe("legacy MCP migration (P2 T026)", () => {
     // Second run is a no-op; localStorage is untouched for rollback.
     const again = await migrateLegacyMcpServers(call);
     expect(again).toEqual({ migrated: 0, skipped: 0 });
-    const rollback = JSON.parse(localStorage.getItem("zoder.mcpServers") ?? "{}");
+    const rollback = JSON.parse(localStorage.getItem("siduo.mcpServers") ?? "{}");
     expect(rollback.value).toHaveLength(1);
   });
 

@@ -1,4 +1,4 @@
-# Zoder 全仓审计与核实台账（v0.3.1，2026-12-18 ～ 2026-12-19）
+# 司舵全仓审计与核实台账（v0.3.1，2026-12-18 ～ 2026-12-19）
 
 - 基线：`fix/deepseek-preset-and-hook-pairing @ 908e9e4`（v0.3.1 之后），非仅本分支 diff，而是全仓第一方 Rust/React 与 goose 补丁集的风险导向审计
 - 环境：Windows 10.0.26320 x64、Git Bash、Node v24.22.1、rustc 1.100.1 (20ddd0171 2026-11-25)
@@ -55,13 +55,13 @@
 | 既有 SFTP 单测能守住「普通文件可读」 | `remote_fs.rs:1315/1322/1325/1497/1511` 用 `MODE_IFREG \| 0o644` 构造 fixture，即引用被审计的错常量本身 | **自洽全绿**，从未对照真实 `st_mode`，故缺陷长期未被触达 |
 | 2026-12-13 人工验证覆盖了远程文本读取 | `docs/evaluation/remote-workspace-manual-verification-2026-12-13.md:45` 标为「未验证（需人工，附录 A.6）」；其协议探针直接 OPEN/READ，绕过 `fetch_text` 的 `is_file` 闸门 | 该缺陷从未被既有验证触达 |
 | 抽取装置是否逐行等于生产代码 | 16 个抽取区间逐行比对：**0 处不一致**；抽取部分内 `op_deadline = Some` 赋值 **0 处**（唯一一处在装置对照臂） | 唯一 seam 是 `build_sftp_argv` 包装（注入 fixture 的 `IdentityAgent`/`KnownHostsFile`），已记录在侧车 |
-| 「真实桌面进程未启动」是本轮阻塞项 | R5 已启动：真实 Tauri 应用（隔离副本）+ WebView2 160.0.4443.21，页面 `http://tauri.localhost/`，React 生产 bundle 已挂载，关于页显示数据目录 `G:\Zoder\.build\full-audit-20261218\desktop-data` | **阻塞项解除**（限隔离副本，见 §5.1） |
-| F19「preview 失败后静默改查 stable 并显示已是最新」此前仅 mock UI | R5 真实进程：通道下拉与 `zoder.settings.values.updateChannel` 均为 `preview`；`ipc.localhost/check_update` 返回错误串 `"开发构建不支持自动更新"`；随后 `api.github.com/.../releases/latest` HTTP 200（`html_url` 指向 `tag/v0.3.1`）；页面显示「已是最新版本（0.3.1）」，无 `role=alert`、无「下载并安装」 | **升级为真实桌面实测**；但失败触发原因是 debug 守卫，非 preview manifest 404（见 §11.4） |
-| F19「启动自动检查在 preview 通道下仍写 24 h 冷却」此前未实测 | R5：清空 `zoder.updateCheckedAt` 后重载（通道仍 preview），自动检查走 `check_update`→stable feed，写入 `{"version":1,"value":1797614320980}` | **升级为真实桌面实测** |
+| 「真实桌面进程未启动」是本轮阻塞项 | R5 已启动：真实 Tauri 应用（隔离副本）+ WebView2 160.0.4443.21，页面 `http://tauri.localhost/`，React 生产 bundle 已挂载，关于页显示数据目录 `G:\Siduo\.build\full-audit-20261218\desktop-data` | **阻塞项解除**（限隔离副本，见 §5.1） |
+| F19「preview 失败后静默改查 stable 并显示已是最新」此前仅 mock UI | R5 真实进程：通道下拉与 `siduo.settings.values.updateChannel` 均为 `preview`；`ipc.localhost/check_update` 返回错误串 `"开发构建不支持自动更新"`；随后 `api.github.com/.../releases/latest` HTTP 200（`html_url` 指向 `tag/v0.3.1`）；页面显示「已是最新版本（0.3.1）」，无 `role=alert`、无「下载并安装」 | **升级为真实桌面实测**；但失败触发原因是 debug 守卫，非 preview manifest 404（见 §11.4） |
+| F19「启动自动检查在 preview 通道下仍写 24 h 冷却」此前未实测 | R5：清空 `siduo.updateCheckedAt` 后重载（通道仍 preview），自动检查走 `check_update`→stable feed，写入 `{"version":1,"value":1797614320980}` | **升级为真实桌面实测** |
 | F17「卸载后监听计数仍为 1」 | R5 真实进程：对照组 `callbacks.size` 6→7→6（eventId 16/17 均收到 unlisten）；延迟组停在 8（基线 6+2），只发出 `workspace-changed`(18) 的 unlisten，20/21 从未 unlisten；重复 3 轮 8→10→12→14 | **升级为真实桌面实测**，且泄漏量修正为**每轮 2 个**（output 与 exit 各一） |
 | 泄漏的监听是否真的还活着 | R5 收尾：终端功能开关已关、`.xterm` 不在 DOM，`callbacks.has(3557677095)`（terminal://output, eventId 20）与 `has(944433431)`（terminal://exit, eventId 21）仍为 `true` 且类型 `function`；对照组两个 handler 均已移除 | 泄漏是**真实注册态**，不是计数假象 |
-| 隔离副本是否触碰真实用户数据 | 真实 `%LOCALAPPDATA%\Zoder` 最新文件 mtime 仍为 `2026-12-18 19:49:16`（早于本轮运行）；本轮全部写入落在 `desktop-data/`（30 个文件） | 真实 profile 未被修改 |
-| 装置自身是否有缺陷 | 首次启动打开的是 `file:///G:/Zoder/ui/dist/` 目录列表：`tauri-utils` 的 `FrontendDist` 无标签枚举把 `G:/...` 当成 scheme `g:` 的 URL。改回相对 `../../../ui/dist` 后正常 | **装置缺陷，非生产缺陷**；已记录为 seam correction |
+| 隔离副本是否触碰真实用户数据 | 真实 `%LOCALAPPDATA%\Siduo` 最新文件 mtime 仍为 `2026-12-18 19:49:16`（早于本轮运行）；本轮全部写入落在 `desktop-data/`（30 个文件） | 真实 profile 未被修改 |
+| 装置自身是否有缺陷 | 首次启动打开的是 `file:///G:/Siduo/ui/dist/` 目录列表：`tauri-utils` 的 `FrontendDist` 无标签枚举把 `G:/...` 当成 scheme `g:` 的 URL。改回相对 `../../../ui/dist` 后正常 | **装置缺陷，非生产缺陷**；已记录为 seam correction |
 
 ---
 
@@ -88,7 +88,7 @@
 | **R4-6** | **C06 部分实测** | 机器 PATH 顺序 → Git MSYS 客户端，fixture agent 形式下 5 s 超时；System32 前置 → `ok entries=3` | `sftp-real-v3.log`（`C06_client_shadowing`） | 真实 Windows agent 服务与真实密钥属禁止访问范围，产品参数下的必然后果仍未实测，**不计数** |
 | **R5-1** | **真实 Tauri 桌面进程启动** | 隔离副本构建退出码 0（复用 506 个已缓存依赖 rlib，首次 52 s / 修正后 14 s）；应用启动，WebView2 160.0.4443.21 打开 `http://tauri.localhost/`，React 生产 bundle 挂载，关于页数据目录指向隔离根 | `desktop-build.log`、`desktop-build2.log`、`desktop-launch.json`、`r5-probe-01.json`、`desktop-repro-provenance.json` | 226 个文件逐文件复制 + 4 处隔离缝 + 1 处缝修正；**debug 构建**；不是 release 打包产物 |
 | **R5-2** | **F19 真实桌面复现** | 通道 `preview`；`check_update` IPC 返回 `"开发构建不支持自动更新"`；随后 stable feed HTTP 200（`tag/v0.3.1`）；页面「已是最新版本（0.3.1）」，无 alert、无安装按钮、无通道降级提示 | `r5-f19-result.json`、`r5-f19-bodies.json` | 失败触发是 `updater.rs:28-33` 的 debug 守卫；release 下 preview manifest 缺失走同一 UI 路径**未实测** |
-| **R5-3** | **F19 冷却写入实测** | 清空 `zoder.updateCheckedAt` 后重载（通道仍 preview），启动自动检查写入 `{"version":1,"value":1797614320980}`；手动「检查更新」路径不写冷却（实测为 `null`） | `r5-f19-result.json`（`phases.B_startup_cooldown`） | 冷却存于 localStorage，与后端无关；24 h 时长本身未跨日验证 |
+| **R5-3** | **F19 冷却写入实测** | 清空 `siduo.updateCheckedAt` 后重载（通道仍 preview），启动自动检查写入 `{"version":1,"value":1797614320980}`；手动「检查更新」路径不写冷却（实测为 `null`） | `r5-f19-result.json`（`phases.B_startup_cooldown`） | 冷却存于 localStorage，与后端无关；24 h 时长本身未跨日验证 |
 | **R5-4** | **F17 真实桌面复现（含对照组）** | 对照组 `callbacks.size` 6→7→6，eventId 16/17 均 unlisten；延迟组 6→12（在途）→9（卸载）→8（放行），只 unlisten `workspace-changed`(18)；重复 3 轮 8→10→12→14，**每轮净泄漏 2**；收尾功能已关、xterm 不在 DOM，两个 handler 仍注册为 function | `r5-f17-result.json`、`r5-f17-leak-confirm.json` | 延迟由运行时包裹 `window.fetch` 施加（Tauri 2.13 IPC 传输），未改生产源码；泄漏量修正了此前 UI 测试的「1 个」口径 |
 
 **未运行**：真实 provider/付费调用、发布演练、真实 keyring 条目、麦克风/ASR、真实远程主机、更新下载与安装、release 构建下的更新路径、通知与窗口状态恢复、`cargo audit`（本机未装，未擅自安装）、覆盖率与变异测试（无工具配置）。
@@ -199,16 +199,16 @@
 - 现状：
 
 ```rust
-let directory = workspace.join(".zoder").join("sdd").join("reviews");
+let directory = workspace.join(".siduo").join("sdd").join("reviews");
 fs::create_dir_all(&directory)...?;
 let target = workspace.join(&package.relative);
 crate::fsutil::atomic_write(&target, package.content.as_bytes())...?;
 ```
 
-- 触发/后果：`workspace/.zoder` 是指向工作区外的 Windows junction 时，抽取的生产函数**成功返回**，而 `outside/sdd/reviews/audit-task.review.md` 被真实创建 → 违反工作区写入边界；`taskId` 字符过滤挡不住父目录 reparse-point 逃逸。
+- 触发/后果：`workspace/.siduo` 是指向工作区外的 Windows junction 时，抽取的生产函数**成功返回**，而 `outside/sdd/reviews/audit-task.review.md` 被真实创建 → 违反工作区写入边界；`taskId` 字符过滤挡不住父目录 reparse-point 逃逸。
 - 证据：`audit_repro.rs / a09_review_package_follows_workspace_junction_outside`（真实 junction）。
 - 改法：规范化工作区与目标现存祖先，验证最终目录归属；复用仓库现有安全写路径校验，**创建后、写入前重验**，不要只做 lexical join。
-- 验收：正常路径成功；`.zoder/sdd/reviews` 任一父层 junction/symlink 指向外部时拒绝且外部目录未被写入。
+- 验收：正常路径成功；`.siduo/sdd/reviews` 任一父层 junction/symlink 指向外部时拒绝且外部目录未被写入。
 
 #### F11 [P2 · PRIMITIVE] `atomic_write` 在 Windows rename 失败时退化为非原子复制
 
@@ -405,7 +405,7 @@ if attrs.permissions.is_some() && !attrs.is_file() {
 - 证据：**R4 隔离 fixture 实测**（`sftp-real-v3.log` / `F23_read_text_refuses_regular_files`）：服务器对 `hello.txt` 报 `permissions=0o100777`（类型位 `0o100000` = `S_IFREG`），`Attrs::is_file()` 返回 false，`read_text("hello.txt")` 与 `read_text("nested/small.txt")` 均返回 `Err("远程目标不是文件")`。常量级独立证明：`0o100644 → is_file()=false`；`0o10000`（`S_IFIFO`）`→ is_file()=true`；`is_dir()` 用的 `0o40000` 正确。诊断探针 `sftp-probe.log`：`PROBE_STAT permissions=33279=0o100777`、`PROBE_READ_TEXT Err`。
 - 为何长期未被发现：既有单测用**同一个错常量**构造 fixture（`remote_fs.rs:1315`、`:1322`、`:1325`、`:1497`、`:1511` 的 `MODE_IFREG | 0o644`），自洽所以全绿，从未对照真实 `st_mode`。`docs/evaluation/remote-workspace-manual-verification-2026-12-13.md:45` 把界面文本读取标为「未验证（需人工，附录 A.6）」，其协议探针直接 OPEN/READ，**绕过了 `fetch_text` 的 `is_file` 闸门**，因此缺陷从未被触达。
 - 改法：把 `sftp_protocol.rs:46` 改为 `0o100000`；单测改用真实 `st_mode` 字面量（`0o100644` / `0o40755` / `0o120777` / `0o10000`）而不是被审计的常量本身；补「普通文件必须可读、FIFO 必须拒绝」的回归；如需拒绝 FIFO，用显式类型位判断而不是取反 `is_file`。
-- 验收：隔离 fixture 上 `read_text("hello.txt") == "ZODER_REAL_SFTP_中文\n"`；`0o100644 → is_file()=true`、`0o10000 → false`；既有 codec 与 confinement 测试不退化。
+- 验收：隔离 fixture 上 `read_text("hello.txt") == "SIDUO_REAL_SFTP_中文\n"`；`0o100644 → is_file()=true`、`0o10000 → false`；既有 codec 与 confinement 测试不退化。
 
 ### 4.6 更新通道与发布（F19、F20）
 
@@ -415,10 +415,10 @@ if attrs.permissions.is_some() && !attrs.is_file() {
 - 现状：`try { invoke("check_update", { channel }) } catch { /* fall back */ }` 后 `fetch(RELEASE_API /* releases/latest，忽略 channel */)`。
 - 触发/后果：preview manifest 不存在、网络失败、签名/解析错误或 10 s 超时任一发生，而 stable 查询成功 → 用 stable 的结论且**不报告通道错误**；当前版本不低于 stable 时显示“已是最新”，启动检查还据此写入 24 h 冷却。
 - 证据（R5 真实 Tauri 进程，`r5-f19-result.json` / `r5-f19-bodies.json`）：
-  - 在真实设置→关于页把「更新通道」下拉选为「预览版」，`localStorage.zoder.settings.values.updateChannel` 实测为 `preview`。
-  - 点「检查更新」：`http://ipc.localhost/check_update` 传输层 HTTP 200，响应体是错误串 `"开发构建不支持自动更新"`；紧接着 `https://api.github.com/repos/zuoyunlai/Zoder/releases/latest` HTTP 200，`html_url` 指向 `releases/tag/v0.3.1`（**stable**）。
+  - 在真实设置→关于页把「更新通道」下拉选为「预览版」，`localStorage.siduo.settings.values.updateChannel` 实测为 `preview`。
+  - 点「检查更新」：`http://ipc.localhost/check_update` 传输层 HTTP 200，响应体是错误串 `"开发构建不支持自动更新"`；紧接着 `https://api.github.com/repos/zuoyunlai/Siduo/releases/latest` HTTP 200，`html_url` 指向 `releases/tag/v0.3.1`（**stable**）。
   - 页面显示 **「已是最新版本（0.3.1）」**，`role=alert` 为 `null`，无「下载并安装」按钮，也没有任何「已改用稳定版通道」的提示。
-  - 手动检查路径**不写**冷却（实测 `zoder.updateCheckedAt` 为 `null`）；清空冷却后重载页面（通道仍 `preview`），启动自动检查同样走 `check_update`→stable feed，并写入 `{"version":1,"value":1797614320980}`。
+  - 手动检查路径**不写**冷却（实测 `siduo.updateCheckedAt` 为 `null`）；清空冷却后重载页面（通道仍 `preview`），启动自动检查同样走 `check_update`→stable feed，并写入 `{"version":1,"value":1797614320980}`。
   - 早期证据仍保留：`full-audit-updater-20261218.test.ts / C04`；2026-12-18 只读实测 preview `latest.json` 404 / stable 200、`gh release list` 无 preview。
 - 限定：本轮真实进程是 **debug 构建**，`check_update` 的失败来自 `updater.rs:28-33` 的 `ensure_release_build()` 守卫，不是 preview manifest 404。UI 侧缺陷与失败原因无关，已完整复现；**release 构建下由 preview manifest 缺失触发同一路径尚未在真实进程实测**。
 - 改法：回退只在 stable 通道使用；preview 失败返回错误态（或按通道选对应 Releases 查询），且失败不写冷却。先在更新相关规格写明回退口径。
@@ -445,15 +445,15 @@ if attrs.permissions.is_some() && !attrs.is_file() {
 
 ### 5.1 真实桌面进程：已启动隔离副本（原阻塞项解除，范围仍有限）
 
-第五轮之前的阻塞原因（保留作背景）：仓库内没有已构建的 `zoder-desktop.exe`；数据根是 Known Folder `LocalAppData\Zoder`（dirs-sys `SHGetKnownFolderPath`，**不可用环境变量重定向**）；keyring service 名为 `zoder`（旧 `rustcode`）；启动流程含 `kill_stale_sidecar` 与 sessions DB 修复/隔离。直接跑生产二进制会与真实用户数据/凭据共享。
+第五轮之前的阻塞原因（保留作背景）：仓库内没有已构建的 `siduo-desktop.exe`；数据根是 Known Folder `LocalAppData\Siduo`（dirs-sys `SHGetKnownFolderPath`，**不可用环境变量重定向**）；keyring service 名为 `siduo`（旧 `rustcode`）；启动流程含 `kill_stale_sidecar` 与 sessions DB 修复/隔离。直接跑生产二进制会与真实用户数据/凭据共享。
 
 第五轮的解法与实测：
 
-- 把完整生产 crate 逐文件复制到 `.build/full-audit-20261218/desktop-repro`（226 个文件，逐文件 sha256 记录在 `desktop-repro-provenance.json`），只施加 **4 处隔离缝**：数据根提前返回隔离目录、keyring service 改 `zoder-audit-repro`/`-legacy`、单实例互斥量改 `Local\Zoder.AuditRepro.SingleInstance`、`identifier` 改 `com.zoder.auditrepro` 并把资源路径改绝对。**生产源码零改动**（`git status` 仍只有用户既有的 `prompts/session_name.md`）。
-- 复用共享 target 里 506 个已缓存依赖 rlib，`cargo build --offline --features custom-protocol` 退出码 0（首次 52 s，缝修正后 14.11 s）；产物落在共享 `apps/desktop/src-tauri/target/debug/zoder-desktop.exe`（该路径此前无同名二进制，未覆盖既有产物）。未终止无关的 `cargo` PID 7876（实测空闲，CPU 0.65 s）。
+- 把完整生产 crate 逐文件复制到 `.build/full-audit-20261218/desktop-repro`（226 个文件，逐文件 sha256 记录在 `desktop-repro-provenance.json`），只施加 **4 处隔离缝**：数据根提前返回隔离目录、keyring service 改 `siduo-audit-repro`/`-legacy`、单实例互斥量改 `Local\Siduo.AuditRepro.SingleInstance`、`identifier` 改 `com.siduo.auditrepro` 并把资源路径改绝对。**生产源码零改动**（`git status` 仍只有用户既有的 `prompts/session_name.md`）。
+- 复用共享 target 里 506 个已缓存依赖 rlib，`cargo build --offline --features custom-protocol` 退出码 0（首次 52 s，缝修正后 14.11 s）；产物落在共享 `apps/desktop/src-tauri/target/debug/siduo-desktop.exe`（该路径此前无同名二进制，未覆盖既有产物）。未终止无关的 `cargo` PID 7876（实测空闲，CPU 0.65 s）。
 - 以 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9444` 启动，真实 WebView2 160.0.4443.21 打开 `http://tauri.localhost/`，生产 React bundle 挂载；用自写 CDP 客户端（Node 全局 `WebSocket`，**未新增依赖**）驱动真实设置页与右栏终端。
-- 隔离有效性实测：关于页数据目录显示 `G:\Zoder\.build\full-audit-20261218\desktop-data`；真实 `%LOCALAPPDATA%\Zoder` 最新文件 mtime 仍是 `2026-12-18 19:49:16`（早于本轮），本轮写入全部落在隔离根（30 个文件）。收尾已 `taskkill /T` 停止应用，无遗留 fixture 进程。
-- 装置自身缺陷 1 处并已修正：绝对 `G:/Zoder/ui/dist` 被 `tauri-utils` 的无标签 `FrontendDist` 枚举当成 scheme `g:` 的 URL，首次启动打开的是 `file://` 目录列表；改回相对 `../../../ui/dist` 后正常。**这是装置缺陷，不是生产缺陷。**
+- 隔离有效性实测：关于页数据目录显示 `G:\Siduo\.build\full-audit-20261218\desktop-data`；真实 `%LOCALAPPDATA%\Siduo` 最新文件 mtime 仍是 `2026-12-18 19:49:16`（早于本轮），本轮写入全部落在隔离根（30 个文件）。收尾已 `taskkill /T` 停止应用，无遗留 fixture 进程。
+- 装置自身缺陷 1 处并已修正：绝对 `G:/Siduo/ui/dist` 被 `tauri-utils` 的无标签 `FrontendDist` 枚举当成 scheme `g:` 的 URL，首次启动打开的是 `file://` 目录列表；改回相对 `../../../ui/dist` 后正常。**这是装置缺陷，不是生产缺陷。**
 
 仍未完成（不要过度解读）：release 构建下的更新路径与自动更新下载安装、真实 provider 流式与取消、MCP 表单/OAuth、麦克风/ASR、通知、窗口状态恢复、发布演练、真实远程主机。内置浏览器冒烟（R1-4）是 mock 边界，**仍不能当作原生桌面证据**；R5 才是。
 
@@ -511,21 +511,21 @@ if attrs.permissions.is_some() && !attrs.is_file() {
   - 装置缺陷修正记录：`dedent` 拼写错误、s1 误断言「真实文件必须 `is_file()`」（该断言归 F23，从 s1 移除）、F22 三臂原用 `read_text` 会被 F23 提前拒绝（改用 `read_dir`，同为 5 包）、`main` 清空环境变量会丢 fixture 的 `AUDIT_*`（加入 keep 列表）、s8 误把已前置的 PATH 当机器顺序（新增 `AUDIT_ORIGINAL_PATH`）、探针运行覆盖侧车（改为按产物名命名侧车并修复首个侧车）。
   - 成文落盘：本报告第四轮更新 + 台账第 7 条验证记录 + `round4-digest.txt`。
 - **R5（2026-12-19 01:0x–01:3x，本轮）**：
-  - 环境实测先行：仓库无 `zoder-desktop.exe`（`target/debug` 只有 sidecar 与 `cargo test`  harness 二进制）；共享 target 里有 **506 个依赖 rlib / 4.4 GB** 可复用；WebView2 runtime **160.0.4443.21** 已装；`ui/dist` 已构建；真实 `%LOCALAPPDATA%\Zoder` 存在有效数据；`dirs-sys` 走 `SHGetKnownFolderPath`，**环境变量无法重定向数据根** → 必须用源码缝。无关 `cargo` PID 7876 实测为空闲（CPU 0.65 s），`cargo metadata --offline` 60 s 内返回 0，确认包缓存锁空闲；**未终止该进程**。
+  - 环境实测先行：仓库无 `siduo-desktop.exe`（`target/debug` 只有 sidecar 与 `cargo test`  harness 二进制）；共享 target 里有 **506 个依赖 rlib / 4.4 GB** 可复用；WebView2 runtime **160.0.4443.21** 已装；`ui/dist` 已构建；真实 `%LOCALAPPDATA%\Siduo` 存在有效数据；`dirs-sys` 走 `SHGetKnownFolderPath`，**环境变量无法重定向数据根** → 必须用源码缝。无关 `cargo` PID 7876 实测为空闲（CPU 0.65 s），`cargo metadata --offline` 60 s 内返回 0，确认包缓存锁空闲；**未终止该进程**。
   - `prepare-desktop-repro.py`：逐文件复制 **226 个文件** + 硬链接 sidecar，施加 **4 处隔离缝**，写 `desktop-repro-provenance.json`（逐文件 sha256 + 缝前后 sha256 + `production_code_modified:false`）；拒绝覆盖已存在副本。
-  - 首次构建退出码 0（52 s），但启动后 WebView2 打开的是 `file:///G:/Zoder/ui/dist/` **目录列表**。定位为**装置缺陷**：`tauri-utils` 的 `FrontendDist` 是无标签枚举且 `Url(Url)` 在前，绝对盘符路径 `G:/...` 被解析成 scheme `g:` 的 URL。`fix-repro-frontend-dist.py` 改回相对 `../../../ui/dist`（副本与生产 crate 同深度），记录为 seam correction，重建 14 s 退出码 0。
-  - 真实应用启动成功：`http://tauri.localhost/`、标题 `Zoder`、React 生产 bundle 挂载、真实 localStorage 与真实工作区信任提示；关于页数据目录指向隔离根。自写 `cdp.mjs`（Node 全局 `WebSocket`，**未新增依赖**）经 `--remote-debugging-port=9444` 驱动。
+  - 首次构建退出码 0（52 s），但启动后 WebView2 打开的是 `file:///G:/Siduo/ui/dist/` **目录列表**。定位为**装置缺陷**：`tauri-utils` 的 `FrontendDist` 是无标签枚举且 `Url(Url)` 在前，绝对盘符路径 `G:/...` 被解析成 scheme `g:` 的 URL。`fix-repro-frontend-dist.py` 改回相对 `../../../ui/dist`（副本与生产 crate 同深度），记录为 seam correction，重建 14 s 退出码 0。
+  - 真实应用启动成功：`http://tauri.localhost/`、标题 `司舵`、React 生产 bundle 挂载、真实 localStorage 与真实工作区信任提示；关于页数据目录指向隔离根。自写 `cdp.mjs`（Node 全局 `WebSocket`，**未新增依赖**）经 `--remote-debugging-port=9444` 驱动。
   - **F19 真实复现**：真实设置→关于页选「预览版」→点「检查更新」；记录到 `check_update` IPC 错误串 `"开发构建不支持自动更新"`、随后 stable feed HTTP 200（`tag/v0.3.1`）、页面「已是最新版本（0.3.1）」、无 alert/无安装按钮。清空冷却后重载（通道仍 preview）→ 启动自动检查写入 `{"version":1,"value":1797614320980}`；手动路径不写冷却。
   - **F17 真实复现（含对照组）**：对照组 `callbacks.size` 6→7→6 且 eventId 16/17 均 unlisten；延迟组 6→12→9→8，只 unlisten `workspace-changed`(18)，20/21 从未 unlisten；重复 3 轮 8→10→12→14（**每轮 +2**）；收尾功能已关、xterm 不在 DOM，两个 handler 仍注册为 function。泄漏量修正此前 UI 测试的「1 个」口径。
   - 装置缺陷修正记录（本轮 4 处，均属装置而非生产）：绝对 `frontendDist` 被当 URL；`__TAURI_INTERNALS__.callbacks` 是 **Map** 不是普通对象（`Object.keys` 恒为 0，改用 `.size`）；右栏标签是**纯图标按钮**，须按 `aria-label` 而非 `innerText` 定位；两个 `listen` 是**顺序 await**，扣住第一个时第二个尚未发出（等待条件由 `pending>=2` 改为 `>=1`，放行后再等两条都落地）；另有一次 aborted 运行遗留 armed gate 污染对照组，脚本开头强制 `open()+reset()`。
-  - 收尾：`taskkill /T` 停止应用；真实 `%LOCALAPPDATA%\Zoder` 最新 mtime 仍为 `2026-12-18 19:49:16`（未被触碰），本轮写入全在隔离根（30 个文件）；核查残留 powershell 进程归属，确认无 fixture 孤儿进程。`git status` 仍只有用户既有改动，HEAD 仍 `908e9e4`。
+  - 收尾：`taskkill /T` 停止应用；真实 `%LOCALAPPDATA%\Siduo` 最新 mtime 仍为 `2026-12-18 19:49:16`（未被触碰），本轮写入全在隔离根（30 个文件）；核查残留 powershell 进程归属，确认无 fixture 孤儿进程。`git status` 仍只有用户既有改动，HEAD 仍 `908e9e4`。
   - 成文落盘：本报告第五轮更新（§0/§1/§2/§3/§4 F17·F19/§5.1/§7/§8/§9/§11）+ 台账第 8 条验证记录 + `round5-digest.txt`。
 
 ---
 
 ## 8. 复现命令与装置清单
 
-在 `G:/Zoder` 工作目录运行；所有装置只写 `.build/full-audit-20261218/` 下自建路径。
+在 `G:/Siduo` 工作目录运行；所有装置只写 `.build/full-audit-20261218/` 下自建路径。
 
 ```bash
 # R1/R2 UI 观察性复现（runner 只临时复制自己的测试，遇同名已有文件拒绝覆盖）
@@ -562,7 +562,7 @@ MSYS_NO_PATHCONV=1 python .build/full-audit-20261218/ssh-fixture-win-slow.py \
 python .build/full-audit-20261218/prepare-desktop-repro.py     # 226 文件 + 4 处隔离缝；拒绝覆盖
 python .build/full-audit-20261218/fix-repro-frontend-dist.py   # 装置缺陷修正（绝对 frontendDist → 相对）
 (cd .build/full-audit-20261218/desktop-repro && \
-  CARGO_TARGET_DIR=G:/Zoder/apps/desktop/src-tauri/target \
+  CARGO_TARGET_DIR=G:/Siduo/apps/desktop/src-tauri/target \
   cargo build --offline --features custom-protocol)            # → desktop-build.log / desktop-build2.log
 python .build/full-audit-20261218/launch-desktop-repro.py      # CDP 9444 → desktop-launch.json
 
@@ -585,7 +585,7 @@ python .build/full-audit-20261218/stop-desktop-repro.py        # → r5-shutdown
 | `native-source-hashes.json` | 源文件 sha256、抽取区间、省略项（Tauri 命令外壳/事件发射、serde derive、test-only 旧 SSH 后端）与 seam 清单 |
 | `native-repro.log` | R3 原生结果（7/7 + F16 观测行） |
 | `ssh-fixture-wsl.py` | 隔离 sshd：memfd host key/config、`internal-sftp -R`、内存 agent 应答（SSH_AGENTC 11/13 → 12/14） |
-| `ssh-fixture-win.py` | Windows 编排：`\\.\pipe\zoder-audit-memory-<pid>`、真实 `ssh.exe -s ... sftp` 握手、可选审计程序 |
+| `ssh-fixture-win.py` | Windows 编排：`\\.\pipe\siduo-audit-memory-<pid>`、真实 `ssh.exe -s ... sftp` 握手、可选审计程序 |
 | `ssh-smoke-pipefix.log` / `ssh-fixture-server.log` | 成功握手与 sshd VERBOSE 日志（认证、forced-command、正常关闭） |
 | `ssh-smoke.log` / `ssh-smoke-diagnostic.log` | 失败→定位记录（`IdentityAgent` 路径形式） |
 | `audit-findings.json` | 结构化台账（发现/证据/验证/候选/批次/动作声明） |
@@ -620,7 +620,7 @@ python .build/full-audit-20261218/stop-desktop-repro.py        # → r5-shutdown
 - 未访问真实凭据、未触发付费 provider 请求、未安装新依赖、未启动真实服务。
 - 未使用子代理，未做独立子代理复核。
 - 任务自建的预览服务与浏览器标签已停止/关闭；未干扰其他会话的 `cargo` 进程（PID 7876）。
-- R5 启动的是**隔离副本**桌面应用（非生产二进制），收尾已 `taskkill /T` 停止；真实 `%LOCALAPPDATA%\Zoder` 与真实 keyring 条目**未被读写**（最新 mtime 仍为 `2026-12-18 19:49:16`）。
+- R5 启动的是**隔离副本**桌面应用（非生产二进制），收尾已 `taskkill /T` 停止；真实 `%LOCALAPPDATA%\Siduo` 与真实 keyring 条目**未被读写**（最新 mtime 仍为 `2026-12-18 19:49:16`）。
 - R5 未新增任何依赖：CDP 客户端用 Node 内置全局 `WebSocket`；构建 `--offline` 复用既有缓存，未下载 crate。
 - R5 构建产物写入共享 `apps/desktop/src-tauri/target/debug/`（该路径此前无同名二进制，未覆盖既有产物）；隔离缝只改副本，生产源码零改动。
 - 保留用户既有工作：`apps/desktop/src-tauri/prompts/session_name.md`、`.qoder/`、`docs/evaluation/session-title-language-2026-12-18.md`、`docs/specs/session-title-language/`。
@@ -708,21 +708,21 @@ C06_SYSTEM32_FIRST  found="C:\WINDOWS\System32\OpenSSH\ssh.exe" (9.5p2) outcome=
 4 处隔离缝（只改副本，前后 sha256 记录在 `desktop-repro-provenance.json`）：
 
 1. `src/main.rs::data_root()` 提前返回隔离数据根，不走 Known Folder、不做 legacy 迁移；
-2. `src/secrets.rs` 的 `SERVICE`/`LEGACY_SERVICE` 改为 `zoder-audit-repro` / `zoder-audit-repro-legacy`；
-3. `src/platform.rs` 单实例互斥量改为 `Local\Zoder.AuditRepro.SingleInstance`；
-4. `tauri.conf.json` 的 `identifier=com.zoder.auditrepro`、`productName=ZoderAuditRepro`、资源改绝对路径。
+2. `src/secrets.rs` 的 `SERVICE`/`LEGACY_SERVICE` 改为 `siduo-audit-repro` / `siduo-audit-repro-legacy`；
+3. `src/platform.rs` 单实例互斥量改为 `Local\Siduo.AuditRepro.SingleInstance`；
+4. `tauri.conf.json` 的 `identifier=com.siduo.auditrepro`、`productName=SiduoAuditRepro`、资源改绝对路径。
 
 ### 11.2 关键实测数字（全部来自本机 CDP 采集，非推导）
 
 ```
-APP            url=http://tauri.localhost/  version=0.3.1  identifier=com.zoder.auditrepro
-               data_root=G:\Zoder\.build\full-audit-20261218\desktop-data
+APP            url=http://tauri.localhost/  version=0.3.1  identifier=com.siduo.auditrepro
+               data_root=G:\Siduo\.build\full-audit-20261218\desktop-data
                webview2=160.0.4443.21  cdp_port=9444  pid=35120
 
 F19_MANUAL     channel_select=preview  stored=preview  updateCheckedAt(before)=null
                ipc  http://ipc.localhost/check_update              status=200
                     body="开发构建不支持自动更新"
-               http https://api.github.com/repos/zuoyunlai/Zoder/releases/latest  status=200
+               http https://api.github.com/repos/zuoyunlai/Siduo/releases/latest  status=200
                     html_url=.../releases/tag/v0.3.1   (stable)
                claim="已是最新版本（0.3.1）"  alert=null  installButton=false
                updateCheckedAt(after)=null      ← 手动路径不写冷却
@@ -747,7 +747,7 @@ F17_CONFIRM    terminalFeature=false  xtermPresent=false  callbacks.size=14
                has(3557677095)=true type=function   has(944433431)=true type=function
                has(2348920176)=false                has(3404752812)=false
 
-ISOLATION      real %LOCALAPPDATA%\Zoder: 148 files, newest mtime=2026-12-18 19:49:16（早于本轮）
+ISOLATION      real %LOCALAPPDATA%\Siduo: 148 files, newest mtime=2026-12-18 19:49:16（早于本轮）
                audit desktop-data: 30 files（本轮全部写入）
                stopped_at=2026-12-19 01:29:56  taskkill /T pid=35120（子进程 27016,120780）
 ```
@@ -756,7 +756,7 @@ ISOLATION      real %LOCALAPPDATA%\Zoder: 148 files, newest mtime=2026-12-18 19:
 
 - 正常路径的终端监听生命周期**正确**：对照组 mount→unmount 后 `callbacks.size` 回到基线 6，两个 eventId 都收到 unlisten（HTTP 200）。缺陷只在「listen 在途时卸载」这一时序下出现。
 - 手动「检查更新」**不写**冷却（`updateCheckedAt` 保持 `null`）；写冷却只发生在启动自动检查路径。
-- 通道选择确实持久化：下拉与 `zoder.settings.values.updateChannel` 同步为 `preview`，重载后仍是 `preview`——问题不在通道存储，而在失败后的回退口径。
+- 通道选择确实持久化：下拉与 `siduo.settings.values.updateChannel` 同步为 `preview`，重载后仍是 `preview`——问题不在通道存储，而在失败后的回退口径。
 - 隔离缝有效：关于页数据目录/引擎目录/侧车日志全部指向隔离根；真实 profile 的 148 个文件 mtime 未变。
 - 真实 IPC 传输面被正确识别：Tauri 2.13 走 `fetch("http://ipc.localhost/<cmd>")`，`__TAURI_INTERNALS__.invoke` 包装捕获不到任何调用（`invokeCalls=[]`），改用 `window.fetch` 缝后全部捕获，`instrumentErrors=[]`。
 
@@ -774,7 +774,7 @@ ISOLATION      real %LOCALAPPDATA%\Zoder: 148 files, newest mtime=2026-12-18 19:
 - 未修改任何生产代码，未提交、未推送、未发布；隔离缝只落在 `.build/full-audit-20261218/desktop-repro/`。
 - 未新增依赖（CDP 客户端用 Node 内置 `WebSocket`）；构建 `--offline`，未下载 crate。
 - 未终止无关的 `cargo` 进程（PID 7876，实测空闲 CPU 0.65 s）；构建产物写入共享 `target/debug/`，该路径此前无同名二进制。
-- 未访问真实凭据/密钥，未触发付费 provider 请求；真实 `%LOCALAPPDATA%\Zoder` 与真实 keyring 条目未读写。
+- 未访问真实凭据/密钥，未触发付费 provider 请求；真实 `%LOCALAPPDATA%\Siduo` 与真实 keyring 条目未读写。
 - 未做独立子代理复核（`agents_used=false`）。
 
 ---
@@ -787,7 +787,7 @@ ISOLATION      real %LOCALAPPDATA%\Zoder: 148 files, newest mtime=2026-12-18 19:
 
 | 项 | 结果 |
 |---|---|
-| 新增 2 处隔离缝（缝 5/6） | 缝 5：`updater.rs::ensure_release_build()` 改为 `Ok(())`，移除 debug 构建守卫；缝 6：`updater.rs::updater()` 插入 `ZODER_AUDIT_MANIFEST_OVERRIDE` 环境变量，允许本地 fixture 提供 manifest。只改副本，前后 sha256 记录在 `r6_seams.json` |
+| 新增 2 处隔离缝（缝 5/6） | 缝 5：`updater.rs::ensure_release_build()` 改为 `Ok(())`，移除 debug 构建守卫；缝 6：`updater.rs::updater()` 插入 `SIDUO_AUDIT_MANIFEST_OVERRIDE` 环境变量，允许本地 fixture 提供 manifest。只改副本，前后 sha256 记录在 `r6_seams.json` |
 | 自写 manifest fixture | `manifest-fixture.py`：`ThreadingHTTPServer` 在 127.0.0.1:9445，`GET /latest.json` 按运行时模式返回 404 / hang（12 s 后 200）/ malformed（200 "this is not json {{{"）/ newer（有效 manifest version 0.3.2）。日志写入 `manifest-fixture.log` |
 | 6 个实测臂 + 1 个启动冷却臂 | Arm A（真实网络 preview）：`check_update` 报错 `error sending request for url (https://github.com/...)`，回退到 `api.github.com/.../releases/latest` 200，UI「已是最新版本（0.3.1）」，耗时 11157 ms。**触发原因是 10 s 超时**（本机 `github.com:443` 不可达，`api.github.com` 1.2 s 可达） |
 | 手动 vs 启动冷却归属 | `r6-f19-cooldown.mjs`：启动 >60 s 后手动检查，`updateCheckedAt` 保持 `null`。**手动路径不写冷却**，写冷却只发生在启动 3 s 自动检查路径 |
@@ -809,8 +809,8 @@ NETWORK_PROBE    github.com:443 → connect timeout 21 s（不可达）
                        10 s 超时是 F19 的触发原因之一
 
 ARM_A_REAL       channel=preview, fixture=<real network>
-                 check_update body="error sending request for url (https://github.com/zuoyunlai/Zoder/releases/download/preview/latest.json)"
-                 fallback https://api.github.com/repos/zuoyunlai/Zoder/releases/latest 200
+                 check_update body="error sending request for url (https://github.com/zuoyunlai/Siduo/releases/download/preview/latest.json)"
+                 fallback https://api.github.com/repos/zuoyunlai/Siduo/releases/latest 200
                  claim="已是最新版本（0.3.1）"  alert=null  installButton=false
                  elapsed=11157 ms  cooldown=null（手动路径不写）
 
@@ -904,7 +904,7 @@ F14_TEST_2       env_key("AUDIT_F14_FALLTHROUGH_ENV") = "BETA-KEY-0003"
 
 ### 13.4 口径与限定
 
-- F13 的隔离缝 2（keyring service 改为 `zoder-audit-repro`）确保**真实 keyring 条目未被触碰**；测试只写入 dummy 值，只读取布尔值与账号名。
+- F13 的隔离缝 2（keyring service 改为 `siduo-audit-repro`）确保**真实 keyring 条目未被触碰**；测试只写入 dummy 值，只读取布尔值与账号名。
 - F14 的测试在隔离副本上运行，使用隔离数据根（缝 1）与隔离 keyring service（缝 2），**不影响真实 provider 配置与凭据**。
 - F14 的测试证明的是**缺陷存在**，不是**缺陷已修复**；`env_key` 的排序逻辑（PRESETS 位置 → display_name）决定了哪个 provider 的密钥被返回，而不是用户在 UI 的选择。
 - F15（cancel slot 全局可变状态）与 F12（备份块 `let _ =` 吞错误）仍为 SOURCE 级别，未做真实环境复现；代码阅读已足够证明缺陷。

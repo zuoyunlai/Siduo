@@ -109,7 +109,7 @@ index 0000000..63ef11e
 +        return Err(output_error(&root));
 +    }
 +    let repo = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim());
-+    let path = std::env::temp_dir().join(format!("zoder-worktree-{}", uuid::Uuid::now_v7()));
++    let path = std::env::temp_dir().join(format!("siduo-worktree-{}", uuid::Uuid::now_v7()));
 +    let created = Command::new("git")
 +        .arg("-C")
 +        .arg(&repo)
@@ -189,8 +189,8 @@ index 0000000..63ef11e
 +        }
 +        let tmp = tempfile::tempdir().unwrap();
 +        git(&["init", "-q"], tmp.path());
-+        git(&["config", "user.name", "zoder"], tmp.path());
-+        git(&["config", "user.email", "zoder@local"], tmp.path());
++        git(&["config", "user.name", "siduo"], tmp.path());
++        git(&["config", "user.email", "siduo@local"], tmp.path());
 +        fs::write(tmp.path().join("file.txt"), "hello").unwrap();
 +        git(&["add", "file.txt"], tmp.path());
 +        git(&["commit", "-q", "-m", "init"], tmp.path());

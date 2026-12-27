@@ -1,10 +1,10 @@
-//! Zoder Library skill projection (P2 T032/T033/T036).
+//! Siduo Library skill projection (P2 T032/T033/T036).
 //!
-//! Canonical skills live under `<workspace>/.zoder/library/skills/<name>/SKILL.md`
+//! Canonical skills live under `<workspace>/.siduo/library/skills/<name>/SKILL.md`
 //! and are projected by copy into verified target roots. Every target keeps a
-//! `.zoder-manifest.json` recording the files Zoder wrote and their hashes:
+//! `.siduo-manifest.json` recording the files Siduo wrote and their hashes:
 //! updates are plan-first (digest + write-before recheck), backups go to
-//! `.zoder/backups/library/`, and only untouched Zoder-owned copies are ever
+//! `.siduo/backups/library/`, and only untouched Siduo-owned copies are ever
 //! rewritten or removed.
 
 use serde::{Deserialize, Serialize};
@@ -14,8 +14,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const LIBRARY_SKILLS_DIR: &str = ".zoder/library/skills";
-pub const MANIFEST_NAME: &str = ".zoder-manifest.json";
+pub const LIBRARY_SKILLS_DIR: &str = ".siduo/library/skills";
+pub const MANIFEST_NAME: &str = ".siduo-manifest.json";
 /// Projection targets verified against `docs/compatibility/acp-backends.md`.
 /// Only these directories are ever written; adding a backend requires a
 /// verified directory entry first. A backend claims a directory by the preset
@@ -24,7 +24,7 @@ pub const MANIFEST_NAME: &str = ".zoder-manifest.json";
 pub struct ProjectionTarget {
     /// Verified directory, relative to the workspace root.
     pub dir: &'static str,
-    /// Stable binding scope used by `.zoder/library/bindings.json`.
+    /// Stable binding scope used by `.siduo/library/bindings.json`.
     pub binding_id: &'static str,
     /// Backend preset that discovers this directory natively.
     pub preset: Option<&'static str>,
@@ -120,7 +120,7 @@ pub fn validate_binding(binding: &ProjectionBinding) -> Result<(), String> {
 }
 
 fn bindings_path(workspace: &Path) -> PathBuf {
-    workspace.join(".zoder/library/bindings.json")
+    workspace.join(".siduo/library/bindings.json")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -250,7 +250,7 @@ pub struct ProjectionManifest {
     pub version: u32,
     #[serde(default)]
     pub files: BTreeMap<String, String>,
-    /// Skill name -> canonical relative directory recorded for Zoder-created
+    /// Skill name -> canonical relative directory recorded for Siduo-created
     /// directory links (junction/symlink). Empty for copy projections.
     #[serde(default)]
     pub links: BTreeMap<String, String>,
@@ -521,7 +521,7 @@ pub fn plan_update_with_options(
                     } else if is_link_metadata(&metadata) {
                         (
                             PlanAction::LeftAlone,
-                            Some("目标链接指向已变化或不是 Zoder 管理的链接".to_string()),
+                            Some("目标链接指向已变化或不是司舵管理的链接".to_string()),
                         )
                     } else {
                         (
@@ -559,13 +559,13 @@ pub fn plan_update_with_options(
                         if current_hash == canonical_hash {
                             (PlanAction::NoChange, None)
                         } else if manifest.files.get(&relative_file) == Some(&current_hash) {
-                            // The copy is still exactly what Zoder wrote last time:
+                            // The copy is still exactly what Siduo wrote last time:
                             // untouched and safe to refresh.
                             (PlanAction::WillUpdate, None)
                         } else {
                             (
                                 PlanAction::LeftAlone,
-                                Some("用户修改过该副本或该文件不是 Zoder 写入的".to_string()),
+                                Some("用户修改过该副本或该文件不是司舵写入的".to_string()),
                             )
                         }
                     }
@@ -596,7 +596,7 @@ fn backup_root(workspace: &Path) -> PathBuf {
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
     workspace
-        .join(".zoder/backups/library")
+        .join(".siduo/backups/library")
         .join(stamp.to_string())
 }
 
@@ -623,7 +623,7 @@ fn canonical_inside(workspace: &Path, path: &Path) -> bool {
 
 /// True when the recorded directory link still resolves to the canonical skill
 /// directory for `name` (a retargeted junction/symlink was modified by the user
-/// and must not be treated as Zoder-owned).
+/// and must not be treated as Siduo-owned).
 fn link_points_to_canonical(workspace: &Path, target_dir: &Path, name: &str) -> bool {
     let expected = workspace.join(LIBRARY_SKILLS_DIR).join(name);
     let (Ok(expected), Ok(actual)) = (fs::canonicalize(expected), fs::canonicalize(target_dir))
@@ -825,14 +825,14 @@ pub fn apply_plan_with_options(
     })
 }
 
-/// Audit A8-6: `.zoder/backups/library/` gained one timestamped batch per
+/// Audit A8-6: `.siduo/backups/library/` gained one timestamped batch per
 /// apply and was never cleaned, so long-term growth was unbounded. Keep the
 /// newest batches and drop the rest; best effort — a cleanup failure must not
 /// fail an apply that already succeeded.
 const LIBRARY_BACKUP_BATCHES_KEPT: usize = 10;
 
 fn prune_library_backups(workspace: &Path) {
-    let Ok(entries) = fs::read_dir(workspace.join(".zoder/backups/library")) else {
+    let Ok(entries) = fs::read_dir(workspace.join(".siduo/backups/library")) else {
         return;
     };
     let mut batches: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
@@ -857,7 +857,7 @@ fn prune_library_backups(workspace: &Path) {
 }
 
 /// Removes only files recorded in the manifest whose current hash still
-/// matches what Zoder wrote. Foreign or user-modified copies (and directories)
+/// matches what Siduo wrote. Foreign or user-modified copies (and directories)
 /// are left alone and counted.
 pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, String> {
     let _guard = lock_library_writes();
@@ -938,16 +938,16 @@ pub fn list_skills(workspace: &Path) -> Vec<String> {
 }
 
 #[allow(dead_code)]
-pub const ZODER_STUB_SKILL: &str = "zoder-guide";
+pub const SIDUO_STUB_SKILL: &str = "siduo-guide";
 
-/// Stub skill content generated from the same guide as the `zoder_guide` MCP
+/// Stub skill content generated from the same guide as the `siduo_guide` MCP
 /// tool, so the version always matches.
 #[allow(dead_code)]
-pub fn zoder_stub_markdown() -> String {
+pub fn siduo_stub_markdown() -> String {
     format!(
-        "---\nname: {ZODER_STUB_SKILL}\ndescription: Zoder shared capabilities (v{})\n---\n\n{}\n",
-        crate::zoder_mcp::GUIDE_VERSION,
-        crate::zoder_mcp::guide().markdown
+        "---\nname: {SIDUO_STUB_SKILL}\ndescription: Siduo shared capabilities (v{})\n---\n\n{}\n",
+        crate::siduo_mcp::GUIDE_VERSION,
+        crate::siduo_mcp::guide().markdown
     )
 }
 
@@ -975,12 +975,12 @@ pub struct StubOutcome {
     pub retained_modified: usize,
 }
 
-/// Projects the Zoder capability stub only into targets of backends granted
-/// the Zoder MCP server, resolved from each backend's declared preset, and
+/// Projects the Siduo capability stub only into targets of backends granted
+/// the Siduo MCP server, resolved from each backend's declared preset, and
 /// removes it when the grant is revoked. Like normal projections, only
-/// untouched Zoder-owned copies are ever replaced/removed.
+/// untouched Siduo-owned copies are ever replaced/removed.
 #[allow(dead_code)]
-pub fn sync_zoder_stub(
+pub fn sync_siduo_stub(
     workspace: &Path,
     granted_backends: &[String],
     profiles: &[crate::backend::BackendProfile],
@@ -995,9 +995,9 @@ pub fn sync_zoder_stub(
         .filter_map(|backend| projection_preset(backend, profiles))
         .filter_map(target_for_preset)
         .collect();
-    let content = zoder_stub_markdown();
+    let content = siduo_stub_markdown();
     let content_hash = sha256_hex(content.as_bytes());
-    let relative_file = format!("{ZODER_STUB_SKILL}/SKILL.md");
+    let relative_file = format!("{SIDUO_STUB_SKILL}/SKILL.md");
     let mut projected = 0;
     let mut removed = 0;
     let mut retained_modified = 0;
@@ -1085,8 +1085,8 @@ fn require_trusted_library_workspace(
     crate::workspace_trust::require_trusted(&state.home, workspace, action)
 }
 
-/// Backends on the local host whose Zoder MCP grant is currently on.
-pub fn granted_zoder_backends(root: &Path) -> Vec<String> {
+/// Backends on the local host whose Siduo MCP grant is currently on.
+pub fn granted_siduo_backends(root: &Path) -> Vec<String> {
     crate::mcp_registry::load_grants(root)
         .map(|grants| {
             grants
@@ -1094,7 +1094,7 @@ pub fn granted_zoder_backends(root: &Path) -> Vec<String> {
                 .iter()
                 .filter(|grant| {
                     grant.host_id == "local"
-                        && grant.server_id == crate::zoder_mcp::ZODER_SERVER_ID
+                        && grant.server_id == crate::siduo_mcp::SIDUO_SERVER_ID
                         && grant.state == "on"
                         && grant.workspace_id.is_none()
                 })
@@ -1104,21 +1104,21 @@ pub fn granted_zoder_backends(root: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Syncs the `zoder-guide` stub skill for the current Zoder MCP grants.
+/// Syncs the `siduo-guide` stub skill for the current Siduo MCP grants.
 /// Best-effort from the UI: untrusted workspaces are refused and unchanged.
 #[tauri::command]
-pub fn zoder_stub_sync(
+pub fn siduo_stub_sync(
     workspace: String,
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<StubOutcome, String> {
-    crate::features::require(crate::features::ZODER_MCP)?;
+    crate::features::require(crate::features::SIDUO_MCP)?;
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     require_trusted_library_workspace(&state, &workspace, "在工作区投影技能")?;
     let root = crate::data_root()?;
     let backends = crate::backend::load(&root).unwrap_or_default();
-    sync_zoder_stub(
+    sync_siduo_stub(
         Path::new(&workspace),
-        &granted_zoder_backends(&root),
+        &granted_siduo_backends(&root),
         &backends.profiles,
         true,
     )
@@ -1231,7 +1231,7 @@ mod tests {
 
     fn temp_workspace(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-library-{label}-{}-{}",
+            "siduo-library-{label}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1281,7 +1281,7 @@ mod tests {
             fs::read_to_string(root.join(".agents/skills/demo/SKILL.md")).unwrap(),
             "second version"
         );
-        let backup_batches: Vec<PathBuf> = fs::read_dir(root.join(".zoder/backups/library"))
+        let backup_batches: Vec<PathBuf> = fs::read_dir(root.join(".siduo/backups/library"))
             .unwrap()
             .flatten()
             .map(|entry| entry.path())
@@ -1329,11 +1329,11 @@ mod tests {
     }
 
     #[test]
-    fn zoder_stub_matches_guide_version_and_follows_mcp_grant() {
+    fn siduo_stub_matches_guide_version_and_follows_mcp_grant() {
         let root = temp_workspace("stub");
-        let markdown = zoder_stub_markdown();
-        assert!(markdown.contains(crate::zoder_mcp::GUIDE_VERSION));
-        assert!(markdown.contains("zoder_guide"));
+        let markdown = siduo_stub_markdown();
+        assert!(markdown.contains(crate::siduo_mcp::GUIDE_VERSION));
+        assert!(markdown.contains("siduo_guide"));
 
         let claude_profile = crate::backend::BackendProfile {
             id: "my-claude".to_string(),
@@ -1363,31 +1363,31 @@ mod tests {
 
         // A profile id that is not the preset id still projects via its
         // declared preset (claude-code -> .claude/skills).
-        let outcome = sync_zoder_stub(&root, &["my-claude".to_string()], &profiles, true).unwrap();
+        let outcome = sync_siduo_stub(&root, &["my-claude".to_string()], &profiles, true).unwrap();
         assert_eq!(outcome.projected, 1);
-        let claude_stub = root.join(".claude/skills/zoder-guide/SKILL.md");
+        let claude_stub = root.join(".claude/skills/siduo-guide/SKILL.md");
         assert!(claude_stub.exists());
-        assert!(!root.join(".agents/skills/zoder-guide/SKILL.md").exists());
+        assert!(!root.join(".agents/skills/siduo-guide/SKILL.md").exists());
 
         // An undeclared preset maps to no verified directory, even if granted.
-        let outcome = sync_zoder_stub(&root, &["custom".to_string()], &profiles, true).unwrap();
+        let outcome = sync_siduo_stub(&root, &["custom".to_string()], &profiles, true).unwrap();
         assert_eq!(outcome.projected, 0);
         assert_eq!(outcome.removed, 1);
         assert!(!claude_stub.exists());
 
         // The bundled backend declares the goose preset -> .agents/skills.
-        let outcome = sync_zoder_stub(&root, &["bundled".to_string()], &profiles, true).unwrap();
+        let outcome = sync_siduo_stub(&root, &["bundled".to_string()], &profiles, true).unwrap();
         assert_eq!(outcome.projected, 1);
-        assert!(root.join(".agents/skills/zoder-guide/SKILL.md").exists());
+        assert!(root.join(".agents/skills/siduo-guide/SKILL.md").exists());
 
         // A user-modified stub is kept after revocation.
-        let agents_stub = root.join(".agents/skills/zoder-guide/SKILL.md");
+        let agents_stub = root.join(".agents/skills/siduo-guide/SKILL.md");
         fs::write(&agents_stub, "edited by user").unwrap();
-        let outcome = sync_zoder_stub(&root, &[], &profiles, true).unwrap();
+        let outcome = sync_siduo_stub(&root, &[], &profiles, true).unwrap();
         assert_eq!(outcome.removed, 0);
         assert_eq!(outcome.retained_modified, 1);
         assert_eq!(fs::read_to_string(&agents_stub).unwrap(), "edited by user");
-        assert!(sync_zoder_stub(&root, &["my-claude".to_string()], &profiles, false).is_err());
+        assert!(sync_siduo_stub(&root, &["my-claude".to_string()], &profiles, false).is_err());
         fs::remove_dir_all(root).ok();
     }
 
@@ -1411,21 +1411,21 @@ mod tests {
             trusted_hash: None,
             preset: None,
         };
-        let outcome = sync_zoder_stub(&root, &["my-claude".to_string()], &[legacy], true).unwrap();
+        let outcome = sync_siduo_stub(&root, &["my-claude".to_string()], &[legacy], true).unwrap();
         assert_eq!(outcome.projected, 1);
-        assert!(root.join(".claude/skills/zoder-guide/SKILL.md").exists());
-        assert!(!root.join(".agents/skills/zoder-guide/SKILL.md").exists());
+        assert!(root.join(".claude/skills/siduo-guide/SKILL.md").exists());
+        assert!(!root.join(".agents/skills/siduo-guide/SKILL.md").exists());
         fs::remove_dir_all(root).ok();
     }
 
     #[test]
-    fn granted_zoder_backends_only_lists_active_local_host_grants() {
-        let root = temp_workspace("granted-zoder");
-        assert!(granted_zoder_backends(&root).is_empty());
+    fn granted_siduo_backends_only_lists_active_local_host_grants() {
+        let root = temp_workspace("granted-siduo");
+        assert!(granted_siduo_backends(&root).is_empty());
         let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: crate::zoder_mcp::ZODER_SERVER_ID.to_string(),
+            server_id: crate::siduo_mcp::SIDUO_SERVER_ID.to_string(),
             host_id: "local".to_string(),
-            name: "Zoder".to_string(),
+            name: "Siduo".to_string(),
             transport: "http".to_string(),
             command: String::new(),
             args: Vec::new(),
@@ -1444,7 +1444,7 @@ mod tests {
             "local",
             "claude-code",
             None,
-            crate::zoder_mcp::ZODER_SERVER_ID,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
             None,
         )
         .unwrap();
@@ -1454,12 +1454,12 @@ mod tests {
             "local",
             "bundled",
             Some("ws-1".to_string()),
-            crate::zoder_mcp::ZODER_SERVER_ID,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
             None,
         )
         .unwrap();
         assert_eq!(
-            granted_zoder_backends(&root),
+            granted_siduo_backends(&root),
             vec!["claude-code".to_string()]
         );
         crate::mcp_registry::grant_clear(
@@ -1467,10 +1467,10 @@ mod tests {
             "local",
             "claude-code",
             None,
-            crate::zoder_mcp::ZODER_SERVER_ID,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
         )
         .unwrap();
-        assert!(granted_zoder_backends(&root).is_empty());
+        assert!(granted_siduo_backends(&root).is_empty());
         fs::remove_dir_all(root).ok();
     }
 
@@ -1517,7 +1517,7 @@ mod tests {
         use std::os::windows::fs::symlink_dir;
         let root = temp_workspace("junction");
         let outside = std::env::temp_dir().join(format!(
-            "zoder-library-outside-{}-{}",
+            "siduo-library-outside-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1626,7 +1626,7 @@ mod tests {
         assert_eq!(load_bindings(&root).unwrap(), vec![binding]);
 
         let destination = std::env::temp_dir().join(format!(
-            "zoder-library-remote-{}-{}",
+            "siduo-library-remote-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1753,7 +1753,7 @@ mod tests {
 
         fs::write(bindings_path(&root), b"{bad json").unwrap();
         assert!(load_bindings(&root).is_err());
-        assert!(fs::read_dir(root.join(".zoder/library"))
+        assert!(fs::read_dir(root.join(".siduo/library"))
             .unwrap()
             .flatten()
             .any(|entry| entry
@@ -1823,7 +1823,7 @@ mod tests {
         let agents_link = root.join(".agents/skills/demo");
         assert!(is_link_path(&agents_link));
 
-        // Replace the Zoder junction with a user junction pointing elsewhere.
+        // Replace the Siduo junction with a user junction pointing elsewhere.
         fs::remove_dir(&agents_link).unwrap();
         let outside = root.join("outside-target");
         fs::create_dir_all(&outside).unwrap();

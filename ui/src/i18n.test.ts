@@ -30,10 +30,10 @@ describe("i18n", () => {
     setLanguage("en");
 
     expect(translate("新建会话")).toBe("New chat");
-    expect(translate("在 {name} 新建会话", { name: "Zoder" })).toBe(
-      "New chat in Zoder",
+    expect(translate("在 {name} 新建会话", { name: "Siduo" })).toBe(
+      "New chat in Siduo",
     );
-    expect(JSON.parse(window.localStorage.getItem("zoder.language") ?? "{}").value).toBe("en");
+    expect(JSON.parse(window.localStorage.getItem("siduo.language") ?? "{}").value).toBe("en");
   });
 
   it("falls back to the Chinese text for unknown strings", () => {

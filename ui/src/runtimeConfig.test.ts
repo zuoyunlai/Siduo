@@ -10,7 +10,7 @@ import {
 describe("runtime config", () => {
   beforeEach(() => {
     localStorage.clear();
-    document.title = "Zoder";
+    document.title = "Siduo";
   });
 
   afterEach(() => {
@@ -23,7 +23,7 @@ describe("runtime config", () => {
       version: " 0.1.1 ",
       readOnly: true,
       workspace: "C:\\work",
-      branding: { name: " Team Zoder " },
+      branding: { name: " Team Siduo " },
       features: { Preview: false, LspDiagnostics: true, Unknown: false },
     });
 
@@ -31,7 +31,7 @@ describe("runtime config", () => {
       version: "0.1.1",
       readOnly: true,
       workspace: "C:\\work",
-      branding: { name: "Team Zoder" },
+      branding: { name: "Team Siduo" },
       features: { Preview: false, LspDiagnostics: true },
     });
   });
@@ -41,7 +41,7 @@ describe("runtime config", () => {
       parseRuntimeConfig({ version: "0.1.1", features: { Preview: "off" } }),
     ).toBeNull();
     expect(
-      parseRuntimeConfig({ version: "", branding: { name: "Zoder" } }),
+      parseRuntimeConfig({ version: "", branding: { name: "Siduo" } }),
     ).toBeNull();
     expect(
       parseRuntimeConfig({ version: "0.1.1", branding: { name: "" } }),
@@ -52,7 +52,7 @@ describe("runtime config", () => {
     ).toEqual({
       version: "0.1.1",
       readOnly: false,
-      branding: { name: "Zoder" },
+      branding: { name: "Siduo" },
       features: { Preview: false },
     });
   });
@@ -61,12 +61,12 @@ describe("runtime config", () => {
     applyRuntimeConfig({
       version: "0.1.1",
       readOnly: false,
-      branding: { name: "Team Zoder" },
+      branding: { name: "Team Siduo" },
       features: { Preview: false },
     });
 
     expect(isFeatureEnabled("Preview")).toBe(false);
-    expect(document.title).toBe("Team Zoder");
+    expect(document.title).toBe("Team Siduo");
   });
 
   it("fetches config with the client token and falls back on failure", async () => {
@@ -105,13 +105,13 @@ describe("runtime config", () => {
         ok: true,
         json: async () => ({
           version: "0.1.1",
-          branding: { name: "Team Zoder" },
+          branding: { name: "Team Siduo" },
           features: { Preview: false },
         }),
       }) as unknown as typeof fetch,
     );
 
-    expect(applied?.branding.name).toBe("Team Zoder");
+    expect(applied?.branding.name).toBe("Team Siduo");
     expect(isFeatureEnabled("Preview")).toBe(false);
 
     const invalid = await loadAndApplyRuntimeConfig(

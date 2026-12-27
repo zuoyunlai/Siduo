@@ -39,7 +39,7 @@ interface CommandPaletteProps {
   onCommandRun?: (command: Command) => void;
 }
 
-const RECENT_KEY = "zoder.commandRecency";
+const RECENT_KEY = "siduo.commandRecency";
 
 function parseRecent(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;

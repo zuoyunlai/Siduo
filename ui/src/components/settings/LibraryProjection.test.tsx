@@ -31,7 +31,7 @@ describe("LibraryProjection", () => {
           digest: "digest-1",
           entries: [
             { target: ".agents/skills", relativeFile: "demo/SKILL.md", action: "will-update" },
-            { target: ".claude/skills", relativeFile: "demo/SKILL.md", action: "left-alone", reason: "用户修改过该副本或该文件不是 Zoder 写入的" },
+            { target: ".claude/skills", relativeFile: "demo/SKILL.md", action: "left-alone", reason: "用户修改过该副本或该文件不是司舵写入的" },
           ],
         };
       }

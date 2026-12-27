@@ -8,7 +8,7 @@ import {
 } from "./hookEvents";
 
 describe("hookEvents", () => {
-  it("knows Claude Code events and marks which ones Zoder fires", () => {
+  it("knows Claude Code events and marks which ones Siduo fires", () => {
     expect(hookEventKnown("PreToolUse")).toBe(true);
     expect(hookEventFired("PreToolUse")).toBe(true);
     expect(hookEventKnown("PermissionRequest")).toBe(true);

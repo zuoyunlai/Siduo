@@ -17,7 +17,7 @@ export const CAPABILITY_GUIDE_VERSION = "2026-12-v1";
 /** Version of the first-run provider setup guide (differentiation-visibility FR-006). */
 export const FIRST_RUN_SETUP_VERSION = "2026-12-v1";
 
-const STORAGE_KEY = "zoder.onboarding";
+const STORAGE_KEY = "siduo.onboarding";
 
 function parse(value: unknown): OnboardingState | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;

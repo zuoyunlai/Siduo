@@ -1,7 +1,7 @@
-//! Zoder MCP foundation (P2 T035 / FR-013).
+//! Siduo MCP foundation (P2 T035 / FR-013).
 //!
 //! A loopback-only HTTP JSON-RPC endpoint protected by a per-run ticket, plus
-//! the versioned `zoder_guide` tool. Backends only receive the `zoder` server
+//! the versioned `siduo_guide` tool. Backends only receive the `siduo` server
 //! entry when the user grants it explicitly; the Library stub skill is
 //! projected only for backends that hold that grant.
 
@@ -20,8 +20,8 @@ use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const GUIDE_VERSION: &str = "1.0.0";
-pub const ZODER_SERVER_ID: &str = "zoder";
-pub const ZODER_TOOL_NAME: &str = "zoder_guide";
+pub const SIDUO_SERVER_ID: &str = "siduo";
+pub const SIDUO_TOOL_NAME: &str = "siduo_guide";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Guide {
@@ -29,14 +29,14 @@ pub struct Guide {
     pub markdown: String,
 }
 
-/// Versioned guide for `zoder_guide`. The version string also appears in the
+/// Versioned guide for `siduo_guide`. The version string also appears in the
 /// stub skill, so both are generated from this single function.
 pub fn guide() -> Guide {
     let markdown = format!(
-        "# Zoder guide (v{GUIDE_VERSION})\n\n\
-         Zoder shares skills from `.zoder/library/skills` and host-level MCP servers with every backend.\n\
-         Use the `zoder_guide` tool for current capabilities, library locations and delegation rules.\n\
-         Permission approvals are always asked to the user in Zoder; MCP tools never approve on their own.\n"
+        "# Siduo guide (v{GUIDE_VERSION})\n\n\
+         Siduo shares skills from `.siduo/library/skills` and host-level MCP servers with every backend.\n\
+         Use the `siduo_guide` tool for current capabilities, library locations and delegation rules.\n\
+         Permission approvals are always asked to the user in Siduo; MCP tools never approve on their own.\n"
     );
     Guide {
         version: GUIDE_VERSION,
@@ -58,10 +58,10 @@ pub const TOOL_NAMES: [&str; 14] = [
     "thread_read",
     "thread_send",
     "thread_interrupt",
-    "zoder_guide",
+    "siduo_guide",
 ];
 
-/// Default short-lived token lifetime for injected Zoder MCP entries (T038).
+/// Default short-lived token lifetime for injected Siduo MCP entries (T038).
 pub const CALLER_TOKEN_TTL_SECS: u64 = 10 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,12 +169,12 @@ impl CallerTokens {
         };
         if let Some(host_id) = host_id {
             let root_path = root.as_deref()?;
-            if !crate::features::is_enabled(root_path, crate::features::ZODER_MCP) {
+            if !crate::features::is_enabled(root_path, crate::features::SIDUO_MCP) {
                 self.tokens.remove(token);
                 return None;
             }
             let (registry, grants) = crate::mcp_registry::load_snapshot(root_path).ok()?;
-            if !zoder_grant_present(
+            if !siduo_grant_present(
                 &registry,
                 &grants,
                 &host_id,
@@ -198,10 +198,10 @@ impl CallerTokens {
     }
 }
 
-/// Fingerprint the non-secret Zoder MCP target a grant confirms.
-pub fn zoder_trusted_hash(host_id: &str, backend_id: &str) -> String {
+/// Fingerprint the non-secret Siduo MCP target a grant confirms.
+pub fn siduo_trusted_hash(host_id: &str, backend_id: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(format!("zoder-mcp:{host_id}:{backend_id}").as_bytes());
+    hasher.update(format!("siduo-mcp:{host_id}:{backend_id}").as_bytes());
     hasher
         .finalize()
         .iter()
@@ -209,7 +209,7 @@ pub fn zoder_trusted_hash(host_id: &str, backend_id: &str) -> String {
         .collect()
 }
 
-fn expected_zoder_hash(
+fn expected_siduo_hash(
     registry: &crate::mcp_registry::McpRegistryFile,
     host_id: &str,
     backend_id: &str,
@@ -217,35 +217,35 @@ fn expected_zoder_hash(
     registry
         .entries
         .iter()
-        .find(|entry| entry.host_id == host_id && entry.server_id == ZODER_SERVER_ID)
+        .find(|entry| entry.host_id == host_id && entry.server_id == SIDUO_SERVER_ID)
         .map(|entry| crate::mcp_registry::trusted_hash_for(entry, backend_id))
 }
 
-/// True when the backend holds an explicit, current grant for the Zoder MCP
+/// True when the backend holds an explicit, current grant for the Siduo MCP
 /// entry on this host/workspace and the entry's non-secret target still hashes
 /// to the grant's `trusted_hash`. There is no default injection.
-pub fn zoder_grant_present(
+pub fn siduo_grant_present(
     registry: &crate::mcp_registry::McpRegistryFile,
     grants: &crate::mcp_registry::McpGrantsFile,
     host_id: &str,
     backend_id: &str,
     workspace_id: Option<&str>,
 ) -> bool {
-    let Some(expected) = expected_zoder_hash(registry, host_id, backend_id) else {
+    let Some(expected) = expected_siduo_hash(registry, host_id, backend_id) else {
         return false;
     };
     grants.grants.iter().any(|grant| {
         grant.state == "on"
             && grant.host_id == host_id
             && grant.backend_id == backend_id
-            && grant.server_id == ZODER_SERVER_ID
+            && grant.server_id == SIDUO_SERVER_ID
             && grant.trusted_hash == expected
             && (grant.workspace_id.is_none() || grant.workspace_id.as_deref() == workspace_id)
     })
 }
 
 /// Issues a short-lived caller token and returns the ACP `mcpServers` entry for
-/// one backend. Returns `None` (no injection) unless an explicit Zoder MCP
+/// one backend. Returns `None` (no injection) unless an explicit Siduo MCP
 /// grant exists for that host/backend/workspace.
 #[allow(clippy::too_many_arguments)]
 pub fn injection_entry(
@@ -261,7 +261,7 @@ pub fn injection_entry(
     thread_id: Option<String>,
     now: u64,
 ) -> Option<Value> {
-    if incarnation == 0 || !zoder_grant_present(registry, grants, host_id, backend_id, workspace_id)
+    if incarnation == 0 || !siduo_grant_present(registry, grants, host_id, backend_id, workspace_id)
     {
         return None;
     }
@@ -280,9 +280,9 @@ pub fn injection_entry(
     );
     Some(json!({
         "type": "http",
-        "name": ZODER_SERVER_ID,
+        "name": SIDUO_SERVER_ID,
         "url": format!("http://127.0.0.1:{port}/mcp"),
-        "headers": [{ "name": "X-Zoder-Ticket", "value": token }]
+        "headers": [{ "name": "X-Siduo-Ticket", "value": token }]
     }))
 }
 
@@ -306,16 +306,16 @@ pub fn runtime_ensure(
     if scope.backend_id != backend_id || scope.incarnation != incarnation || incarnation == 0 {
         return Err("调用者令牌与当前运行时 incarnation 不匹配".to_string());
     }
-    if !zoder_grant_present(registry, grants, host_id, backend_id, workspace_id) {
-        return Err("Zoder MCP 授权已撤销或 trusted_hash 不匹配".to_string());
+    if !siduo_grant_present(registry, grants, host_id, backend_id, workspace_id) {
+        return Err("司舵 MCP 授权已撤销或 trusted_hash 不匹配".to_string());
     }
     Ok(scope)
 }
 
 #[tauri::command]
-pub fn zoder_mcp_status() -> Value {
+pub fn siduo_mcp_status() -> Value {
     json!({
-        "serverId": ZODER_SERVER_ID,
+        "serverId": SIDUO_SERVER_ID,
         "guideVersion": GUIDE_VERSION,
         "tools": TOOL_NAMES,
         "defaultInjected": false
@@ -323,10 +323,10 @@ pub fn zoder_mcp_status() -> Value {
 }
 
 fn tool_descriptor(name: &str) -> Value {
-    let description = if name == ZODER_TOOL_NAME {
-        "Return Zoder's versioned capability guide.".to_string()
+    let description = if name == SIDUO_TOOL_NAME {
+        "Return Siduo's versioned capability guide.".to_string()
     } else {
-        format!("Zoder orchestration tool: {name}")
+        format!("Siduo orchestration tool: {name}")
     };
     json!({
         "name": name,
@@ -363,7 +363,7 @@ pub fn handle_rpc_with_service(
     let result = match method {
         "initialize" => json!({
             "protocolVersion": "2025-06-18",
-            "serverInfo": { "name": "zoder", "version": env!("CARGO_PKG_VERSION") },
+            "serverInfo": { "name": "siduo", "version": env!("CARGO_PKG_VERSION") },
             "capabilities": { "tools": {} }
         }),
         "tools/list" => {
@@ -391,7 +391,7 @@ pub fn handle_rpc_with_service(
                 .unwrap_or_else(|| json!({}));
             match call_tool(context, scope, name, &arguments) {
                 Ok(value) => {
-                    if name == ZODER_TOOL_NAME {
+                    if name == SIDUO_TOOL_NAME {
                         json!({
                             "content": [{ "type": "text", "text": guide().markdown }]
                         })
@@ -477,7 +477,7 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
     let ticket = lines
         .find_map(|line| {
             let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("x-zoder-ticket")
+            name.eq_ignore_ascii_case("x-siduo-ticket")
                 .then(|| value.trim().to_string())
         })
         .unwrap_or_default();
@@ -495,7 +495,7 @@ fn respond(stream: &mut TcpStream, status: &str, body: &str) {
 }
 
 /// Loopback HTTP server bound to a random port; dropping it stops the loop.
-pub struct ZoderMcpServer {
+pub struct SiduoMcpServer {
     pub port: u16,
     pub ticket: String,
     tokens: Arc<std::sync::Mutex<CallerTokens>>,
@@ -563,7 +563,7 @@ fn serve_connection(
     }
 }
 
-impl ZoderMcpServer {
+impl SiduoMcpServer {
     pub fn start() -> std::io::Result<Self> {
         Self::start_inner(None)
     }
@@ -610,7 +610,7 @@ impl ZoderMcpServer {
     }
 }
 
-impl ZoderMcpServer {
+impl SiduoMcpServer {
     #[cfg(test)]
     pub(crate) fn token_scope(&self, token: &str) -> Option<CallerScope> {
         self.tokens
@@ -627,7 +627,7 @@ impl ZoderMcpServer {
     }
 
     /// Issues a short-lived caller token and builds the ACP entry for this
-    /// server when the backend holds a current Zoder MCP grant.
+    /// server when the backend holds a current Siduo MCP grant.
     #[allow(clippy::too_many_arguments)]
     pub fn injection_for(
         &self,
@@ -658,23 +658,23 @@ impl ZoderMcpServer {
     }
 }
 
-/// Process-wide Zoder MCP loopback server, started lazily on first injection.
-pub fn global_server() -> Result<Arc<ZoderMcpServer>, String> {
-    static SERVER: std::sync::OnceLock<std::sync::Mutex<Option<Arc<ZoderMcpServer>>>> =
+/// Process-wide Siduo MCP loopback server, started lazily on first injection.
+pub fn global_server() -> Result<Arc<SiduoMcpServer>, String> {
+    static SERVER: std::sync::OnceLock<std::sync::Mutex<Option<Arc<SiduoMcpServer>>>> =
         std::sync::OnceLock::new();
     let cell = SERVER.get_or_init(|| std::sync::Mutex::new(None));
     let mut guard = cell
         .lock()
-        .map_err(|_| "Zoder MCP 服务锁不可用".to_string())?;
+        .map_err(|_| "司舵 MCP 服务锁不可用".to_string())?;
     if let Some(server) = guard.as_ref() {
         return Ok(Arc::clone(server));
     }
-    let server = Arc::new(ZoderMcpServer::start().map_err(|error| error.to_string())?);
+    let server = Arc::new(SiduoMcpServer::start().map_err(|error| error.to_string())?);
     *guard = Some(Arc::clone(&server));
     Ok(server)
 }
 
-impl Drop for ZoderMcpServer {
+impl Drop for SiduoMcpServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         let _ = TcpStream::connect_timeout(
@@ -798,9 +798,9 @@ fn permission_rank(mode: Option<&str>) -> i32 {
 }
 
 fn descendants(
-    threads: &[crate::thread_store::ZoderThread],
+    threads: &[crate::thread_store::SiduoThread],
     root: &str,
-    out: &mut Vec<crate::thread_store::ZoderThread>,
+    out: &mut Vec<crate::thread_store::SiduoThread>,
 ) {
     if let Some(thread) = threads.iter().find(|thread| thread.thread_id == root) {
         if !out.iter().any(|seen| seen.thread_id == thread.thread_id) {
@@ -822,7 +822,7 @@ fn descendants(
 fn visible_threads(
     context: &ServiceContext,
     scope: &CallerScope,
-) -> Result<Vec<crate::thread_store::ZoderThread>, String> {
+) -> Result<Vec<crate::thread_store::SiduoThread>, String> {
     let caller_thread = scope
         .thread_id
         .as_deref()
@@ -841,7 +841,7 @@ fn authorize_thread(
     context: &ServiceContext,
     scope: &CallerScope,
     thread_id: &str,
-) -> Result<crate::thread_store::ZoderThread, String> {
+) -> Result<crate::thread_store::SiduoThread, String> {
     visible_threads(context, scope)?
         .into_iter()
         .find(|thread| thread.thread_id == thread_id)
@@ -886,7 +886,7 @@ fn authorize_coordinator(
     }
 }
 
-fn thread_depth(threads: &[crate::thread_store::ZoderThread], thread_id: &str) -> usize {
+fn thread_depth(threads: &[crate::thread_store::SiduoThread], thread_id: &str) -> usize {
     let mut depth = 0;
     let mut current = threads
         .iter()
@@ -1042,7 +1042,7 @@ fn tool_delegate_task(
         &context.now_iso,
     )?;
     let title: String = spec.chars().take(80).collect();
-    let child = crate::thread_store::ZoderThread {
+    let child = crate::thread_store::SiduoThread {
         thread_id: child_thread_id.clone(),
         backend_id: target.backend_id.clone(),
         acp_session_id: None,
@@ -1349,7 +1349,7 @@ fn tool_task_cancel(
     Ok(json!({ "taskId": task.task_id, "status": task.status, "reason": task.blocked_reason }))
 }
 
-/// Dispatches one Zoder MCP tool call under `scope`. Permission approvals have
+/// Dispatches one Siduo MCP tool call under `scope`. Permission approvals have
 /// no tool here and are explicitly refused.
 pub fn call_tool(
     context: &ServiceContext,
@@ -1360,10 +1360,10 @@ pub fn call_tool(
     if tool.to_ascii_lowercase().contains("permission")
         || tool.to_ascii_lowercase().contains("approve")
     {
-        return Err("权限审批只能由用户在 UI 回答，Zoder MCP 不提供代答工具".to_string());
+        return Err("权限审批只能由用户在 UI 回答，司舵 MCP 不提供代答工具".to_string());
     }
     match tool {
-        "zoder_guide" => Ok(json!({
+        "siduo_guide" => Ok(json!({
             "content": [{ "type": "text", "text": guide().markdown }],
             "version": GUIDE_VERSION
         })),
@@ -1435,7 +1435,7 @@ pub fn call_tool(
                     task_id: None,
                     kind: "thread_send".to_string(),
                     body: format!(
-                        "[Zoder MCP thread message from {}]\n{body}",
+                        "[Siduo MCP thread message from {}]\n{body}",
                         scope.thread_id.as_deref().unwrap_or("unknown")
                     ),
                     answer: None,
@@ -1497,7 +1497,7 @@ mod tests {
     fn post(port: u16, ticket: &str, body: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Zoder-Ticket: {ticket}\r\nContent-Length: {}\r\n\r\n{body}",
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Siduo-Ticket: {ticket}\r\nContent-Length: {}\r\n\r\n{body}",
             body.len()
         );
         stream.write_all(request.as_bytes()).unwrap();
@@ -1526,7 +1526,7 @@ mod tests {
 
     #[test]
     fn loopback_server_requires_ticket_and_serves_guide() {
-        let server = ZoderMcpServer::start().unwrap();
+        let server = SiduoMcpServer::start().unwrap();
         let unauthorized = post(
             server.port,
             "wrong",
@@ -1539,15 +1539,15 @@ mod tests {
             &server.ticket,
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
         );
-        assert!(tools.contains(ZODER_TOOL_NAME));
+        assert!(tools.contains(SIDUO_TOOL_NAME));
 
         let call = post(
             server.port,
             &server.ticket,
-            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"zoder_guide"}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"siduo_guide"}}"#,
         );
         assert!(call.contains(GUIDE_VERSION));
-        assert!(call.contains("zoder_guide"));
+        assert!(call.contains("siduo_guide"));
     }
 
     #[test]
@@ -1567,15 +1567,15 @@ mod tests {
             grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
         };
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-{}-{}",
+            "siduo-siduo-mcp-{}-{}",
             std::process::id(),
             now_secs()
         ));
         std::fs::create_dir_all(&root).unwrap();
         let entry = McpRegistryEntry {
-            server_id: ZODER_SERVER_ID.to_string(),
+            server_id: SIDUO_SERVER_ID.to_string(),
             host_id: "local".to_string(),
-            name: "Zoder".to_string(),
+            name: "Siduo".to_string(),
             transport: "http".to_string(),
             command: String::new(),
             args: Vec::new(),
@@ -1609,16 +1609,16 @@ mod tests {
         .is_none());
         assert_eq!(tokens.len(), 0);
 
-        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
+        grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
         let grants = load_grants(&root).unwrap();
-        assert!(!zoder_grant_present(
+        assert!(!siduo_grant_present(
             &registry,
             &grants,
             "remote",
             "claude-code",
             None
         ));
-        assert!(!zoder_grant_present(
+        assert!(!siduo_grant_present(
             &registry, &grants, "local", "codex", None
         ));
         let injected = injection_entry(
@@ -1635,7 +1635,7 @@ mod tests {
             100,
         )
         .expect("granted backend receives an entry");
-        assert_eq!(injected["name"], ZODER_SERVER_ID);
+        assert_eq!(injected["name"], SIDUO_SERVER_ID);
         assert_eq!(injected["url"], "http://127.0.0.1:4321/mcp");
         let token = injected["headers"][0]["value"]
             .as_str()
@@ -1702,7 +1702,7 @@ mod tests {
             .as_str()
             .unwrap()
             .to_string();
-        grant_clear(&root, "local", "claude-code", None, ZODER_SERVER_ID).unwrap();
+        grant_clear(&root, "local", "claude-code", None, SIDUO_SERVER_ID).unwrap();
         let revoked = load_grants(&root).unwrap();
         assert!(runtime_ensure(
             &registry,
@@ -1721,7 +1721,7 @@ mod tests {
 
     #[test]
     fn t038_server_accepts_issued_caller_token_and_rejects_expired_or_unknown() {
-        let server = ZoderMcpServer::start().unwrap();
+        let server = SiduoMcpServer::start().unwrap();
         let token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),
@@ -1738,7 +1738,7 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
         );
         assert!(tools.contains("delegate_task"));
-        assert!(tools.contains(ZODER_TOOL_NAME));
+        assert!(tools.contains(SIDUO_TOOL_NAME));
         let rejected = post(
             server.port,
             "unknown-token",
@@ -1753,7 +1753,7 @@ mod tests {
             grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
         };
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-ensure-{}-{}",
+            "siduo-siduo-mcp-ensure-{}-{}",
             std::process::id(),
             now_secs()
         ));
@@ -1761,9 +1761,9 @@ mod tests {
         crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
             .unwrap();
         let entry = McpRegistryEntry {
-            server_id: ZODER_SERVER_ID.to_string(),
+            server_id: SIDUO_SERVER_ID.to_string(),
             host_id: "local".to_string(),
-            name: "Zoder".to_string(),
+            name: "Siduo".to_string(),
             transport: "http".to_string(),
             command: String::new(),
             args: Vec::new(),
@@ -1777,13 +1777,13 @@ mod tests {
             source: "manual".to_string(),
         };
         upsert_entry(&root, entry.clone()).unwrap();
-        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
+        grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
         crate::features::set_flags(
             &root,
-            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), true)]),
         )
         .unwrap();
-        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
+        let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let registry = load_registry(&root).unwrap();
         let grants = load_grants(&root).unwrap();
         let injected = server
@@ -1827,7 +1827,7 @@ mod tests {
         upsert_entry(&root, restored).unwrap();
         // Target edits revoke grants; restoring the target needs fresh confirmation.
         assert!(load_grants(&root).unwrap().grants.is_empty());
-        grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None).unwrap();
+        grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
         let registry = load_registry(&root).unwrap();
         let grants = load_grants(&root).unwrap();
         let injected = server
@@ -1848,17 +1848,17 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(post(server.port, &token2, body).starts_with("HTTP/1.1 200"));
-        // Turning the ZoderMcp feature off invalidates bound tokens immediately.
+        // Turning the SiduoMcp feature off invalidates bound tokens immediately.
         crate::features::set_flags(
             &root,
-            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), false)]),
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), false)]),
         )
         .unwrap();
         let feature_off = post(server.port, &token2, body);
         assert!(feature_off.starts_with("HTTP/1.1 401"), "{feature_off}");
         crate::features::set_flags(
             &root,
-            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), true)]),
         )
         .unwrap();
         let registry = load_registry(&root).unwrap();
@@ -1881,7 +1881,7 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(post(server.port, &token3, body).starts_with("HTTP/1.1 200"));
-        grant_clear(&root, "local", "claude-code", None, ZODER_SERVER_ID).unwrap();
+        grant_clear(&root, "local", "claude-code", None, SIDUO_SERVER_ID).unwrap();
         let revoked = post(server.port, &token2, body);
         assert!(revoked.starts_with("HTTP/1.1 401"), "{revoked}");
         std::fs::remove_dir_all(root).ok();
@@ -1890,7 +1890,7 @@ mod tests {
     #[test]
     fn policy_file_gates_delegate_task_until_explicitly_delegable() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-policy-{}-{}",
+            "siduo-siduo-mcp-policy-{}-{}",
             std::process::id(),
             now_secs()
         ));
@@ -1907,7 +1907,7 @@ mod tests {
             }]
         };
         crate::orchestration::save_policy(&root, policy_target(false)).unwrap();
-        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
+        let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),
@@ -1967,7 +1967,7 @@ mod tests {
     #[test]
     fn production_bridge_and_global_server_use_bound_root_and_live_policy() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-production-{}-{}",
+            "siduo-siduo-mcp-production-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1978,9 +1978,9 @@ mod tests {
         crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
             .unwrap();
         let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: ZODER_SERVER_ID.to_string(),
+            server_id: SIDUO_SERVER_ID.to_string(),
             host_id: "local".to_string(),
-            name: "Zoder".to_string(),
+            name: "Siduo".to_string(),
             transport: "http".to_string(),
             command: String::new(),
             args: Vec::new(),
@@ -1994,11 +1994,11 @@ mod tests {
             source: "manual".to_string(),
         };
         crate::mcp_registry::upsert_entry(&root, entry).unwrap();
-        crate::mcp_registry::grant_set(&root, "local", "claude-code", None, ZODER_SERVER_ID, None)
+        crate::mcp_registry::grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None)
             .unwrap();
         crate::features::set_flags(
             &root,
-            std::collections::BTreeMap::from([(crate::features::ZODER_MCP.to_string(), true)]),
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), true)]),
         )
         .unwrap();
         let policy_target = |delegable: bool| {
@@ -2025,19 +2025,19 @@ mod tests {
             "method": "session/new",
             "params": {
                 "mcpServers": [],
-                "_meta": { "zoder": { "threadId": "p1" } }
+                "_meta": { "siduo": { "threadId": "p1" } }
             }
         })
         .to_string();
         let injected = crate::acp_bridge::apply_bridge_credentials(&request, &context).unwrap();
         let parsed: Value = serde_json::from_str(&injected).unwrap();
-        let zoder = parsed["params"]["mcpServers"]
+        let siduo = parsed["params"]["mcpServers"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|server| server["name"] == ZODER_SERVER_ID)
-            .expect("bridge injects the Zoder MCP entry");
-        let url = zoder["url"].as_str().unwrap();
+            .find(|server| server["name"] == SIDUO_SERVER_ID)
+            .expect("bridge injects the Siduo MCP entry");
+        let url = siduo["url"].as_str().unwrap();
         let port: u16 = url
             .trim_start_matches("http://127.0.0.1:")
             .split('/')
@@ -2045,7 +2045,7 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let token = zoder["headers"][0]["value"].as_str().unwrap();
+        let token = siduo["headers"][0]["value"].as_str().unwrap();
 
         let call = |name: &str, arguments: Value| -> Value {
             let body = serde_json::json!({
@@ -2109,7 +2109,7 @@ mod tests {
     #[test]
     fn sync_delegate_task_waits_for_concurrent_worker_done_until_completion() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-sync-{}-{}",
+            "siduo-siduo-mcp-sync-{}-{}",
             std::process::id(),
             now_secs()
         ));
@@ -2127,7 +2127,7 @@ mod tests {
             }],
         )
         .unwrap();
-        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
+        let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),
@@ -2220,8 +2220,8 @@ mod tests {
         backend_id: &str,
         parent: Option<&str>,
         title: &str,
-    ) -> crate::thread_store::ZoderThread {
-        crate::thread_store::ZoderThread {
+    ) -> crate::thread_store::SiduoThread {
+        crate::thread_store::SiduoThread {
             thread_id: thread_id.to_string(),
             backend_id: backend_id.to_string(),
             acp_session_id: None,
@@ -2245,10 +2245,10 @@ mod tests {
 
     fn service_root(
         label: &str,
-        threads: &[crate::thread_store::ZoderThread],
+        threads: &[crate::thread_store::SiduoThread],
     ) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-svc-{label}-{}-{}",
+            "siduo-svc-{label}-{}-{}",
             std::process::id(),
             now_secs()
         ));
@@ -2472,7 +2472,7 @@ mod tests {
         let pending = crate::orchestration::pending_wakes(&root, Some("c1")).unwrap();
         assert_eq!(pending.len(), 2);
         assert!(pending.iter().any(|message| message.kind == "thread_send"
-            && message.body.contains("Zoder MCP thread message from p1")
+            && message.body.contains("Siduo MCP thread message from p1")
             && message.delivery_state.as_deref() == Some("pending")));
         assert!(pending
             .iter()
@@ -3061,7 +3061,7 @@ mod tests {
     #[test]
     fn t046_http_delegation_roundtrip_and_caller_scope_rejection() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-zoder-mcp-e2e-{}-{}",
+            "siduo-siduo-mcp-e2e-{}-{}",
             std::process::id(),
             now_secs()
         ));
@@ -3084,7 +3084,7 @@ mod tests {
             }],
         )
         .unwrap();
-        let server = ZoderMcpServer::start_with_root(root.clone()).unwrap();
+        let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
             CallerScope {
                 backend_id: "claude-code".to_string(),

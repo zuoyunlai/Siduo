@@ -46,7 +46,7 @@ describe("useUpdateChecker", () => {
     });
 
     expect(result.current).toBeNull();
-    expect(window.localStorage.getItem("zoder.updateCheckedAt")).toBeNull();
+    expect(window.localStorage.getItem("siduo.updateCheckedAt")).toBeNull();
     expect(fetcher).not.toHaveBeenCalled();
   });
 });

@@ -36,11 +36,11 @@ async function listen(server) {
 }
 
 test(
-  "zoderctl events reconnects and replays missed events exactly once",
+  "siduoctl events reconnects and replays missed events exactly once",
   { skip: !isWindows, timeout: 30000 },
   async (t) => {
-    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "zoderctl-events-"));
-    const controlDir = path.join(dataRoot, "Zoder");
+    const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "siduoctl-events-"));
+    const controlDir = path.join(dataRoot, "Siduo");
     fs.mkdirSync(controlDir, { recursive: true });
     const discoveryPath = path.join(controlDir, "local-control.json");
     const tokenPath = path.join(controlDir, "local-control.token");
@@ -99,7 +99,7 @@ test(
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        path.resolve("scripts/zoderctl.ps1"),
+        path.resolve("scripts/siduoctl.ps1"),
         "events",
       ],
       {
@@ -138,7 +138,7 @@ test(
     while (eventLines().length < events.length) {
       if (child.exitCode !== null) {
         assert.fail(
-          `zoderctl exited with ${child.exitCode} before replaying events\nstdout:\n${stdout}\nstderr:\n${stderr}`,
+          `siduoctl exited with ${child.exitCode} before replaying events\nstdout:\n${stdout}\nstderr:\n${stderr}`,
         );
       }
       if (Date.now() > deadline) {

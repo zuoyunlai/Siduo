@@ -83,13 +83,13 @@ describe("parseLedger", () => {
             id: "1",
             title: "x",
             status: "pending",
-            brief: ".zoder/sdd/tasks/1.brief.md",
+            brief: ".siduo/sdd/tasks/1.brief.md",
           },
         ],
       }),
     );
 
-    expect(ledger?.tasks[0].brief).toBe(".zoder/sdd/tasks/1.brief.md");
+    expect(ledger?.tasks[0].brief).toBe(".siduo/sdd/tasks/1.brief.md");
   });
 
   it("parses a task without a brief", () => {

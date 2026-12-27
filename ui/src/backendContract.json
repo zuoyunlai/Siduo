@@ -30,12 +30,12 @@
       }
     },
     {
-      "id": "zoder-mcp-grants",
+      "id": "siduo-mcp-grants",
       "layer": "bridge",
-      "label": "Zoder MCP 授权",
+      "label": "司舵 MCP 授权",
       "source": "bridge",
       "guarantees": {
-        "full": "所有后端共享：Zoder MCP 按后端与一次性令牌显式授权。"
+        "full": "所有后端共享：司舵 MCP 按后端与一次性令牌显式授权。"
       }
     }
   ],
@@ -80,7 +80,7 @@
       "source": "bundled-goose",
       "guarantees": {
         "full": "内置 goose 加载并执行 Claude Code settings/插件/技能/代理中的 hooks，支持 command、http、mcp_tool、prompt、agent 类型与完整生命周期事件。",
-        "unavailable": "当前后端不执行 Zoder 兼容的 Claude hooks。"
+        "unavailable": "当前后端不执行司舵兼容的 Claude hooks。"
       }
     },
     {
@@ -90,7 +90,7 @@
       "source": "bundled-goose",
       "guarantees": {
         "full": "内置 goose 执行技能与代理 frontmatter 的工具/模型/hooks/context fork/记忆/工作树隔离语义。",
-        "unavailable": "当前后端仅消费投影后的技能文件，不执行 Zoder 的技能与代理语义。"
+        "unavailable": "当前后端仅消费投影后的技能文件，不执行司舵的技能与代理语义。"
       }
     },
     {
@@ -99,9 +99,9 @@
       "label": "ACP 会话与界面扩展",
       "source": "bundled-goose",
       "guarantees": {
-        "full": "内置 goose 提供结构化 diff、工具 outcome、按消息 fork、重生成、建议问题、工具标题本地化与扩展列表等 Zoder 定制协议扩展。",
-        "partial": "桥层按标准 ACP 方法提供会话与审批的部分能力；Zoder 私有扩展仅内置 goose 完整提供。",
-        "unavailable": "当前后端不提供 Zoder 的 ACP 扩展。"
+        "full": "内置 goose 提供结构化 diff、工具 outcome、按消息 fork、重生成、建议问题、工具标题本地化与扩展列表等司舵定制协议扩展。",
+        "partial": "桥层按标准 ACP 方法提供会话与审批的部分能力；司舵私有扩展仅内置 goose 完整提供。",
+        "unavailable": "当前后端不提供司舵的 ACP 扩展。"
       }
     },
     {

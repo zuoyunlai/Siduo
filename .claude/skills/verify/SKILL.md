@@ -20,7 +20,7 @@ argument-hint: "[可选：改动范围，如 ui / tauri / patches]"
 
 ## Gotchas
 
-- `presubmit.ps1` 会复制 sidecar 二进制，**必须先关闭 Zoder**，否则文件被占用直接失败。
+- `presubmit.ps1` 会复制 sidecar 二进制，**必须先关闭司舵**，否则文件被占用直接失败。
 - `npm run test:e2e` 会先构建 UI，耗时明显；只有改动影响界面行为时才需要。
 - Rust 测试在 CI 里用的是 stub sidecar；本地没有二进制时先跑 `scripts/build-goose.ps1`。
 - `cargo clippy` 是 `-D warnings`，任何 warning 都算失败。

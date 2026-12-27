@@ -1,4 +1,4 @@
-# Zoder
+# 司舵（Siduo）
 
 Windows x64 桌面智能体。Tauri 2 外壳 + 自研 React UI，通过 ACP WebSocket 连接内置智能体后端（goose 1.64.0 sidecar，经 `patches/goose/*.patch` 定制）。
 
@@ -6,13 +6,13 @@ Windows x64 桌面智能体。Tauri 2 外壳 + 自研 React UI，通过 ACP WebS
 
 - 只支持 Windows x64；密钥存储、单实例、文件监听没有其他平台的实现。
 - 后端能力（模型、工具、MCP、会话存储）由 sidecar 提供；本仓库负责界面、主题、密钥和进程生命周期。
-- `apps/desktop/src-tauri/binaries/zoder-engine-*.exe` 由 `scripts/build-goose.ps1` 生成，不提交。
+- `apps/desktop/src-tauri/binaries/siduo-engine-*.exe` 由 `scripts/build-goose.ps1` 生成，不提交。
 - `.build/` 是构建脚手架，会被脚本重置，永远不要在里面改代码。
 - 研究 / 借鉴 / 反哺报告只保留在本地，不提交、不推送。
 
 ## 命令
 
-完整预提交（需要先关闭 Zoder，Rust 测试会复制 sidecar）：
+完整预提交（需要先关闭司舵，Rust 测试会复制 sidecar）：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1

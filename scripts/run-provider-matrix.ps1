@@ -12,16 +12,16 @@ $OutputEncoding = [Console]::OutputEncoding
 
 $Root = Split-Path -Parent $PSScriptRoot
 $OutDir = [IO.Path]::GetFullPath((Join-Path $Root $OutDir))
-$Goose = Join-Path $Root 'apps\desktop\src-tauri\binaries\zoder-engine-x86_64-pc-windows-msvc.exe'
-$IsolatedAppData = Join-Path $env:LOCALAPPDATA 'Zoder\goose-home'
+$Goose = Join-Path $Root 'apps\desktop\src-tauri\binaries\siduo-engine-x86_64-pc-windows-msvc.exe'
+$IsolatedAppData = Join-Path $env:LOCALAPPDATA 'Siduo\goose-home'
 $TaskDir = Join-Path $Root '.build\eval-tasks'
 
 $providers = @(
-    @{ Name = 'deepseek'; Provider = 'zoder-deepseek'; Model = 'deepseek-chat'; KeyEnv = 'DEEPSEEK_API_KEY' },
-    @{ Name = 'qwen'; Provider = 'zoder-qwen'; Model = 'qwen-max'; KeyEnv = 'DASHSCOPE_API_KEY' },
-    @{ Name = 'glm'; Provider = 'zoder-glm'; Model = 'glm-4.5'; KeyEnv = 'ZHIPU_API_KEY' },
-    @{ Name = 'kimi'; Provider = 'zoder-kimi'; Model = 'kimi-k2-0711-preview'; KeyEnv = 'MOONSHOT_API_KEY' },
-    @{ Name = 'doubao'; Provider = 'zoder-doubao'; Model = 'ep-xxxxxxxx'; KeyEnv = 'ARK_API_KEY' }
+    @{ Name = 'deepseek'; Provider = 'siduo-deepseek'; Model = 'deepseek-chat'; KeyEnv = 'DEEPSEEK_API_KEY' },
+    @{ Name = 'qwen'; Provider = 'siduo-qwen'; Model = 'qwen-max'; KeyEnv = 'DASHSCOPE_API_KEY' },
+    @{ Name = 'glm'; Provider = 'siduo-glm'; Model = 'glm-4.5'; KeyEnv = 'ZHIPU_API_KEY' },
+    @{ Name = 'kimi'; Provider = 'siduo-kimi'; Model = 'kimi-k2-0711-preview'; KeyEnv = 'MOONSHOT_API_KEY' },
+    @{ Name = 'doubao'; Provider = 'siduo-doubao'; Model = 'ep-xxxxxxxx'; KeyEnv = 'ARK_API_KEY' }
 )
 
 $TaskPrompts = @{

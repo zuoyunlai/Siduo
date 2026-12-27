@@ -43,7 +43,7 @@ UI 始终连接本机回环 `ws://127.0.0.1:<bridge>/acp#ticket-auth`。桥的�
 
 ### 2. 配置与信任（FR-001、NFR-001、NFR-002）
 
-- SSH 配置是 `external-backend` 的 `BackendProfile` 的 `Ssh` 变体，统一存入 `%LOCALAPPDATA%\Zoder\backends.json`（版本化 JSON，原子写）；不存在第二套 SSH profile 存储。字段：`id`、`name`、`host`、`user`、`port`、`identityFile`、`remoteCommand`、`remoteWorkspace`、`connectTimeoutMs`、`trustedHash`。
+- SSH 配置是 `external-backend` 的 `BackendProfile` 的 `Ssh` 变体，统一存入 `%LOCALAPPDATA%\Siduo\backends.json`（版本化 JSON，原子写）；不存在第二套 SSH profile 存储。字段：`id`、`name`、`host`、`user`、`port`、`identityFile`、`remoteCommand`、`remoteWorkspace`、`connectTimeoutMs`、`trustedHash`。
 - `trustedHash` 与外部后端共用：对“解析后的 ssh 路径 + 参数 + host/user/port + identityFile 路径 + remoteCommand + remoteWorkspace”做 SHA-256；host、用户、端口、命令或工作目录变化后必须重新走 external-backend 规格定义的命令确认流程。
 - 校验：`host` 只允许 DNS 名或 IPv4/IPv6 字面量；`user` 匹配 `^[A-Za-z0-9._-]+$`；端口 1–65535；所有字符串拒绝控制字符和以 `-` 开头的值；`remoteWorkspace` 必须是 POSIX 绝对路径且不含 NUL。`identityFile` 只保存路径，必须存在且是文件，不读取内容。
 - `remoteCommand` 是用户显式配置的远程命令，默认 `goose acp`。首版在保存和连接前显示“该命令会在远端以你的 SSH 用户身份执行”的确认；命令本身不经过本地 shell，作为 `ssh` 的单个参数传递。拒绝包含换行、NUL 的命令。
@@ -75,7 +75,7 @@ ssh.exe
 - `-T` 关闭本地 TTY 分配，stdin/stdout 留给 ACP；stderr 单独读取。
 - `--` 终止选项解析；host/user 不以 `-` 开头已经过校验，双重防线（NFR-002）。
 - 远程命令作为最后一个 argv 元素传入；OpenSSH 会把它交给远端 shell，因此 `remoteCommand` 属于用户信任边界，UI 必须明确提示。
-- 环境：用共享的 `minimal_child_env()`（与 external-backend 共用）注入 `PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP` 和可选的 `LANG`/`LC_ALL`。Windows 上不传递 `SSH_AUTH_SOCK`（Win32-OpenSSH 使用命名管道）；非 Windows 才在存在时传递。不注入 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 或任何 provider key。
+- 环境：用共享的 `minimal_child_env()`（与 external-backend 共用）注入 `PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP` 和可选的 `LANG`/`LC_ALL`。Windows 上不传递 `SSH_AUTH_SOCK`（Win32-OpenSSH 使用命名管道）；非 Windows 才在存在时传递。不注入 `SIDUO_*`、`GOOSE_SERVER__SECRET_KEY` 或任何 provider key。
   - **`PROGRAMDATA` 必须一并转发**（A8，T020a 真机实测）：`remote_ssh.rs` 的 `apply_env_whitelist` 先 `env_clear()` 再回灌白名单，而 Windows 版 OpenSSH 用 `%PROGRAMDATA%` 定位机器级配置目录（`C:\ProgramData\ssh\ssh_config`、`GlobalKnownHostsFile`）；该名字**缺席**时 `C:\Windows\System32\OpenSSH\ssh.exe`（9.5p2，产品默认那份）直接 `exit 255` 且**一个 stderr 字节都不写**——分类器拿不到任何文本，AC-008 的每个具名类别都不可达，用户看到的是一条没有内容的失败。实测只要求名字存在（空值或指向不存在的路径都能走通），但转发真实值是实现的自然行为，风险面即「子进程可读到机器级配置目录」，与 `-F none` 只屏蔽用户配置、机器级配置仍生效这一既有事实同范围。同一条路径上 `SystemRoot` 也是必需的（本行早已要求，代码此前漏了）：Winsock 要从 `%SystemRoot%\System32` 加载名字空间提供者，缺席时报 `ssh: Could not resolve hostname <任何主机>`，会被误读成 DNS 故障。POSIX 环境下两个名字都不存在，回灌是 no-op。
 - 生命周期：复用/泛化 `platform::keep_sidecar_alive_with_app` 为 `keep_child_alive_with_app`，把 `ssh` 放入 Job Object；断开、切换配置、窗口关闭和应用退出都终止整个子进程树。
 - 重试上限 3 次，退避 300ms/600ms；`connecting` 状态可由用户取消。
@@ -125,7 +125,7 @@ enum Upstream {
 
 ### 7. 阶段 B：只读远程文件（FR-007）
 
-- 选型：复用系统 `ssh` 的 SFTP 子系统，即 `ssh -T -F none ... -s <user>@<host> sftp`。认证、agent、known_hosts 与阶段 A 完全一致，Zoder 不读取、不解析、不复制私钥。
+- 选型：复用系统 `ssh` 的 SFTP 子系统，即 `ssh -T -F none ... -s <user>@<host> sftp`。认证、agent、known_hosts 与阶段 A 完全一致，司舵不读取、不解析、不复制私钥。
 - `RemoteFs` 只实现 SFTP v3 的只读子集：`list`、`read_text`、`stat`、`realpath`。如果引入 SFTP 协议库，该库只能处理已建立的 stdin/stdout 流，不得自行做 SSH 认证或读取密钥。
 - 接口：`list(relative)`、`read_text(relative, max_bytes)`、`stat(relative)`；路径先做 POSIX 规范化，拒绝 `..`、绝对路径越界和 NUL；用 SFTP `realpath` 解析符号链接后再次检查是否位于远程根内。
 - 限额沿用 `workspace.rs` 的语义：目录 500 条、文本 200 KB、图片 20 MB；每次操作 5 秒超时。
@@ -155,7 +155,7 @@ enum Upstream {
 - OpenSSH 在不同 Windows 版本上的参数行为与 `known_hosts` 位置差异；需要真机矩阵验证。
 - `ssh` 的远程命令经过远端 shell，用户配置的命令属于信任边界；UI 必须明确提示，不能把模型输出拼进命令。
 - Windows ConPTY 下 `ssh -t` 的终端尺寸、UTF-8 和 Ctrl 键序列可能与本地 PowerShell 不同。
-- 远程 ACP 智能体可能不支持 Zoder 依赖的 goose 自定义方法；远程会话的配方、技能、调度等功能会降级，需要能力门禁配合。
+- 远程 ACP 智能体可能不支持司舵依赖的 goose 自定义方法；远程会话的配方、技能、调度等功能会降级，需要能力门禁配合。
 - POSIX 路径与 Windows 路径的 scope key 容易混淆；任何 lower-case/反斜杠规范化都会导致会话串线。
 - 阶段 B 的 SFTP 协议层会增加代码量与审计面；若远程 `sshd` 未启用 SFTP 子系统或版本过旧，需回退到不支持文件浏览。
 - 远程工作区信任不能复用本地 `workspace_trust` 注册表；首版以“用户显式连接并确认远程命令”为信任动作，必须避免把它当成对本地路径的信任。
@@ -174,7 +174,7 @@ enum Upstream {
   - 参数构造：断言 argv 数组包含 `BatchMode=yes`、`StrictHostKeyChecking=yes`、`-T`，不包含 `-L/-R/-D`，远程命令是单个元素（FR-003、AC-003、AC-013）。
   - 进程生命周期：断开/切换/退出后 Job Object 终止子进程（NFR-004）。
   - 桥分帧：NDJSON 行 ↔ WS 帧、超长行、半包、子进程退出（FR-004）。
-  - 阶段 B：POSIX 路径规范化、`..`、根外符号链接、大小限制（FR-007）；断言 SFTP 通道由系统 `ssh -s sftp` 建立，Zoder 进程未打开 `identityFile`。
+  - 阶段 B：POSIX 路径规范化、`..`、根外符号链接、大小限制（FR-007）；断言 SFTP 通道由系统 `ssh -s sftp` 建立，司舵进程未打开 `identityFile`。
 - 前端测试：
   - `RemoteWorkspaceSettings.test.tsx`：新增/编辑/删除、字段错误、确认提示（FR-001、FR-010）。
   - `store`/`workspace` 测试：scope key 隔离、切回本地恢复最近工作区（FR-011）。
@@ -182,7 +182,7 @@ enum Upstream {
   - `ConnectionBanner`/状态组件：`connecting`、错误分类、取消（FR-002、FR-008）。
   - 门禁与源码文本锁：`ui/src/i18n.test.ts` 的 `keeps the remote-unavailable sentence owned by one exported constant` 会扫描 `ui/src` 下除 `i18n.ts` 外所有文件的源码文本（含注释），任何出现 `REMOTE_UNAVAILABLE_TEXT` 原文「远程工作区模式下此功能不可用」的文件都会让测试失败。UI 中的远程门禁必须走 `t(REMOTE_UNAVAILABLE_TEXT)`，注释里也不要抄这句原文；另有一条 `has an English entry for the shared remote-unavailable constant` 锁住常量与英文翻译表的一致性。
 - 集成/e2e：
-  - 用本地 fake ACP 子进程（可扩展 `ui/e2e/fake-agent.mjs`）验证 stdio 桥的完整会话流。SSH 覆盖方式有两层：SSH argv 由 `build_ssh_session_command` 的纯 argv/源码断言覆盖（不 spawn，例如 `remote_ssh.rs:1925` 的 `the_session_builder_pipes_stdin_and_the_dial_builder_nulls_it` 按函数体检查）；child 生命周期、管道与 stderr 回收由 `remote_ssh.rs`（如 `supervisor_of_a_dead_child`）与 `bootstrap.rs`（`stand_in_ssh`）的测试经 `SshSupervisor::start_command` 启动 `cmd.exe`（POSIX 分支为 `/bin/sh`）替身覆盖。不存在 `ZODER_SSH_BIN` 之类的 ssh 可执行文件替身开关，也没有用假 ssh 验证参数构造的测试路径。
+  - 用本地 fake ACP 子进程（可扩展 `ui/e2e/fake-agent.mjs`）验证 stdio 桥的完整会话流。SSH 覆盖方式有两层：SSH argv 由 `build_ssh_session_command` 的纯 argv/源码断言覆盖（不 spawn，例如 `remote_ssh.rs:1925` 的 `the_session_builder_pipes_stdin_and_the_dial_builder_nulls_it` 按函数体检查）；child 生命周期、管道与 stderr 回收由 `remote_ssh.rs`（如 `supervisor_of_a_dead_child`）与 `bootstrap.rs`（`stand_in_ssh`）的测试经 `SshSupervisor::start_command` 启动 `cmd.exe`（POSIX 分支为 `/bin/sh`）替身覆盖。不存在 `SIDUO_SSH_BIN` 之类的 ssh 可执行文件替身开关，也没有用假 ssh 验证参数构造的测试路径。
   - 真实远程主机手工验证：Linux + `goose acp`，覆盖密钥认证、未知主机密钥、认证失败、远端命令缺失、远程终端、10 轮远程会话（SC-001 至 SC-003）。
 - 验证矩阵：`cargo fmt --check`、`cargo clippy -D warnings`、`cargo test`、`npm --prefix ui test -- --run`、`npm --prefix ui run build`；涉及 Tauri 命令时跑 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`，最终提交前跑完整 presubmit。
 

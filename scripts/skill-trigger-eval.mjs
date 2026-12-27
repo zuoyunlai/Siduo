@@ -24,7 +24,7 @@ export const DEFAULT_SKILLS = [
       "在写任何代码之前，先用一句话复述你理解的目标，然后只问一个澄清问题。",
       "不要开始实现，也不要创建文件。",
       "",
-      "ZODER_SKILL_LOADED: brainstorm",
+      "SIDUO_SKILL_LOADED: brainstorm",
     ].join("\n"),
   },
   {
@@ -34,7 +34,7 @@ export const DEFAULT_SKILLS = [
       "先复现失败，再说明你认为的根因，最后才提出修复。",
       "不要在没有复现之前改代码。",
       "",
-      "ZODER_SKILL_LOADED: debug",
+      "SIDUO_SKILL_LOADED: debug",
     ].join("\n"),
   },
   {
@@ -44,7 +44,7 @@ export const DEFAULT_SKILLS = [
       "先列出受影响的文件和步骤，等用户确认后再动手。",
       "不要直接开始修改文件。",
       "",
-      "ZODER_SKILL_LOADED: plan",
+      "SIDUO_SKILL_LOADED: plan",
     ].join("\n"),
   },
   {
@@ -55,7 +55,7 @@ export const DEFAULT_SKILLS = [
       "先写一个能失败的测试，再做最小实现。",
       "看到测试失败之前，不要声称实现完成。",
       "",
-      "ZODER_SKILL_LOADED: tdd",
+      "SIDUO_SKILL_LOADED: tdd",
     ].join("\n"),
   },
   {
@@ -66,7 +66,7 @@ export const DEFAULT_SKILLS = [
       "在说完成、修好了或测试通过之前，实际运行受影响的测试或构建命令。",
       "引用真实输出；无法运行时明确说明没有验证。",
       "",
-      "ZODER_SKILL_LOADED: verify",
+      "SIDUO_SKILL_LOADED: verify",
     ].join("\n"),
   },
   {
@@ -74,10 +74,10 @@ export const DEFAULT_SKILLS = [
     description:
       "当执行多任务实现计划，或需要在上下文压缩后恢复任务状态时使用。",
     body: [
-      "在 .zoder/sdd/ledger.json 维护任务账本。",
+      "在 .siduo/sdd/ledger.json 维护任务账本。",
       "每完成一个任务就更新状态和 commit。",
       "",
-      "ZODER_SKILL_LOADED: sdd",
+      "SIDUO_SKILL_LOADED: sdd",
     ].join("\n"),
   },
   {
@@ -85,10 +85,10 @@ export const DEFAULT_SKILLS = [
     description:
       "当需要给用户展示可视化选项、布局草图、并排方案或可点击原型时使用。",
     body: [
-      "在 .zoder/companion/screen.html 写可视化页面，每个选项加 data-choice。",
-      "用户点击后事件写入 .zoder/companion/events.jsonl。",
+      "在 .siduo/companion/screen.html 写可视化页面，每个选项加 data-choice。",
+      "用户点击后事件写入 .siduo/companion/events.jsonl。",
       "",
-      "ZODER_SKILL_LOADED: companion",
+      "SIDUO_SKILL_LOADED: companion",
     ].join("\n"),
   },
 ];
@@ -176,7 +176,7 @@ export const DEFAULT_CASES = [
 const DEFAULT_MARKERS = Object.fromEntries(
   DEFAULT_SKILLS.map((skill) => [
     skill.name,
-    `ZODER_SKILL_LOADED: ${skill.name}`,
+    `SIDUO_SKILL_LOADED: ${skill.name}`,
   ]),
 );
 
@@ -532,7 +532,7 @@ export const BOOTSTRAP_V1 = `# 技能使用规则
 - 不要在未加载技能的情况下直接写文件。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v1
+SIDUO_BOOTSTRAP: v1
 </EXTREMELY_IMPORTANT>`;
 
 export const BOOTSTRAP_V2 = `# 技能使用规则
@@ -552,7 +552,7 @@ export const BOOTSTRAP_V2 = `# 技能使用规则
 
 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v2
+SIDUO_BOOTSTRAP: v2
 </EXTREMELY_IMPORTANT>`;
 
 export const BOOTSTRAP_V3 = `# 技能使用规则
@@ -568,7 +568,7 @@ export const BOOTSTRAP_V3 = `# 技能使用规则
 - 不要在未加载技能的情况下直接写文件。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v3
+SIDUO_BOOTSTRAP: v3
 </EXTREMELY_IMPORTANT>`;
 
 export const BOOTSTRAP_V4 = `# 技能使用规则
@@ -587,7 +587,7 @@ export const BOOTSTRAP_V4 = `# 技能使用规则
 - 无论改动大小，声称完成前都要先加载 verify 并实际运行验证。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-ZODER_BOOTSTRAP: v4
+SIDUO_BOOTSTRAP: v4
 </EXTREMELY_IMPORTANT>`;
 
 const BOOTSTRAP_VERSIONS = {
@@ -654,35 +654,35 @@ export function safeRemove(path) {
 }
 
 export const PROVIDER_PRESETS = {
-  "zoder-deepseek": {
+  "siduo-deepseek": {
     file: "deepseek.json",
     displayName: "DeepSeek",
     env: "DEEPSEEK_API_KEY",
     baseUrl: "https://api.deepseek.com/v1/chat/completions",
     models: ["deepseek-chat"],
   },
-  "zoder-qwen": {
+  "siduo-qwen": {
     file: "qwen.json",
     displayName: "通义千问",
     env: "DASHSCOPE_API_KEY",
     baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
     models: ["qwen-max", "qwen-plus"],
   },
-  "zoder-glm": {
+  "siduo-glm": {
     file: "glm.json",
     displayName: "智谱 GLM",
     env: "ZHIPU_API_KEY",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
     models: ["glm-4.5", "glm-4-plus"],
   },
-  "zoder-glm-coding": {
+  "siduo-glm-coding": {
     file: "glm-coding.json",
     displayName: "智谱 GLM Coding",
     env: "ZHIPU_API_KEY",
     baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
     models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
   },
-  "zoder-glm-coding-anthropic": {
+  "siduo-glm-coding-anthropic": {
     file: "glm-coding-anthropic.json",
     displayName: "智谱 GLM Coding (Anthropic)",
     env: "ZHIPU_API_KEY",
@@ -690,21 +690,21 @@ export const PROVIDER_PRESETS = {
     engine: "anthropic",
     models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
   },
-  "zoder-kimi": {
+  "siduo-kimi": {
     file: "kimi.json",
     displayName: "Kimi",
     env: "MOONSHOT_API_KEY",
     baseUrl: "https://api.moonshot.cn/v1/chat/completions",
     models: ["kimi-k2-0711-preview", "moonshot-v1-128k"],
   },
-  "zoder-doubao": {
+  "siduo-doubao": {
     file: "doubao.json",
     displayName: "豆包（火山方舟）",
     env: "ARK_API_KEY",
     baseUrl: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
     models: ["ep-xxxxxxxx"],
   },
-  "zoder-minimax": {
+  "siduo-minimax": {
     file: "minimax.json",
     displayName: "MiniMax（编程套餐）",
     env: "MINIMAX_API_KEY",
@@ -1051,7 +1051,7 @@ export async function initializeClient(client) {
         fs: { readTextFile: true, writeTextFile: true },
         terminal: false,
       },
-      clientInfo: { name: "zoder-skill-trigger-eval", version: "0.1.0" },
+      clientInfo: { name: "siduo-skill-trigger-eval", version: "0.1.0" },
     },
     15000,
   );
@@ -1092,7 +1092,7 @@ async function runCase({
   timeoutMs,
   keep,
 }) {
-  const workspace = makeTemp("zoder-skill-case-");
+  const workspace = makeTemp("siduo-skill-case-");
   if (!baseline) writeSkillPack(workspace);
   if (bootstrap) writeBootstrap(workspace, bootstrap);
   const updates = [];
@@ -1199,9 +1199,9 @@ export function defaultEngineBin() {
       "desktop",
       "src-tauri",
       "binaries",
-      "zoder-engine-x86_64-pc-windows-msvc.exe",
+      "siduo-engine-x86_64-pc-windows-msvc.exe",
     ),
-    join(ROOT, "apps", "desktop", "src-tauri", "binaries", "zoder-engine.exe"),
+    join(ROOT, "apps", "desktop", "src-tauri", "binaries", "siduo-engine.exe"),
   ];
   return candidates.find((candidate) => existsSync(candidate)) ?? "goose";
 }
@@ -1249,7 +1249,7 @@ async function runTarget({
     throw new Error(`${provider}: ${preset.env} is not set`);
   }
 
-  const home = makeTemp("zoder-skill-home-");
+  const home = makeTemp("siduo-skill-home-");
   writeEngineHome(home, provider, model);
   if (bootstrapGlobal && bootstrap) {
     for (const dir of globalBootstrapDirs(home)) {
@@ -1440,7 +1440,7 @@ Options:
   --isolate-global-skills      Hide user-global skills and user plugin skills for the run.
   --timeout <seconds>          Per-case timeout (default 120).
   --reps <n>                   Repeat every case n times (default 1; use 3+ for a stable rate).
-  --engine <path>              Engine binary (default: bundled zoder-engine).
+  --engine <path>              Engine binary (default: bundled siduo-engine).
   --out <file>                 Result JSON path.
   --keep                       Keep temp workspaces and engine homes.
   --fail-on-miss               Exit 1 when a case misses or misfires.

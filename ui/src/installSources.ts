@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
-const STORAGE_KEY = "zoder.installSources.v1";
+const STORAGE_KEY = "siduo.installSources.v1";
 const STORE_NAME = "install-sources";
 
 export type InstallKind = "extensions" | "apps";

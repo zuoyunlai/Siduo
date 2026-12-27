@@ -545,13 +545,13 @@ mod windows {
     }
 
     pub fn ensure_single_instance() -> bool {
-        let name = wide("Local\\Zoder.SingleInstance");
+        let name = wide("Local\\Siduo.SingleInstance");
         // SAFETY: `name` is NUL-terminated and outlives the call; null security
         // attributes means the default DACL.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
         if handle.is_null() {
             show_error_dialog(
-                "Zoder 启动失败",
+                "司舵启动失败",
                 "无法创建单实例互斥体，已退出以避免多个实例同时操作后端。",
             );
             return false;
@@ -568,7 +568,7 @@ mod windows {
     }
 
     fn focus_existing_window() {
-        let title = wide("Zoder");
+        let title = wide("司舵");
         // SAFETY: `title` is NUL-terminated and only read by the call.
         let window = unsafe { FindWindowW(std::ptr::null(), title.as_ptr()) };
         if !window.is_null() {
@@ -856,9 +856,9 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("zoder-root-{}-{stamp}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("siduo-root-{}-{stamp}", std::process::id()));
         let outside =
-            std::env::temp_dir().join(format!("zoder-out-{}-{stamp}", std::process::id()));
+            std::env::temp_dir().join(format!("siduo-out-{}-{stamp}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         let secret = outside.join("secret.txt");
@@ -960,13 +960,13 @@ mod tests {
     fn matches_only_the_recorded_executable_path() {
         use std::path::Path;
 
-        let expected = PathBuf::from(r"C:\Tools\zoder-engine.exe");
+        let expected = PathBuf::from(r"C:\Tools\siduo-engine.exe");
         assert!(windows::image_matches(
-            r"C:\TOOLS\ZODER-ENGINE.EXE",
+            r"C:\TOOLS\SIDUO-ENGINE.EXE",
             &expected
         ));
         assert!(!windows::image_matches(
-            r"D:\Other\zoder-engine.exe",
+            r"D:\Other\siduo-engine.exe",
             &expected
         ));
         assert!(!windows::image_matches(
@@ -1031,7 +1031,7 @@ mod tests {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("zoder-platform-{name}-{stamp}"));
+        let dir = std::env::temp_dir().join(format!("siduo-platform-{name}-{stamp}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

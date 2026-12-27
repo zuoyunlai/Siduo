@@ -1,8 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { WorkflowDefinition, WorkflowRun } from "./workflows";
 
-export const WORKFLOWS_KEY = "zoder.workflows.v1";
-export const WORKFLOW_RUNS_KEY = "zoder.workflowRuns.v1";
+export const WORKFLOWS_KEY = "siduo.workflows.v1";
+export const WORKFLOW_RUNS_KEY = "siduo.workflowRuns.v1";
 const MAX_RUNS = 50;
 const STORE_NAME = "workflow-runs";
 

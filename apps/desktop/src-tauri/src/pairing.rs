@@ -875,7 +875,7 @@ fn runtime_config(gateway: &Gateway, include_workspace: bool) -> RuntimeConfigRe
     let branding = config
         .branding
         .map(|branding| branding.name)
-        .unwrap_or_else(|| "Zoder".to_string());
+        .unwrap_or_else(|| "司舵".to_string());
     RuntimeConfigResponse {
         version: env!("CARGO_PKG_VERSION"),
         read_only: gateway.read_only,
@@ -1297,7 +1297,7 @@ mod tests {
                 goose_token: "goose".to_string(),
                 lan_ip: "127.0.0.1".to_string(),
                 cwd: "G:\\work".to_string(),
-                config_path: std::env::temp_dir().join("zoder-missing-config.json"),
+                config_path: std::env::temp_dir().join("siduo-missing-config.json"),
                 tokens: Arc::new(TokenStore::default()),
                 pair_failures: Arc::new(Mutex::new(HashMap::new())),
                 read_only: false,
@@ -1470,7 +1470,7 @@ mod tests {
             goose_token: "goose".to_string(),
             lan_ip: "127.0.0.1".to_string(),
             cwd: "G:\\work".to_string(),
-            config_path: std::env::temp_dir().join("zoder-missing-config.json"),
+            config_path: std::env::temp_dir().join("siduo-missing-config.json"),
             tokens: Arc::new(TokenStore::default()),
             pair_failures: Arc::new(Mutex::new(HashMap::new())),
             read_only: false,
@@ -1479,7 +1479,7 @@ mod tests {
 
     fn draft_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-pairing-drafts-{}-{}",
+            "siduo-pairing-drafts-{}-{}",
             std::process::id(),
             crate::goose::generate_token()
         ));
@@ -1757,7 +1757,7 @@ mod tests {
             lan_ip: "127.0.0.1".to_string(),
             cwd: "G:\\work".to_string(),
             config_path: std::env::temp_dir().join(format!(
-                "zoder-runtime-config-{}.json",
+                "siduo-runtime-config-{}.json",
                 crate::goose::generate_token()
             )),
             tokens: Arc::new(TokenStore::default()),
@@ -1772,7 +1772,7 @@ mod tests {
         let public = serde_json::to_value(runtime_config(&gateway, false)).unwrap();
         assert_eq!(public["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(public["readOnly"], false);
-        assert_eq!(public["branding"]["name"], "Zoder");
+        assert_eq!(public["branding"]["name"], "司舵");
         assert_eq!(public["features"], serde_json::json!({}));
         assert!(public.get("workspace").is_none());
 
@@ -1785,12 +1785,12 @@ mod tests {
         let gateway = runtime_gateway();
         std::fs::write(
             &gateway.config_path,
-            r#"{"branding":{"name":"  Team Zoder  "},"features":{"Preview":false,"bad key":true}}"#,
+            r#"{"branding":{"name":"  Team Siduo  "},"features":{"Preview":false,"bad key":true}}"#,
         )
         .unwrap();
 
         let config = runtime_config(&gateway, false);
-        assert_eq!(config.branding.name, "Team Zoder");
+        assert_eq!(config.branding.name, "Team Siduo");
         assert_eq!(config.features.get("Preview"), Some(&false));
         assert!(!config.features.contains_key("bad key"));
 

@@ -2,7 +2,7 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BindingOverrides, ShortcutBinding } from "./types";
 
-const STORAGE_KEY = "zoder.keybindings";
+const STORAGE_KEY = "siduo.keybindings";
 
 const NEW_SESSION: ShortcutBinding = { key: "n", ctrl: true };
 const PALETTE: ShortcutBinding = { key: "k", ctrl: true };
@@ -57,7 +57,7 @@ describe("keybindings store", () => {
   it("starts empty without stored config and writes nothing until a change", async () => {
     const store = await loadStore();
 
-    expect(store.KEYBINDINGS_STORAGE_KEY).toBe("zoder.keybindings");
+    expect(store.KEYBINDINGS_STORAGE_KEY).toBe("siduo.keybindings");
     expect(store.KEYBINDINGS_VERSION).toBe(1);
     expect(store.getShortcutBindings()).toEqual({});
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();

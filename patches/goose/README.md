@@ -13,16 +13,16 @@
 
 2026-12-25 减负（一）：新增 `0078-deep-contract-handshake.patch`，并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。
-就绪探测现走上游既有的鉴权路由 `/mcp-app-proxy?secret=<token>`；WebView 的 `Origin` 由 Zoder 桥在转发到
+就绪探测现走上游既有的鉴权路由 `/mcp-app-proxy?secret=<token>`；WebView 的 `Origin` 由司舵桥在转发到
 内置 sidecar 时丢弃，不再需要 goose 的 Tauri-origin 白名单。
 
 2026-12-25 减负（二）：内容型内置技能外移——删除 `0054-builtin-skill-pack`、`0056-methodology-skills`、
 `0058-sdd-ledger-skill`、`0059-plan-sdd-reference`、`0064-companion-skill` 五个补丁。7 个方法论技能
-（brainstorm / debug / plan / tdd / verify / sdd / companion）改由 Zoder 投放：`prepare_goose_home` 把它们写入
+（brainstorm / debug / plan / tdd / verify / sdd / companion）改由司舵投放：`prepare_goose_home` 把它们写入
 `<goose 配置目录>/skills/<name>/SKILL.md`（goose 既有的全局技能目录），技能探测时再写入探测工作区
 `.agents/skills`。
 
-2026-12-25 减负（三）：删除 `0008-pending-approval-replay`。断线待审批改由 Zoder 桥处理：客户端断开时若仍有
+2026-12-25 减负（三）：删除 `0008-pending-approval-replay`。断线待审批改由司舵桥处理：客户端断开时若仍有
 未应答的 `session/request_permission`，`relay_sidecar` 不关闭 sidecar 连接、不下发/不透传 Close 帧，改为继续
 读空服务端帧最多 `SIDECAR_LINGER_TIMEOUT`（600s）——goose 因此不会把待审批判为取消；重连后 UI 的
 `session/load` 走上游既有的 `resend_pending_tool_permissions` 重发审批。宽限期结束或桥停止才关闭连接（届时
@@ -56,7 +56,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0037 | 工具结果的机器可读 outcome：拒绝/解析/不可用/执行失败写入 `_meta.goose.outcome` |
 | 0038 | 插件安装/移动写入遇到跨盘 rename 失败时回退为复制 |
 | 0039 | outcome 覆盖补全：权限取消、hook 拒绝、过期审批、过期工具的解析错误 |
-| 0041 | `0041-secret-env-scrub.patch`：shell 与 MCP stdio 子进程启动前移除 `ZODER_SECRET_ENV_NAMES` 密钥（合并 0041–0042） |
+| 0041 | `0041-secret-env-scrub.patch`：shell 与 MCP stdio 子进程启动前移除 `SIDUO_SECRET_ENV_NAMES` 密钥（合并 0041–0042） |
 | 0043 | Windows 图片路径检测：支持盘符、反斜杠与 shell 转义 |
 | 0044 | rustfmt：两处长测试断言换行 |
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
@@ -69,9 +69,9 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
 | 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 |
 | 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
-| 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.zoder/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
+| 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
-| 0078 | `initialize` 握手在 `agentCapabilities._meta.zoder.deepContract` 声明深度契约版本与能力清单（与 `ui/src/backendContract.json` 同步） |
+| 0078 | `initialize` 握手在 `agentCapabilities._meta.siduo.deepContract` 声明深度契约版本与能力清单（与 `ui/src/backendContract.json` 同步） |
 
 ## 使用
 
@@ -200,14 +200,14 @@ patterns:
 
 `0041-secret-env-scrub.patch`：
 
-- 启动 stdio MCP server 时同样移除 `ZODER_SECRET_ENV_NAMES` 列出的 provider Key 与 sidecar secret，避免 MCP 工具把环境变量回显给模型；
+- 启动 stdio MCP server 时同样移除 `SIDUO_SECRET_ENV_NAMES` 列出的 provider Key 与 sidecar secret，避免 MCP 工具把环境变量回显给模型；
 - Docker 容器路径通过显式 `-e` 只传用户配置的变量，不受影响。
 
 ## 0041 shell 密钥环境清理
 
 `0041-secret-env-scrub.patch`：
 
-- 桌面端启动 sidecar 时额外写入 `ZODER_SECRET_ENV_NAMES`（所有注入的 provider Key 名 + `GOOSE_SERVER__SECRET_KEY`）；
+- 桌面端启动 sidecar 时额外写入 `SIDUO_SECRET_ENV_NAMES`（所有注入的 provider Key 名 + `GOOSE_SERVER__SECRET_KEY`）；
 - shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
 
 ## 0039 outcome 覆盖补全
@@ -500,7 +500,7 @@ complete”“Context compacted — earlier messages archived”；随后恢复�
 
 ## 0008 已外移到桥层（原待审批请求重放）
 
-`0008-pending-approval-replay.patch` 已删除（2026-12-25）。现在由 Zoder 桥的
+`0008-pending-approval-replay.patch` 已删除（2026-12-25）。现在由司舵桥的
 `relay_sidecar` 处理：客户端断开时若有未应答的 `session/request_permission`，桥不关闭
 sidecar 连接、不透传 Close 帧，继续读空服务端帧直至重连或宽限期（600s）结束；客户端重连后
 UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，宽限期结束关闭连接后由 goose
@@ -532,7 +532,7 @@ UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，�
 
 规则文件：
 - 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
-- 项目级：`<workspace>\.zoder\command_rules.yaml`
+- 项目级：`<workspace>\.siduo\command_rules.yaml`
 
 项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
 
@@ -560,7 +560,7 @@ UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，�
 ## 0051 按需密钥代理
 
 `0051-secret-broker.patch` 让 `Config::get_secret` 在环境变量与 goose 自身 keyring 都未命中时，
-向 `ZODER_SECRET_BROKER_URL`（只允许 loopback HTTP）请求密钥，并用 `ZODER_SECRET_BROKER_TOKEN`
+向 `SIDUO_SECRET_BROKER_URL`（只允许 loopback HTTP）请求密钥，并用 `SIDUO_SECRET_BROKER_TOKEN`
 校验；成功结果在当前进程内缓存，失败结果不缓存。桌面端据此不再把全部 provider Key 注入
 sidecar 环境，而是在 provider 真正需要时按名称取用。
 
@@ -690,7 +690,7 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - prompt 与 forbidden 规则在整条命令的任意 token 位置匹配，allow 规则只锚定首 token（`find . -exec rm {} +` 不再漏判，学习到的 allow 不会因包装命令放行）；
 - `evaluate` 增加结构化检查：`git` 后任意位置的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 一律 prompt；
 - 内置规则补齐：`ri`、`clc`、`cipher`、`cscript`、`wscript`、`msiexec`、`installutil`、`csc`、`robocopy`、`git restore`、`git checkout --`、`git stash drop/clear`、`git push -f/--force/--force-with-lease`、`git branch -d/-D`；
-- 项目规则优先读取工作区 `.zoder/command_rules.yaml`，缺失时兼容读取 `.rustcode/command_rules.yaml`（README 历史上写 `.zoder` 而引擎读 `.rustcode`）。
+- 项目规则优先读取工作区 `.siduo/command_rules.yaml`，缺失时兼容读取 `.rustcode/command_rules.yaml`（README 历史上写 `.siduo` 而引擎读 `.rustcode`）。
 - 人类规则（用户级与各工作区项目规则）首次求值后按会话固定快照缓存，会话内修改不生效；新建会话/重连后重新加载；
 - 规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时 fail-closed 返回 `Forbidden`（`policy-load-error`）阻断 shell；单条坏规则仍逐条跳过；
 - “始终允许/拒绝”学习结果写入独立运行时文件 `<配置目录>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取、立即生效，不再改写人类规则文件；旧版 `command_rules.yaml` 内嵌的 `learned` 列表仍兼容读取。
@@ -699,8 +699,8 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 `0077-mcp-env-user-declared.patch`：
 
-- 0042 的清理按 `ZODER_SECRET_ENV_NAMES` 移除注入的密钥变量，但也移除了 MCP 条目里用户显式声明的同名变量，导致这类 MCP 服务器静默收不到凭据；
-- 现在凡是被启动条目 `envs` 显式声明的名字不再清理（用户配置优先），仅清理 Zoder 注入的其余密钥变量；
+- 0042 的清理按 `SIDUO_SECRET_ENV_NAMES` 移除注入的密钥变量，但也移除了 MCP 条目里用户显式声明的同名变量，导致这类 MCP 服务器静默收不到凭据；
+- 现在凡是被启动条目 `envs` 显式声明的名字不再清理（用户配置优先），仅清理司舵注入的其余密钥变量；
 - 人工验收：在 MCP 条目声明 `OPENAI_API_KEY=<值>`，启动该 stdio 服务器后其子进程应能读到该值；未声明条目的进程仍然读不到注入值。
 
 ## 0080 重连待审批路由

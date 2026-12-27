@@ -27,8 +27,8 @@ describe("LogSettings", () => {
     invokeMock.mockImplementation((command: string, args?: unknown) => {
       if (command === "list_logs") {
         return Promise.resolve([
-          { name: "zoder-12.log", size: 2048, day: 12 },
-          { name: "zoder-10.log", size: 512, day: 10 },
+          { name: "siduo-12.log", size: 2048, day: 12 },
+          { name: "siduo-10.log", size: 512, day: 10 },
         ]);
       }
       if (command === "read_log") {
@@ -61,21 +61,21 @@ describe("LogSettings", () => {
   it("lists logs and previews the newest", async () => {
     render(<LogSettings />);
 
-    expect(await screen.findByText("zoder-12.log")).toBeInTheDocument();
-    expect(screen.getByText("zoder-10.log")).toBeInTheDocument();
+    expect(await screen.findByText("siduo-12.log")).toBeInTheDocument();
+    expect(screen.getByText("siduo-10.log")).toBeInTheDocument();
     expect(
-      await screen.findByText("content of zoder-12.log"),
+      await screen.findByText("content of siduo-12.log"),
     ).toBeInTheDocument();
   });
 
   it("switches files and clears logs", async () => {
     render(<LogSettings />);
-    await screen.findByText("zoder-12.log");
+    await screen.findByText("siduo-12.log");
 
-    fireEvent.click(screen.getByRole("button", { name: "zoder-10.log" }));
+    fireEvent.click(screen.getByRole("button", { name: "siduo-10.log" }));
 
     expect(
-      await screen.findByText("content of zoder-10.log"),
+      await screen.findByText("content of siduo-10.log"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "清空日志" }));

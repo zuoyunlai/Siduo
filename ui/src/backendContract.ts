@@ -2,11 +2,11 @@ import type { AgentCapabilities } from "@agentclientprotocol/sdk/unstable";
 import manifest from "./backendContract.json";
 
 /**
- * Single source of truth for Zoder's backend contract layers (ADR 0009 /
+ * Single source of truth for Siduo's backend contract layers (ADR 0009 /
  * `backend-contract` FR-001..FR-005). Bridge capabilities are shared by every
- * backend that goes through Zoder's ACP bridge. Deep capabilities live inside
+ * backend that goes through Siduo's ACP bridge. Deep capabilities live inside
  * the bundled goose sidecar and are declared by its `initialize` handshake
- * (`agentCapabilities._meta.zoder.deepContract`); everything else is judged
+ * (`agentCapabilities._meta.siduo.deepContract`); everything else is judged
  * from that handshake, never from the backend name or version.
  */
 
@@ -67,7 +67,7 @@ export function bundledContractHandshake(): DeepContractHandshake {
 }
 
 /**
- * Reads `agentCapabilities._meta.zoder.deepContract` from the last successful
+ * Reads `agentCapabilities._meta.siduo.deepContract` from the last successful
  * ACP handshake. Missing or malformed declarations return null so callers
  * degrade to bridge-level guarantees instead of trusting a partial payload.
  */
@@ -77,11 +77,11 @@ export function readDeepContract(
   const raw = (
     caps as
       | {
-          _meta?: { zoder?: { deepContract?: unknown } };
+          _meta?: { siduo?: { deepContract?: unknown } };
         }
       | null
       | undefined
-  )?._meta?.zoder?.deepContract;
+  )?._meta?.siduo?.deepContract;
   if (!raw || typeof raw !== "object") return null;
   const { version, capabilities } = raw as {
     version?: unknown;

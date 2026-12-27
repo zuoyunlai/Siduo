@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const README: &str = "# Zoder 3 分钟示例\n\n这是 Zoder 随应用生成的示例工作区，用 3 分钟完成第一次「发送消息 → 审批工具 → 查看 diff」。\n\n## 试试看\n\n在对话输入框发送：\n\n> 阅读 README.md 和 src/greeting.js，把 greeting 的文案改成中文，并运行 `node test.js` 验证。\n\n预期：\n\n1. 助手读取文件，并请求写入 `src/greeting.js`；审批后看到 diff 卡片。\n2. 助手运行 `node test.js`；shell 命令需要审批。\n3. 看到 `example test passed`。\n";
+const README: &str = "# 司舵 3 分钟示例\n\n这是司舵随应用生成的示例工作区，用 3 分钟完成第一次「发送消息 → 审批工具 → 查看 diff」。\n\n## 试试看\n\n在对话输入框发送：\n\n> 阅读 README.md 和 src/greeting.js，把 greeting 的文案改成中文，并运行 `node test.js` 验证。\n\n预期：\n\n1. 助手读取文件，并请求写入 `src/greeting.js`；审批后看到 diff 卡片。\n2. 助手运行 `node test.js`；shell 命令需要审批。\n3. 看到 `example test passed`。\n";
 
 const PACKAGE: &str =
-    "{\n  \"name\": \"zoder-hello-3min\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n";
+    "{\n  \"name\": \"siduo-hello-3min\",\n  \"private\": true,\n  \"type\": \"module\"\n}\n";
 
 const GREETING: &str = "export function greeting(name) {\n  return `Hello, ${name}!`;\n}\n";
 
-const TEST: &str = "import { greeting } from \"./src/greeting.js\";\n\nif (greeting(\"Zoder\") !== \"你好，Zoder！\") {\n  console.error(\"greeting test failed:\", greeting(\"Zoder\"));\n  process.exit(1);\n}\nconsole.log(\"example test passed\");\n";
+const TEST: &str = "import { greeting } from \"./src/greeting.js\";\n\nif (greeting(\"Siduo\") !== \"你好，司舵！\") {\n  console.error(\"greeting test failed:\", greeting(\"Siduo\"));\n  process.exit(1);\n}\nconsole.log(\"example test passed\");\n";
 
 fn write_if_missing(path: &Path, content: &str) -> Result<(), String> {
     if path.exists() {
@@ -44,7 +44,7 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-example-{label}-{}-{}",
+            "siduo-example-{label}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

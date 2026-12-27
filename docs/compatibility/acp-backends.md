@@ -2,13 +2,13 @@
 
 - 代码核实日期：2026-12-09
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9。同日 21:30–21:33（本机时间）又按 §5 的预设命令逐条跑了四个内置适配器：goose 与 Claude Code 跑通 `initialize` → `session/new` → `session/prompt`，Codex 只到 `initialize`（`session/new` 被拒），Gemini CLI 未安装、只记到启动失败；记录见 §5 与 §8.1
-- 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）。合并 `origin/main`（`0b53e27`）后，§3.1 与 §4 的分桶/读取方结论已逐条复验，无变化。
+- 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用司舵自身代码时只给文件与符号，不给行号（行号会漂移）。合并 `origin/main`（`0b53e27`）后，§3.1 与 §4 的分桶/读取方结论已逐条复验，无变化。
 - 上游基线：goose `v1.64.0`（tag `v1.64.0`，commit `360f14ee`，2026-12-26 由 `v1.63.0` 升级，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）。上文的 1.61.1 实测与 §5 的预设兼容记录保留为历史取证，本次升级未重新实测外部 PATH goose。
 - ACP SDK：`@agentclientprotocol/sdk` 2.16.1（`ui/package.json`，2026-12-27 由 1.5.0 迁移），协议入口为 `@agentclientprotocol/sdk/unstable`（含 fork 等 unstable 特性），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
 - 适用规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`
 
-本文件记录 Zoder 依赖的 ACP 事实与各后端的支持状态。上游协议会变化；升级 goose 或接入新 agent 时先核对本文件，再改能力门禁。整个外部后端路径由特性开关 `ExternalBackend`（`ui/src/features.ts`，默认关闭）控制。
+本文件记录司舵依赖的 ACP 事实与各后端的支持状态。上游协议会变化；升级 goose 或接入新 agent 时先核对本文件，再改能力门禁。整个外部后端路径由特性开关 `ExternalBackend`（`ui/src/features.ts`，默认关闭）控制。
 
 ## 1. 传输形态
 
@@ -19,8 +19,8 @@
 | Codex ACP 适配器 | `npx -y @agentclientprotocol/codex-acp` | Codex app-server 认证 | npm `@agentclientprotocol/codex-acp` 2.13.0（规划核对，见 §8） |
 | Gemini CLI | `gemini --acp`（旧版 `--experimental-acp`） | Gemini CLI 自己的登录 | [Gemini CLI ACP Mode](https://geminicli.com/docs/cli/acp-mode)（未在本分支核实，见 §8） |
 | HTTP/WebSocket ACP 服务 | `goose serve --host 127.0.0.1 --port 3284` | `GOOSE_SERVER__SECRET_KEY`；`--dangerously-unauthenticated` 仅限本地测试 | 本机 goose 1.61.1 实测（见 §1 注） |
-| SSH stdio | `ssh -T host -- goose acp` | SSH 密钥/agent；远端无需监听 ACP 端口 | Zoder `remote-workspace` 规格 |
-| 内置 sidecar | `zoder-engine.exe`（回退 `goose.exe`）`serve --host 127.0.0.1 --port 0 --enable-scheduler` | 一次性票据 + `GOOSE_SERVER__SECRET_KEY` | `apps/desktop/src-tauri/src/goose.rs`（`configure_goose_command`）、`acp_bridge.rs`（`Upstream::Sidecar`） |
+| SSH stdio | `ssh -T host -- goose acp` | SSH 密钥/agent；远端无需监听 ACP 端口 | 司舵 `remote-workspace` 规格 |
+| 内置 sidecar | `siduo-engine.exe`（回退 `goose.exe`）`serve --host 127.0.0.1 --port 0 --enable-scheduler` | 一次性票据 + `GOOSE_SERVER__SECRET_KEY` | `apps/desktop/src-tauri/src/goose.rs`（`configure_goose_command`）、`acp_bridge.rs`（`Upstream::Sidecar`） |
 
 goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 
@@ -31,14 +31,14 @@ goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 - 两个入口对同一个 `initialize` 请求的应答逐字节相同：`serve` 只是把 `acp` 的 JSON-RPC 层挂到 WebSocket 上。
 - `goose acp` 的断开行为：父进程关闭 stdin（EOF）时它自行退出，退出码 `0`、stdout 关闭；被强杀时（Windows 上是 `TerminateProcess`，Node 报 `SIGTERM`、`code` 为 `null`）stdout 同样关闭，没有额外输出。回合进行中被杀与空闲被杀的表现相同（没有残留进程、没有崩溃日志）。
 
-Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测无关）：
+司舵侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测无关）：
 
-- Zoder 的 `BackendProfile` 把这几种形态记录为 `bundled`、`stdio`、`webSocket`、`ssh`（`apps/desktop/src-tauri/src/backend.rs`）。`webSocket` 上游只接受 `wss://` 或回环 `ws://`；token 由桥以 `Authorization: Bearer` 注入，URL 中的 `token`/`access_token`/`secret` 查询键在保存时即被拒绝（`backend.rs` 的 `validate_profile`、`acp_bridge.rs` 的 URL 策略）。
+- 司舵的 `BackendProfile` 把这几种形态记录为 `bundled`、`stdio`、`webSocket`、`ssh`（`apps/desktop/src-tauri/src/backend.rs`）。`webSocket` 上游只接受 `wss://` 或回环 `ws://`；token 由桥以 `Authorization: Bearer` 注入，URL 中的 `token`/`access_token`/`secret` 查询键在保存时即被拒绝（`backend.rs` 的 `validate_profile`、`acp_bridge.rs` 的 URL 策略）。
 - 所有形态最终都汇入本机桥的 `/acp`；桥不代理其他 HTTP 路由（因此 `/config.json` 对外部后端不可用）。
 
 ## 2. 初始化与能力
 
-`initialize`（Zoder 发 `protocolVersion: 1`）返回的取值如下（2026-12-10 本机 goose 1.61.1 的实际应答，不是从源码推的）：
+`initialize`（司舵发 `protocolVersion: 1`）返回的取值如下（2026-12-10 本机 goose 1.61.1 的实际应答，不是从源码推的）：
 
 - `protocolVersion`：`1`，与请求一致。本文件只记录“请求 1 应答 1”；goose 对其它请求版本如何应答未测试。
 - `agentInfo`：`{ "name": "goose", "version": "1.61.1" }`——`version` 取自 cargo 版本，随发行版变化。
@@ -46,10 +46,10 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
   - `loadSession: true`；
   - `promptCapabilities: { "image": true, "audio": false, "embeddedContext": true }`；
   - `mcpCapabilities: { "http": true, "sse": false }`；
-  - `sessionCapabilities: { "list": {}, "delete": {}, "close": {} }`，三项都是空对象。其中“关闭”（`session/close`）是 goose 自己声明的能力，Zoder 从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁；
+  - `sessionCapabilities: { "list": {}, "delete": {}, "close": {} }`，三项都是空对象。其中“关闭”（`session/close`）是 goose 自己声明的能力，司舵从不发送该方法（`ui/src` 里没有 `closeSession`），它不参与任何门禁；
   - `auth: {}`，`_meta.goose: { "recipeParameterScopes": {}, "localInference": {} }`；应答里没有 elicitation、plan 之类的其他能力字段。
-  - （2026-12-25 增补，内置 goose v1.64.0 + `0078-deep-contract-handshake` 补丁）`_meta.zoder.deepContract = { "version": "1.0.0", "capabilities": ["workspace-trust", "command-policy", "secret-hygiene", "claude-hooks", "skill-agent-semantics", "acp-extensions", "model-reliability"] }`；清单以 `ui/src/backendContract.json` 为单一事实来源，`scripts/check-backend-contract.mjs` 校验握手补丁与清单一致。未声明该字段的后端在保护矩阵中最多显示“桥层部分 / 不可用”，不显示“完整”。
-- `authMethods`：单条 `` { "id": "goose-provider", "name": "Configure Provider", "description": "Run `goose configure` to set up your AI provider and API key" } ``。它是说明性的，Zoder 不使用它做弹窗认证。
+  - （2026-12-25 增补，内置 goose v1.64.0 + `0078-deep-contract-handshake` 补丁）`_meta.siduo.deepContract = { "version": "1.0.0", "capabilities": ["workspace-trust", "command-policy", "secret-hygiene", "claude-hooks", "skill-agent-semantics", "acp-extensions", "model-reliability"] }`；清单以 `ui/src/backendContract.json` 为单一事实来源，`scripts/check-backend-contract.mjs` 校验握手补丁与清单一致。未声明该字段的后端在保护矩阵中最多显示“桥层部分 / 不可用”，不显示“完整”。
+- `authMethods`：单条 `` { "id": "goose-provider", "name": "Configure Provider", "description": "Run `goose configure` to set up your AI provider and API key" } ``。它是说明性的，司舵不使用它做弹窗认证。
 
 `session/new`（`{ cwd, mcpServers: [] }`）返回 `sessionId`、`modes` 与 `configOptions`：
 
@@ -58,17 +58,17 @@ Zoder 侧对这些形态的约束（读代码得出，与上面的 1.61.1 实测
 
 事实来源：2026-12-10 本机 goose 1.61.1 的 `goose acp`（stdio）与 `goose serve`（WS）两次运行，两者应答逐字节相同。
 
-Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true`、`toolCallLabelEnrichment` 与 `toolCallLabelLanguage`（界面语言 `zh` / `en`，goose 据此选择生成标题的提示词）；`clientInfo` 为 `{ name: "Zoder", version: <应用版本> }`。外部 agent 不能指望 Zoder 提供文件读写或终端能力。
+司舵自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVersion: 1`；`clientCapabilities` 为 `fs.readTextFile = false`、`fs.writeTextFile = false`、`terminal = false`、`elicitation.form = {}`，并带 `_meta.goose.customNotifications = true`、`toolCallLabelEnrichment` 与 `toolCallLabelLanguage`（界面语言 `zh` / `en`，goose 据此选择生成标题的提示词）；`clientInfo` 为 `{ name: "司舵", version: <应用版本> }`。外部 agent 不能指望司舵提供文件读写或终端能力。
 
 ### 2.1 协议版本（FR-014 的最低版本）
 
-- Zoder 唯一实现并发送的是 `protocolVersion: 1`（SDK `PROTOCOL_VERSION`）。
+- 司舵唯一实现并发送的是 `protocolVersion: 1`（SDK `PROTOCOL_VERSION`）。
 - 代码里没有显式的最低版本校验：`backend_test` 只把上游应答的 `protocolVersion` 原样记录并显示在“测试连接”里（`apps/desktop/src-tauri/src/backend.rs` 的 `response_outcome`），`store` 保存的 `backendInfo` 也不再比较版本。应答其他版本的后端不会被主动拒绝，但同样没有验证，风险由用户承担。
 - 因此当前可接受基线就是 **1**：只有应答 `protocolVersion: 1`、且在 5 秒内完成 `initialize` 的后端属于受测目标（超时见 `backend::TEST_TIMEOUT`）。
 - 受测的最小非 goose 外部 agent 是 `ui/e2e/fake-agent.mjs --stdio`，由同一文件的 `--bridge-stdio 4400` 中继以 WS `/acp` 形态暴露：`protocolVersion: 1`、`agentInfo.name` 为 `fake-stdio-agent`、只声明 `loadSession: false`（没有 `sessionCapabilities` 与 `promptCapabilities`），除核心方法外一律回 `-32601`。
 - 同一个 fake 的默认模式（4399 端口）扮演 goose 替身，供需要 goose 专属入口的用例使用：`agentInfo.name` 为 `goose`、版本 `1.0.0`（替身版本号，不代表真实 goose 的 cargo 版本），`loadSession: true`、`sessionCapabilities.list`，`promptCapabilities` 全为 `false`，并实现 `_goose/unstable/*` 方法。
 
-## 3. Zoder 调用的方法清单
+## 3. 司舵调用的方法清单
 
 来自 `ui/src/acp/connection.ts`；外部后端不一定实现全部。
 
@@ -77,7 +77,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | `initialize` | 核心 | 协议必需 | 失败即后端不可用 |
 | `session/new`、`session/load`、`session/prompt`、`session/cancel` | 核心 | 协议必需 | 缺失则不支持该后端；`session/cancel` 例外：没有任何门禁，实测与风险见 §8 |
 | 权限请求回调（`session/request_permission`） | 核心 | 客户端回调，agent 发起 | 无请求时不展示审批 |
-| 结构化提问回调（`elicitation/create`，SDK `methods.client.elicitation.create`） | 标准 | Zoder 声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
+| 结构化提问回调（`elicitation/create`，SDK `methods.client.elicitation.create`） | 标准 | 司舵声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
 | `session/set_mode`、`session/set_config_option` | 标准 | 会话响应中的 `modes`/`configOptions`（能力桶恒 `unknown`，靠数据出现） | 没有 `availableModes`/`configOptions` 时不显示选择器 |
 | 会话列表 | 标准 | `sessionCapabilities.list`（能力桶已定义，暂无读取方，见 §3.1） | 列表请求失败只显示错误，不隐藏入口 |
 | 删除会话 | 标准 | `sessionCapabilities.delete`；该方法对删除功能实际必需 | 后端没有 `session/delete` 时请求以 JSON-RPC 错误失败，`store` 的 `deleteSession` 用 `errorMessage` 把错误显示到界面（`当前后端不支持删除会话` 那条守卫在 `connectAcp` 下不可达），不会静默跳过 |
@@ -130,7 +130,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 核心对话 | 是 | 是（实测 `initialize`/`session/new`/`session/prompt` 方法与会话建立；成功回合见 §8） | 是（同左，WS 上实测） | 是（2026-12-10 本机实测三段全通，`stopReason: end_turn`） | 未验证（`initialize` 成功，`session/new` 返回 `-32000 Authentication required`，会话未建成） | 未验证（本机未安装，启动即 `ENOENT`） | 按实现 |
 | 会话列表 | 是 | 是（`session/list` 实测返回会话与 `_meta`） | 是（`session/list` 实测） | 声明 `sessionCapabilities.list`（未调用 `session/list`） | 声明 `list`（未建会话） | 未验证（未安装） | 按能力 |
-| 删除会话（`session/close` Zoder 不发送） | 是 | 是（`session/delete` 实测成功，删后不再出现在 `session/list`） | 是（`sessionCapabilities.delete` 声明；本轮在 WS 上只实测了 `session/list`） | 声明 `delete`（未调用；Zoder 不发 `session/close`） | 声明 `delete`（未建会话） | 未验证（未安装） | 按能力 |
+| 删除会话（`session/close` 司舵不发送） | 是 | 是（`session/delete` 实测成功，删后不再出现在 `session/list`） | 是（`sessionCapabilities.delete` 声明；本轮在 WS 上只实测了 `session/list`） | 声明 `delete`（未调用；司舵不发 `session/close`） | 声明 `delete`（未建会话） | 未验证（未安装） | 按能力 |
 | 图片/嵌入上下文 | 是 | 是（`promptCapabilities.image`/`embeddedContext` 声明为真；图片回合未实测） | 是（同 acp 的声明） | 声明 `image`/`embeddedContext` 为真（图片回合未实测） | 声明 `image`/`embeddedContext` 为真（回合未跑） | 未验证（未安装） | 按能力 |
 | 权限请求 | 是 | 是（沿用 `.build/goose` 源码阅读；1.61.1 的权限回合未实测，见 §8） | 是（同左） | 未验证（本轮回合没有触发工具调用；适配器是以 `--permission-prompt-tool=stdio --permission-mode=auto` 启动 `claude.exe` 的） | 未验证（未建会话） | 未验证（未安装） | 按实现 |
 | 结构化提问 | 是 | 是（沿用 `.build/goose` 源码阅读；1.61.1 的 `initialize` 未声明 elicitation，也未实测，见 §2、§8） | 是（同左） | 未验证（`initialize` 未声明 elicitation 能力，也没发过请求） | 未验证（`initialize` 同样未声明 elicitation） | 未验证（未安装） | 按能力 |
@@ -152,7 +152,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 核心聊天渲染不只依赖请求方法；以下通知缺失时会出现“请求成功但界面空白”。处理位置见 `ui/src/state/store.ts` 与 `ui/src/acp/transcript.ts` 的 `applyUpdate`。
 
-| 通知 | 用途 | Zoder 的处理 | 缺失时 |
+| 通知 | 用途 | 司舵的处理 | 缺失时 |
 | --- | --- | --- | --- |
 | `user_message_chunk` | 回显用户消息 | `applyUpdate` | 用户消息不显示 |
 | `agent_message_chunk` | 流式回复 | `applyUpdate` | 回复不显示 |
@@ -188,9 +188,9 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 
 各适配器的 Windows 运行条件（2026-12-10 本机实测与读代码结论混列，逐条已标注；脚本与结果在 `.superpowers/sdd/external-backend/t033/`，不入库）：
 
-- **实际启动链路**：两个 npx 适配器确实是用 `D:\Program Files\nodejs\node.exe` + 同目录 `node_modules\npm\bin\npx-cli.js` 起的，Zoder 侧没有 shell（`t033/host-verify.txt`、`t033/npx-cache-installed.txt`；同一条 `node.exe npx-cli.js --version` 在 1445 ms 内打印出 `11.20.0`，见 `t033/shim-spawn-test.json` 的 `node-npx-cli`）。npm 自己随后用 `cmd.exe /d /s /c claude-agent-acp`（Codex 是 `codex-acp`）启动 `.bin` 入口，再起 `node …\dist\index.js`，最后起适配器自带的原生二进制：Claude Code 是 `@anthropic-ai/claude-agent-sdk-win32-x64\claude.exe`，Codex 是 `@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex.exe`（`t033/claude.json`、`t033/codex.json` 的 `steps.processesAtInit`）。这一层 `cmd.exe` 是 npm 的选择，与 Zoder 的 `raw_arg` 决策无关。
+- **实际启动链路**：两个 npx 适配器确实是用 `D:\Program Files\nodejs\node.exe` + 同目录 `node_modules\npm\bin\npx-cli.js` 起的，司舵侧没有 shell（`t033/host-verify.txt`、`t033/npx-cache-installed.txt`；同一条 `node.exe npx-cli.js --version` 在 1445 ms 内打印出 `11.20.0`，见 `t033/shim-spawn-test.json` 的 `node-npx-cli`）。npm 自己随后用 `cmd.exe /d /s /c claude-agent-acp`（Codex 是 `codex-acp`）启动 `.bin` 入口，再起 `node …\dist\index.js`，最后起适配器自带的原生二进制：Claude Code 是 `@anthropic-ai/claude-agent-sdk-win32-x64\claude.exe`，Codex 是 `@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc\codex.exe`（`t033/claude.json`、`t033/codex.json` 的 `steps.processesAtInit`）。这一层 `cmd.exe` 是 npm 的选择，与司舵的 `raw_arg` 决策无关。
 - **起不来的形态（本机实测）**：无扩展名入口是 `#!/bin/sh`，`spawn` 得到 `ENOENT`；`.cmd` 得到 `EINVAL`；npm 的 `.bin` 目录里没有任何 `.exe`（`t033/shim-spawn-test.json`、`t033/where-decoded.json` 的 `binShapes`；对照组 `goose.exe` 首字节 `4d 5a`）。这正是选择器只认 `.exe` 的理由：`backend::resolve_npx` 带的 `cmd.exe /d /s /c` 兜底必须经 `raw_arg` 才不会被 Rust 的 argv 重引用破坏，而 stdio supervisor 不走这条路，所以 `backend::resolve_preset` 把这个兜底当错误返回（`CMD_SHIM_REJECTED`，读代码得出）。**两条拒绝分支本身只是间接确认**：本机 `npx` 同时解析出 `node.exe` + `npx-cli.js`，`CMD_SHIM_REJECTED` 那条路没有被真正触发；`where.exe gemini` 在本机什么都没返回，走的是“未找到”分支，`PRESET_SHIM_NOT_SPAWNABLE` 也没有被真正触发。
-- **首条应答耗时（都含 npx 启动）**：npx 缓存命中时 `initialize` 是 2315 ms（Claude Code）与 28485 ms（Codex）；同一台机器更早一轮含 npm 下载时是 47298 ms 与 75993 ms（`.superpowers/sdd/external-backend/t033/attempt1/*-run1-download.json`）。所以 npx 适配器的启动要按分钟级估计、不能按 `.exe` 后端的秒级预期（探针自己的预算是 `.exe` 20 s、npx 240 s，见 `t033/config-*.json`；这是探针参数，不是 Zoder 的超时）。Codex 缓存命中仍要 28 s 的原因没有查清。
+- **首条应答耗时（都含 npx 启动）**：npx 缓存命中时 `initialize` 是 2315 ms（Claude Code）与 28485 ms（Codex）；同一台机器更早一轮含 npm 下载时是 47298 ms 与 75993 ms（`.superpowers/sdd/external-backend/t033/attempt1/*-run1-download.json`）。所以 npx 适配器的启动要按分钟级估计、不能按 `.exe` 后端的秒级预期（探针自己的预算是 `.exe` 20 s、npx 240 s，见 `t033/config-*.json`；这是探针参数，不是司舵的超时）。Codex 缓存命中仍要 28 s 的原因没有查清。
 - **适配器会拉起用户自己的配置**：`claude.exe` 起了用户设置里配置的 MCP 服务器（进程树见 `t033/claude.json`）和一个 `powershell.exe` 的 SessionStart hook；hook 的第一条 `agent_message_chunk` 是一段 Git Bash 未找到的警告（逐字见 §8.1）。这些子进程都在探针进程树下，随 `taskkill /T /F` 一起回收：三个适配器的 `snapshotAfterKill` 都为空，`t033/leftover-check.txt` 里 `goose.exe`/`claude.exe`/`codex.exe`/`gemini.exe` 四个映像名都是 0。
 - **Gemini CLI**：本机没有 `gemini.exe`、`gemini.cmd` 或无扩展名的 `gemini` 中的任何一个（`t033/where-decoded.json`），`spawn gemini` 直接 `ENOENT`。标准 npm 安装只提供上一段那三种非 PE shim，因此这类安装上选择器会以 `PRESET_SHIM_NOT_SPAWNABLE` 拒绝预填，直到 PATH 上出现 `.exe` 构建——后半句仍是读代码得出，本机没有这样的安装可测。
 - **Goose**：要求 PATH 上一个 `.exe`（`.cmd`、`.bat`、`.ps1` 与无扩展名的 shim 都不算）；winget 安装满足这一条（`t033/host-verify.txt`：`goose` 命中 `…\WinGet\Links\goose.exe`；`initialize` 413 ms 见 `t033/goose.json`）。
@@ -216,10 +216,10 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 - 能力探针按 runtime generation 生效（`backendCapabilities.ts`）：探针键是 `${backendId}:${generation}:${id}`（P0 起按后端与 generation 隔离）。切换后端或 bump 某后端的 generation 后旧探针失配，但只有由探针细化的行会重新回到 `unknown`（即 `modes`/`configOptions` 这类 `sessionAdvertised` 行）；`sessionCapability`/`gooseExtension`/`unsupported` 行以及 `core` 行每次都由 `availability()` 从握手重新确定性计算（`core` 只会是 `on` 或 `unknown`，其余是 `on`/`off`；未握手时一律 `unknown`）。`unknown` 照旧尝试，只有确定性 `off` 或失败探针会阻止请求。
 - `safeRequest` 是 thunk：`safeRequest<T>(run: () => Promise<T>)`（`ui/src/acp/connection.ts`）。`-32601` 解析为 `{ supported: false }`，其他错误（含 `-32800` 取消与普通 throw）原样抛出；`safeRequest` 本身不记录探针——由调用点 `gooseAction`/`gooseOptional`（`ui/src/state/store.ts`）在 `{ supported: false }` 时调用 `recordCapabilityProbe`。探针只能细化 `unknown` 行，不会覆盖握手得出的 `on`/`off`。
 - 测试连接覆盖（T018 裁定）：只有已确认 `trusted_hash` 的 stdio profile 会做一次真实 `initialize` 往返（`backend::TEST_TIMEOUT` 5 秒、可取消、失败不留进程）；未确认的 profile 只做不启动进程的静态校验；WebSocket 与 SSH 明确返回“测试连接暂不支持该传输”，内置后端显示无需测试。**未验证项**：WebSocket 的实时探测需要 Rust 侧 ACP WebSocket 客户端，SSH 的连通性探测随 `remote-workspace` 规格交付。
-- 凭据存储（T019）：环境变量值与 WebSocket token 只存 Windows 凭据管理器，账户名为 `zoder.backend.<id>.env.<name>` 与 `zoder.backend.<id>.ws.token`（`apps/desktop/src-tauri/src/secrets.rs`）；`backends.json` 只存变量名与 `token_ref`；IPC 面只有 `backend_env_set/clear/present` 与 `backend_token_set/clear/present`，没有读取值的命令。凭据管理器写入失败直接报错，不降级到明文文件。
+- 凭据存储（T019）：环境变量值与 WebSocket token 只存 Windows 凭据管理器，账户名为 `siduo.backend.<id>.env.<name>` 与 `siduo.backend.<id>.ws.token`（`apps/desktop/src-tauri/src/secrets.rs`）；`backends.json` 只存变量名与 `token_ref`；IPC 面只有 `backend_env_set/clear/present` 与 `backend_token_set/clear/present`，没有读取值的命令。凭据管理器写入失败直接报错，不降级到明文文件。
 - 运行时配置缺失：忽略 `runtimeConfig`，不阻塞 bootstrap。
-- 外部后端不继承 Zoder 的 goose 补丁行为（工作区信任、命令策略、脱敏、hooks）；UI 必须提示。
-- 外部子进程使用白名单环境（`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`，加用户显式配置项），不继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key（`backend.rs` 的 `ENV_ALLOWLIST`）。
+- 外部后端不继承司舵的 goose 补丁行为（工作区信任、命令策略、脱敏、hooks）；UI 必须提示。
+- 外部子进程使用白名单环境（`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`，加用户显式配置项），不继承 `SIDUO_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key（`backend.rs` 的 `ENV_ALLOWLIST`）。
 - **上面那份清单只作用于 stdio 传输**。`build_stdio_command` 对非 Stdio 传输直接返回错误，所以 **SSH 子进程走的是另一份常量** `remote_ssh.rs` 的 `SSH_ENV_WHITELIST`（成员数与 `ENV_ALLOWLIST` 不同，两份不共享、也不应合并——stdio 侧要的 `TEMP`/`APPDATA` 是 SSH 子进程刻意拿不到的）。两份清单里成员名**重叠但语义独立**：改一份不会让另一份跟着变，历史教训是 A8——`ENV_ALLOWLIST` 有 `SystemRoot` 而 SSH 那份没有，导致只有走 SSH 的路径静默 `exit 255`，而"后端能用"完全不能证明"ssh.exe 能用"。消费 `SSH_ENV_WHITELIST` 的四条现势路径按符号定位：`remote_ssh.rs` 的 `apply_env_whitelist` ← `build_ssh_command` ← `spawn_ssh` / `spawn_ssh_with_retry`，调用方为 `bootstrap.rs` 的 `apply_external_locked`、`run_remote_ssh_probe`、`terminal.rs` 的 `terminal_start_ssh`、`remote_fs.rs` 的 SFTP 通道构造。
 
 ## 7. 维护
@@ -235,13 +235,13 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 以下条目来自 `.build/goose`（本次核实环境里不存在该目录）、规划阶段的核对，或尚未完成的手工任务，保留原文，默认不作为已验证事实；只有条目自身写明了实测（时间、脚本与结果文件）的段落例外，条目里的其余部分仍按未验证对待。本节末尾的 §8.1 反过来记录 T033 已经跑出来的部分（三个预设的握手、两条提示回合），与上面的未验证条目互补：
 
 - 回合级行为（goose 1.61.1）：本机 `session/prompt` 每次都返回 `-32603`，`message` 为 “Please check your account with your provider to add more credits, then resend your message to continue.”、`data.reason` 为 `credits_exhausted`。因此成功回合的 `stopReason`、各类 chunk 数据、`tool_call`/`tool_call_update`、`session/request_permission` 的请求与应答形状、`createElicitation` 的表单、图片/嵌入输入的回合全部未验证；没有可用的 provider 额度就无法推进，本轮没有换账号或密钥代跑。
-- `session/cancel`（goose 1.61.1）：没有进行中的回合时，以请求形式发送 `{ sessionId }` 返回 `-32601 Method not found`，stdio 与 serve 都一样；以通知形式（不带 `id`）发送则既无应答也无错误帧（通知形式本来就不回错误），连接继续可用——两种结果都无法区分“被忽略”和“有处理器”。Zoder 发的是通知形式：停止按钮（`ui/src/state/store.ts` 的 `cancel()`）和超时看门狗（同一文件的 `PROMPT_INACTIVITY_MS` 那段）都调 `connection.cancel`，`ui/src/acp/connection.ts` 的 `cancel` 转成 SDK 的 `conn.cancel({ sessionId })`，而 `@agentclientprotocol/sdk` 的 `acp.js` 里 `cancel(params)` 走的是 `sendNotification`。所以上面那条请求形式的 `-32601` 不在 Zoder 的路径上，也不该被当成“goose 没实现取消”。真正的风险方向是反的：通知被 agent 忽略时不会产生任何错误，停止按钮会悄悄失效而回合继续流式输出。回合进行中的取消语义已由 T027 补测（2026-12-10 20:21:57 起跑，本机时间；同一个 PATH 发行版 goose 1.61.1，应答里的 `agentInfo.version` 也是 1.61.1）：在 `goose acp` 上建会话后发一条长提示（`Write a 700-word essay about the history of tea. No preamble.`），首条 `agent_message_chunk` 在提示发出后 8406 ms 到达（长提示的首 token 时延，与 §9 的短提示计时不是同一口径），再等 250 ms，以通知形式发 `session/cancel`（不带 `id`，与 Zoder 停止按钮同形）；取消后 24 ms 就收到 `session/prompt` 的应答 `{ stopReason: "cancelled" }`，整个回合一共 82 个 `agent_message_chunk`，取消之后 0 个（最后一个 chunk 在发出取消前 10 ms 到达），stderr 为空。同一脚本在 20:12 还跑过一次同形序列（那次只打印在控制台、没有落盘），应答同样是 `{ stopReason: "cancelled" }`。所以本机 1.61.1 会执行通知形式的取消，Zoder 的停止按钮在这条路径上不是空操作。仍未覆盖：回合卡在工具执行中时的取消（这条提示没有触发工具）、`goose serve`（WS）上的同一行为，以及取消后同名会话的后续回合是否仍可用；脚本是 `.superpowers/sdd/external-backend/t027/cancel-probe.mjs`，本轮结果写在同一目录的 `cancel-result.json`（两者都不入库）。
+- `session/cancel`（goose 1.61.1）：没有进行中的回合时，以请求形式发送 `{ sessionId }` 返回 `-32601 Method not found`，stdio 与 serve 都一样；以通知形式（不带 `id`）发送则既无应答也无错误帧（通知形式本来就不回错误），连接继续可用——两种结果都无法区分“被忽略”和“有处理器”。司舵发的是通知形式：停止按钮（`ui/src/state/store.ts` 的 `cancel()`）和超时看门狗（同一文件的 `PROMPT_INACTIVITY_MS` 那段）都调 `connection.cancel`，`ui/src/acp/connection.ts` 的 `cancel` 转成 SDK 的 `conn.cancel({ sessionId })`，而 `@agentclientprotocol/sdk` 的 `acp.js` 里 `cancel(params)` 走的是 `sendNotification`。所以上面那条请求形式的 `-32601` 不在司舵的路径上，也不该被当成“goose 没实现取消”。真正的风险方向是反的：通知被 agent 忽略时不会产生任何错误，停止按钮会悄悄失效而回合继续流式输出。回合进行中的取消语义已由 T027 补测（2026-12-10 20:21:57 起跑，本机时间；同一个 PATH 发行版 goose 1.61.1，应答里的 `agentInfo.version` 也是 1.61.1）：在 `goose acp` 上建会话后发一条长提示（`Write a 700-word essay about the history of tea. No preamble.`），首条 `agent_message_chunk` 在提示发出后 8406 ms 到达（长提示的首 token 时延，与 §9 的短提示计时不是同一口径），再等 250 ms，以通知形式发 `session/cancel`（不带 `id`，与司舵停止按钮同形）；取消后 24 ms 就收到 `session/prompt` 的应答 `{ stopReason: "cancelled" }`，整个回合一共 82 个 `agent_message_chunk`，取消之后 0 个（最后一个 chunk 在发出取消前 10 ms 到达），stderr 为空。同一脚本在 20:12 还跑过一次同形序列（那次只打印在控制台、没有落盘），应答同样是 `{ stopReason: "cancelled" }`。所以本机 1.61.1 会执行通知形式的取消，司舵的停止按钮在这条路径上不是空操作。仍未覆盖：回合卡在工具执行中时的取消（这条提示没有触发工具）、`goose serve`（WS）上的同一行为，以及取消后同名会话的后续回合是否仍可用；脚本是 `.superpowers/sdd/external-backend/t027/cancel-probe.mjs`，本轮结果写在同一目录的 `cancel-result.json`（两者都不入库）。
 - 写操作的**生效**：`session/set_mode`（`approve` → 改回 `smart_approve`）两次都返回 `{}`，`session/set_config_option`（把 `provider` 设成它当前的值）返回更新后的完整 `configOptions`；这是本轮验证过的两个写操作，下一次回合是否真的按新模式/供应商执行没有验证。
 - §1 与 §5 中 Claude Code / Codex / Gemini CLI 三个适配器的版本号与认证说明：Claude Code 与 Codex 的版本已由 2026-12-10 的本机运行确认（`initialize.agentInfo.version` 分别为 `0.116.0` 与 `2.13.0`，与钉住值一致，见 §8.1），仍属未核实的是它们的认证路径与回合级行为——Claude Code 那轮 `authMethods` 是空数组、会话直接建成，说明本机登录已经可用，但“未登录时按 `authMethods` 弹什么”没有测到；Codex 只拿到 `api-key`（`_meta` 里 `provider: "openai"`）与 `chat-gpt` 两条认证方式，以及 `session/new` 的 `-32000 Authentication required`，登录之后的会话行为完全未测。Gemini CLI 的版本与认证仍只有 2026-12-09 的规划核对（本机未安装，整条序列未跑）。§5 表里的 goose 规划版本 `v1.62.0` 同样没有在本机跑过（本机发行版是 1.61.1，钉住值未改）。§5 所述 shim-only / `.cmd`-only 条件下选择器是否真的拒绝预填，本机只做了间接确认：`.bin` 里确实没有 `.exe`、无扩展名入口 `ENOENT`、`.cmd` `EINVAL`，但本机 `npx` 走的是 `node.exe` + `npx-cli.js`、`gemini` 根本没出现，两条拒绝分支都没有被真正触发。
 - §5 中列出的 Claude Code 替代适配器 `claude-code-acp`（Python）、`claudeacp`（Go）、`claude-pty-acp`（PTY/订阅计费变体）及其 PyPI/socket.dev 链接（本分支未核实，不作为事实使用）。
 - §2 的取值只在 1.61.1 上核实：`patches/goose` 指向的 v1.62.0（`.build/goose` 不在本机）没有复核，两版之间 `initialize` 能力与 `_goose/unstable/*` 方法是否有差异未知。文中已不再引用 `.build/goose` 的源码行号。
 - §4 里仍未实测的 goose 单元格：内置 sidecar 整列（本轮没有启动 sidecar 二进制，只有 §1 的 `goose serve` 入口实测可类推），`goose acp`/`goose serve` 两列的图片回合、权限请求、结构化提问，以及配方/技能/扩展/应用/调度与上下文报告/诊断/建议问题等 `_goose/unstable/*` 方法。T033 只跑了三个预设的握手与两条 `Reply with exactly: ok` 回合，没有覆盖这些单元格，仍留给后续手工任务。
-- 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。本轮的 WS 验证是 Node 客户端直连 `goose serve`，不涉及 Zoder 的 Rust 桥，也不改变 T018 的裁定。
+- 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。本轮的 WS 验证是 Node 客户端直连 `goose serve`，不涉及司舵的 Rust 桥，也不改变 T018 的裁定。
 - §2.1 的 e2e 中继（`ui/e2e/fake-agent.mjs --bridge-stdio`）与桌面桥的子进程生命周期不同：中继每条 WS 连接都新起一个 `--stdio` 子进程、连接关闭即杀掉；Rust 桥（`acp_bridge.rs` 的 `relay_child_stdio` 及其归还管道的槽位）对一个桥只保留一个子进程，重连时重新挂上仍在运行的那个。因此 `external-backend.spec.ts` 的重连用例证明的是“断开后在一个新子进程上恢复”，不是“存活上游的重新初始化”；后者只由 Rust 侧测试覆盖。
 
 ### 8.1 四个预设的手工运行记录（T033，2026-12-10）
@@ -252,7 +252,7 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 node probe.mjs config-goose.json    # 每个预设一份 config：command + args + 超时 + 残留映像名
 ```
 
-`initialize` 的请求形状逐字照 `ui/src/acp/connection.ts`（`protocolVersion: 1`，`clientCapabilities` 里 `fs.*=false`、`terminal=false`、`elicitation.form={}`、`_meta.goose.*`，`clientInfo.name: "Zoder"`）；`session/new` 用每次新建的空目录与 `mcpServers: []`；提示是 `Reply with exactly: ok`。
+`initialize` 的请求形状逐字照 `ui/src/acp/connection.ts`（`protocolVersion: 1`，`clientCapabilities` 里 `fs.*=false`、`terminal=false`、`elicitation.form={}`、`_meta.goose.*`，`clientInfo.name: "司舵"`）；`session/new` 用每次新建的空目录与 `mcpServers: []`；提示是 `Reply with exactly: ok`。
 
 - **条件**（2026-12-10 21:30:35–21:33:05 本机时间，13:30:35–13:33:05 UTC）：Windows 11 Pro 10.0.26320 x64，Node **v26.13.1**（`D:\Program Files\nodejs\node.exe`），`npx` 11.20.0，`where.exe` 用 `%SystemRoot%\System32\where.exe`。goose 是 winget 装的 **1.61.1**；两个 npx 包在本轮之前已装进 `_npx` 缓存（`3a1d2eddb26211ba`/0.116.0 于 13:19:22Z、`3ffa4a2c1859bbfd`/2.13.0 于 13:21:31Z），所以本轮没有联网下载；Gemini CLI 本机不存在。
 - **逐适配器结果**：
@@ -290,7 +290,7 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 
 - **能力门禁（修订 §3.1）**：goose 扩展能力包按 `initialize` 应答的 `_meta.goose` 标记判定，不再按 `agentInfo.name === "goose"`；未握手保持 `unknown`，显式握手且无 marker 则 `off`。标准 ACP 能力仍由握手声明与 `-32601` 探针决定，探针键为 `${backendId}:${generation}:${id}`。
 - **技能投影目录（已核实启用）**：`library.rs` 的投影目标表只包含 `.agents/skills`（共享目录，无原生开关，对应 `goose` 预设）与 `.claude/skills`（Claude Code 原生目录，原生开关优先，对应 `claude-code` 预设）；目标由 profile 声明的 `preset` 解析（内置后端视为 `goose`），不按后端实例 id 匹配；其他后端目录未核实，不写入并在 Library 矩阵中如实标注“不支持（未核实目录）”。仓库目录投影受工作区信任门禁约束。
-- **MCP 接受情况**：`initialize` 的 `mcpCapabilities`：Claude Code `{http: true, sse: true, acp: true}`；Codex `{acp: true, http: true, sse: false}`；goose 见 §2。Zoder 自身通过回环 HTTP MCP（`zoder_mcp.rs`）向显式授予 `zoder` 条目的后端提供工具面，未授予时不注入任何条目；其他 MCP 条目经 host 注册表 + 逐后端 grant 由 Rust 桥在 `session/new`/`session/load` 中解析 `${secret:<name>}` 与 OAuth bearer，host 不匹配即拒绝。
+- **MCP 接受情况**：`initialize` 的 `mcpCapabilities`：Claude Code `{http: true, sse: true, acp: true}`；Codex `{acp: true, http: true, sse: false}`；goose 见 §2。司舵自身通过回环 HTTP MCP（`siduo_mcp.rs`）向显式授予 `siduo` 条目的后端提供工具面，未授予时不注入任何条目；其他 MCP 条目经 host 注册表 + 逐后端 grant 由 Rust 桥在 `session/new`/`session/load` 中解析 `${secret:<name>}` 与 OAuth bearer，host 不匹配即拒绝。
 - **能力层级**：结构化 ACP 为最高层级；Phase 5 的终端托管适配器为降级层级，界面必须标注不带结构化审批卡/能力探测/工具卡；不支持原生续接时“继续”入口禁用。
 - **凭据与审计边界**：秘密/OAuth 令牌只存 Windows 凭据管理器并绑定 `hostId`；桥审计只记录 `backendId`、方法名与时间，不含 params/秘密。
 
@@ -305,4 +305,4 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 - **定位**：`acp_bridge` 统一处理票据鉴权、方法级审计（`audit.rs`：仅 backendId/方法名/时间）、审批按连接归属、MCP `${secret}`/OAuth 注入与按 host 校验；所有外部/远程/内置后端共享这些保障。
 - **桥层脱敏（显示/转录面）**：`acp_bridge/ws_protocol.rs::redact_server_payload` 对上游文本帧里的 token 模式做等长掩码；覆盖内置 sidecar（`relay_server_frames`）、stdio 子进程（`pump_child_lines`）、远端明文 WebSocket（`pump_server_frames_redacted`）与 TLS WebSocket（`pump_tls_downstream` 的 `ServerFrameRedactor`，保留控制帧与拆帧边界）。该脱敏只保护进入 UI/转录的内容，**不能**撤回外部后端已发送到模型上下文的内容；模型上下文内的脱敏仍由 goose 补丁 0034/0048 负责。
 - **保护矩阵事实**：三类分类为「桥基线（所有后端）/ 仅内置 goose 补丁提供 / 不保障」，与 `ui/src/components/BackendProtectionNotice.tsx` 和 `docs/specs/differentiation-visibility/` 一致；外部后端不继承工作区信任、命令策略、工具输出模型侧脱敏与密钥代理（`patches/goose/LEDGER.md` 记录 77 个补丁的去向）。
-- **桥层审批策略提示（R3-3）**：上游 `session/request_permission` 的 shell 类工具调用命中保守高危模式（`bridge_policy.rs`：rm/format/msiexec/cscript、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等）时，桥在响应请求前向 `params._meta.zoder.bridgePolicy` 注入 `{level, reason, matched}`，UI 审批框显示非阻断提示；**不阻断**请求（外部后端没有等价策略确认路径，误伤会剥夺用户批准合法命令的能力）。其余桥层审批阻断、跨后端命令策略与信任注入仍无等价实现，`workspace-trust` 与命令策略在外部后端按「不保障」如实展示。
+- **桥层审批策略提示（R3-3）**：上游 `session/request_permission` 的 shell 类工具调用命中保守高危模式（`bridge_policy.rs`：rm/format/msiexec/cscript、`git push --force`、`git reset --hard`、`git clean -f`、`find -exec` 等）时，桥在响应请求前向 `params._meta.siduo.bridgePolicy` 注入 `{level, reason, matched}`，UI 审批框显示非阻断提示；**不阻断**请求（外部后端没有等价策略确认路径，误伤会剥夺用户批准合法命令的能力）。其余桥层审批阻断、跨后端命令策略与信任注入仍无等价实现，`workspace-trust` 与命令策略在外部后端按「不保障」如实展示。

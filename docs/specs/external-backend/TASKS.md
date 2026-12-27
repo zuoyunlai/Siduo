@@ -33,10 +33,10 @@
 
 - [x] T018 [FR-008] [FR-012] 在 `bootstrap.rs`/`backend.rs` 实现“测试连接”：先经过与首次连接相同的命令确认，再启动临时上游、完成 initialize、返回 agent 信息/能力/耗时，失败清理；补充超时、取消与“未确认不启动”测试。
 - [x] T019 [FR-011] [NFR-004] 在 `apps/desktop/src-tauri/src/secrets.rs` 或 `backend.rs` 增加后端 token/env 的凭据管理器读写；确保 `backends.json` 只存引用名。
-- [x] T020 [FR-011] [NFR-004] 在子进程启动时使用 `env_clear()` + 白名单，补充“不继承 provider key/ZODER_*”的测试。
+- [x] T020 [FR-011] [NFR-004] 在子进程启动时使用 `env_clear()` + 白名单，补充“不继承 provider key/SIDUO_*”的测试。
 - [x] T021 [FR-012] [NFR-001] 新增后端确认对话框（可放在 `ui/src/components/settings/BackendSettings.tsx`），显示解析路径、参数、cwd/URL，并保存 `trusted_hash`；变更后重新确认。
 - [x] T022 [FR-013] 新增 `ui/src/components/settings/BackendSettings.tsx`，在 `ui/src/components/SettingsDialog.tsx` 注册 section，并在 `ui/src/i18n.ts` 成对补齐中英文。
-- [x] T023 [FR-014] 新增 `docs/compatibility/acp-backends.md`，记录来源版本、能力矩阵、Zoder 依赖方法与降级行为。
+- [x] T023 [FR-014] 新增 `docs/compatibility/acp-backends.md`，记录来源版本、能力矩阵、司舵依赖方法与降级行为。
 
 ## Phase 5: 验证与收敛
 

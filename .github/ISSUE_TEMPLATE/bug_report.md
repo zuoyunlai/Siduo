@@ -17,7 +17,7 @@ labels: bug
 
 ## 环境
 
-- Zoder 版本：
+- 司舵版本：
 - Windows 版本：
 - 后端：goose（内置）/ 外部 ACP 后端名称：
 - 模型供应商与模型：

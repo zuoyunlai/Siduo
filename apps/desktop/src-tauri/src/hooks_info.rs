@@ -410,7 +410,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-hooks-{}-{}",
+            "siduo-hooks-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -487,7 +487,7 @@ mod tests {
     fn lists_hooks_from_enabled_claude_plugins() {
         let workspace = temp_workspace();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-home-{}-{}",
+            "siduo-hooks-home-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -550,7 +550,7 @@ mod tests {
     fn relative_plugin_install_paths_are_ignored() {
         let workspace = temp_workspace();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-relative-{}-{}",
+            "siduo-hooks-relative-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -606,7 +606,7 @@ mod tests {
         )
         .unwrap();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-outside-{}-{}",
+            "siduo-hooks-outside-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -648,7 +648,7 @@ mod tests {
     fn project_false_overrides_a_user_enabled_plugin() {
         let workspace = temp_workspace();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-false-{}-{}",
+            "siduo-hooks-false-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -708,7 +708,7 @@ mod tests {
     fn ignores_plugin_keys_that_escape_the_cache() {
         let workspace = temp_workspace();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-unsafe-{}-{}",
+            "siduo-hooks-unsafe-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -733,7 +733,7 @@ mod tests {
     fn project_settings_control_plugin_hook_listing() {
         let workspace = temp_workspace();
         let home = std::env::temp_dir().join(format!(
-            "zoder-hooks-project-{}-{}",
+            "siduo-hooks-project-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -900,7 +900,7 @@ mod tests {
         let workspace = temp_workspace();
         fs::remove_dir_all(workspace.join(".claude")).unwrap();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-hooks-outside-{}-{}",
+            "siduo-hooks-outside-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

@@ -47,13 +47,13 @@ export type BackendProfile = {
    */
   builtin?: boolean;
   trusted?: boolean;
-  /** True when Zoder's model-provider page owns this backend's providers/keys. */
+  /** True when Siduo's model-provider page owns this backend's providers/keys. */
   providerConfig?: boolean;
   /** Declared adapter preset id (`goose`, `claude-code`, ...), if any. */
   preset?: string | null;
 };
 
-/** True for the goose backend that ships with Zoder. */
+/** True for the goose backend that ships with Siduo. */
 export function isBuiltinBackend(profile: BackendProfile): boolean {
   return profile.builtin === true;
 }
@@ -70,7 +70,7 @@ export function isTrustedBackend(profile: BackendProfile): boolean {
 }
 
 /**
- * Whether Zoder's model-provider settings configure this backend's providers
+ * Whether Siduo's model-provider settings configure this backend's providers
  * and API keys. External backends configure their own providers; only backends
  * the list marks `providerConfig` (today the bundled goose backend) are managed
  * from the model page. Falls back to the builtin flag for local profiles.

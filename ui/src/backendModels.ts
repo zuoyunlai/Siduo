@@ -4,7 +4,7 @@ import { createVersionedStorage } from "./settings/schema";
 /**
  * Last-known model list a backend advertised through ACP `configOptions`.
  *
- * External CLIs configure their own providers and models; Zoder cannot read
+ * External CLIs configure their own providers and models; Siduo cannot read
  * that configuration without starting a session. This cache keeps the models
  * each backend reported the last time a session was created or loaded, so the
  * model settings page can show them before the next session starts.
@@ -58,7 +58,7 @@ function parseMap(value: unknown): BackendModelMap | undefined {
 }
 
 const storage = createVersionedStorage<BackendModelMap>({
-  key: "zoder.backendModels",
+  key: "siduo.backendModels",
   version: 1,
   empty: () => ({}),
   parse: parseMap,

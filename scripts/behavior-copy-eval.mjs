@@ -115,7 +115,7 @@ export function summarizeArms(cases, control, treatment) {
 }
 
 async function runBehaviorCase({ client, testCase, rep, copy, timeoutMs }) {
-  const workspace = makeTemp("zoder-copy-case-");
+  const workspace = makeTemp("siduo-copy-case-");
   if (copy) {
     writeFileSync(join(workspace, "AGENTS.md"), copy, "utf8");
   }
@@ -341,7 +341,7 @@ async function main() {
   const logDir = join(outDir, "logs");
   mkdirSync(logDir, { recursive: true });
 
-  const home = makeTemp("zoder-copy-home-");
+  const home = makeTemp("siduo-copy-home-");
   writeEngineHome(home, provider, model);
   let control;
   let treatment;

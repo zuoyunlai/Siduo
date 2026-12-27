@@ -5,11 +5,11 @@
 
 - 补丁：`patches/goose/0003-tool-argument-repair.patch`（136 行，2 个文件）
 - 上游提交：`12226d47d49606fae384e3e212c68f08ef862454`（tag `v1.62.0`）
-- 结论：**可回推**。在固定提交上 `git apply --check` 通过，受影响 crate 测试通过，无 Zoder 专属依赖。
+- 结论：**可回推**。在固定提交上 `git apply --check` 通过，受影响 crate 测试通过，无司舵专属依赖。
 
 ## 应用结果
 
-在 `G:/Zoder/.worktrees/structural-improvements/.build/upstream-goose`（`git rev-parse HEAD` = `12226d47d49606fae384e3e212c68f08ef862454`，工作区干净）执行：
+在 `G:/Siduo/.worktrees/structural-improvements/.build/upstream-goose`（`git rev-parse HEAD` = `12226d47d49606fae384e3e212c68f08ef862454`，工作区干净）执行：
 
 ```text
 $ git apply --check ../../patches/goose/0003-tool-argument-repair.patch
@@ -121,10 +121,10 @@ test result: FAILED. 2130 passed; 38 failed; 0 ignored; 0 measured; 0 filtered o
 （`goose` 测试目标需要原生 NASM，用 `AWS_LC_SYS_PREBUILT_NASM=1` 走 aws-lc-sys 自带的预编译对象，
 详见 0001 说明；`oi-kit-provider-types` 无此依赖，不需要该变量。）
 
-## Zoder 专属依赖
+## 司舵专属依赖
 
-无。全文检索 `ZODER_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
-`SECRET_ENV` 命中 0 次；两个文件都是上游既有文件，未依赖任何前置 Zoder 补丁（在纯净的
+无。全文检索 `SIDUO_`/`broker`/`worktree`/`trust`/`builtins/`/`tauri`/`localhost:`/`X-Secret-Key`/
+`SECRET_ENV` 命中 0 次；两个文件都是上游既有文件，未依赖任何前置司舵补丁（在纯净的
 `v1.62.0` 检出上可直接应用并测试）。
 
 ## 已发布的上游 issue（2026-12-25）

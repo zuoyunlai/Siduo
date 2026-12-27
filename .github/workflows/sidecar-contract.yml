@@ -68,7 +68,7 @@ jobs:
       - name: Contract smoke
         shell: pwsh
         env:
-          ZODER_ENGINE_BIN: apps/desktop/src-tauri/binaries/zoder-engine-x86_64-pc-windows-msvc.exe
+          SIDUO_ENGINE_BIN: apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe
         run: |
           $ErrorActionPreference = 'Continue'
           npm --prefix ui run test:sidecar-contract 2>&1 | Tee-Object -FilePath sidecar-contract.log

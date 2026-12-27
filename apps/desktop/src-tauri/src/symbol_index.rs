@@ -859,7 +859,7 @@ const Limit = 3
     #[test]
     fn indexes_only_supported_non_ignored_files() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-symbol-index-{}-{}",
+            "siduo-symbol-index-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -911,7 +911,7 @@ const Limit = 3
 
     fn unique_temp_root() -> PathBuf {
         std::env::temp_dir().join(format!(
-            "zoder-symbol-index-{}-{}",
+            "siduo-symbol-index-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

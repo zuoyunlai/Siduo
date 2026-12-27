@@ -230,8 +230,8 @@ pub fn save(root: &Path, file: &BackendsFile) -> Result<(), String> {
     crate::fsutil::atomic_write(&path, &bytes).map_err(|error| format!("无法写入后端配置：{error}"))
 }
 
-/// The only variables a stdio backend inherits from Zoder itself. Anything else
-/// (`ZODER_*`, goose's secret key, provider API keys) is dropped by `env_clear`;
+/// The only variables a stdio backend inherits from Siduo itself. Anything else
+/// (`SIDUO_*`, goose's secret key, provider API keys) is dropped by `env_clear`;
 /// a backend that needs more gets it through its profile's `env_names`, with the
 /// values coming from the credential broker rather than from this file.
 pub(crate) const ENV_ALLOWLIST: [&str; 10] = [
@@ -319,7 +319,7 @@ pub(crate) fn check_env_name(profile: &BackendProfile, name: &str) -> Result<(),
     Ok(())
 }
 
-/// A profile id ends up in credential names (`zoder.backend.<id>.env.<name>`) and
+/// A profile id ends up in credential names (`siduo.backend.<id>.env.<name>`) and
 /// in every event payload, so the window is deliberately narrow: lowercase
 /// letters, digits, `.`, `_`, `-`, at most 64 characters.
 pub(crate) const MAX_ID_CHARS: usize = 64;
@@ -550,7 +550,7 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
                 //   in front of an element, not a claim that they are injectable today.
                 // The point of the rule is any option outside the hardening list: with the
                 // payload in the remote_command element, `ssh -G -F none -o BatchMode=yes
-                // -o ProxyCommand=none -p 2222 zoder@dev.example.com
+                // -o ProxyCommand=none -p 2222 siduo@dev.example.com
                 // "-oUserKnownHostsFile=NUL@evil.example.com"` keeps `hostname
                 // dev.example.com` and silently swaps the known-hosts file, so nothing
                 // about the attack depends on the target moving. For options that ARE in
@@ -946,7 +946,7 @@ pub(crate) fn build_stdio_command_with_env(
     if !cwd.is_empty() {
         built.current_dir(cwd);
     }
-    // Nothing from Zoder's own environment may reach an external agent: drop the
+    // Nothing from Siduo's own environment may reach an external agent: drop the
     // lot, then add back only what a CLI needs to start.
     built.env_clear();
     for name in ENV_ALLOWLIST {

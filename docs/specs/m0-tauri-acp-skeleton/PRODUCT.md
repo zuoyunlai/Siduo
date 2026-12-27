@@ -37,7 +37,7 @@
 - **FR-009**：浏览器模式必须能通过配对链接连接同一 ACP 端点并看到同一会话。
 - **FR-010**：关闭窗口或应用退出时必须停止 sidecar，端口释放，不留下孤儿进程。
 - **FR-011**：从主题链接导入必须真正拉取到主题 JSON：界面传给桌面端的参数名必须与命令签名一致（Tauri 按 camelCase↔snake_case 对应，参数名本身不得错位）；拉取失败时必须显示失败原因而不是笼统的“无法从链接读取主题”。
-- **FR-012**：主题导入的白名单必须覆盖 Zoder 实际使用的语义 token：除既有表面/品牌/侧栏色外，还接受 `--success`、`--warning`、`--info`（及各自 `-foreground`）、`--chart-1..5`、`--sidebar-primary`/`--sidebar-primary-foreground`/`--sidebar-ring`、`--border-width`、`--letter-spacing`、由 `--tracking-normal` 派生的 `--tracking-*`（仅限该固定 calc 形态）与 `--shadow-*` 基础参数。这些 token 经 Tailwind v4 `@theme inline` 映射为工具类（`bg-warning`、`text-success` 等）；界面中表示警告、成功、信息的提示必须使用语义 token 而非固定色阶，使导入主题能够覆盖。
+- **FR-012**：主题导入的白名单必须覆盖司舵实际使用的语义 token：除既有表面/品牌/侧栏色外，还接受 `--success`、`--warning`、`--info`（及各自 `-foreground`）、`--chart-1..5`、`--sidebar-primary`/`--sidebar-primary-foreground`/`--sidebar-ring`、`--border-width`、`--letter-spacing`、由 `--tracking-normal` 派生的 `--tracking-*`（仅限该固定 calc 形态）与 `--shadow-*` 基础参数。这些 token 经 Tailwind v4 `@theme inline` 映射为工具类（`bg-warning`、`text-success` 等）；界面中表示警告、成功、信息的提示必须使用语义 token 而非固定色阶，使导入主题能够覆盖。
 - **NFR-001**：API Key 不写入配置文件、日志或界面回显；遥测默认关闭。
 - **NFR-002**：应用主题前必须移除上一次写入的变量；切换明暗时同名变量按预期覆盖。
 - **NFR-003**：模式与模型切换必须通过 ACP 的会话模式与配置项接口完成，配置以服务端响应为准。

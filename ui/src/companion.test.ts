@@ -12,7 +12,7 @@ describe("companionDocument", () => {
 
     expect(doc).toContain("<!doctype html>");
     expect(doc).toContain('data-choice="a"');
-    expect(doc).toContain('data-zoder-companion="1"');
+    expect(doc).toContain('data-siduo-companion="1"');
   });
 
   it("injects the bridge into a full document", () => {
@@ -21,8 +21,8 @@ describe("companionDocument", () => {
     );
 
     expect(doc).toContain("<p>hi</p>");
-    expect(doc).toContain('data-zoder-companion="1"');
-    expect(doc.indexOf("zoder-companion")).toBeLessThan(
+    expect(doc).toContain('data-siduo-companion="1"');
+    expect(doc.indexOf("siduo-companion")).toBeLessThan(
       doc.indexOf("</body>"),
     );
   });
@@ -32,7 +32,7 @@ describe("normalizeCompanionEvent", () => {
   it("accepts a choice message", () => {
     expect(
       normalizeCompanionEvent({
-        type: "zoder-companion",
+        type: "siduo-companion",
         choice: "a",
         label: "方案 A",
       }),
@@ -40,10 +40,10 @@ describe("normalizeCompanionEvent", () => {
   });
 
   it("rejects missing or non-string choices", () => {
-    expect(normalizeCompanionEvent({ type: "zoder-companion" })).toBeNull();
+    expect(normalizeCompanionEvent({ type: "siduo-companion" })).toBeNull();
     expect(
       normalizeCompanionEvent({
-        type: "zoder-companion",
+        type: "siduo-companion",
         choice: 3,
       }),
     ).toBeNull();
@@ -52,7 +52,7 @@ describe("normalizeCompanionEvent", () => {
 
   it("truncates long labels and choices", () => {
     const event = normalizeCompanionEvent({
-      type: "zoder-companion",
+      type: "siduo-companion",
       choice: "x".repeat(600),
       label: "y".repeat(300),
     });

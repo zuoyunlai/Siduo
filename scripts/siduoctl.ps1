@@ -1,4 +1,4 @@
-﻿# Drives the running Zoder desktop app over its loopback JSON-RPC endpoint.
+﻿# Drives the running Siduo desktop app over its loopback JSON-RPC endpoint.
 # Start it first in Settings -> Pairing -> Start local control.
 $ErrorActionPreference = "Stop"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -7,14 +7,14 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 function Show-Usage {
   Write-Host @"
 Usage:
-  zoderctl.ps1 version
-  zoderctl.ps1 capabilities
-  zoderctl.ps1 session list
-  zoderctl.ps1 session open <sessionId>
-  zoderctl.ps1 prompt send <sessionId|-> <text...>
-  zoderctl.ps1 permission answer <sessionId> <optionId>
-  zoderctl.ps1 schedule run <jobId>
-  zoderctl.ps1 events [--session <id>] [--after <seq>]
+  siduoctl.ps1 version
+  siduoctl.ps1 capabilities
+  siduoctl.ps1 session list
+  siduoctl.ps1 session open <sessionId>
+  siduoctl.ps1 prompt send <sessionId|-> <text...>
+  siduoctl.ps1 permission answer <sessionId> <optionId>
+  siduoctl.ps1 schedule run <jobId>
+  siduoctl.ps1 events [--session <id>] [--after <seq>]
 "@
 }
 
@@ -32,11 +32,11 @@ if ($args[0] -in @("-h", "--help", "help")) {
   exit 0
 }
 
-$root = Join-Path $env:LOCALAPPDATA "Zoder"
+$root = Join-Path $env:LOCALAPPDATA "Siduo"
 $discoveryPath = Join-Path $root "local-control.json"
 $tokenPath = Join-Path $root "local-control.token"
 if (-not (Test-Path $discoveryPath) -or -not (Test-Path $tokenPath)) {
-  Fail "本地控制未启动。请在 Zoder 设置 -> 配对 -> 启动本地控制。"
+  Fail "本地控制未启动。请在司舵设置 -> 配对 -> 启动本地控制。"
 }
 
 $method = $null

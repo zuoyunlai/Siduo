@@ -35,7 +35,7 @@ const TECH = [
 ].join("\n");
 
 function withSpecs(files) {
-  const dir = mkdtempSync(join(tmpdir(), "zoder-specs-"));
+  const dir = mkdtempSync(join(tmpdir(), "siduo-specs-"));
   for (const [path, content] of Object.entries(files)) {
     const full = join(dir, path);
     mkdirSync(join(full, ".."), { recursive: true });

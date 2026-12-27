@@ -26,7 +26,7 @@ describe("SnapshotSettings", () => {
     invoke.mockImplementation((command: string) => {
       if (command === "snapshot_usage") {
         return Promise.resolve({
-          root: "C:\\Users\\me\\.zoder\\snapshots",
+          root: "C:\\Users\\me\\.siduo\\snapshots",
           workspaces: 2,
           bytes: 2048,
         });
@@ -88,7 +88,7 @@ describe("SnapshotSettings", () => {
     );
 
     expect(invoke).toHaveBeenCalledWith("reveal_path", {
-      path: "C:\\Users\\me\\.zoder\\snapshots",
+      path: "C:\\Users\\me\\.siduo\\snapshots",
     });
   });
 });

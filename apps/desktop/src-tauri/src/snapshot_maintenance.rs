@@ -144,7 +144,7 @@ mod tests {
 
     fn temp_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "zoder-snapshot-maintenance-{}-{}",
+            "siduo-snapshot-maintenance-{}-{}",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::SeqCst)
         ));

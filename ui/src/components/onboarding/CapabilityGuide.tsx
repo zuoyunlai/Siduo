@@ -46,7 +46,7 @@ export function CapabilityGuide({
   const multiBackend = useFeature("MultiBackend");
   const sharedLibrary = useFeature("SharedLibrary");
   const externalBackend = useFeature("ExternalBackend");
-  const zoderMcp = useFeature("ZoderMcp");
+  const siduoMcp = useFeature("SiduoMcp");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const firstActionRef = useRef<HTMLButtonElement | null>(null);
@@ -102,7 +102,7 @@ export function CapabilityGuide({
         <div className="flex items-center gap-2">
           <Sparkles className="h-5 w-5 text-primary" />
           <h2 id="capability-guide-title" className="text-lg font-semibold">
-            {t("认识 Zoder 的差异化能力")}
+            {t("认识司舵的差异化能力")}
           </h2>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
@@ -135,9 +135,9 @@ export function CapabilityGuide({
             </span>
           </li>
           <li>
-            <span className="font-medium">{t("Zoder MCP 协作")}</span>
+            <span className="font-medium">{t("司舵 MCP 协作")}</span>
             <span className="ml-2 text-xs text-muted-foreground">
-              {t(status(zoderMcp))}
+              {t(status(siduoMcp))}
             </span>
             <span className="block text-xs text-muted-foreground">
               {t(

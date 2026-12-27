@@ -23,7 +23,7 @@ describe("feature flags", () => {
     expect(isFeatureEnabled("SharedLibrary")).toBe(true);
     // Advanced and experimental switches stay off until opted into.
     expect(isFeatureEnabled("RemoteWorkspace")).toBe(false);
-    expect(isFeatureEnabled("ZoderMcp")).toBe(false);
+    expect(isFeatureEnabled("SiduoMcp")).toBe(false);
     expect(isFeatureEnabled("TerminalBackend")).toBe(false);
     expect(FEATURE_DEFINITIONS.length).toBeGreaterThan(0);
   });
@@ -33,7 +33,7 @@ describe("feature flags", () => {
 
     expect(isFeatureEnabled("LocalControl")).toBe(true);
     const stored = JSON.parse(
-      localStorage.getItem("zoder.features") ?? "{}",
+      localStorage.getItem("siduo.features") ?? "{}",
     );
     expect(stored.version).toBe(2);
     expect(stored.values.LocalControl).toBe(true);
@@ -44,24 +44,24 @@ describe("feature flags", () => {
 
   it("keeps multi-backend switches on by default and preserves data when toggled", () => {
     // differentiation-visibility FR-002: recommended switches default on;
-    // ZoderMcp and TerminalBackend stay off.
+    // SiduoMcp and TerminalBackend stay off.
     for (const id of ["MultiBackend", "SharedLibrary"] as const) {
       expect(isFeatureEnabled(id)).toBe(true);
     }
-    for (const id of ["ZoderMcp", "TerminalBackend"] as const) {
+    for (const id of ["SiduoMcp", "TerminalBackend"] as const) {
       expect(isFeatureEnabled(id)).toBe(false);
     }
     // Toggling a switch off must not delete existing backend config, threads,
     // grants or registry files in storage.
-    localStorage.setItem("zoder.backends", JSON.stringify({ version: 1, activeId: "bundled", profiles: [] }));
-    localStorage.setItem("zoder.threads", JSON.stringify({ version: 1, threads: [{ threadId: "t1" }] }));
-    localStorage.setItem("zoder.mcpGrants", JSON.stringify({ version: 1, grants: [] }));
+    localStorage.setItem("siduo.backends", JSON.stringify({ version: 1, activeId: "bundled", profiles: [] }));
+    localStorage.setItem("siduo.threads", JSON.stringify({ version: 1, threads: [{ threadId: "t1" }] }));
+    localStorage.setItem("siduo.mcpGrants", JSON.stringify({ version: 1, grants: [] }));
     setFeatureEnabled("MultiBackend", true);
     expect(isFeatureEnabled("MultiBackend")).toBe(true);
     setFeatureEnabled("MultiBackend", false);
     expect(isFeatureEnabled("MultiBackend")).toBe(false);
-    expect(localStorage.getItem("zoder.backends")).not.toBeNull();
-    expect(localStorage.getItem("zoder.threads")).toContain("t1");
-    expect(localStorage.getItem("zoder.mcpGrants")).not.toBeNull();
+    expect(localStorage.getItem("siduo.backends")).not.toBeNull();
+    expect(localStorage.getItem("siduo.threads")).toContain("t1");
+    expect(localStorage.getItem("siduo.mcpGrants")).not.toBeNull();
   });
 });

@@ -15,7 +15,7 @@ function parseSeeds(value: unknown): Record<string, number> | undefined {
 }
 
 const storage = createVersionedStorage<Record<string, number>>({
-  key: "zoder.branchSeeds",
+  key: "siduo.branchSeeds",
   version: 1,
   empty: () => ({}),
   parse: parseSeeds,

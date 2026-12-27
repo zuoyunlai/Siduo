@@ -7,7 +7,7 @@ export interface Project {
   path: string;
 }
 
-const STORAGE_KEY = "zoder.projects";
+const STORAGE_KEY = "siduo.projects";
 
 function newId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) {

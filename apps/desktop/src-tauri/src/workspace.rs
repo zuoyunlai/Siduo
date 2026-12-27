@@ -1076,7 +1076,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-m1-{}-{}",
+            "siduo-m1-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1172,7 +1172,7 @@ mod tests {
     #[test]
     fn shell_targets_must_be_local_absolute_paths() {
         assert!(shell_target(r"\\server\share\evil.lnk").is_err());
-        assert!(shell_target(r"\\.\pipe\zoder").is_err());
+        assert!(shell_target(r"\\.\pipe\siduo").is_err());
         assert!(shell_target(r"relative\file.txt").is_err());
 
         let root = temp_workspace();
@@ -1621,7 +1621,7 @@ mod tests {
     fn refuses_to_write_through_a_symlink() {
         let root = temp_workspace();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-outside-{}-{}.txt",
+            "siduo-outside-{}-{}.txt",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1655,7 +1655,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-junction-outside-{}-{stamp}",
+            "siduo-junction-outside-{}-{stamp}",
             std::process::id()
         ));
         fs::create_dir_all(&outside).unwrap();
@@ -1747,7 +1747,7 @@ mod tests {
 
     #[test]
     fn validates_worktree_names_and_paths() {
-        assert!(valid_worktree_name("zoder-claude-run1"));
+        assert!(valid_worktree_name("siduo-claude-run1"));
         assert!(!valid_worktree_name(""));
         assert!(!valid_worktree_name(".."));
         assert!(!valid_worktree_name("a/b"));
@@ -1848,7 +1848,7 @@ mod tests {
         run(&["init", "-q"]);
         run(&[
             "-c",
-            "user.email=audit@zoder.invalid",
+            "user.email=audit@siduo.invalid",
             "-c",
             "user.name=audit",
             "commit",
@@ -1861,7 +1861,7 @@ mod tests {
         run(&["add", "a.txt"]);
         run(&[
             "-c",
-            "user.email=audit@zoder.invalid",
+            "user.email=audit@siduo.invalid",
             "-c",
             "user.name=audit",
             "commit",
@@ -1973,7 +1973,7 @@ mod tests {
     #[test]
     fn creates_a_missing_workspace_directory() {
         let root = std::env::temp_dir().join(format!(
-            "zoder-workspace-create-{}-{}",
+            "siduo-workspace-create-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2083,7 +2083,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let outside = std::env::temp_dir().join(format!(
-            "zoder-delete-junction-{}-{stamp}",
+            "siduo-delete-junction-{}-{stamp}",
             std::process::id()
         ));
         fs::create_dir_all(&outside).unwrap();
@@ -2579,7 +2579,7 @@ fn worktree_path_for(workspace: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 /// Creates an independent git worktree under `<workspace>/.worktrees/<name>`
-/// with branch `zoder/<name>`. Arguments are passed as an array (no shell).
+/// with branch `siduo/<name>`. Arguments are passed as an array (no shell).
 #[tauri::command]
 pub async fn workspace_git_worktree_create(
     state: tauri::State<'_, crate::goose::BackendState>,
@@ -2595,7 +2595,7 @@ pub async fn workspace_git_worktree_create(
         if path.exists() {
             return Err("工作树目录已存在".to_string());
         }
-        let branch = format!("zoder/{name}");
+        let branch = format!("siduo/{name}");
         if !valid_branch_name(&branch) {
             return Err("分支名称无效".to_string());
         }

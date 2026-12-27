@@ -14,11 +14,11 @@ export interface AttentionItem {
   read: boolean;
   /** Backend that produced this item (P0 T008); absent on legacy persisted items. */
   backendId?: string;
-  /** Zoder thread id once the UI binds through thread_store (P0 T008). */
+  /** Siduo thread id once the UI binds through thread_store (P0 T008). */
   threadId?: string;
 }
 
-export const ATTENTION_STORAGE_KEY = "zoder.attention";
+export const ATTENTION_STORAGE_KEY = "siduo.attention";
 export const MAX_ATTENTION_ITEMS = 100;
 
 const KINDS: AttentionKind[] = [

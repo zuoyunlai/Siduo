@@ -9,12 +9,12 @@ import { loadBackendModels } from "../backendModels";
 import { createAppStore } from "./store";
 
 const PROVIDER_OPTIONS = [
-  { value: "zoder-deepseek", name: "DeepSeek" },
-  { value: "zoder-glm", name: "GLM" },
+  { value: "siduo-deepseek", name: "DeepSeek" },
+  { value: "siduo-glm", name: "GLM" },
 ];
 
 function optionsFor(provider: string, model?: string) {
-  const isGlm = provider === "zoder-glm";
+  const isGlm = provider === "siduo-glm";
   const models = isGlm
     ? ["glm-4.5", "glm-4-plus"]
     : ["deepseek-chat", "deepseek-reasoner"];
@@ -39,7 +39,7 @@ function optionsFor(provider: string, model?: string) {
 class ProviderConnection implements AcpConnection {
   calls: Array<[string, string, string]> = [];
   private updateHandler = (_notification: SessionNotification) => {};
-  private provider = "zoder-deepseek";
+  private provider = "siduo-deepseek";
   private model?: string;
 
   async initialize() {
@@ -52,7 +52,7 @@ class ProviderConnection implements AcpConnection {
           sessionId: "s2",
           cwd: "C:\\",
           title: "Two",
-          _meta: { providerId: "zoder-glm", modelId: "glm-4-plus" },
+          _meta: { providerId: "siduo-glm", modelId: "glm-4-plus" },
         },
       ],
     } as never;
@@ -60,7 +60,7 @@ class ProviderConnection implements AcpConnection {
   async newSession() {
     return {
       sessionId: "s1",
-      configOptions: optionsFor("zoder-deepseek"),
+      configOptions: optionsFor("siduo-deepseek"),
     } as never;
   }
   async loadSession() {
@@ -115,12 +115,12 @@ describe("provider switching", () => {
     await store.getState().init();
     await store.getState().newSession();
 
-    await store.getState().setProvider("zoder-glm");
+    await store.getState().setProvider("siduo-glm");
 
     expect(connection.calls).toContainEqual([
       "s1",
       "provider",
-      "zoder-glm",
+      "siduo-glm",
     ]);
     const options = store.getState().configOptions as Array<{
       id: string;
@@ -129,7 +129,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("zoder-glm");
+    ).toBe("siduo-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
@@ -143,7 +143,7 @@ describe("provider switching", () => {
 
     connection.emit({
       sessionUpdate: "config_option_update",
-      configOptions: optionsFor("zoder-glm"),
+      configOptions: optionsFor("siduo-glm"),
     });
 
     const options = store.getState().configOptions as Array<{
@@ -152,7 +152,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("zoder-glm");
+    ).toBe("siduo-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4.5",
     );
@@ -171,7 +171,7 @@ describe("provider switching", () => {
 
     connection.emit({
       sessionUpdate: "config_option_update",
-      configOptions: optionsFor("zoder-glm"),
+      configOptions: optionsFor("siduo-glm"),
     });
 
     expect(loadBackendModels("bundled")?.models.map((model) => model.value)).toEqual([
@@ -184,14 +184,14 @@ describe("provider switching", () => {
     const connection = new ProviderConnection();
     const store = makeStore(connection);
     await store.getState().init();
-    saveLastProvider("zoder-glm");
+    saveLastProvider("siduo-glm");
 
     await store.getState().newSession();
 
     expect(connection.calls).toContainEqual([
       "s1",
       "provider",
-      "zoder-glm",
+      "siduo-glm",
     ]);
     const options = store.getState().configOptions as Array<{
       id: string;
@@ -199,7 +199,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("zoder-glm");
+    ).toBe("siduo-glm");
   });
 
   it("restores the saved model when switching providers", async () => {
@@ -207,9 +207,9 @@ describe("provider switching", () => {
     const store = makeStore(connection);
     await store.getState().init();
     await store.getState().newSession();
-    saveLastModel("zoder-glm", "glm-4-plus");
+    saveLastModel("siduo-glm", "glm-4-plus");
 
-    await store.getState().setProvider("zoder-glm");
+    await store.getState().setProvider("siduo-glm");
 
     expect(connection.calls).toContainEqual(["s1", "model", "glm-4-plus"]);
     const options = store.getState().configOptions as Array<{
@@ -225,7 +225,7 @@ describe("provider switching", () => {
     const connection = new ProviderConnection();
     const store = makeStore(connection);
     await store.getState().init();
-    saveLastModel("zoder-deepseek", "deepseek-reasoner");
+    saveLastModel("siduo-deepseek", "deepseek-reasoner");
 
     await store.getState().newSession();
 
@@ -246,7 +246,7 @@ describe("provider switching", () => {
     expect(connection.calls).toContainEqual([
       "s2",
       "provider",
-      "zoder-glm",
+      "siduo-glm",
     ]);
     expect(connection.calls).toContainEqual(["s2", "model", "glm-4-plus"]);
 
@@ -256,7 +256,7 @@ describe("provider switching", () => {
     }>;
     expect(
       options.find((option) => option.id === "provider")?.currentValue,
-    ).toBe("zoder-glm");
+    ).toBe("siduo-glm");
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4-plus",
     );

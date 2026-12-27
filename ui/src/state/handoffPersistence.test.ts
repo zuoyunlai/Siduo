@@ -100,7 +100,7 @@ describe("handoff thread provenance", () => {
           return { version: 1, entries: [] };
         case "mcp_grants_list":
           return { version: 1, grants: [] };
-        case "zoder_stub_sync":
+        case "siduo_stub_sync":
           return null;
         default:
           return undefined;

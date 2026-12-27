@@ -38,7 +38,7 @@ describe("branchSeeds", () => {
     recordBranchSeed("", 2);
     expect(branchSeed("s9")).toBeNull();
 
-    localStorage.setItem("zoder.branchSeeds", "not json");
+    localStorage.setItem("siduo.branchSeeds", "not json");
     expect(branchSeed("s9")).toBeNull();
   });
 });

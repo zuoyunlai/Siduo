@@ -50,13 +50,13 @@ function readCollection(key: string): unknown[] {
 }
 
 function storedProjectPaths(): string[] {
-  return (readCollection("zoder.projects") as SeedProject[]).map(
+  return (readCollection("siduo.projects") as SeedProject[]).map(
     (project) => project.path,
   );
 }
 
 function storedArchivedPaths(): string[] {
-  return readCollection("zoder.archivedWorkspaces") as string[];
+  return readCollection("siduo.archivedWorkspaces") as string[];
 }
 
 const confirmCalls: string[] = [];
@@ -65,11 +65,11 @@ function mountApp(scope: "local" | "remote", seed: Seed) {
   cleanup();
   window.localStorage.clear();
   window.localStorage.setItem(
-    "zoder.projects",
+    "siduo.projects",
     JSON.stringify({ version: 1, value: seed.projects }),
   );
   window.localStorage.setItem(
-    "zoder.archivedWorkspaces",
+    "siduo.archivedWorkspaces",
     JSON.stringify({ version: 1, value: seed.archived }),
   );
   useAppStore.setState({

@@ -4,10 +4,10 @@
 
 ## 复现
 
-- 新增 ignored 测试：`apps/desktop/src-tauri/src/acp_bridge.rs::tests::real_model_pending_permission_survives_bridge_reconnect`（需 `ZODER_E2E_REAL_MODEL=1`、`GOOSE_PROVIDER`/`GOOSE_MODEL`、provider key 环境变量与 bundled sidecar）。
-- 环境：当前 bundled sidecar（v1.64.0，52 补丁，含 0008 外移后的桥与 2026-12-26 命令策略修订）；`zoder-deepseek / deepseek-flash`；`GOOSE_MODE=approve`；`APPDATA=%LOCALAPPDATA%\\Zoder\\goose-home`；`GOOSE_SHELL=powershell`；`GOOSE_DISABLE_TRACE` 无。
+- 新增 ignored 测试：`apps/desktop/src-tauri/src/acp_bridge.rs::tests::real_model_pending_permission_survives_bridge_reconnect`（需 `SIDUO_E2E_REAL_MODEL=1`、`GOOSE_PROVIDER`/`GOOSE_MODEL`、provider key 环境变量与 bundled sidecar）。
+- 环境：当前 bundled sidecar（v1.64.0，52 补丁，含 0008 外移后的桥与 2026-12-26 命令策略修订）；`siduo-deepseek / deepseek-flash`；`GOOSE_MODE=approve`；`APPDATA=%LOCALAPPDATA%\\Siduo\\goose-home`；`GOOSE_SHELL=powershell`；`GOOSE_DISABLE_TRACE` 无。
 - 步骤：
-  1. `AcpBridge::start` 连接真实 `zoder-engine serve` 进程；客户端 A 经桥 WebSocket 完成 `initialize`、`session/new`，发送 prompt 要求用 shell 运行 `node -e "console.log('REAL_E2E_OK')"`。
+  1. `AcpBridge::start` 连接真实 `siduo-engine serve` 进程；客户端 A 经桥 WebSocket 完成 `initialize`、`session/new`，发送 prompt 要求用 shell 运行 `node -e "console.log('REAL_E2E_OK')"`。
   2. 模型发起 shell 调用并触发命令策略 prompt → 上游向客户端 A 发送 `session/request_permission`。客户端 A **不应答**，直接断开 TCP（无 Close 帧）。
   3. 2 秒后客户端 B 用同一 ticket 重连，发送 `initialize` + `session/load`（与 UI 重连流程一致），期望收到重发的 `session/request_permission`，应答后收到包含 `REAL_E2E_OK` 的最终输出。
 
@@ -51,7 +51,7 @@
 - `crates/goose/src/acp/server/load_session.rs`：`awaiting_confirmation && !is_subagent && already_running` 时不再跳过：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批发到新连接；旧 run 不取消，用户应答经共享 `submit_tool_confirmation` 解决其等待，后续事件由 `forward_agent_stream` 路由到新连接。
 - 打包为 `patches/goose/0080-pending-approval-reconnect-routing.patch`（capabilityId `acp-extensions`，+53 / -5；补丁数 52→53，私有进程内 38→39）。
 
-## 复测（2026-12-26 18:41，真实 `zoder-deepseek / deepseek-flash`）
+## 复测（2026-12-26 18:41，真实 `siduo-deepseek / deepseek-flash`）
 
 - `real_model_pending_permission_survives_bridge_reconnect` 通过：`test result: ok. 1 passed; 0 failed`，14.29s，exit 0。
 - 消息序列符合预期：重连 `initialize` → `session/load` → replay `session/update` → **重发 `session/request_permission`**（新连接）→ `session/load` 响应 → 应答 → 后续 `session/update` 包含 `REAL_E2E_OK`。

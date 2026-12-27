@@ -2,12 +2,12 @@
 
 - 日期：2026-12-07
 - 状态：设计待批准（当前不实现）
-- 范围：Zoder 桌面端 + 远程 goose sidecar
+- 范围：司舵桌面端 + 远程 goose sidecar
 - 参考：Warp `remote_server`（SSH 远程执行与远程索引）
 
 ## 意图
 
-让 Zoder 连接一台远程机器，在远程工作区里运行会话、搜索、编辑与索引，而不仅是像局域网配对那样用浏览器访问同一台机器。
+让司舵连接一台远程机器，在远程工作区里运行会话、搜索、编辑与索引，而不仅是像局域网配对那样用浏览器访问同一台机器。
 
 ## 目标（分阶段）
 
@@ -46,7 +46,7 @@
 ### 连接配置
 
 - 字段：`host`、`user`、`port`、可选 `identityFile`、`remoteAcpPort`。
-- 存入版本化设置（`zoder.settings` 的后续版本）或独立 `zoder.remoteProfiles`；不存密码。
+- 存入版本化设置（`siduo.settings` 的后续版本）或独立 `siduo.remoteProfiles`；不存密码。
 - 所有字符串在 Rust 侧白名单校验，禁止以 `-` 开头，避免被 `ssh` 当作选项。
 
 ### 隧道
@@ -68,9 +68,9 @@ ssh -N
 
 ### 远程 sidecar 与 bootstrap
 
-- 首版不负责安装：要求远程已运行 Zoder 兼容的 goose ACP 服务，且只监听回环。
-- bootstrap 通过 SSH 执行一个固定的只读命令（例如 `zoder-remote bootstrap --json`）返回 `{port, token, cwd}`；token 只经 SSH stdout 传输，不写日志。
-- 本地不 spawn sidecar；生命周期由远程自行管理，Zoder 只连接/断开。
+- 首版不负责安装：要求远程已运行司舵兼容的 goose ACP 服务，且只监听回环。
+- bootstrap 通过 SSH 执行一个固定的只读命令（例如 `siduo-remote bootstrap --json`）返回 `{port, token, cwd}`；token 只经 SSH stdout 传输，不写日志。
+- 本地不 spawn sidecar；生命周期由远程自行管理，司舵只连接/断开。
 
 ### 工作区 provider
 
@@ -86,7 +86,7 @@ trait WorkspaceProvider {
 }
 ```
 
-- `LocalProvider` 包装现有实现；`RemoteProvider` 通过 SSH exec 调用远程 `zoder-remote` 辅助程序（固定子命令，参数经 JSON 传递，避免 shell 拼接）。
+- `LocalProvider` 包装现有实现；`RemoteProvider` 通过 SSH exec 调用远程 `siduo-remote` 辅助程序（固定子命令，参数经 JSON 传递，避免 shell 拼接）。
 - 文件监听与符号索引：优先远程索引；若成本过高，首版禁用并明确提示“远程索引尚未启用”，不要静默使用本地缓存。
 
 ## 安全边界
@@ -97,7 +97,7 @@ trait WorkspaceProvider {
 - 所有 SSH 参数白名单校验；禁止 `-o ProxyCommand` 等用户可控选项。
 - token 进入内存/keyring，日志统一脱敏；发现文件不写 token。
 - 停止/退出时杀隧道；失败重试有上限与退避，避免 fork 风暴。
-- 威胁模型：远程主机能执行该 SSH 用户权限内的任意命令；Zoder 不声称提供沙箱隔离。
+- 威胁模型：远程主机能执行该 SSH 用户权限内的任意命令；司舵不声称提供沙箱隔离。
 
 ## 阶段与工时
 

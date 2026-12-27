@@ -7,18 +7,18 @@
 
 ## 背景
 
-本地脚本和自动化工具需要通过回环 HTTP 驱动 Zoder（列出会话、发送提示词、回答审批、运行计划）。如果只靠 UI 隐藏按钮，任何本机进程都能直接调用；如果只监听回环但不鉴权，浏览器页面或恶意扩展也可能借用户身份发请求。
+本地脚本和自动化工具需要通过回环 HTTP 驱动司舵（列出会话、发送提示词、回答审批、运行计划）。如果只靠 UI 隐藏按钮，任何本机进程都能直接调用；如果只监听回环但不鉴权，浏览器页面或恶意扩展也可能借用户身份发请求。
 
 同时，用户可能只想让脚本读会话，不想让它发送提示词或批准工具调用。
 
 ## 决策
 
-1. **回环 + Bearer token**。服务只绑定 `127.0.0.1` 的随机端口；token 保存在 `%LOCALAPPDATA%\Zoder\local-control.token`，端口与实例信息写入 `local-control.json`。
+1. **回环 + Bearer token**。服务只绑定 `127.0.0.1` 的随机端口；token 保存在 `%LOCALAPPDATA%\Siduo\local-control.token`，端口与实例信息写入 `local-control.json`。
 2. **拒绝浏览器来源**。请求只要带 `Origin` 头就返回 403，不区分来源；token 使用常量时间比较。
 3. **方法目录带注解**。`METHODS` 为每个方法声明 `group`、`read_only`、`destructive` 和描述；新增方法必须同时声明，否则不会进入目录。
 4. **服务端执行只读边界**。`LocalControlMode.read_only` 为真时，任何 `read_only == false` 的方法返回 `-32001`；不依赖 UI 禁用。
 5. **服务端执行能力分组**。`groups` 为空表示不限制；非空时只允许组内方法，未启用组返回 `-32002`。`app` 组（版本与 capabilities）始终可用。
-6. **可发现性**。`local-control.capabilities` 返回版本、只读状态、分组和完整方法目录；`scripts/zoderctl.ps1 capabilities` 直接打印，便于脚本判断而不是猜测。
+6. **可发现性**。`local-control.capabilities` 返回版本、只读状态、分组和完整方法目录；`scripts/siduoctl.ps1 capabilities` 直接打印，便于脚本判断而不是猜测。
 7. **运行期锁定**。只读开关与分组在服务运行期间不可改；修改后必须停止再启动，避免请求处理中途策略变化。
 
 ## 备选方案
@@ -45,5 +45,5 @@
 ## 验证
 
 - `local_control.rs` 单元测试：token 比较、只读拒绝、分组拒绝、capabilities 输出。
-- `scripts/zoderctl.ps1` 手动验证 `app.version`、`capabilities`、`session.list`。
+- `scripts/siduoctl.ps1` 手动验证 `app.version`、`capabilities`、`session.list`。
 - 设置页确认运行中开关被锁定，停止后可修改。

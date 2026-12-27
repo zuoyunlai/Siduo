@@ -1634,7 +1634,7 @@ describe("app store sessions", () => {
     });
   });
 
-  it("attributes permissions, attention and the current session to a Zoder thread (P0 T008)", async () => {
+  it("attributes permissions, attention and the current session to a Siduo thread (P0 T008)", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);
     await store.getState().init();
@@ -2155,7 +2155,7 @@ describe("app store sessions", () => {
   it("restores the last session for the workspace", async () => {
     localStorage.clear();
     localStorage.setItem(
-      "zoder.lastSessions",
+      "siduo.lastSessions",
       JSON.stringify({ "C:\\": "s2" }),
     );
     const store = makeStore();
@@ -2170,7 +2170,7 @@ describe("app store sessions", () => {
   it("ignores a saved session that no longer exists", async () => {
     localStorage.clear();
     localStorage.setItem(
-      "zoder.lastSessions",
+      "siduo.lastSessions",
       JSON.stringify({ "C:\\": "gone" }),
     );
     const store = makeStore();
@@ -2188,13 +2188,13 @@ describe("app store sessions", () => {
 
     await store.getState().openSession("s2");
     const saved = JSON.parse(
-      localStorage.getItem("zoder.lastSessions") ?? "{}",
+      localStorage.getItem("siduo.lastSessions") ?? "{}",
     ).value;
     expect(saved["c:\\"]).toBe("s2");
 
     await store.getState().archiveSession("s2");
     const cleared = JSON.parse(
-      localStorage.getItem("zoder.lastSessions") ?? "{}",
+      localStorage.getItem("siduo.lastSessions") ?? "{}",
     ).value;
     expect(cleared["c:\\"]).toBeUndefined();
     localStorage.clear();
@@ -2236,7 +2236,7 @@ describe("app store sessions", () => {
         type: "image",
         data: "AAAA",
         mimeType: "image/png",
-        uri: "zoder://attachment/shot.png",
+        uri: "siduo://attachment/shot.png",
       },
     ]);
     expect(store.getState().items.at(-1)).toMatchObject({
@@ -2325,7 +2325,7 @@ describe("app store sessions", () => {
 
   it("passes configured MCP servers to new sessions", async () => {
     localStorage.setItem(
-      "zoder.mcpServers",
+      "siduo.mcpServers",
       JSON.stringify([
         { name: "fs", command: "npx", args: ["-y", "server"], env: { A: "1" } },
       ]),
@@ -3219,7 +3219,7 @@ describe("app store workspace scope", () => {
     await store.getState().openSession("s2");
 
     const raw = JSON.parse(
-      localStorage.getItem("zoder.lastSessions:ssh-dev") ?? "{}",
+      localStorage.getItem("siduo.lastSessions:ssh-dev") ?? "{}",
     ).value;
     expect(raw).toBeDefined();
     const keys = Object.keys(raw);

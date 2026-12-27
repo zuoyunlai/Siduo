@@ -2,7 +2,7 @@ import { createVersionedStorage } from "../settings/schema";
 
 export type PaletteId = "ink" | "amber" | "forest" | "indigo";
 
-export const PALETTE_STORAGE_KEY = "zoder.theme-palette";
+export const PALETTE_STORAGE_KEY = "siduo.theme-palette";
 
 export interface PaletteDefinition {
   id: PaletteId;

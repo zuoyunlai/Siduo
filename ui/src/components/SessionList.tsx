@@ -84,8 +84,8 @@ function messageCount(session: SessionInfo): number | null {
   return typeof value === "number" ? value : null;
 }
 
-const COLLAPSED_KEY = "zoder.collapsedProjects";
-const PINNED_KEY = "zoder.pinnedSessions";
+const COLLAPSED_KEY = "siduo.collapsedProjects";
+const PINNED_KEY = "siduo.pinnedSessions";
 
 const WORKSPACE_MENU_WIDTH = 192;
 const WORKSPACE_MENU_HEIGHT = 260;

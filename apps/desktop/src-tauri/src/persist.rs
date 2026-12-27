@@ -3,7 +3,7 @@
 //!
 //! P0 foundation (T009 / NFR-008). `threads.json`, `orchestration.json`,
 //! `mcp-registry.json` and `mcp-grants.json` route through here so concurrent
-//! writers (Tauri commands and the future Zoder MCP server) cannot interleave.
+//! writers (Tauri commands and the future Siduo MCP server) cannot interleave.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -173,7 +173,7 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-persist-{name}-{}-{}",
+            "siduo-persist-{name}-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

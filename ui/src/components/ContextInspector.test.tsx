@@ -25,7 +25,7 @@ vi.mock("../transcripts", () => ({
 const SECRET = "sk-AbCdEfGhIjKlMnOpQrStUvWxYz012345";
 
 const report: ContextReport = {
-  model: { provider: "zoder-deepseek", modelName: "deepseek", contextLimit: 2000 },
+  model: { provider: "siduo-deepseek", modelName: "deepseek", contextLimit: 2000 },
   totalTokens: 1200,
   providerManagesContext: false,
   autoCompactionPending: true,

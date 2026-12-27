@@ -66,7 +66,7 @@ function calls(command: string): unknown[][] {
 }
 
 beforeEach(() => {
-  // The persistence assertions read `zoder.workspace` back, so a slot left over
+  // The persistence assertions read `siduo.workspace` back, so a slot left over
   // from an earlier case would hide the very overwrite they look for. The seed write
   // is what makes "unchanged" mean something: with nothing stored, a fallback would
   // satisfy the assertion on its own.
@@ -203,7 +203,7 @@ describe("remote scope handover", () => {
   });
 
   it("keeps the local workspace out of the persisted slot while remote", async () => {
-    // FR-011 / AC-011. `zoder.workspace` is keyed by backend id alone, so writing the
+    // FR-011 / AC-011. `siduo.workspace` is keyed by backend id alone, so writing the
     // remote path into it survives the session: the next boot comes back in local
     // scope — the ssh child died with the app — with no `localWorkspaceBeforeRemote`
     // left in memory, and opens the remote path as a local directory.

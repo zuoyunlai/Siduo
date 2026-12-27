@@ -215,7 +215,7 @@ describe("delegation lifecycle store wiring", () => {
           messageId: "msg-1",
           parentThreadId: "p1",
           kind: "thread_send",
-          body: "[Zoder MCP thread message from p1]\nhello",
+          body: "[Siduo MCP thread message from p1]\nhello",
           deliveryState: "pending",
         },
         {
@@ -232,7 +232,7 @@ describe("delegation lifecycle store wiring", () => {
     expect(connection.prompts).toEqual([
       {
         sessionId: "s1",
-        text: "[Zoder MCP thread message from p1]\nhello",
+        text: "[Siduo MCP thread message from p1]\nhello",
       },
     ]);
     expect(connection.cancelled).toEqual(["s1"]);
@@ -322,7 +322,7 @@ describe("delegation lifecycle store wiring", () => {
     expect(connection.prompts).toEqual([
       {
         sessionId: "child-session",
-        text: "[Zoder delegation task t1, dispatch d1; call worker_done with these IDs when done]\nFix the bug",
+        text: "[Siduo delegation task t1, dispatch d1; call worker_done with these IDs when done]\nFix the bug",
       },
     ]);
     expect(commands("orchestration_claim_dispatch")).toEqual([

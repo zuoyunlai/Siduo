@@ -74,7 +74,7 @@ export function planFanout(request: FanoutRequest): FanoutPlan {
         isolation: { kind: "shared" },
       };
     }
-    const path = `${workspace}/.worktrees/zoder-${segment}-${fanoutId}`;
+    const path = `${workspace}/.worktrees/siduo-${segment}-${fanoutId}`;
     return {
       backendId: backend.backendId,
       name: backend.name,
@@ -84,7 +84,7 @@ export function planFanout(request: FanoutRequest): FanoutPlan {
       isolation: {
         kind: "worktree",
         path,
-        branch: `zoder/fanout-${segment}-${fanoutId}`,
+        branch: `siduo/fanout-${segment}-${fanoutId}`,
       },
     };
   });

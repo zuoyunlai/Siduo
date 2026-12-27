@@ -57,7 +57,7 @@ export interface ConnectionNotificationDeps {
   failedSessions: Set<string>;
   runningSessions: Set<string>;
   sessionSnapshots: Map<string, SessionSnapshot>;
-  /** Maps an ACP session id to its Zoder thread id for transcript snapshots (P0 T007). */
+  /** Maps an ACP session id to its Siduo thread id for transcript snapshots (P0 T007). */
   threadIdFor?: (sessionId: string, backendId?: string) => string;
   syncRunning: () => void;
   notifyIdle: (sessionId: string, backendId?: string) => void;

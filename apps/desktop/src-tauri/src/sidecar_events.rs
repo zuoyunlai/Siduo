@@ -56,7 +56,7 @@ pub fn watch_oauth(app: tauri::AppHandle, log_path: PathBuf) {
             let buffer = String::from_utf8_lossy(&bytes);
             for line in buffer.lines() {
                 if let Some(url) = oauth_url_from_line(line) {
-                    let _ = app.emit("zoder://oauth", url);
+                    let _ = app.emit("siduo://oauth", url);
                 }
             }
         }

@@ -26,9 +26,9 @@ describe("CapabilityGuide", () => {
       "ExternalBackend",
       "MultiBackend",
       "SharedLibrary",
-      "ZoderMcp",
+      "SiduoMcp",
     ] as const) {
-      setFeatureEnabled(id, id !== "ZoderMcp");
+      setFeatureEnabled(id, id !== "SiduoMcp");
     }
   });
 
@@ -41,14 +41,14 @@ describe("CapabilityGuide", () => {
       <CapabilityGuide open onClose={() => {}} onConfigure={() => {}} />,
     );
     const dialog = screen.getByRole("dialog", {
-      name: "认识 Zoder 的差异化能力",
+      name: "认识司舵的差异化能力",
     });
     expect(dialog).toHaveTextContent("多后端并发");
     expect(dialog).toHaveTextContent("共享资产库");
     expect(dialog).toHaveTextContent("保护矩阵");
     expect(dialog).toHaveTextContent("桥基线（所有后端）");
     expect(dialog).toHaveTextContent("完整（内置 goose 进程内）");
-    expect(dialog).toHaveTextContent("不保障：不继承 Zoder 的 goose 深度能力");
+    expect(dialog).toHaveTextContent("不保障：不继承司舵的 goose 深度能力");
     expect(dialog).toHaveTextContent("不保障项：无。");
     expect(dialog).toHaveTextContent("已关闭");
     expect(screen.getByRole("button", { name: "前往配置" })).toBeInTheDocument();

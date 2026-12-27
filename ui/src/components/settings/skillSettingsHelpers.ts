@@ -75,7 +75,7 @@ export interface CollectionCache {
 }
 
 export function collectionCacheKey(url: string): string {
-  return `zoder.skillCollection.${url}`;
+  return `siduo.skillCollection.${url}`;
 }
 
 export function loadCollectionCache(url: string): CollectionCache | null {

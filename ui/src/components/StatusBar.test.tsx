@@ -6,7 +6,7 @@ import { ShortcutProvider } from "../shortcuts/ShortcutProvider";
 import { emptyUsageTotals } from "../usage";
 const report = {
   model: {
-    provider: "zoder-deepseek",
+    provider: "siduo-deepseek",
     modelName: "deepseek-flash",
     contextLimit: 131072,
   },

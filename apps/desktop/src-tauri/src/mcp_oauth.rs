@@ -431,7 +431,7 @@ async fn register_client(
         .post(endpoint)
         .timeout(Duration::from_secs(10))
         .json(&serde_json::json!({
-            "client_name": "Zoder",
+            "client_name": "Siduo",
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],

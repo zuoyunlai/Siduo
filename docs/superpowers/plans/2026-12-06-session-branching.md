@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Fork a session at any user or assistant message from the Zoder UI, keeping that message and everything before it, with parent/child branches visible and switchable.
+**Goal:** Fork a session at any user or assistant message from the Siduo UI, keeping that message and everything before it, with parent/child branches visible and switchable.
 
 **Architecture:** Upstream ACP already provides `session/fork` (`ForkSessionRequest` with `_meta.conversationBefore`). A small sidecar patch adds a precise `_meta.keepThroughMessageId` (row-id based, keeps the selected message), sets `parent_session_id` on the copy, and exposes `parentSessionId` in session meta. The UI captures ACP chunk message ids, adds a branch action to messages, and a branch chip for switching.
 
@@ -232,7 +232,7 @@ git commit -m "feat: fork sessions at a message id with parent metadata"
 
 - [ ] **Step 1: Build a clean 46-patch baseline**
 
-Run: `powershell -File scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Zoder/.build/goose -WorkDir G:/Zoder/.build/patch-compat-0047 -Keep`
+Run: `powershell -File scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Siduo/.build/goose -WorkDir G:/Siduo/.build/patch-compat-0047 -Keep`
 Expected: `ok=46 failed=0`, clone kept at `.build/patch-compat-0047/source-v1.62.0`.
 
 - [ ] **Step 2: Generate the patch**
@@ -530,7 +530,7 @@ Expected: `goose fork ready`, `--version` 1.62.0.
 
 Run: `npm --prefix ui run build`
 Run: `cargo build --release --features custom-protocol --manifest-path apps/desktop/src-tauri/Cargo.toml`
-Stop the old app, copy the sidecar to `target/release/zoder-engine.exe`, start the app.
+Stop the old app, copy the sidecar to `target/release/siduo-engine.exe`, start the app.
 Manual check: open a session, click 分支 on a message, verify the new session contains the prefix, the header shows 分支自, and the chip switches back.
 
 - [ ] **Step 4: Commit any remaining changes**

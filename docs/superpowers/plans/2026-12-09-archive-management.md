@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 给 Zoder 增加一个归档管理弹层，统一查看、搜索、恢复和删除已归档会话与归档工作区。
+**Goal:** 给司舵增加一个归档管理弹层，统一查看、搜索、恢复和删除已归档会话与归档工作区。
 
 **Architecture:** 一期是纯 UI 改动。抽出共享的归档判定/时间格式化模块；新增 `ArchiveManager` 受控弹层，数据全部由 App 以 props 注入；`SessionList` 只增加一个入口回调；App 负责接线并复用现有 `openSessionInProject`、`unarchiveSession`、`confirmDelete`、`unarchiveWorkspace`。
 
@@ -536,7 +536,7 @@ Expected: 构建成功。
 - [ ] **Step 5: 跑快速预提交**
 
 Run: `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`
-Expected: 通过。若脚本要求先关闭正在运行的 Zoder，先关闭再重跑。
+Expected: 通过。若脚本要求先关闭正在运行的司舵，先关闭再重跑。
 
 - [ ] **Step 6: 提交**
 

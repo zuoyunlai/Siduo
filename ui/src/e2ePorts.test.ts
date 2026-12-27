@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error the e2e helper is plain ESM without a declaration file
 import { resolvePorts } from "../e2e/ports.mjs";
 
-describe("resolvePorts (ZODER_E2E_PORT)", () => {
+describe("resolvePorts (SIDUO_E2E_PORT)", () => {
   it("uses the default triple when unset or blank", () => {
     expect(resolvePorts(undefined)).toEqual({
       preview: 4173,

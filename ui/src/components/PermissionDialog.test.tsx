@@ -107,7 +107,7 @@ describe("PermissionDialog", () => {
     );
     const note = screen.getByRole("note");
     expect(note).toHaveTextContent("桥层提示：该请求命中高危命令模式（rm）");
-    expect(note).toHaveTextContent("外部后端不继承 Zoder 命令策略");
+    expect(note).toHaveTextContent("外部后端不继承司舵命令策略");
   });
 
   it("localizes raw option ids sent by the agent", () => {

@@ -1,4 +1,4 @@
-# Zoder 产品战略方向
+# 司舵产品战略方向
 
 - 日期：2026-12-24
 - 状态：方向基线（不是规格，也不是实施承诺；用户可见行为仍以 `docs/specs/` 为准）
@@ -23,7 +23,7 @@
 ## 现状判断（2026-12-24）
 
 1. **工程基础扎实**：审计实测 920 个 Rust 测试（913 通过、7 忽略）、241 个 UI 测试文件 / 2090 个测试、53 个 e2e、presubmit 全绿、33 个规格与持续审计循环。
-2. **差异化被藏起来**：`MultiBackend`、`SharedLibrary`、`ZoderMcp`、`TerminalBackend`、`ExternalBackend`、`RemoteWorkspace` 默认关闭（`apps/desktop/src-tauri/src/features.rs:42` 的 `DEFAULTS`），默认用户看不到多后端与共享资产；v0.4.0 的功能面很宽，但核心差异不是默认路径。
+2. **差异化被藏起来**：`MultiBackend`、`SharedLibrary`、`SiduoMcp`、`TerminalBackend`、`ExternalBackend`、`RemoteWorkspace` 默认关闭（`apps/desktop/src-tauri/src/features.rs:42` 的 `DEFAULTS`），默认用户看不到多后端与共享资产；v0.4.0 的功能面很宽，但核心差异不是默认路径。
 3. **保护价值集中在 goose**：`patches/goose/` 现有 53 个 `.patch`（2026-12-25 合并/外移后，2026-12-26 适配 v1.64.0 新增 0079/0080），全部只作用于内置 goose v1.64.0（2026-12-26 由 v1.63.0 升级，commit `360f14ee`）；外部 ACP 后端与远程工作区不继承工作区信任、命令策略、工具输出脱敏等保护。保护矩阵已如实标注（`ui/src/components/BackendProtectionNotice.tsx`），但差异化安全价值随多后端推广会被削弱，补丁维护成本也在上升。
 4. **首次体验有断点**：provider 密钥保存后仍需重启应用才生效（`ui/src/components/settings/ModelSettings.tsx:416`）；没有引导式首次配置；没有 3 分钟示例。
 5. **缺少真实反馈闭环**：质量证据几乎全部来自内部审计；没有本地使用指标、可导出的诊断包或应用内反馈入口；安装包默认未签名，品牌化未完成。
@@ -43,7 +43,7 @@
 ### 阶段 1 · 差异化验证（建议 v0.6–v0.8，2–3 个月）
 
 - **场景 A · 多后端协作模板**：计划（强推理后端）→ 执行（低成本国产模型）→ 审查（另一后端），worktree 隔离 + 审查包，一键新建；用使用率数据验证。
-- **场景 B · 团队资产分发**：`.zoder/`（命令规则、技能、配方、上下文）+ host MCP 注册表 → 版本化团队资产包（只带 `${secret:...}` 引用，不带秘密）。
+- **场景 B · 团队资产分发**：`.siduo/`（命令规则、技能、配方、上下文）+ host MCP 注册表 → 版本化团队资产包（只带 `${secret:...}` 引用，不带秘密）。
 - **本地可观测**：任务成功率、耗时、token 与成本估算、审批分布；只存本机、可清除。
 - **反馈闭环**：种子用户访谈与使用数据决定阶段 2 取舍。
 - **纪律**：每个新功能绑定一个用户问题与指标；不并行开多条大功能线。
@@ -61,10 +61,10 @@
 **做**：
 
 - 把 ACP 桥层做成所有后端的统一安全与观测基线（[ADR 0008](adr/0008-acp-bridge-security-baseline.md)），goose 补丁只保留进程内能力并设减负预算。
-- 按 [ADR 0009](adr/0009-backend-contract-layers.md) 采用后端契约分层：桥基线覆盖所有后端；随包 goose 以版本化“深度契约”能力清单承载进程内能力，三态呈现、缺能力优雅降级；通用能力上游化，最终形态是上游 tag + 少量缝隙补丁 + Zoder 第一方扩展。
-- `MultiBackend`、`SharedLibrary`（及作为前置的 `ExternalBackend`）未显式设置时默认开启，并配一次性能力发现引导；`ZoderMcp`、`TerminalBackend`、`RemoteWorkspace` 保留高级/实验开关。
+- 按 [ADR 0009](adr/0009-backend-contract-layers.md) 采用后端契约分层：桥基线覆盖所有后端；随包 goose 以版本化“深度契约”能力清单承载进程内能力，三态呈现、缺能力优雅降级；通用能力上游化，最终形态是上游 tag + 少量缝隙补丁 + 司舵第一方扩展。
+- `MultiBackend`、`SharedLibrary`（及作为前置的 `ExternalBackend`）未显式设置时默认开启，并配一次性能力发现引导；`SiduoMcp`、`TerminalBackend`、`RemoteWorkspace` 保留高级/实验开关。
 - 本地优先的指标与诊断，用户显式导出；不做自动上报。
-- 补丁预算：只统计 Zoder 私有进程内增量（测试/格式维护与上游候选单独记账）；v0.6 前补丁数或新增行数较 2026-12-24 基线下降 ≥30%，v0.8 前 ≥50%。
+- 补丁预算：只统计司舵私有进程内增量（测试/格式维护与上游候选单独记账）；v0.6 前补丁数或新增行数较 2026-12-24 基线下降 ≥30%，v0.8 前 ≥50%。
 
 **不做 / 少做**：
 

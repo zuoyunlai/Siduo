@@ -187,7 +187,7 @@ describe("ConnectionBanner", () => {
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent("密钥未被信任");
     // T012: the client does no host-key comparison and never writes known_hosts,
-    // so copy implying Zoder recorded or trusted it would be a false promise.
+    // so copy implying Siduo recorded or trusted it would be a false promise.
     expect(alert).not.toHaveTextContent("已自动");
     expect(alert).not.toHaveTextContent("已信任");
   });

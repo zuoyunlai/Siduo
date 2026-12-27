@@ -203,7 +203,7 @@ export function BackendTrustDialog({
         <div className="mt-3 space-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
           <p className="font-medium text-warning">
             {t(
-              "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。",
+              "外部智能体以你的身份运行，不受司舵的工作区信任与命令策略保护。",
             )}
           </p>
           <p className="text-muted-foreground">
@@ -239,7 +239,7 @@ export function BackendTrustDialog({
         {isBundled ? (
           <p className="mt-3 text-sm text-muted-foreground">
             {t(
-              "goose（内置）不需要确认：它随 Zoder 一起提供，不会运行外部命令。",
+              "goose（内置）不需要确认：它随司舵一起提供，不会运行外部命令。",
             )}
           </p>
         ) : (
@@ -663,7 +663,7 @@ function BackendFormDialog({
         kind: "webSocket",
         url: url.trim(),
         tokenRef: usesToken
-          ? (editingWs?.tokenRef ?? `zoder.backend.${trimmedId}.ws.token`)
+          ? (editingWs?.tokenRef ?? `siduo.backend.${trimmedId}.ws.token`)
           : null,
       };
     }
@@ -1451,7 +1451,7 @@ export function BackendSettings(): ReactElement {
                 ) : null}
               </p>
               <p className="truncate text-xs text-muted-foreground">
-                {t("随 Zoder 一起提供的本地后端，无需确认。")}
+                {t("随司舵一起提供的本地后端，无需确认。")}
               </p>
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">

@@ -43,7 +43,7 @@
 - `ui/src/theme/mode.test.ts`：新增「桌面运行时调用 setTheme」「浏览器模式不调用」用例（mock `@tauri-apps/api/window`）。
 - `AppSettings.test.tsx` / `RecipeSettings.test.tsx` / `SkillSettings.test.tsx` / `ThemeSettings.test.tsx`：各新增一条「通过主题化文件入口读取文件到对应输入框」用例，断言输入为 `sr-only` 且位于带边框的 `<label>` 内。
 - 源码扫描（人工/脚本）：可见裸 `<input type="file">` 为 0；未显式 accent 的 checkbox 由基础规则覆盖。
-- 运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs`；`scripts/presubmit.ps1` 在 Zoder 运行中会被脚本拒绝，需关闭后补跑。
+- 运行 `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs`；`scripts/presubmit.ps1` 在司舵运行中会被脚本拒绝，需关闭后补跑。
 
 ## 回滚
 

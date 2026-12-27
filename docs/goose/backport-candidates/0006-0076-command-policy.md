@@ -31,7 +31,7 @@
 | 匹配方式 | 整串正则 | token 前缀序列匹配（`shell_words::split` + 逐 token 相等），非正则 | 表达力不同：正则能写 `rm\s+-[a-z]*r[a-z]*f`，本仓只能写固定 token 序列 |
 | 复合命令 | 需分段求值、每段独立判定、聚合取最严 | 整串切出 token 流；`parsed.exact` 为 false 时**禁止自动放行**（`evaluate` 把 Allow 降级为 Prompt），prompt/forbidden 规则**扫描每个 token 位置** | 结论方向一致（本仓更保守），但不是分段求值：无法表达“`git status` 段放行、`git push` 段拒绝” |
 | 策略缺失 | 显式配置后加载失败必须阻断（fail-closed） | `load_rule_file` 对缺失/超限/解析失败一律回退空规则（fail-open），并 `warn!` 记日志 | **直接冲突**，且本仓同样存在 fail-open |
-| 规则文件与运行时分文件 | 人类规则独立文件、按会话固定快照 | 规则在 `command_rules.yaml`（用户级）与项目级 `.zoder/command_rules.yaml`，与 goose 的 `permission.yaml` 分离 ✅；但**每次 evaluate 重新读文件**（无会话快照）且「始终允许」会把学到的规则写回人类规则文件 | 与上游“策略完整性”关切同型：agent 可改写人类策略文件 |
+| 规则文件与运行时分文件 | 人类规则独立文件、按会话固定快照 | 规则在 `command_rules.yaml`（用户级）与项目级 `.siduo/command_rules.yaml`，与 goose 的 `permission.yaml` 分离 ✅；但**每次 evaluate 重新读文件**（无会话快照）且「始终允许」会把学到的规则写回人类规则文件 | 与上游“策略完整性”关切同型：agent 可改写人类策略文件 |
 
 ## 本仓已具备、可直接贡献上游的内容
 
@@ -61,11 +61,11 @@
 `0006`：`agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（新增）、`permission/command_policy_manager.rs`（新增）、`permission/mod.rs`、`permission/permission_inspector.rs`、`tool_inspection.rs`。
 `0076`：`permission/command_policy.rs`、`permission/command_policy_manager.rs`。
 
-## Zoder 专属依赖（提 PR 前必须剥离或重做）
+## 司舵专属依赖（提 PR 前必须剥离或重做）
 
-- 用户级规则文件路径 `<config>/command_rules.yaml` 与项目级 `<workspace>/.zoder/command_rules.yaml`（项目级只能收紧）；
+- 用户级规则文件路径 `<config>/command_rules.yaml` 与项目级 `<workspace>/.siduo/command_rules.yaml`（项目级只能收紧）；
 - 「始终允许/始终拒绝」的**审批学习**（把用户选择写回规则文件并去重）；
-- 内置规则表里与 Zoder 交付形态绑定的条目（`iex`、`start-process`、`npx` 等的解释器清单）与 `git push -f`、`git branch -d` 等产品化内置底线；
+- 内置规则表里与司舵交付形态绑定的条目（`iex`、`start-process`、`npx` 等的解释器清单）与 `git push -f`、`git branch -d` 等产品化内置底线；
 - 与 `permission.yaml` 工具级权限的优先级耦合（`forbidden` 恒拒绝，即使工具被设为 always_allow）。
 
 ## 已发布的上游评论（2026-12-25）
@@ -109,7 +109,7 @@
 ## 风险
 
 - **提实现 PR 会被拒**：上游已定设计与本补丁四处冲突，直接提 PR 只会消耗维护者注意力。可行形式是贡献测试向量或结构性发现。
-- **fail-open 是上游既有缺陷**：本仓补丁同样是 fail-open（`load_rule_file` 异常回退空规则）。若上游按 fail-closed 重做加载路径，本仓需同步改造自己的规则加载（Zoder 侧同样是安全边界，不宜长期与上游分叉）。
+- **fail-open 是上游既有缺陷**：本仓补丁同样是 fail-open（`load_rule_file` 异常回退空规则）。若上游按 fail-closed 重做加载路径，本仓需同步改造自己的规则加载（司舵侧同样是安全边界，不宜长期与上游分叉）。
 - **「始终允许」的学习机制与上游策略完整性冲突**：上游明确担心 agent 改写人类策略文件；若上游引入固定快照 + 分文件，本仓的学习写回机制需要重新定位（例如学习结果落到独立的运行时文件而非人类规则文件）。
 - **本仓分叉的代价**：若上游接受本仓测试向量但按自己的设计实现，本仓 0006+0076 仍需保留并在升级时适配，短期内不会因为上游进展而减少维护量。
 

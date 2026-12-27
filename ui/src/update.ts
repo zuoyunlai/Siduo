@@ -13,8 +13,8 @@ export interface ReleaseInfo {
 }
 
 const RELEASE_API =
-  "https://api.github.com/repos/zuoyunlai/Zoder/releases/latest";
-const RELEASE_FALLBACK = "https://github.com/zuoyunlai/Zoder/releases/latest";
+  "https://api.github.com/repos/zuoyunlai/Siduo/releases/latest";
+const RELEASE_FALLBACK = "https://github.com/zuoyunlai/Siduo/releases/latest";
 const NATIVE_UPDATE_TIMEOUT_MS = 10_000;
 
 interface NativeUpdate {

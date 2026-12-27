@@ -96,7 +96,7 @@ pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String
 /// Transforms one upstream text frame before it reaches the UI/transcript
 /// (ADR 0008 bridge baseline): secret-like tokens are masked, and a high-risk
 /// `session/request_permission` request gets a non-blocking
-/// `params._meta.zoder.bridgePolicy` warning. Returns `Some` only when the text
+/// `params._meta.siduo.bridgePolicy` warning. Returns `Some` only when the text
 /// changed, so plain frames keep the fast raw-copy path. Redaction can only
 /// protect the display and stored transcript; the external backend has already
 /// seen the payload internally.

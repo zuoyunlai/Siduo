@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
 import { BRIDGE_AGENT_PORT, FAKE_AGENT_PORT } from "./ports.mjs";
 
-// The ports come from `ZODER_E2E_PORT` (see `ports.mjs`): unset uses the
+// The ports come from `SIDUO_E2E_PORT` (see `ports.mjs`): unset uses the
 // defaults 4173/4399/4400, and a single value moves all three ports together.
 const PORT = FAKE_AGENT_PORT;
 const BRIDGE_PORT = BRIDGE_AGENT_PORT;
@@ -74,8 +74,8 @@ function modeState() {
   };
 }
 
-function configOptions(provider = "zoder-deepseek") {
-  const isGlm = provider === "zoder-glm";
+function configOptions(provider = "siduo-deepseek") {
+  const isGlm = provider === "siduo-glm";
   return [
     {
       id: "provider",
@@ -83,8 +83,8 @@ function configOptions(provider = "zoder-deepseek") {
       type: "select",
       currentValue: provider,
       options: [
-        { value: "zoder-deepseek", name: "DeepSeek" },
-        { value: "zoder-glm", name: "GLM" },
+        { value: "siduo-deepseek", name: "DeepSeek" },
+        { value: "siduo-glm", name: "GLM" },
       ],
     },
     {
@@ -107,7 +107,7 @@ function handleDefaultConnection(socket, request, wss) {
   }
 
   let sessionId = null;
-  let sessionProvider = "zoder-deepseek";
+  let sessionProvider = "siduo-deepseek";
   let heldPromptId = null;
   let messageSeq = 0;
   let sessionSeq = 0;
@@ -242,8 +242,8 @@ function handleDefaultConnection(socket, request, wss) {
       case "session/new":
         sessionSeq += 1;
         sessionId = `fake-new-${sessionSeq}`;
-        socket.zoderSessionId = sessionId;
-        sessionProvider = "zoder-deepseek";
+        socket.siduoSessionId = sessionId;
+        sessionProvider = "siduo-deepseek";
         conversations.set(sessionId, {
           title: "新会话",
           cwd: message.params.cwd ?? "C:\\",
@@ -273,7 +273,7 @@ function handleDefaultConnection(socket, request, wss) {
 
       case "session/load": {
         sessionId = message.params.sessionId;
-        socket.zoderSessionId = sessionId;
+        socket.siduoSessionId = sessionId;
         const conversation = conversations.get(sessionId);
         for (const [index, entry] of (conversation?.messages ?? []).entries()) {
           notify({
@@ -533,7 +533,7 @@ function handleDefaultConnection(socket, request, wss) {
           // its own backend connection; surface the stop notice on every open
           // session connection so the parent view observes the cascade.
           for (const client of wss?.clients ?? []) {
-            const targetSessionId = client.zoderSessionId;
+            const targetSessionId = client.siduoSessionId;
             if (!targetSessionId || client.readyState !== WebSocket.OPEN) continue;
             client.send(
               JSON.stringify({
@@ -592,7 +592,7 @@ function handleDefaultConnection(socket, request, wss) {
       case "_goose/unstable/context/report":
         respond(message.id, {
           model: {
-            provider: "zoder-deepseek",
+            provider: "siduo-deepseek",
             modelName: "fake-1",
             contextLimit: 128000,
           },

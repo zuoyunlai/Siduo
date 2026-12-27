@@ -139,7 +139,7 @@ describe("CommandPalette", () => {
 
   it("puts recently used commands first", () => {
     localStorage.setItem(
-      "zoder.commandRecency",
+      "siduo.commandRecency",
       JSON.stringify(["settings.mcp"]),
     );
     render(<CommandPalette open commands={commands} onClose={onClose} />);
@@ -154,7 +154,7 @@ describe("CommandPalette", () => {
     fireEvent.click(screen.getByText("设置：MCP 服务器"));
 
     expect(
-      JSON.parse(localStorage.getItem("zoder.commandRecency") ?? "{}").value,
+      JSON.parse(localStorage.getItem("siduo.commandRecency") ?? "{}").value,
     ).toEqual(["settings.mcp"]);
   });
 

@@ -1,6 +1,6 @@
 //! Bridge credential injection and method-level audit pipeline (ADR 0008 baseline).
 //! Pure ACP message policy lives in `payload_policy.rs`; this module owns the
-//! per-bridge credential context, Zoder MCP server injection and audit sink.
+//! per-bridge credential context, Siduo MCP server injection and audit sink.
 
 use super::*;
 /// Which backend/host an outbound `session/new` goes to, and where the
@@ -11,7 +11,7 @@ pub(crate) struct BridgeCredentialContext {
     pub backend_id: String,
     pub host_id: String,
     pub workspace_id: Option<String>,
-    /// Runtime incarnation the injected Zoder MCP caller token is bound to.
+    /// Runtime incarnation the injected Siduo MCP caller token is bound to.
     pub incarnation: u64,
 }
 
@@ -97,9 +97,9 @@ pub(crate) fn bridge_now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Adds the Zoder MCP entry with a fresh short-lived caller token to
+/// Adds the Siduo MCP entry with a fresh short-lived caller token to
 /// `session/new` only when this backend holds an explicit current grant.
-fn inject_zoder_server(
+fn inject_siduo_server(
     line: &str,
     context: &BridgeCredentialContext,
     registry: &crate::mcp_registry::McpRegistryFile,
@@ -112,10 +112,10 @@ fn inject_zoder_server(
     if value.get("method").and_then(Value::as_str) != Some("session/new") {
         return Ok(line.to_string());
     }
-    if !crate::features::is_enabled(&context.root, crate::features::ZODER_MCP) {
+    if !crate::features::is_enabled(&context.root, crate::features::SIDUO_MCP) {
         return Ok(line.to_string());
     }
-    if !crate::zoder_mcp::zoder_grant_present(
+    if !crate::siduo_mcp::siduo_grant_present(
         registry,
         grants,
         &context.host_id,
@@ -124,9 +124,9 @@ fn inject_zoder_server(
     ) {
         return Ok(line.to_string());
     }
-    let server = crate::zoder_mcp::global_server()?;
+    let server = crate::siduo_mcp::global_server()?;
     let thread_id = value
-        .pointer("/params/_meta/zoder/threadId")
+        .pointer("/params/_meta/siduo/threadId")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty() && value.len() <= 128)
         .map(str::to_string);
@@ -152,14 +152,14 @@ fn inject_zoder_server(
     let Some(list) = servers.as_array_mut() else {
         *servers = json!([entry]);
         return serde_json::to_string(&value)
-            .map_err(|error| format!("无法序列化 Zoder MCP 注入请求：{error}"));
+            .map_err(|error| format!("无法序列化司舵 MCP 注入请求：{error}"));
     };
     if !list.iter().any(|server| {
-        server.get("name").and_then(Value::as_str) == Some(crate::zoder_mcp::ZODER_SERVER_ID)
+        server.get("name").and_then(Value::as_str) == Some(crate::siduo_mcp::SIDUO_SERVER_ID)
     }) {
         list.push(entry);
     }
-    serde_json::to_string(&value).map_err(|error| format!("无法序列化 Zoder MCP 注入请求：{error}"))
+    serde_json::to_string(&value).map_err(|error| format!("无法序列化司舵 MCP 注入请求：{error}"))
 }
 
 /// Rewrites one client JSON-RPC line through `mcp_secrets`; unrelated lines
@@ -187,5 +187,5 @@ pub(crate) fn apply_bridge_credentials(
     };
     let rewritten =
         crate::mcp_secrets::rewrite_client_message(line, &ctx, &registry, &grants, &lookup)?;
-    inject_zoder_server(&rewritten, context, &registry, &grants)
+    inject_siduo_server(&rewritten, context, &registry, &grants)
 }

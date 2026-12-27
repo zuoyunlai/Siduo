@@ -143,7 +143,7 @@ fn app_preview_root() -> PathBuf {
     static ROOT: OnceLock<PathBuf> = OnceLock::new();
     ROOT.get_or_init(|| {
         std::env::temp_dir().join(format!(
-            "zoder-app-preview-{}",
+            "siduo-app-preview-{}",
             crate::goose::generate_token()
         ))
     })
@@ -378,7 +378,7 @@ mod tests {
 
     fn temp_workspace() -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-html-{}-{}",
+            "siduo-html-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -552,8 +552,8 @@ mod tests {
         let root = app_preview_root();
         assert!(root.starts_with(std::env::temp_dir()));
         let name = root.file_name().unwrap().to_string_lossy();
-        assert!(name.starts_with("zoder-app-preview-"));
-        assert_ne!(name, "zoder-app-preview");
+        assert!(name.starts_with("siduo-app-preview-"));
+        assert_ne!(name, "siduo-app-preview");
     }
 
     #[test]

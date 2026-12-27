@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Zoder's surface model, from the desk up:
+ * Siduo's surface model, from the desk up:
  *   canvas  -> background   the workbench
  *   panel   -> sidebar      recessed navigation rail (deeper than canvas)
  *   content -> card         transcript, composer, document surfaces

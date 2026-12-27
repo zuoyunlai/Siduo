@@ -211,7 +211,7 @@ export default function App() {
   const symbolIndexEnabled = useFeature("SymbolIndex");
   const remoteWorkspaceEnabled = useFeature("RemoteWorkspace");
   const multiBackendEnabled = useFeature("MultiBackend");
-  const zoderMcpEnabled = useFeature("ZoderMcp");
+  const siduoMcpEnabled = useFeature("SiduoMcp");
   const terminalBackendEnabled = useFeature("TerminalBackend");
   const discoveryWizardOpen = useAppStore(
     (state) => state.discoveryWizardOpen,
@@ -756,10 +756,10 @@ export default function App() {
 
   useEffect(() => {
     if (!workspace) return;
-    // `zoder.projects` is keyed by nothing but the path, so recording a remote cwd
+    // `siduo.projects` is keyed by nothing but the path, so recording a remote cwd
     // here hands the user a recent-project row that, clicked later in local scope,
     // runs `setWorkspace("/srv/project")` and writes the remote path into
-    // `zoder.workspace` — the exact next-boot failure FR-011/AC-011 exists to
+    // `siduo.workspace` — the exact next-boot failure FR-011/AC-011 exists to
     // prevent. A remote session is re-entered through the remote panel, which
     // reconnects, so the entry has no local use.
     if (useAppStore.getState().workspaceScope === "remote") return;
@@ -1500,14 +1500,14 @@ export default function App() {
       <div className="flex items-center justify-between border-b border-border/70 px-3 py-2">
         <span className="flex min-w-0 items-center gap-2">
           <img
-            src="/zoder.svg"
+            src="/siduo.svg"
             alt=""
             aria-hidden="true"
             className="h-5 w-5 shrink-0"
           />
-          <span className="truncate text-sm font-semibold tracking-tight">
-            Zoder
-          </span>
+<span className="truncate text-sm font-semibold tracking-tight">
+{t("司舵")}
+</span>
         </span>
         <button
           type="button"
@@ -2369,7 +2369,7 @@ export default function App() {
                 </div>
               )}
             </div>
-            {multiBackendEnabled && zoderMcpEnabled && currentId && currentThreadId ? (
+            {multiBackendEnabled && siduoMcpEnabled && currentId && currentThreadId ? (
               <DelegationDock rootThreadId={currentThreadId} />
             ) : null}
             {terminalBackendEnabled ? <TerminalBackendPanel /> : null}
@@ -2429,7 +2429,7 @@ export default function App() {
           onUndoFiles={undoFiles}
         />
 
-        {multiBackendEnabled && zoderMcpEnabled ? <DelegationDispatcher /> : null}
+        {multiBackendEnabled && siduoMcpEnabled ? <DelegationDispatcher /> : null}
         <CollaborationDialog
           open={collaborationOpen}
           onClose={() => setCollaborationOpen(false)}

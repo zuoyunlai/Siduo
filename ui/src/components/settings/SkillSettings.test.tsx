@@ -404,7 +404,7 @@ describe("SkillSettings", () => {
     );
     expect(
       localStorage.getItem(
-        "zoder.skillCollection.https://example.com/skills.json",
+        "siduo.skillCollection.https://example.com/skills.json",
       ),
     ).toContain("{}");
   });
@@ -412,7 +412,7 @@ describe("SkillSettings", () => {
   it("falls back to the cached collection when the download fails", async () => {
     invokeMock.mockRejectedValue(new Error("offline"));
     localStorage.setItem(
-      "zoder.skillCollection.https://example.com/skills.json",
+      "siduo.skillCollection.https://example.com/skills.json",
       JSON.stringify({
         text: "cached skills",
         savedAt: "2026-12-08T00:00:00Z",

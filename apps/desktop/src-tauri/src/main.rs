@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(not(windows))]
-compile_error!("Zoder desktop currently supports Windows only");
+compile_error!("Siduo desktop currently supports Windows only");
 
 mod acceptance_sheet;
 mod acp_bridge;
@@ -57,6 +57,7 @@ mod secret_broker;
 mod secrets;
 mod session_db;
 mod sidecar_events;
+mod siduo_mcp;
 mod skill_collection;
 mod skill_files;
 mod skill_pack;
@@ -76,14 +77,13 @@ mod workspace;
 mod workspace_scope;
 mod workspace_trust;
 mod workspace_watch;
-mod zoder_mcp;
 
 use goose::{prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use tauri::Manager;
 
 pub fn data_root() -> Result<std::path::PathBuf, String> {
     let local = dirs::data_local_dir().ok_or_else(|| "无法获取本地数据目录".to_string())?;
-    let root = local.join("Zoder");
+    let root = local.join("Siduo");
     let legacy = local.join("RustCode");
     if !root.exists() && legacy.is_dir() {
         match std::fs::rename(&legacy, &root) {
@@ -118,13 +118,13 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let goose_bin = match goose::resolve_goose_binary() {
         Ok(binary) => binary,
         Err(error) => {
-            platform::show_error_dialog("Zoder 启动失败", &error);
+            platform::show_error_dialog("司舵启动失败", &error);
             std::process::exit(1);
         }
     };
     let pid_file = root.join("goose-sidecar.pid");
     platform::kill_stale_sidecar(&pid_file)
-        .map_err(|error| format!("无法清理旧的 Zoder 后端进程：{error}"))?;
+        .map_err(|error| format!("无法清理旧的司舵后端进程：{error}"))?;
 
     let home = prepare_goose_home(&root).map_err(|error| error.to_string())?;
     crate::skill_probe::sweep_stale_probes(&root, std::time::Duration::from_secs(24 * 60 * 60));
@@ -157,7 +157,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let token = goose::try_generate_token()?;
     let broker = crate::secret_broker::SecretBroker::start()
         .map_err(|error| format!("无法启动密钥代理：{error}"))?;
-    let cwd = match std::env::var("ZODER_WORKSPACE") {
+    let cwd = match std::env::var("SIDUO_WORKSPACE") {
         Ok(path) => path,
         Err(_) => dirs::home_dir()
             .ok_or_else(|| "无法获取用户主目录".to_string())?
@@ -318,7 +318,7 @@ fn main() {
         .setup(|app| {
             crate::orchestration::register_app_handle(app.handle().clone());
             if let Err(message) = initialize_backend(app) {
-                platform::show_error_dialog("Zoder 启动失败", &message);
+                platform::show_error_dialog("司舵启动失败", &message);
                 std::process::exit(1);
             }
             Ok(())
@@ -377,12 +377,12 @@ fn main() {
             orchestration::orchestration_claim_dispatch,
             orchestration::orchestration_ack_dispatch,
             audit::audit_stats,
-            zoder_mcp::zoder_mcp_status,
+            siduo_mcp::siduo_mcp_status,
             library::library_list,
             library::library_plan,
             library::library_apply,
             library::library_remove,
-            library::zoder_stub_sync,
+            library::siduo_stub_sync,
             library::library_bindings_list,
             library::library_binding_set,
             library::library_copy_remote,
@@ -540,7 +540,7 @@ fn main() {
     let app = match app {
         Ok(app) => app,
         Err(error) => {
-            platform::show_error_dialog("Zoder 启动失败", &error.to_string());
+            platform::show_error_dialog("司舵启动失败", &error.to_string());
             return;
         }
     };

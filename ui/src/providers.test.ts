@@ -13,12 +13,12 @@ import {
 describe("provider catalog", () => {
   it("lists the six supported providers", () => {
     expect(PROVIDERS.map((provider) => provider.id)).toEqual([
-      "zoder-deepseek",
-      "zoder-qwen",
-      "zoder-glm",
-      "zoder-kimi",
-      "zoder-doubao",
-      "zoder-minimax",
+      "siduo-deepseek",
+      "siduo-qwen",
+      "siduo-glm",
+      "siduo-kimi",
+      "siduo-doubao",
+      "siduo-minimax",
     ]);
     expect(PROVIDERS.map((provider) => provider.keyEnv)).toEqual([
       "DEEPSEEK_API_KEY",
@@ -39,7 +39,7 @@ describe("provider catalog", () => {
   });
 
   it("looks up by id and short name", () => {
-    expect(providerById("zoder-glm")?.shortName).toBe("glm");
+    expect(providerById("siduo-glm")?.shortName).toBe("glm");
     expect(providerByShortName("kimi")?.displayName).toBe("Kimi");
     expect(providerByShortName("minimax")?.displayName).toBe("MiniMax（编程套餐）");
     expect(providerById("missing")).toBeUndefined();
@@ -48,17 +48,17 @@ describe("provider catalog", () => {
 
 describe("visibleProviderOptions", () => {
   const options = [
-    { value: "zoder-deepseek", name: "DeepSeek" },
+    { value: "siduo-deepseek", name: "DeepSeek" },
     { value: "anthropic", name: "Anthropic" },
-    { value: "zoder-glm", name: "GLM" },
+    { value: "siduo-glm", name: "GLM" },
   ];
 
   it("keeps configured providers and the current one", () => {
     expect(
       visibleProviderOptions(
         options,
-        new Set(["zoder-deepseek"]),
-        "zoder-glm",
+        new Set(["siduo-deepseek"]),
+        "siduo-glm",
       ),
     ).toEqual([options[0], options[2]]);
   });
@@ -73,21 +73,21 @@ describe("provider preferences", () => {  beforeEach(() => {
   });
 
   it("persists the last model per provider", () => {
-    saveLastModel("zoder-glm", "glm-4-plus");
-    saveLastProvider("zoder-glm");
+    saveLastModel("siduo-glm", "glm-4-plus");
+    saveLastProvider("siduo-glm");
 
-    expect(loadLastModel("zoder-glm")).toBe("glm-4-plus");
-    expect(loadLastModel("zoder-deepseek")).toBeNull();
-    expect(loadLastProvider()).toBe("zoder-glm");
+    expect(loadLastModel("siduo-glm")).toBe("glm-4-plus");
+    expect(loadLastModel("siduo-deepseek")).toBeNull();
+    expect(loadLastProvider()).toBe("siduo-glm");
   });
 
   it("migrates legacy per-provider model keys", () => {
-    localStorage.setItem("zoder.model.zoder-glm", "glm-4-plus");
+    localStorage.setItem("siduo.model.siduo-glm", "glm-4-plus");
 
-    expect(loadLastModel("zoder-glm")).toBe("glm-4-plus");
+    expect(loadLastModel("siduo-glm")).toBe("glm-4-plus");
     const stored = JSON.parse(
-      localStorage.getItem("zoder.lastModels") ?? "{}",
+      localStorage.getItem("siduo.lastModels") ?? "{}",
     ).value;
-    expect(stored["zoder-glm"]).toBe("glm-4-plus");
+    expect(stored["siduo-glm"]).toBe("glm-4-plus");
   });
 });

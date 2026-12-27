@@ -82,7 +82,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
 }
 
 export function attachmentUri(name: string): string {
-  return `zoder://attachment/${encodeURIComponent(name)}`;
+  return `siduo://attachment/${encodeURIComponent(name)}`;
 }
 
 export function isTextFileName(name: string): boolean {

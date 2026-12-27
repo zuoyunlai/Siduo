@@ -1,7 +1,7 @@
 import type { PromptAttachment } from "./attachments";
 import { createVersionedStorage } from "./settings/schema";
 
-const STORAGE_KEY = "zoder.queued";
+const STORAGE_KEY = "siduo.queued";
 const MAX_TOTAL_CHARS = 1_000_000;
 const MAX_MESSAGES = 200;
 

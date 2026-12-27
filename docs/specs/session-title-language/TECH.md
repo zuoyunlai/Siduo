@@ -4,7 +4,7 @@
 
 ## 现状代码
 
-- `apps/desktop/src-tauri/prompts/session_name.md`：Zoder 内置的会话标题提示词；改动前只要求英文短标题示例，现包含语言规则、标识符保留规则、中英文长度规则与中英文示例。
+- `apps/desktop/src-tauri/prompts/session_name.md`：司舵内置的会话标题提示词；改动前只要求英文短标题示例，现包含语言规则、标识符保留规则、中英文长度规则与中英文示例。
 - `apps/desktop/src-tauri/src/engine_settings.rs`：将 `session_name.md` 注册进“设置 → 提示词”，默认内容来自 `include_str!("../prompts/session_name.md")`。
 - `.build/goose/crates/goose/src/session/session_naming.rs` 与 `session_manager.rs`：goose 在前 3 条用户可见消息内异步调用一次性模型补全生成标题，随后截断并提取短标题。
 - `.build/goose/crates/goose/src/prompt_template.rs`：如果存在 `Block/goose/config/prompts/session_name.md`，优先读取用户覆盖；否则使用内置提示词。

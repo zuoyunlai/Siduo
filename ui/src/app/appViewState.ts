@@ -33,7 +33,7 @@ export const MODE_LABELS: Record<string, string> = {
 
 /**
  * How a backend's permission mode is shown in the composer. The built-in goose
- * backend uses Zoder's translated labels; every other backend shows the name
+ * backend uses Siduo's translated labels; every other backend shows the name
  * the CLI itself reported, so its mode semantics are never rewritten as goose's.
  */
 export function modeOptionLabel(
@@ -45,9 +45,9 @@ export function modeOptionLabel(
   return t(MODE_LABELS[mode.id] ?? mode.name);
 }
 
-export const LEFT_WIDTH_KEY = "zoder.layout.leftWidth";
-export const RIGHT_WIDTH_KEY = "zoder.layout.rightWidth";
-export const RIGHT_MODE_KEY = "zoder.layout.rightMode";
+export const LEFT_WIDTH_KEY = "siduo.layout.leftWidth";
+export const RIGHT_WIDTH_KEY = "siduo.layout.rightWidth";
+export const RIGHT_MODE_KEY = "siduo.layout.rightMode";
 
 export function loadRightMode(): RightMode {
   try {

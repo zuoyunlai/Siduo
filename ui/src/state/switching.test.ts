@@ -99,7 +99,7 @@ describe("mode and model switching", () => {
     expect(model?.currentValue).toBe("b");
   });
 
-  it("only applies Zoder's default mode to the built-in goose backend", async () => {
+  it("only applies Siduo's default mode to the built-in goose backend", async () => {
     setDefaultMode("approve");
     try {
       const builtinConnection = new SwitchConnection();
@@ -461,7 +461,7 @@ describe("backend switch namespaces", () => {
 
     const alpha = harness.createdFor("alpha")[0];
     expect(harness.store.getState().sideChat?.sessionId).toBe("a1-fork");
-    expect(window.localStorage.getItem("zoder.sideChat.session")).toBe(
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe(
       "a1-fork",
     );
 
@@ -471,7 +471,7 @@ describe("backend switch namespaces", () => {
     expect(alpha.cancelled).toEqual(["a1-fork"]);
     expect(alpha.deleted).toEqual(["a1-fork"]);
     expect(harness.store.getState().sideChat).toBeNull();
-    expect(window.localStorage.getItem("zoder.sideChat.session")).toBeNull();
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
     expect(ids(harness.store)).toEqual(["b1"]);
   });
 
@@ -491,7 +491,7 @@ describe("backend switch namespaces", () => {
 
     expect(harness.createdFor("beta")).toHaveLength(1);
     expect(harness.store.getState().sideChat).toBeNull();
-    expect(window.localStorage.getItem("zoder.sideChat.session")).toBeNull();
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
     expect(ids(harness.store)).toEqual(["b1"]);
   });
 });

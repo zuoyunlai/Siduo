@@ -50,7 +50,7 @@ describe("normalizeTheme", () => {
     expect(() => validateTheme(result.theme)).not.toThrow();
   });
 
-  it("drops variables Zoder does not render", () => {
+  it("drops variables Siduo does not render", () => {
     const result = normalizeTheme(registryItem);
 
     expect(result.theme.cssVars.light?.["--chart-1"]).toBe("oklch(0.62 0.19 260)");

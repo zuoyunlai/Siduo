@@ -38,13 +38,13 @@
 | --- | --- | --- | --- | --- | --- |
 | 1 | **密钥认证** | 用产品加固 argv 连 `zuoyunlai@172.27.253.236:22`，远端命令 `echo T020B_OK` | FR-001/FR-003、NFR-001：公钥认证成功，全程无密码交互 | `exit=0`，stdout=`T020B_OK\n`，stderr 为空；首轮 658 ms、暖轮 218.7 ms。**未出现任何密码/口令提示**（`BatchMode=yes` 在真实 argv 中被 OS 侧读到） | **已验证（传输层）**；界面「`connecting`→`connected`、横幅显示 profile」为 **未验证（需人工，附录 A.1）**——远端无 `goose`，app 到不了 `connected`（见 #8） |
 | 2 | **未知主机密钥** | 把 `-o UserKnownHostsFile=` 指向 `.build/` 下一次性的空文件（**未删除** `%USERPROFILE%\.ssh\known_hosts` 任何条目、**未放宽**任何加固项），其余用产品 argv 连接 | **AC-008**：给出**独立**的「主机密钥未知/不匹配」提示；且**不自动写入** known_hosts | 真机原文：`No ED25519 host key is known for 172.27.253.236 and you have requested strict checking.` + `Host key verification failed.`，`exit=255`；`127.0.0.1` 同样本。分类落到 **`host_key_unknown`**（与 `auth_failed` 不同 tag）。一次性文件跑后仍 **0 字节、md5 = 空文件 md5、mtime 未变**；真实 known_hosts 跑前后均 3532 字节 / `2026-12-13 01:07` | **协议层已验证**（含 AC-008 第二半）。**界面提示是否独立** = **未验证（需人工，附录 A.2）**；形状证据：`ConnectionBanner.tsx` 对 `host_key_unknown` 使用专属文案，测试 `renders seven distinct messages for the seven SSH error tags` |
-| 3 | **认证失败** | 同一加固 argv，用户名换成不存在的 `zoder-t020b-no-such-user` | FR-008/AC-008：认证失败独立提示；AC-012/NFR-005：错误摘要可复制且**不含密钥内容/token** | 真机原文：`zoder-t020b-no-such-user@172.27.253.236: Permission denied (publickey,password).`，`exit=255`，118 ms → 分类 `auth_failed`。**脱敏后为空串**（`sanitize_stderr` 丢弃含 `password` 的行，而这是唯一一行） | **协议层已验证**：类别正确、可复制文本中**确实不含密钥内容/路径/token**（NFR-005/AC-012 通过）。**但暴露一个体验缺陷**：`error_type=auth_failed` 而 `error_details` 为空。界面「复制按钮给出什么」 = **未验证（需人工，附录 A.2）** |
+| 3 | **认证失败** | 同一加固 argv，用户名换成不存在的 `siduo-t020b-no-such-user` | FR-008/AC-008：认证失败独立提示；AC-012/NFR-005：错误摘要可复制且**不含密钥内容/token** | 真机原文：`siduo-t020b-no-such-user@172.27.253.236: Permission denied (publickey,password).`，`exit=255`，118 ms → 分类 `auth_failed`。**脱敏后为空串**（`sanitize_stderr` 丢弃含 `password` 的行，而这是唯一一行） | **协议层已验证**：类别正确、可复制文本中**确实不含密钥内容/路径/token**（NFR-005/AC-012 通过）。**但暴露一个体验缺陷**：`error_type=auth_failed` 而 `error_details` 为空。界面「复制按钮给出什么」 = **未验证（需人工，附录 A.2）** |
 | 4 | **远端命令缺失** | 加固 argv 连上后执行不存在的二进制（`goose acp` 与 `no-such-binary-t020b`） | FR-008/AC-008：提示「远端命令不存在或退出」，**区别于认证失败** | `bash: 行 1: goose: 未找到命令`（`exit=127`）、`bash: 行 1: no-such-binary-t020b: 未找到命令`（`exit=127`）→ 分类 **`remote_command_missing`**，脱敏后原文完整保留 → 与 `auth_failed`、`host_key_unknown` 三个 tag **互不相同**（AC-008 的「分别显示不同提示」在数据层成立） | **已验证（传输层 + 分类层）**。**附带一条**：远端命令存在但**静默退出**（`false`，`exit=1`、stderr 为空）落到 `unknown` 且无 details——FR-008 写的是「不存在**或退出**」，「退出」这一半目前无独立可读信息 |
 | 5 | **取消** | 连接过程中取消（补记 8 的四种时刻：仅探测中 / 仅建连中 / 两者同时在飞 / 连按两次），并枚举 `Get-Process ssh` | **AC-002**/FR-002/NFR-004：取消后回 `idle`、**本机不残留该 `ssh` 子进程**、取消后再连成功 | 重跑既有真机测试 `cancelling_a_live_dial_leaves_no_child_behind`（System32 那份，PATH 钉注册表值）全绿：`[1] cancelled probe returned Some("测试已取消") in 16.9µs` + 前后 `ssh.exe` 枚举均为空；**`[1b]` 不加取消的探针跑满 3.03 s 且 `reason=None` ⇒ 子进程 3 s 时仍在飞行（A8 修复后新出现）**；half 2 对一个 OS 侧可见的活子进程（pid 8632）执行 `backend_test_cancel()` + `drop(supervisor)` 后枚举为空 | **部分已验证（真机）**：取消措辞而非失败 ✓、生产拆除路径杀掉真实进程 ✓、无残留 ✓。**但 `[1]` 的取消发生在 spawn 之前（16.9 µs），所以「杀掉飞行中的 ssh.exe」这一半仍未被真机验到**（测试次序所致，非产品回归）。四种时刻的界面行为 = **未验证（需人工，附录 A.3）** |
 | 6 | **断开** | 已连接后断开，用进程枚举而非只看 UI | AC-002/NFR-004：状态回 `idle`、`ssh` 子进程消失、SFTP 通道一并回收、不留孤儿 | app 层的「已连接」不可达（远端无 `goose`，见 #8），故无真机断开可跑。相邻真机证据两条：① 传输层 20 轮起停后 `Get-Process ssh` 为空；② half 2 走 `SshSupervisor::terminate`（kill + wait + `close_child_job`）后 OS 枚举为空 | **未验证（需人工，附录 A.1/A.5）**——原因：远端无引擎，`connected` 不可达；SFTP 通道回收的真机断言需要有活动连接的界面 |
 | 7 | **只读浏览 / 路径越界** | 展开 `sub/`（600 条目）；打开 `hello.txt`、`blob.bin`；点 `escape-link`/`escape-passwd`/`escape-dir` | **AC-007**/FR-007/SC-003：只在远程根内成功；`../`、指向根外的符号链接、超限文件返回明确错误；写入接口不存在 | 重跑既有 SFTP 探针（原文见下）：`REALPATH escape-passwd -> /etc/passwd (inside root? false)`；`OPEN escape-passwd (no realpath) -> HANDLE, READ -> 2588 bytes / 45 records` —— **服务器跟着链接出去了，confinement 完全在客户端**；`OPEN escape-link -> 101 PERMISSION_DENIED`（**这是 Unix 权限，不是越界拦截**）；`OPEN /etc/shadow -> PERMISSION_DENIED`；`STAT sublink -> ATTRS (followed)` | **协议层事实已验证，且必须区分两件事**：判据只能是**可读目标** `escape-passwd` / `escape-dir`（拦得住才叫 confine）；`escape-link -> /etc/shadow` 测到的是 OS 权限，**不得**据此宣布 SC-003「拦截率 100%」。界面行为（截断提示、非 UTF-8 拒绝、越界错误文案）= **未验证（需人工，附录 A.6）**；形状证据：`remoteScope.test.ts`、`remote_fs` 的 realpath 前置用例 |
 | 8 | **`goose acp` 远程会话** | 用默认远端命令连真机 | FR-004/AC-004：`initialize` 完成、会话 `cwd` = 远程工作目录、工具调用执行在远端 | 加固 argv 直连真机执行 `"goose acp"`：`exit=127`、`bash: 行 1: goose: 未找到命令`（码点证据 `884c`=「行」，UTF-8 完整存活）。WSL 内 `command -v goose` 为空 | **未验证 —— 远端没有 `goose`，ACP 层从未被触达。** 口径：**SSH/SFTP 传输层已验证，远程 ACP 会话端到端未验证**。未安装远端引擎、未造替身（补记 6 §3/§4） |
-| 9 | **远程终端首字节** | 打开该 profile 的远程终端，执行 `echo ready`，测发起→首个输出，≥10 次记 min/med/p95 | **NFR-008 第二分句**（≤ 2 s）/AC-015/FR-006 | **GUI 侧零数据**（无界面、无 DevTools；且 `ui/src` 中**不存在**对 `terminal_start_ssh` 的调用，只有 `TerminalPanel.tsx` 的注释说它「在面板之外启动」）。**可测下界（传输层，n=12）**：`spawn → stdout 首字节 = min 192.29 / med 203.49 / p95 234.28 ms` | **未验证（需人工，附录 A.7）**。下界只是「拨号+认证+远端 echo」的耗时，**不含** `terminal://output` → webview 这一段，也**不含** Zoder 自身的 <30 ms 读取开销；**本片未估算缺失的那一段，未据此宣布任何阈值达标** |
+| 9 | **远程终端首字节** | 打开该 profile 的远程终端，执行 `echo ready`，测发起→首个输出，≥10 次记 min/med/p95 | **NFR-008 第二分句**（≤ 2 s）/AC-015/FR-006 | **GUI 侧零数据**（无界面、无 DevTools；且 `ui/src` 中**不存在**对 `terminal_start_ssh` 的调用，只有 `TerminalPanel.tsx` 的注释说它「在面板之外启动」）。**可测下界（传输层，n=12）**：`spawn → stdout 首字节 = min 192.29 / med 203.49 / p95 234.28 ms` | **未验证（需人工，附录 A.7）**。下界只是「拨号+认证+远端 echo」的耗时，**不含** `terminal://output` → webview 这一段，也**不含** 司舵自身的 <30 ms 读取开销；**本片未估算缺失的那一段，未据此宣布任何阈值达标** |
 
 ## 三、量化结果（本片实测，均为「本机近似值」）
 
@@ -68,7 +68,7 @@ WebView 状态机。**不能替代 AC-015 / SC-001 的「20 次连接与断开�
 | 项 | 值 | 性质 |
 | --- | --- | --- |
 | 传输层下界（spawn → 首个 stdout 字节） | n=12，min 192.29 / med 203.49 / p95(=max) 234.28 ms（n=12 时按本文 p95 口径 `ceil(0.95n)` 即最大值，原始记录 `max=234.28 ms`，本行只作下界参考） | **实测** |
-| Zoder 读取侧固定开销（10 ms 轮询 + 16 ms 批量） | < 30 ms | 代码声明值，非本片实测 |
+| 司舵读取侧固定开销（10 ms 轮询 + 16 ms 批量） | < 30 ms | 代码声明值，非本片实测 |
 | `terminal://output` → webview 首帧 | **零数据** | 无 GUI，**未估算** |
 
 ### 3.3 二十轮与首字节共同的口径限制
@@ -92,7 +92,7 @@ DNS/认证往返）在本机**测不到**。这三段数字**不得**用于宣�
 
 前置：Windows x64，已装 System32 OpenSSH 客户端；一台**真 LAN 主机**（或本例的 WSL）上
 `sshd` 在跑、已配好公钥、并安装 `goose`（A.1/A.5/A.6 需要，否则到不了 `connected`）。
-Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / port / `identityFile`
+司舵里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / port / `identityFile`
 只填路径 / 远程启动命令 `goose acp` / 远程工作目录。启动应用后按下列步骤做。
 
 ### A.1 场景 1「密钥认证」的界面一半（约 2 分钟）
@@ -114,9 +114,9 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
    `127.0.0.1` 互为不同字面量，或直接用另一台机器）。**不要**删除或修改
    `%USERPROFILE%\.ssh\known_hosts`。点「测试连接」。
    - 期望原文（中文）：
-     `该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。`
+     `该主机的密钥未被信任，或与已有记录不一致。司舵不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。`
    - 期望原文（英文）：
-     `This host key is not trusted, or it no longer matches the stored one. Zoder will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.`
+     `This host key is not trusted, or it no longer matches the stored one. Siduo will not accept a host key for you: connect once with ssh from a terminal, verify the fingerprint, then retry.`
    - 且**不得**看到「认证失败」那条文案（两类的判据）。
    - 跑完后核对：`known_hosts` 的字节数与 mtime **未变**。
 2. **认证失败**：把 user 改成不存在的名字，点「测试连接」。
@@ -275,7 +275,7 @@ Zoder 里先开特性开关 `RemoteWorkspace`，新建 profile：host / user / p
    的文件：它既不保证预检定位的那一份就是最终起来的那一份（执行侧怎么处理 PATH 里的相对条目——
    **未测**，仪器全程只喂绝对目录），更不保证那一份跑得起来（见结论 3 与 D5/E3）。
    exe 目录这一环今天不构成故障面，依据是「我们不放 `ssh.exe`」而不是「那一层只有我们放的东西」：
-   `externalBin` 只列 `binaries/zoder-engine`（`tauri.conf.json:35-37`，`src-tauri/binaries/` 实际也只有引擎），
+   `externalBin` 只列 `binaries/siduo-engine`（`tauri.conf.json:35-37`，`src-tauri/binaries/` 实际也只有引擎），
    `scripts/` 与 `src-tauri/` 的构建配置里连 `ssh` 这个词都零命中，即没有任何把 `ssh.exe` 复制或改名到
    exe 目录的动作；那一层还有主程序本体，安装包在那儿释放的完整清单本片没有逐项清点。开发用的 `target/debug/`
    不受这条管。

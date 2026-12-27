@@ -119,7 +119,7 @@ describe("TaskLedger", () => {
       (command: string, args: { relative?: string }) => {
         if (
           command === "read_workspace_file" &&
-          args.relative === ".zoder/sdd/ledger.json"
+          args.relative === ".siduo/sdd/ledger.json"
         ) {
           return Promise.resolve(
             JSON.stringify({
@@ -129,7 +129,7 @@ describe("TaskLedger", () => {
                   id: "1",
                   title: "Task one",
                   status: "in_progress",
-                  brief: ".zoder/sdd/tasks/1.brief.md",
+                  brief: ".siduo/sdd/tasks/1.brief.md",
                 },
               ],
             }),
@@ -153,7 +153,7 @@ describe("TaskLedger", () => {
       (command: string, args: Record<string, string>) => {
         if (
           command === "read_workspace_file" &&
-          args.relative === ".zoder/sdd/ledger.json"
+          args.relative === ".siduo/sdd/ledger.json"
         ) {
           return Promise.resolve(
             JSON.stringify({
@@ -172,7 +172,7 @@ describe("TaskLedger", () => {
         }
         if (command === "write_review_package") {
           return Promise.resolve({
-            path: ".zoder/sdd/reviews/1.review.md",
+            path: ".siduo/sdd/reviews/1.review.md",
             bytes: 120,
             truncated: true,
           });
@@ -185,7 +185,7 @@ describe("TaskLedger", () => {
     fireEvent.click(await screen.findByRole("button", { name: "生成审查包" }));
 
     expect(
-      await screen.findByText(".zoder/sdd/reviews/1.review.md"),
+      await screen.findByText(".siduo/sdd/reviews/1.review.md"),
     ).toBeInTheDocument();
     expect(screen.getByText(/已截断/)).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledWith("write_review_package", {
@@ -231,7 +231,7 @@ describe("TaskLedger", () => {
       (command: string, args: Record<string, unknown>) => {
         if (
           command === "read_workspace_file" &&
-          args.relative === ".zoder/sdd/ledger.json"
+          args.relative === ".siduo/sdd/ledger.json"
         ) {
           return Promise.resolve(
             JSON.stringify({
@@ -250,7 +250,7 @@ describe("TaskLedger", () => {
         }
         if (command === "write_acceptance_sheet") {
           return Promise.resolve({
-            path: ".zoder/sdd/reviews/1.evidence.md",
+            path: ".siduo/sdd/reviews/1.evidence.md",
             bytes: 640,
             truncated: false,
             unverified: 5,
@@ -280,7 +280,7 @@ describe("TaskLedger", () => {
     fireEvent.click(await screen.findByRole("button", { name: "生成验收单" }));
 
     expect(
-      await screen.findByText(".zoder/sdd/reviews/1.evidence.md"),
+      await screen.findByText(".siduo/sdd/reviews/1.evidence.md"),
     ).toBeInTheDocument();
     expect(screen.getByText(/含 5 项未验证/)).toBeInTheDocument();
     const call = invokeMock.mock.calls.find(

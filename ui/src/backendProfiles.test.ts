@@ -71,7 +71,7 @@ describe("describeBackendTarget", () => {
     const rows = describeBackendTarget({
       kind: "ssh",
       host: "dev.example.com",
-      user: "zoder",
+      user: "siduo",
       port: 2222,
       identityFile: "C:\\keys\\id_ed25519",
       remoteCommand: "goose acp",
@@ -79,7 +79,7 @@ describe("describeBackendTarget", () => {
       connectTimeoutMs: 5000,
     }).rows;
     expect(rows).toEqual([
-      { labelKey: "远程目标", value: "zoder@dev.example.com:2222" },
+      { labelKey: "远程目标", value: "siduo@dev.example.com:2222" },
       { labelKey: "远程命令", value: "goose acp" },
       { labelKey: "远程工作区", value: "/srv/project" },
     ]);
@@ -96,7 +96,7 @@ describe("describeBackendTarget", () => {
       {
         kind: "ssh",
         host: "dev.example.com",
-        user: "zoder",
+        user: "siduo",
         port: 22,
         identityFile: null,
         remoteCommand: "goose acp",

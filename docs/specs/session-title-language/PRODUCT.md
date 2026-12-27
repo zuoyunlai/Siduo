@@ -52,5 +52,5 @@
 ## 假设
 
 - 标题生成输入只包含前 3 条用户可见消息与工作目录提示，不包含界面语言。
-- 评测只覆盖本机配置的 `zoder-deepseek` / `deepseek-chat`（响应模型标识为 `deepseek-flash`），不保证所有供应商都遵循提示词。
+- 评测只覆盖本机配置的 `siduo-deepseek` / `deepseek-chat`（响应模型标识为 `deepseek-flash`），不保证所有供应商都遵循提示词。
 - 模型不遵循语言指令时仍返回可显示的短标题，功能不崩溃。

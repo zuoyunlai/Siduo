@@ -78,7 +78,7 @@ test("opens the terminal dock with Ctrl+J in the browser subset", async ({
   // unavailable while it is off; enable it the way the settings page persists it.
   await page.addInitScript(() => {
     window.localStorage.setItem(
-      "zoder.features",
+      "siduo.features",
       JSON.stringify({ version: 1, values: { Terminal: true } }),
     );
   });

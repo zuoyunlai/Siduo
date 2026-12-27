@@ -179,7 +179,7 @@ function parseTemplates(value: unknown): CollaborationTemplate[] | undefined {
 }
 
 const templateStorage = createVersionedStorage<CollaborationTemplate[]>({
-  key: "zoder.collaboration.templates",
+  key: "siduo.collaboration.templates",
   version: 1,
   empty: () => [],
   parse: parseTemplates,
@@ -319,7 +319,7 @@ function parseRuns(value: unknown): CollaborationRun[] | undefined {
 }
 
 const runStorage = createVersionedStorage<CollaborationRun[]>({
-  key: "zoder.collaboration.runs",
+  key: "siduo.collaboration.runs",
   version: 1,
   empty: () => [],
   parse: parseRuns,

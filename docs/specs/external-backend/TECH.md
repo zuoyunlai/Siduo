@@ -61,9 +61,9 @@ struct BackendsFile {
 }
 ```
 
-- 文件位于 `%LOCALAPPDATA%\Zoder\backends.json`，版本化、原子写，读取上限 64 KiB；损坏时备份为 `backends.corrupt-<ts>.json` 并回到内置后端。
-- `backends.json` 的 `version` 不等于当前 `BACKENDS_VERSION`（含从更高版本回退）时，Zoder **不做迁移**：整个文件被备份到同目录的 `backends.corrupt-<ts>.json`，活动文件回到「只有内置后端」的默认状态（`backend.rs:162-166`、测试 `unknown_version_is_backed_up_and_replaced_by_the_default`）。回退版本前请自行留存该文件；profile 的 token 与环境变量值在 Windows 凭据管理器里，不受影响。
-- 环境变量在 `backends.json` 只保存名字；值存入 Windows 凭据管理器（`zoder.backend.<profileId>.env.<name>`）。WebSocket token 同样存凭据管理器。
+- 文件位于 `%LOCALAPPDATA%\Siduo\backends.json`，版本化、原子写，读取上限 64 KiB；损坏时备份为 `backends.corrupt-<ts>.json` 并回到内置后端。
+- `backends.json` 的 `version` 不等于当前 `BACKENDS_VERSION`（含从更高版本回退）时，司舵 **不做迁移**：整个文件被备份到同目录的 `backends.corrupt-<ts>.json`，活动文件回到「只有内置后端」的默认状态（`backend.rs:162-166`、测试 `unknown_version_is_backed_up_and_replaced_by_the_default`）。回退版本前请自行留存该文件；profile 的 token 与环境变量值在 Windows 凭据管理器里，不受影响。
+- 环境变量在 `backends.json` 只保存名字；值存入 Windows 凭据管理器（`siduo.backend.<profileId>.env.<name>`）。WebSocket token 同样存凭据管理器。
 - `trusted_hash` 是规范化后“命令 + 参数 + cwd + URL”的 SHA-256；命令或目标变化后必须重新确认（FR-012）。
 - 活动后端只能有一个；`active_id` 指向内置时走现有路径。
 
@@ -85,8 +85,8 @@ struct BackendsFile {
 - 预设记录 `verifiedVersion` 与来源链接；默认固定到核实版本。升级到新版本必须由用户确认，并重新计算 `trusted_hash`（FR-012）。2026-12-28 新增的四个国内 CLI 预设只做了官方文档核对（ACP 入口与启动命令），状态标为 `user-installed`、`min_version` 留空；它们在本机未安装，**没有做过 ACP 握手或回合实测**，不能当作“已验证可对话”。
 - 依赖探测使用 `where.exe`：`goose`、`gemini`、`kimi`、`qwen`、`qoder`、`codebuddy`、`node`、`npx`；缺失时只显示安装提示，不启动进程（AC-017）。四个国内 CLI 是原生 ACP 入口，各自只依赖自己的命令名，不依赖 Node/npx。
 - Windows 上 `npx` 通常是 `npx.cmd`，Rust `Command` 不能直接执行 batch 文件。解析器优先使用 `node.exe` 加 npm 的 `npx-cli.js`；只有 `.cmd` 可用时，使用固定的 `cmd.exe /d /s /c` 包装并做 Windows 参数转义，且必须有回归测试。该包装不拼接用户提供的 shell 片段，仍受 NFR-001 约束。
-- 环境继续使用白名单：保留 `PATH`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`；不注入 provider key、`ZODER_*` 或 `GOOSE_SERVER__SECRET_KEY`。适配器自己的登录目录通过用户配置的显式环境变量传入。
-- 认证与计费由适配器负责：Claude Code 需区分订阅额度与 Agent SDK 计费（`claude-pty-acp` 是替代变体）；Codex 适配器会启动并固定自己的 `codex app-server` 版本；Gemini 使用自己的登录；Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code 使用各自的登录（或 Qoder 的 PAT / 服务账号环境变量）。Zoder 只展示提示，不代管这些凭据。
+- 环境继续使用白名单：保留 `PATH`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`；不注入 provider key、`SIDUO_*` 或 `GOOSE_SERVER__SECRET_KEY`。适配器自己的登录目录通过用户配置的显式环境变量传入。
+- 认证与计费由适配器负责：Claude Code 需区分订阅额度与 Agent SDK 计费（`claude-pty-acp` 是替代变体）；Codex 适配器会启动并固定自己的 `codex app-server` 版本；Gemini 使用自己的登录；Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code 使用各自的登录（或 Qoder 的 PAT / 服务账号环境变量）。司舵只展示提示，不代管这些凭据。
 - 预设只保证核心 ACP 对话；配方、技能、应用、调度等 goose 扩展仍需能力门禁隐藏（FR-007）。
 - 预设可扩展：新增 CLI 必须提供 ACP stdio/WebSocket 入口、核实版本、认证说明与最小能力清单；没有 ACP 入口的 CLI 不进入预设表。
 
@@ -109,7 +109,7 @@ struct BackendState {
   - 活动为内置或特性关闭：保持现有启动顺序、重试与“失败即退出”的行为（FR-002、NFR-007）。
   - 活动为外部：启动回环桥，异步启动/连接外部后端；失败只设置 `status=error`，窗口照常创建（NFR-003、FR-015）。
 - `bootstrap` 返回值增加 `backendId`、`backendKind`、`agentInfo`（连接前为空）、`workspaceScope`；URL 仍是本机桥的 `ws://127.0.0.1:<port>/acp#ticket-auth`。
-- `backend_select(id)`：确认非流式或用户确认后，停止旧上游、终止 Zoder 拥有的子进程、创建新桥上游、递增 `backendGeneration`、发出 `backend://changed`；UI 收到后必须清空缓存的 `connection`、`bootstrap`、会话列表、`currentId`、侧聊、待处理审批与权限队列，再调用 `init()` 重建连接（FR-009）。
+- `backend_select(id)`：确认非流式或用户确认后，停止旧上游、终止司舵拥有的子进程、创建新桥上游、递增 `backendGeneration`、发出 `backend://changed`；UI 收到后必须清空缓存的 `connection`、`bootstrap`、会话列表、`currentId`、侧聊、待处理审批与权限队列，再调用 `init()` 重建连接（FR-009）。
 - `backend_restart` 取代/包装现有 `restart_backend`：按 `active.kind` 分发，内置时沿用现有重试；外部时只重启该外部子进程或重连该 WebSocket，绝不启动内置 sidecar（FR-015）。`scheduleReconnect` 必须携带 `backendGeneration`，旧 generation 的重连结果直接丢弃。
 - `sidecar_events`（OAuth 日志监听）只在活动为内置时启用；外部后端的事件通过 ACP 通知或诊断区展示。
 
@@ -133,8 +133,8 @@ enum Upstream {
 
 ### 4. 进程生命周期（FR-003、NFR-001、NFR-002）
 
-- 使用 `Command::new(path).args(args)`，不经过 shell；路径必须存在且是文件；`cwd` 非空时必须存在且是目录，留空时不调用 `current_dir` 并继承 Zoder 当前工作目录；拒绝 NUL/控制字符。
-- `env_clear()` 后注入最小环境：`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP`，以及用户显式配置的环境变量。禁止继承 `ZODER_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key。SSH 的 `SSH_AUTH_SOCK` 只在非 Windows 上传递；Windows OpenSSH 使用命名管道，不依赖该变量。
+- 使用 `Command::new(path).args(args)`，不经过 shell；路径必须存在且是文件；`cwd` 非空时必须存在且是目录，留空时不调用 `current_dir` 并继承司舵当前工作目录；拒绝 NUL/控制字符。
+- `env_clear()` 后注入最小环境：`PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP`，以及用户显式配置的环境变量。禁止继承 `SIDUO_*`、`GOOSE_SERVER__SECRET_KEY` 与 provider key。SSH 的 `SSH_AUTH_SOCK` 只在非 Windows 上传递；Windows OpenSSH 使用命名管道，不依赖该变量。
 - 子进程放入 Job Object（泛化 `platform::keep_sidecar_alive_with_app`）；切换、退出、特性关闭、桥关闭都终止整个进程树。
 - 单实例：同一 profile 只允许一个子进程；启动前检查旧句柄并清理。
 - 重试上限 3 次，退避 300/600ms；用户取消立即终止。
@@ -180,7 +180,7 @@ function availability(
 - WebSocket token、环境变量值只进 Windows 凭据管理器；`backends.json` 只存引用名。
 - 首次连接 stdio/SSH 前弹出确认：显示解析后的可执行文件绝对路径、完整参数、cwd 或 URL；用户确认后保存 `trusted_hash`。命令变更后哈希不匹配，必须重新确认。
 - “测试连接”与“首次连接”共用同一套确认：未确认 `trusted_hash` 时只允许做不启动进程的静态校验；任何会启动进程或建立外部连接的测试必须先经过确认（FR-008、FR-012）。
-- 远程/外部后端不继承 Zoder 的 goose 补丁：工作区信任、命令策略、工具输出脱敏、hooks 行为可能不同。连接确认页和设置页必须显示该警告；UI 仍保留自身审批与只读门禁，但不能声称外部智能体也执行同样的策略。
+- 远程/外部后端不继承司舵的 goose 补丁：工作区信任、命令策略、工具输出脱敏、hooks 行为可能不同。连接确认页和设置页必须显示该警告；UI 仍保留自身审批与只读门禁，但不能声称外部智能体也执行同样的策略。
 - 外部后端的环境变量不建议放 token；如果用户配置了名字含 `KEY`/`TOKEN`/`SECRET`/`PASSWORD` 的变量，值同样存凭据管理器。
 - `backends.json` 读取与写入都限制大小；错误信息不回显 env 值。
 
@@ -210,7 +210,7 @@ function availability(
 - 大量 `_goose/unstable/*` 调用点分散在 store 与组件中；能力门禁需要系统排查，否则会在外部后端上出现零散错误。
 - `restart_backend`、`pairing`、`local_control`、`sidecar_events` 都假设单一内置 sidecar；重构为多后端后需要逐个回归。
 - 子进程挂起、输出洪水或 stderr 无界增长；需要队列上限、读取超时和诊断环形缓冲。
-- 用户可能误以为外部后端仍受 Zoder 工作区信任/命令策略保护；警告必须显眼且不可关闭。
+- 用户可能误以为外部后端仍受司舵工作区信任/命令策略保护；警告必须显眼且不可关闭。
 - 凭据管理器在部分企业环境不可用；需要明确错误并拒绝把 token 降级到明文文件。
 - 非回环明文 `ws://` 一律拒绝（不提供确认或覆盖入口），只允许回环 `ws://127.0.0.1` 与 `wss://`，避免 token 明文传输。
 

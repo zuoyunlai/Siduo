@@ -5,9 +5,9 @@ index 34add06..15079cc 100644
 @@ -40,7 +40,16 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
              None => Command::new(host.resolve_command(cmd)).configure(|command| {
                  command.args(args).envs(&envs);
-                 if let Ok(names) = std::env::var("ZODER_SECRET_ENV_NAMES") {
+                 if let Ok(names) = std::env::var("SIDUO_SECRET_ENV_NAMES") {
 +                    // Audit S6: a value the MCP entry declares explicitly wins over
-+                    // the scrub. The scrub exists so Zoder-injected credentials
++                    // the scrub. The scrub exists so Siduo-injected credentials
 +                    // (provider keys, broker tokens) never leak into tool child
 +                    // processes, not to override user configuration.
 +                    let declared: std::collections::HashSet<&str> =
@@ -18,4 +18,4 @@ index 34add06..15079cc 100644
 +                        }
                          command.env_remove(name);
                      }
-                     command.env_remove("ZODER_SECRET_ENV_NAMES");
+                     command.env_remove("SIDUO_SECRET_ENV_NAMES");

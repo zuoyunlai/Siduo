@@ -14,7 +14,7 @@
 - [x] T008 [FR-008] 在 `ui/src/components/settings/RecipeSettings.tsx` 的 `runImport` 于 `saveRecipe` 前确认非内置 stdio/远程扩展，列出 `cmd` 或扩展名，取消则不保存。
 - [x] T009 [FR-009] 在 `RecipeSettings.tsx` 保存前重新读取 `last_modified` 并确认外部修改，读取失败阻止保存，并提供“另存为副本”。
 - [x] T010 [FR-010] 在 `RecipeSettings.tsx` 删除前重新读取 `last_modified`，变化时警告，读取失败阻止删除。
-- [x] T011 [P] [FR-011] 在 `SkillSettings.tsx` 缓存合集下载到 `zoder.skillCollection.<url>`，失败时询问使用缓存，并由 `ui/src/builtinSkillCollection.ts` 提供离线内置示例。
+- [x] T011 [P] [FR-011] 在 `SkillSettings.tsx` 缓存合集下载到 `siduo.skillCollection.<url>`，失败时询问使用缓存，并由 `ui/src/builtinSkillCollection.ts` 提供离线内置示例。
 - [x] T012 [FR-012] 在 `ui/src/recipeSources.ts` 与 `apps/desktop/src-tauri/src/recipe_sources.rs` 记录原始哈希、最近保存哈希与来源到应用数据目录。
 - [x] T013 [FR-013] 在 `RecipeSettings.tsx` 删除导入配方前比较当前哈希与 `savedHash`，不一致时拒绝删除。
 - [x] T014 [FR-014] 在 `ui/src/components/settings/ExtensionSettings.tsx` 添加自定义扩展前确认 stdio 命令或远程地址。

@@ -1,6 +1,6 @@
 use keyring::Entry;
 
-pub const SERVICE: &str = "zoder";
+pub const SERVICE: &str = "siduo";
 const LEGACY_SERVICE: &str = "rustcode";
 
 pub const PROVIDERS: [(&str, &str); 6] = [
@@ -82,14 +82,14 @@ pub fn clear_service_key(account: &str) -> Result<(), String> {
 }
 
 /// The account holding one environment value of an external backend profile:
-/// `zoder.backend.<profileId>.env.<name>` (TECH.md:68). `backends.json` stores
+/// `siduo.backend.<profileId>.env.<name>` (TECH.md:68). `backends.json` stores
 /// only the name, so this string is the whole reference.
 pub fn backend_env_account(profile_id: &str, name: &str) -> String {
     format!("{SERVICE}.backend.{profile_id}.env.{name}")
 }
 
 /// The account holding a profile's WebSocket token:
-/// `zoder.backend.<profileId>.ws.token`. The profile's `token_ref` stays the
+/// `siduo.backend.<profileId>.ws.token`. The profile's `token_ref` stays the
 /// reference marker the file stores; the value always lives here.
 pub fn backend_token_account(profile_id: &str) -> String {
     format!("{SERVICE}.backend.{profile_id}.ws.token")
@@ -283,15 +283,15 @@ mod tests {
     fn builds_the_documented_backend_credential_accounts() {
         assert_eq!(
             backend_env_account("local-goose", "GOOSE_MODE"),
-            "zoder.backend.local-goose.env.GOOSE_MODE"
+            "siduo.backend.local-goose.env.GOOSE_MODE"
         );
         assert_eq!(
             backend_env_account("remote", "OPENAI_API_KEY"),
-            "zoder.backend.remote.env.OPENAI_API_KEY"
+            "siduo.backend.remote.env.OPENAI_API_KEY"
         );
         assert_eq!(
             backend_token_account("remote"),
-            "zoder.backend.remote.ws.token"
+            "siduo.backend.remote.ws.token"
         );
     }
 

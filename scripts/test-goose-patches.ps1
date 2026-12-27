@@ -143,7 +143,7 @@ try {
     & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
     if ($LASTEXITCODE -ne 0) { throw "ACP transport tests failed" }
 
-    & $Cargo test -p goose --lib -- test_agent_capabilities_advertise_zoder_deep_contract
+    & $Cargo test -p goose --lib -- test_agent_capabilities_advertise_siduo_deep_contract
     if ($LASTEXITCODE -ne 0) { throw "deep contract handshake tests failed" }
 
     & $Cargo test -p goose --lib -- permission::command_policy

@@ -2,7 +2,7 @@
 //! process supervisor.
 //!
 //! Storage callers pass the app data root (`crate::data_root()?`), so the file
-//! lands next to the other Zoder stores in `%LOCALAPPDATA%\Zoder`. The process
+//! lands next to the other Siduo stores in `%LOCALAPPDATA%\Siduo`. The process
 //! layer spawns an external ACP backend from an argv array with a whitelisted
 //! environment and keeps it in a job object; the ACP pump is EB T004 and the
 //! credential broker is EB T019.
@@ -45,7 +45,7 @@ fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<crate::process_util::St
 }
 
 /// Owns the stdio child of one backend profile, plus the job object that ties its
-/// process tree to Zoder: dropping or stopping the supervisor terminates the
+/// process tree to Siduo: dropping or stopping the supervisor terminates the
 /// whole tree.
 #[derive(Debug)]
 pub struct StdioSupervisor {
@@ -114,7 +114,7 @@ impl StdioSupervisor {
         if job.is_none() {
             crate::log_warn!(
                 "backend",
-                "backend {} is not attached to a job object; its process tree may outlive Zoder",
+                "backend {} is not attached to a job object; its process tree may outlive Siduo",
                 profile.id
             );
         }
@@ -149,7 +149,7 @@ impl StdioSupervisor {
     }
 
     /// Whether the child was placed in a job object at start. When this is
-    /// `false` (for example because Zoder itself already runs inside a job that
+    /// `false` (for example because Siduo itself already runs inside a job that
     /// forbids nesting), `stop` and `Drop` kill only the direct child, so
     /// grandchildren the backend spawned may be left behind; the start path
     /// still succeeds and logs the degraded cleanup so EB T007 can surface it.
@@ -353,7 +353,7 @@ fn initialize_request() -> serde_json::Value {
                     }
                 }
             },
-            "clientInfo": { "name": "Zoder", "version": env!("CARGO_PKG_VERSION") }
+            "clientInfo": { "name": "Siduo", "version": env!("CARGO_PKG_VERSION") }
         }
     })
 }
@@ -703,7 +703,7 @@ pub(crate) fn probe_dependency(token: &str) -> DependencyProbe {
 /// search: probing must not become "run whatever `where` resolves to". The child
 /// gets the same [`ENV_ALLOWLIST`] `build_stdio_command` grants, because
 /// `where.exe` searches the *child's* PATH and PATHEXT; everything else from
-/// Zoder's environment stays out. Stderr is discarded rather than kept — its
+/// Siduo's environment stays out. Stderr is discarded rather than kept — its
 /// text is `where.exe`'s and is never surfaced.
 fn spawn_where(token: &str) -> Option<Child> {
     let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
@@ -958,7 +958,7 @@ pub const CMD_SHIM_REJECTED: &str =
 /// is the preset's install-free command token; no path and no environment value
 /// reaches this text.
 pub const PRESET_SHIM_NOT_SPAWNABLE: &str =
-    "{command} resolved only to a shim that Zoder cannot start; install a build that provides a .exe";
+    "{command} resolved only to a shim that Siduo cannot start; install a build that provides a .exe";
 
 /// [`PRESET_SHIM_NOT_SPAWNABLE`] with the preset's command token substituted.
 fn preset_shim_not_spawnable(command: &str) -> String {
@@ -1188,7 +1188,7 @@ mod tests {
 
     fn temp_root(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!(
-            "zoder-backend-{}-{}-{name}",
+            "siduo-backend-{}-{}-{name}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1305,7 +1305,7 @@ mod tests {
                     name: "Dev host".to_string(),
                     transport: BackendTransport::Ssh {
                         host: "dev.example.com".to_string(),
-                        user: "zoder".to_string(),
+                        user: "siduo".to_string(),
                         port: 2222,
                         identity_file: Some("C:\\Users\\demo\\.ssh\\id_ed25519".to_string()),
                         remote_command: "goose acp".to_string(),
@@ -1331,11 +1331,11 @@ mod tests {
             },
             BackendTransport::WebSocket {
                 url: "wss://agent.example.com/acp".to_string(),
-                token_ref: Some("zoder.backend.ws.token".to_string()),
+                token_ref: Some("siduo.backend.ws.token".to_string()),
             },
             BackendTransport::Ssh {
                 host: "dev.example.com".to_string(),
-                user: "zoder".to_string(),
+                user: "siduo".to_string(),
                 port: 2222,
                 identity_file: Some("C:\\Users\\demo\\.ssh\\id_ed25519".to_string()),
                 remote_command: "goose acp".to_string(),
@@ -1517,7 +1517,7 @@ mod tests {
     #[test]
     fn saves_atomically_and_reloads_the_same_file() {
         let base = temp_root("save");
-        let root = base.join("nested").join("Zoder");
+        let root = base.join("nested").join("Siduo");
         let file = sample_file();
 
         save(&root, &file).unwrap();
@@ -1575,7 +1575,7 @@ mod tests {
     fn ws_transport(url: &str) -> BackendTransport {
         BackendTransport::WebSocket {
             url: url.to_string(),
-            token_ref: Some("zoder.backend.ws.token".to_string()),
+            token_ref: Some("siduo.backend.ws.token".to_string()),
         }
     }
 
@@ -1592,7 +1592,7 @@ mod tests {
     fn ssh_transport() -> BackendTransport {
         BackendTransport::Ssh {
             host: "dev.example.com".to_string(),
-            user: "zoder".to_string(),
+            user: "siduo".to_string(),
             port: 2222,
             identity_file: Some(ssh_identity_file()),
             remote_command: "goose acp".to_string(),
@@ -2073,7 +2073,7 @@ mod tests {
             assert!(problems.is_empty(), "{host} was rejected: {problems:?}");
         }
 
-        for user in ["zoder", "A.Z_-9", "deploy_user"] {
+        for user in ["siduo", "A.Z_-9", "deploy_user"] {
             let mut transport = ssh_transport();
             if let BackendTransport::Ssh { user: name, .. } = &mut transport {
                 *name = user.to_string();
@@ -2320,7 +2320,7 @@ mod tests {
 
         assert_eq!(
             resolved_description(&profile("ssh", ssh_transport())),
-            "zoder@dev.example.com:2222"
+            "siduo@dev.example.com:2222"
         );
         assert_eq!(
             resolved_description(&profile("local", BackendTransport::Bundled)),
@@ -2764,11 +2764,11 @@ mod tests {
             BackendTransport::Bundled,
             BackendTransport::WebSocket {
                 url: "wss://agent.example.com/acp".to_string(),
-                token_ref: Some("zoder.backend.remote.ws.token".to_string()),
+                token_ref: Some("siduo.backend.remote.ws.token".to_string()),
             },
             BackendTransport::Ssh {
                 host: "dev.example.com".to_string(),
-                user: "zoder".to_string(),
+                user: "siduo".to_string(),
                 port: 2222,
                 identity_file: None,
                 remote_command: "goose acp".to_string(),
@@ -3012,7 +3012,7 @@ mod tests {
                 // A value the profile never declared must not be injected.
                 ("UNDECLARED_VAR", "x", "does not declare"),
                 // Being on `ENV_ALLOWLIST` is not a declaration: a pair naming an
-                // allowlisted variable cannot replace the value Zoder passes on.
+                // allowlisted variable cannot replace the value Siduo passes on.
                 ("PATH", "x", "does not declare"),
             ] {
                 let error = build_stdio_command(&profile, &[(name.to_string(), value.to_string())])
@@ -3079,7 +3079,7 @@ mod tests {
                 );
             }
             for forbidden in [
-                "ZODER_TEST_T003",
+                "SIDUO_TEST_T003",
                 "GOOSE_SERVER__SECRET_KEY",
                 "ANTHROPIC_API_KEY",
             ] {
@@ -3660,7 +3660,7 @@ mod tests {
         /// than invent an answer, and it has to do so through a real spawn.
         #[test]
         fn probe_reports_an_absent_token_as_unavailable() {
-            let token = format!("zoder-probe-nonexistent-{:08x}", std::process::id());
+            let token = format!("siduo-probe-nonexistent-{:08x}", std::process::id());
 
             let probe = probe_dependency(&token);
 
@@ -4036,7 +4036,7 @@ echo ARG2=[!ARG2!]\r\n";
 
             assert_eq!(
                 error,
-                "gemini resolved only to a shim that Zoder cannot start; install a build that provides a .exe"
+                "gemini resolved only to a shim that Siduo cannot start; install a build that provides a .exe"
             );
             assert!(!error.contains(r"C:\Users"), "{error} leaks a path");
         }

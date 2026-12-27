@@ -278,7 +278,7 @@ mod tests {
         use std::fs;
 
         let root = std::env::temp_dir().join(format!(
-            "zoder-audit-persist-{}-{}",
+            "siduo-audit-persist-{}-{}",
             std::process::id(),
             now_secs()
         ));

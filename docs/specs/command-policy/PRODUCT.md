@@ -38,7 +38,7 @@
 - **FR-010**：内置 prompt 规则必须覆盖删除、磁盘、关机、注册表、强制重置、发布、脚本宿主与安装器等高风险命令，包括 PowerShell 的删除别名与 Git 的等价丢弃/强推写法。
 - **FR-011**：prompt 与 forbidden 规则必须在整条命令的任意 token 位置匹配（危险意图可藏在包装命令中，如 `find . -exec rm {} +`）；allow 规则只锚定首 token，学习到的 allow 不得因包装命令命中而放行。
 - **FR-012**：`git` 之后任意位置出现的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 必须结构化命中 prompt，不受前缀形态限制。
-- **FR-013**：项目规则优先读取工作区 `.zoder/command_rules.yaml`；不存在时兼容读取 `.rustcode/command_rules.yaml`（旧目录名），两者都不存在时无项目规则。
+- **FR-013**：项目规则优先读取工作区 `.siduo/command_rules.yaml`；不存在时兼容读取 `.rustcode/command_rules.yaml`（旧目录名），两者都不存在时无项目规则。
 - **FR-014**：用户级、项目级人类规则按每会话固定快照加载：同一会话内首次求值后，规则文件的后续修改不影响本会话判定；新建会话/重连后重新加载。学习规则文件不属快照，每次求值读取，修改后立即生效。
 - **FR-015**：显式存在的规则文件（用户级、项目级或学习规则文件）加载失败（读取失败、超过上限、YAML 解析失败）时，shell 工具调用必须被拒绝（fail-closed），拒绝原因标明策略加载失败，不得回退到空规则继续走 SmartApprove。
 - **NFR-001**：规则文件单文件上限 64 KiB；人类规则（用户级、项目级）按会话固定快照加载；学习规则文件每次求值读取，修改后立即生效。
@@ -58,7 +58,7 @@
 - **AC-010**（FR-010）：`rm`、`format`、`git reset --hard`、`ri`、`cscript`、`msiexec`、`git restore .`、`git push --force` 等命令命中内置 prompt 规则。
 - **AC-013**（FR-011）：`find . -exec rm {} +` 命中 prompt；allow 规则 `cargo test` 不得因 `echo cargo test` 这类包装命中而放行。
 - **AC-014**（FR-012）：`git --no-pager -c core.pager=evil.cmd log` 命中 prompt；`find . -name x -execdir rm {} +` 命中 prompt。
-- **AC-015**（FR-013）：`.zoder/command_rules.yaml` 存在时被读取；仅存在 `.rustcode/command_rules.yaml` 时仍被读取。
+- **AC-015**（FR-013）：`.siduo/command_rules.yaml` 存在时被读取；仅存在 `.rustcode/command_rules.yaml` 时仍被读取。
 - **AC-011**（NFR-001）：同一会话内修改人类规则文件不改变本会话的判定（固定快照）；修改学习规则文件后下一次求值即采用新规则。
 - **AC-012**（NFR-002）：变更未新增第三方依赖。
 
@@ -81,7 +81,7 @@
 ## 假设
 
 - 规则文件与权限配置文件位于同一配置目录。
-- 项目规则位于工作区下的 `.zoder/` 目录；`.rustcode/` 是 2026-12-24 之前的历史目录名，仅作兼容读取。
+- 项目规则位于工作区下的 `.siduo/` 目录；`.rustcode/` 是 2026-12-24 之前的历史目录名，仅作兼容读取。
 - 前缀与结构化匹配是防误伤审批边界，不是隔离执行；完整绕过面（解释器内嵌、编码执行）由审批模式与快照兜底。
 - 内置原因文案沿用 sidecar 的英文，界面用本地化标签包裹。
 - 学习规则存放在 `<配置目录>/command_rules_learned.yaml`；旧版写在 `command_rules.yaml` 的 `learned` 列表仍按人类快照兼容读取，但新学习不再写入人类规则文件。

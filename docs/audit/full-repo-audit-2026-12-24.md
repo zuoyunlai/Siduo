@@ -1,4 +1,4 @@
-# Zoder 全仓审计、评分与改进方向（v0.4.0+，2026-12-24）
+# 司舵全仓审计、评分与改进方向（v0.4.0+，2026-12-24）
 
 - 基线：`feat/b3-bundled-backend-list @ fe15dac`（v0.4.0 之后 22 个提交），另有未提交改动：`prompts/session_name.md`、`docs/specs/session-title-language/`、59 个仅换行符不同的自动生成权限文件
 - 环境：Windows 10.0.26320 x64、Git Bash、Node v26.13.1、rustc 1.100.1、git 2.56.1.windows.1
@@ -25,7 +25,7 @@
 
 1. `run_git_capped` 加 `-c core.fsmonitor=false` 与 `GIT_CONFIG_NOSYSTEM=1`，并把三处 git 调用收敛成一个封装。
 2. 命令策略补规则：`ri`、`cscript`、`wscript`、`msiexec`、`git restore .`、`git checkout -- .`、`git stash drop`、`git push --force`、`robocopy /MIR`，以及 `find -exec` 与 `git --<选项> -c` 两个绕过。
-3. 修正项目级命令规则的目录名：README 写 `.zoder`，引擎读的是 `.rustcode`。
+3. 修正项目级命令规则的目录名：README 写 `.siduo`，引擎读的是 `.rustcode`。
 4. 删除 `mcp_oauth_ensure_token`：它是全仓唯一把凭据原文交给 WebView 的命令，而且没有调用方。
 5. `run_command_capped` 加超时：它现在可以无限阻塞 sidecar 启动。
 
@@ -42,7 +42,7 @@
 | 命令规则缺口定为 P2 | 主控追加 17 个样本，14 个无规则 | **升为 P1** |
 | 委派孤儿任务定为 P1 | 属实；但功能默认关闭、需模型给出非法参数、可用 `task_cancel` 恢复 | 降为 P2 |
 | 供应商编辑分支缺预设名校验 P2 | 属实；界面禁用了 ID 输入框，全仓仅一处调用 | 降为 P3 |
-| 「两个设置并发保存会互相覆盖」P2 | 不成立：`save_engine_setting` 是同步命令且未标 `(async)`，Tauri 宏只把标了 `(async)` 的同步函数送进线程池，两次保存不会交错（依据宏与 IPC 处理方式，未在运行时验证）；真实窗口只在 Zoder 与 goose 交叉写之间 | 降为 P3，触发条件改写 |
+| 「两个设置并发保存会互相覆盖」P2 | 不成立：`save_engine_setting` 是同步命令且未标 `(async)`，Tauri 宏只把标了 `(async)` 的同步函数送进线程池，两次保存不会交错（依据宏与 IPC 处理方式，未在运行时验证）；真实窗口只在司舵与 goose 交叉写之间 | 降为 P3，触发条件改写 |
 | Markdown 流式分割卡顿 P2 | 实测：100 KB 每次 1.66 ms，200 KB 6.26 ms，极端 22.63 ms | 降为 P3 |
 | 草稿附件缓存 P2 | 属实，但要多会话都带图片草稿才明显 | 降为 P3 |
 | `data:` 图片不渲染 P2 | 属实（react-markdown 10.1.0 的 `defaultUrlTransform` 只放行 http/https/irc/mailto/xmpp），场景少见 | 降为 P3 |
@@ -182,19 +182,19 @@ command.arg("-C").arg(workspace).args(args)
 | ID | 位置 | 问题 | 改法 |
 |---|---|---|---|
 | S1 | `mcp_oauth.rs:855-872`、`main.rs:480` | `mcp_oauth_ensure_token` 把 OAuth 访问令牌原文经 IPC 返回；全仓无调用方。它是唯一把凭据交给 WebView 的命令 | 删除；确需保留改为只返回是否就绪 |
-| S2 | `command_policy_manager.rs:13`、`README.md:175`、`patches/goose/README.md:537` | README 写项目级规则在 `<workspace>\.zoder\command_rules.yaml`，引擎读的是 `.rustcode/`。按文档放置的收紧规则静默不生效 | 引擎双读两个目录并迁移，或改文档 |
+| S2 | `command_policy_manager.rs:13`、`README.md:175`、`patches/goose/README.md:537` | README 写项目级规则在 `<workspace>\.siduo\command_rules.yaml`，引擎读的是 `.rustcode/`。按文档放置的收紧规则静默不生效 | 引擎双读两个目录并迁移，或改文档 |
 | S3 | `lsp.rs:774-841`、`:513-531` | `diagnose` 无工作区信任判定；在不受信任的 Rust 仓库打开 `.rs` 会启动 `rust-analyzer`，间接执行 `build.rs`。该功能由默认关闭的 `LspDiagnostics` 开关控制 | `diagnose` 入口复用 `library.rs:1029` 的 `workspace_trusted` |
 | S4 | `terminal.rs:1244`、`local_control.rs:843`、`preview_proxy.rs:106`、`bootstrap/remote.rs:491` | `terminal_start`、`start_local_control`、`preview_open`、`remote_connect` 及 `remote_fs_*` 没有 `features::require`，功能开关只剩界面隐藏 | 入口加门禁；关闭时停掉对应运行时 |
 | S5 | `goose.rs:553` | sidecar 二进制缺失时回退到裸名 `goose`，按 PATH 找到未打补丁的 goose，却仍按「内置」对待（无信任门禁、无脱敏） | 兜底分支返回错误并提示安装损坏 |
 | S6 | `patches/goose/0042`、`goose.rs:806-812` | 环境清理按名单删除变量，用户在 MCP 条目里显式声明的同名变量（如 `OPENAI_API_KEY`）也被删掉，MCP 认证静默失败 | 区分「注入名单」与「禁读名单」，或在清理后重写用户声明的值 |
-| S7 | `zoder_mcp.rs:1158-1168`、`store.ts:3865-3887` | 子线程完成通知以 `[system]` 开头，后面原样拼子线程给的 `result`，再作为用户提示发给父线程。子线程输出因此获得更高权威，且长度无上限 | 去掉前缀，改为来源标注加引用块，截断到 2 KiB |
+| S7 | `siduo_mcp.rs:1158-1168`、`store.ts:3865-3887` | 子线程完成通知以 `[system]` 开头，后面原样拼子线程给的 `result`，再作为用户提示发给父线程。子线程输出因此获得更高权威，且长度无上限 | 去掉前缀，改为来源标注加引用块，截断到 2 KiB |
 | S11 | `workspace.rs:962`、`:1034` | `read_workspace_file` / `write_workspace_file` 的工作区根由渲染层传入，只校验本地作用域。渲染层被注入后可读写任意目录 | 命令层比对活动工作区根 |
 
 ### 4.4 P2 · 健壮性与正确性
 
 | ID | 位置 | 问题 | 改法 |
 |---|---|---|---|
-| S8 | `zoder_mcp.rs:1001-1033` | `delegate_task` 的创建、就绪、派发三步非原子；派发失败后任务永久停在 `ready` 并计入并发上限（默认 4） | 合并为单次 `mutate`，失败回滚；并发只数 `Dispatched` |
+| S8 | `siduo_mcp.rs:1001-1033` | `delegate_task` 的创建、就绪、派发三步非原子；派发失败后任务永久停在 `ready` 并计入并发上限（默认 4） | 合并为单次 `mutate`，失败回滚；并发只数 `Dispatched` |
 | S9 | `orchestration.rs:18`、`:713-733` | `orchestration.json` 的任务、派发、消息从不清理，单条 `result` 无上限；涨到 1 MiB 后所有写入失败 | 入口限长；按终态与时间裁剪 |
 | S10 | `platform.rs:13-88`、`goose.rs:719-733` | `run_command_capped` 无超时；每次 sidecar 启动都会同步跑 `git --exec-path`，git 挂起则启动永久停在 `starting` | 加 deadline，超时 kill；照 `backend.rs:730` 的 `wait_bounded` |
 | C1 | `store.ts:2189-2250` | `promptNow` 的失败路径在 `await` 之后重新计算后端作用域，成功路径用的是入口捕获的键。多后端下切换后端会残留旧会话的运行态 | 入口捕获 `backendId`，全程使用 |
@@ -278,7 +278,7 @@ command.arg("-C").arg(workspace).args(args)
 75 个补丁、新增 15,214 行，与宪法第四条「最小改动」有张力，每多一个补丁，升级 goose 的成本就高一分。可选路径：
 
 - hooks、信任、脱敏这类通用能力向上游提 PR；
-- 审批与策略这类本来就在 JSON-RPC 里能观察到的行为，移到 Zoder 自己的 ACP 桥里实现（桥已经转发所有消息）；
+- 审批与策略这类本来就在 JSON-RPC 里能观察到的行为，移到司舵自己的 ACP 桥里实现（桥已经转发所有消息）；
 - 设一个可量化目标，例如两个版本内补丁行数减半。
 
 ### 7.4 多后端协作从「能跑」到「可信」
@@ -307,7 +307,7 @@ command.arg("-C").arg(workspace).args(args)
 ## 8. 未验证与限制
 
 - **未运行真实桌面进程**：所有界面结论来自源码阅读，没有在真实 Tauri 进程里复现。
-- **未触碰真实凭据与用户数据**：`%LOCALAPPDATA%\Zoder`、凭据管理器、`~/.ssh` 均未读取。
+- **未触碰真实凭据与用户数据**：`%LOCALAPPDATA%\Siduo`、凭据管理器、`~/.ssh` 均未读取。
 - **LSP 的 `build.rs` 执行未实测**：S3 的后果基于 rust-analyzer 的公开行为，未在本机启动验证。
 - **性能条目未实测**：见 §4.5 标注。
 - **goose 侧未审计**：sidecar 的 WebSocket 帧解析宽松度（C10 的定级前提）、工具输出是否在源头截断未核实。

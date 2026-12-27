@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for the Zoder main window",
+  "description": "Default capability for the Siduo main window",
   "windows": [
     "main"
   ],
@@ -206,12 +206,12 @@
     "allow-orchestration-claim-dispatch",
     "allow-orchestration-ack-dispatch",
     "allow-audit-stats",
-    "allow-zoder-mcp-status",
+    "allow-siduo-mcp-status",
     "allow-library-list",
     "allow-library-plan",
     "allow-library-apply",
     "allow-library-remove",
-    "allow-zoder-stub-sync",
+    "allow-siduo-stub-sync",
     "allow-library-bindings-list",
     "allow-library-binding-set",
     "allow-library-copy-remote",

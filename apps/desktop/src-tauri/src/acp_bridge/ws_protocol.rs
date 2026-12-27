@@ -256,7 +256,7 @@ pub(crate) fn forwarded_head_is_control_free(head: &str) -> bool {
 /// `Sec-WebSocket-Key` has to survive, because the remote's accept is computed
 /// for it; the bridge's authority replaces the loopback one; and the token is
 /// the only thing added. The ticket never leaves the loopback bridge, so every
-/// `zoder-ticket.*` protocol item is dropped, and a client-supplied
+/// `siduo-ticket.*` protocol item is dropped, and a client-supplied
 /// `Authorization` is replaced rather than duplicated.
 ///
 /// Lines are copied verbatim here, so the caller has already refused a head that
@@ -267,7 +267,7 @@ pub(crate) fn build_remote_head(
     target: &RemoteWsTarget,
     token: Option<&str>,
 ) -> String {
-    const TICKET_PREFIX: &str = "zoder-ticket.";
+    const TICKET_PREFIX: &str = "siduo-ticket.";
     let mut request = String::with_capacity(head.len() + 64);
     request.push_str("GET ");
     request.push_str(&target.path_and_query);
@@ -890,7 +890,7 @@ pub(crate) fn with_subprotocol(head: &str, protocol: &str) -> String {
 }
 
 pub(crate) fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {
-    const PREFIX: &str = "zoder-ticket.";
+    const PREFIX: &str = "siduo-ticket.";
     let value = header_value(head, "sec-websocket-protocol")?;
     for item in value.split(',') {
         let item = item.trim();

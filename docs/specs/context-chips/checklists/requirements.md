@@ -17,7 +17,7 @@
 
 ## 清晰性
 
-- [x] CHK006 “chip”“mention”“选区”等术语在 PRODUCT 与 TECH 一致，`zoder://attachment/<name>` 只作为 TECH 实现细节出现？[Clarity]
+- [x] CHK006 “chip”“mention”“选区”等术语在 PRODUCT 与 TECH 一致，`siduo://attachment/<name>` 只作为 TECH 实现细节出现？[Clarity]
 - [x] CHK007 目录只发清单、文件发内容、二进制/非文本不生成附件的差异有明确描述（FR-003、TECH 方案）？[Clarity]
 - [x] CHK008 “工作区相对路径”与“不读取工作区外文件”在 FR-003、NFR-002 与不变量中表述一致？[Clarity]
 

@@ -371,19 +371,19 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
       };
       (window as any).isTauri = true;
       localStorage.setItem(
-        "zoder.features",
+        "siduo.features",
         JSON.stringify({
           version: 1,
           values: {
             MultiBackend: true,
             SharedLibrary: true,
-            ZoderMcp: true,
+            SiduoMcp: true,
             TerminalBackend: true,
           },
         }),
       );
       localStorage.setItem(
-        "zoder.onboarding",
+        "siduo.onboarding",
         JSON.stringify({
           version: 1,
           value: {
@@ -714,7 +714,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     expect(after.defaults).toEqual([]);
   });
 
-  test("normal new sessions persist a ZoderThread binding with acpSessionId", async ({
+  test("normal new sessions persist a SiduoThread binding with acpSessionId", async ({
     page,
   }) => {
     await mockTauri(page);

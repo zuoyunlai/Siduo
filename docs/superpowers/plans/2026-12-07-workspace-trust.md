@@ -4,7 +4,7 @@
 
 **Goal:** Add a per-workspace trust gate so only trusted workspaces load project-controlled instructions, skills, hooks, plugins, MCP servers, agents, recipes and checks; trust is snapshotted when a session is created.
 
-**Architecture:** Zoder writes a `workspace-trust.json` registry under its data directory and passes its path to the goose sidecar through `ZODER_WORKSPACE_TRUST_FILE`. A new goose module reads the registry at session creation and stores the result on the session (`workspace_trusted` + `workspace_trust_root`). Every loader that reads project content consults that session snapshot, not the live registry. The React UI prompts on first open, shows a banner for untrusted workspaces, and lists/edits trust in Settings.
+**Architecture:** Siduo writes a `workspace-trust.json` registry under its data directory and passes its path to the goose sidecar through `SIDUO_WORKSPACE_TRUST_FILE`. A new goose module reads the registry at session creation and stores the result on the session (`workspace_trusted` + `workspace_trust_root`). Every loader that reads project content consults that session snapshot, not the live registry. The React UI prompts on first open, shows a banner for untrusted workspaces, and lists/edits trust in Settings.
 
 **Tech Stack:** Rust (Tauri 2), TypeScript/React 19, Vitest, goose (vendored under `.build/goose`, patched through `patches/goose/*.patch`).
 
@@ -12,7 +12,7 @@
 
 ## Execution note (2026-12-08)
 
-The shared `.build/goose` scratch checkout was reset by another session mid-run. Tasks 7–9 run in an isolated goose worktree at `G:\Zoder\.worktrees\workspace-trust\.worktrees\goose-trust`, based on our feature tip `ad49f7d` (baseline `34b40a1`). Where this plan says `.build/goose`, use that worktree. Do not run `scripts/build-goose.ps1` against the shared `.build/goose` until the other session's work is reconciled.
+The shared `.build/goose` scratch checkout was reset by another session mid-run. Tasks 7–9 run in an isolated goose worktree at `G:\Siduo\.worktrees\workspace-trust\.worktrees\goose-trust`, based on our feature tip `ad49f7d` (baseline `34b40a1`). Where this plan says `.build/goose`, use that worktree. Do not run `scripts/build-goose.ps1` against the shared `.build/goose` until the other session's work is reconciled.
 
 ## Global Constraints
 
@@ -22,9 +22,9 @@ The shared `.build/goose` scratch checkout was reset by another session mid-run.
 - No file inside a workspace may change trust. The registry lives outside the workspace.
 - User-level content (`~/.agents`, `~/.claude/settings.json`, user plugins/MCP) is never gated.
 - A trusted root covers itself and its descendants, never its ancestors.
-- Keep upstream goose behavior when `ZODER_WORKSPACE_TRUST_FILE` is unset: everything trusted.
+- Keep upstream goose behavior when `SIDUO_WORKSPACE_TRUST_FILE` is unset: everything trusted.
 - New goose changes go into `.build/goose`, then become `patches/goose/0052-workspace-trust.patch`.
-- Before goose work, apply the existing patches with `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy`, then create a temporary baseline commit in `.build/goose` (`git add -A && git commit -m "zoder patches baseline"`). `0052` is the diff against that baseline, not against the clean tag. Record the baseline SHA in the ledger; use it explicitly, not `HEAD`, because later feature commits may sit on top.
+- Before goose work, apply the existing patches with `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy`, then create a temporary baseline commit in `.build/goose` (`git add -A && git commit -m "siduo patches baseline"`). `0052` is the diff against that baseline, not against the clean tag. Record the baseline SHA in the ledger; use it explicitly, not `HEAD`, because later feature commits may sit on top.
 - Commit steps below are for when the user has approved committing; otherwise stop after the verification step.
 - Comments say why, not what. No new dependencies unless the plan names them.
 
@@ -40,12 +40,12 @@ These are the failure modes most likely to bite a user; each gets a test in its 
 
 ---
 
-## Task 1: Zoder trust registry and Tauri commands
+## Task 1: Siduo trust registry and Tauri commands
 
 **Files:**
 - Create: `apps/desktop/src-tauri/src/workspace_trust.rs`
 - Modify: `apps/desktop/src-tauri/src/main.rs` (add `mod workspace_trust;` and register commands)
-- Modify: `apps/desktop/src-tauri/src/goose.rs` (set `ZODER_WORKSPACE_TRUST_FILE` in `spawn_goose`)
+- Modify: `apps/desktop/src-tauri/src/goose.rs` (set `SIDUO_WORKSPACE_TRUST_FILE` in `spawn_goose`)
 - Test: inline `#[cfg(test)]` module in `workspace_trust.rs`
 
 **Interfaces:**
@@ -160,7 +160,7 @@ pub fn list_workspace_trust(
 Register the three commands in `main.rs` `generate_handler!`. In `goose::spawn_goose`, add:
 
 ```rust
-command.env("ZODER_WORKSPACE_TRUST_FILE",
+command.env("SIDUO_WORKSPACE_TRUST_FILE",
     crate::workspace_trust::trust_path(home));
 ```
 
@@ -200,7 +200,7 @@ git commit -m "feat: add workspace trust registry and commands"
 
 - [ ] **Step 0: Establish the patched baseline**
 
-Run `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy` from the worktree root, then in `.build/goose` run `git add -A && git commit -m "zoder patches baseline"`. Record the commit: `git -C .build/goose rev-parse HEAD`.
+Run `powershell -File scripts/build-goose.ps1 -SkipBuild -SkipCopy` from the worktree root, then in `.build/goose` run `git add -A && git commit -m "siduo patches baseline"`. Record the commit: `git -C .build/goose rev-parse HEAD`.
 
 - [ ] **Step 1: Write failing tests**
 
@@ -232,7 +232,7 @@ fn trusted_root_covers_descendants_not_ancestors() {
 }
 ```
 
-Use the existing `env_lock` pattern from the Zoder patch tests so env mutations do not race.
+Use the existing `env_lock` pattern from the Siduo patch tests so env mutations do not race.
 
 - [ ] **Step 2: Run tests to verify they fail**
 
@@ -241,7 +241,7 @@ Expected: FAIL with “cannot find module”.
 
 - [ ] **Step 3: Implement the module**
 
-Read `ZODER_WORKSPACE_TRUST_FILE`. Unset/empty → `TrustSnapshot::trusted_at(working_dir)`.
+Read `SIDUO_WORKSPACE_TRUST_FILE`. Unset/empty → `TrustSnapshot::trusted_at(working_dir)`.
 Missing/corrupt/unknown version/unlisted → `TrustSnapshot { trusted: false, root: None }`.
 Trusted entries: choose the longest normalized key that is a component prefix of the working dir; `root` is that key.
 Cache parsed registry by `(mtime, len)` in a `OnceLock<Mutex<...>>`; do not cache trust decisions, only the parsed map.
@@ -653,7 +653,7 @@ Expected: PASS.
 Run:
 
 ```bash
-git -C G:/Zoder/.worktrees/workspace-trust/.worktrees/goose-trust diff 34b40a1 > patches/goose/0052-workspace-trust.patch
+git -C G:/Siduo/.worktrees/workspace-trust/.worktrees/goose-trust diff 34b40a1 > patches/goose/0052-workspace-trust.patch
 ```
 
 `34b40a1` is the temporary baseline commit from Task 2 Step 0. Feature commits after it are ours; the diff contains only this feature.

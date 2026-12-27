@@ -39,9 +39,9 @@ export interface DirListing {
 /** Unscoped legacy keys are the bundled backend's namespace (FR-010). */
 export const BUNDLED_BACKEND_ID = "bundled";
 
-const STORAGE_KEY = "zoder.workspace";
-const ARCHIVED_KEY = "zoder.archivedWorkspaces";
-const LAST_SESSIONS_KEY = "zoder.lastSessions";
+const STORAGE_KEY = "siduo.workspace";
+const ARCHIVED_KEY = "siduo.archivedWorkspaces";
+const LAST_SESSIONS_KEY = "siduo.lastSessions";
 
 function scopedKey(key: string, backendId?: string): string {
   const scope = backendId || BUNDLED_BACKEND_ID;

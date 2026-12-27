@@ -6,7 +6,7 @@ import { workspaceName } from "../workspace";
 import { createVersionedStorage } from "../settings/schema";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
-const RECENT_PROJECTS_KEY = "zoder.recentProjects";
+const RECENT_PROJECTS_KEY = "siduo.recentProjects";
 const MAX_RECENT_PROJECTS = 5;
 
 function parseRecentProjects(value: unknown): string[] | undefined {

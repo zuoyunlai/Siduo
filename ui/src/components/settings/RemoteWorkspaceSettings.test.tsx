@@ -28,7 +28,7 @@ type Ssh = Extract<BackendTransport, { kind: "ssh" }>;
 const SSH_TRANSPORT: Ssh = {
   kind: "ssh",
   host: "dev.example.com",
-  user: "zoder",
+  user: "siduo",
   port: 2222,
   identityFile: "C:\\keys\\id_ed25519",
   remoteCommand: "goose acp",
@@ -299,7 +299,7 @@ describe("RemoteWorkspaceSettings", () => {
       ],
       [
         "host_key_unknown",
-        "该主机的密钥未被信任，或与已有记录不一致。Zoder 不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
+        "该主机的密钥未被信任，或与已有记录不一致。司舵不会替你接受主机密钥：请在系统终端用 ssh 连接一次，核对指纹后再试。",
         null,
       ],
       [
@@ -581,7 +581,7 @@ describe("RemoteWorkspaceSettings", () => {
         target: { value: "host.example.com" },
       });
       fireEvent.change(screen.getByLabelText("Username"), {
-        target: { value: "zoder" },
+        target: { value: "siduo" },
       });
       fireEvent.change(screen.getByLabelText("Port"), {
         target: { value: "22" },
@@ -656,7 +656,7 @@ describe("RemoteWorkspaceSettings", () => {
       target: { value: "host.example.com" },
     });
     fireEvent.change(screen.getByLabelText("用户名"), {
-      target: { value: "zoder" },
+      target: { value: "siduo" },
     });
     fireEvent.change(screen.getByLabelText("端口"), {
       target: { value: "22" },
