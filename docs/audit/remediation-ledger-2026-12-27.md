@@ -74,3 +74,16 @@
 - 前端：`ui/src/update.ts`、`update.test.ts`、`App.tsx`、`i18n.ts`、`i18n.test.ts`、`highlight.ts`、`highlight.test.ts`、`components/MarkdownMessage.tsx`、`MarkdownMessage.test.tsx`、`state/store.ts`、`state/chat.test.ts`、`companion.ts`
 - Rust：`apps/desktop/src-tauri/src/{workspace.rs, workspace_watch.rs, hooks_info.rs, claude_agents.rs, theme_fetch.rs, skill_collection.rs, main.rs, goose.rs, secrets.rs, platform.rs}`
 - 脚本/CI/配置：`scripts/{build-goose.ps1, check-patch-compat.ps1, check-redaction-parity.ps1, run-provider-matrix.ps1, test-goose-patches.ps1, patch-eol.ps1}`、`.gitattributes`、`.gitignore`、`.github/dependabot.yml`、`.github/workflows/ci.yml`、`.github/workflows/release.yml`
+
+## 追加：设置页多项卡在「加载中」（2026-12-27 20:00–20:35）
+
+- **现象**：应用运行中打开设置，Agent、技能、工具权限、提示词等多项停在「加载中…」或显示空列表；重启后先正常、过一会儿又复现，切换分页卡顿。
+- **根因**：不是设置接口失败。用 WebView2 远程调试（`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222`）连上运行中的页面，暂停主线程抓到调用栈为 `DiffView → computeLineDiff`，CPU 采样中 React 渲染占满；页面当时有 41 个 DiffView、共 31124 行（单块 1300–1750 行）。`computeLineDiff` 是 O(n×m) 的 LCS 动态规划且每次渲染都重算（未 `useMemo`、组件未 `memo`），聊天区在每次状态更新 / 流式输出时都要重算十几张 2000×2000 的表，主线程被占满，`invoke` / ACP 回调排不上号，设置页的异步加载因此一直「加载中」。
+- **影响**：只要当前会话包含较大的文件 diff（例如刚做过批量修订），界面在重渲染时就会卡顿甚至长时间无响应，设置页显示「加载中…」、工具权限/提示词为空。
+- **处置**：
+  - `ui/src/components/DiffView.tsx`：`DiffView` 包 `memo`，`computeLineDiff` 用 `useMemo([oldText, newText])` 缓存（组件自身状态切换不再重算）。
+  - `ui/src/diff/lines.ts`：先跳过公共前缀（与旧回溯的语义一致，含 remove-before-add 的平局取法）再做 DP，DP 表由装箱数组改 `Int32Array`；保留 2000 行截断上限。用 3 万组随机输入比对新旧实现，输出逐字节一致；2000 行后段改动由约 50ms 降到 <1ms。
+  - 测试：`ui/src/diff/lines.test.ts` 补长文件后段改动的行号/顺序与重复行平局用例；`ui/src/components/DiffView.test.tsx` 补「同输入重渲染不重算、状态切换不重算、输入变化才重算」用例。
+- **验证**：`npm --prefix ui test -- --run` 258 文件 / 2185 通过；`npm --prefix ui run build` exit 0；修复后重启同一 debug 构建实测：页面空闲 CPU 3 秒 0.05s，打开设置约 216ms 出内容，切换「通用/模型/工具权限/提示词/技能/Agent」点击处理 0ms，Agent 页无「加载中…」。
+- **状态**：已修复。
+- **备注**：20:28 重启的实例在 20:29:14 自动续跑未完成任务（`session/prompt`），「运行中」即任务在流式输出，正是该场景触发频繁重渲染。
