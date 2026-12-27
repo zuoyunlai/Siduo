@@ -183,6 +183,7 @@ import { createSideChatActions } from "./sideChat";
 import { createPermissionActions } from "./permissionActions";
 import { createPromptQueue } from "./promptQueue";
 import { createRemoteConnectionActions } from "./remoteConnection";
+import { createBackendStatusActions } from "./backendStatus";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -2917,59 +2918,16 @@ function createState(
      * with a new runtime key means the backend was replaced, so the cached
      * connection, sessions and selection must be dropped (FR-009).
      */
-    applyBackendStatus(status) {
-      set({ backendStatus: status });
-      if (status.state === "error") {
-        // P1 T014: only the thread bound to the failing backend gets the error;
-        // there is no automatic sidecar start or backend fallback here.
-        const threadId = get().currentThreadId;
-        if (threadId && status.activeId === backendScope()) {
-          const reason = status.reason ?? translate("后端不可用");
-          set((state) => ({
-            threadErrors: { ...state.threadErrors, [threadId]: reason },
-            error: reason,
-          }));
-        }
-        return;
-      }
-      const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
-      if (status.state === "ready") {
-        const threadId = get().currentThreadId;
-        if (threadId && get().threadErrors[threadId]) {
-          set((state) => {
-            const next = { ...state.threadErrors };
-            delete next[threadId];
-            return { threadErrors: next };
-          });
-        }
-        // A ready event while the connection is in the failed state means a
-        // previous init raced the backend startup (cold start) or the last
-        // manual 重连 finished: reconnect instead of keeping the banner.
-        if (get().status === "error") {
-          runtimeKey = key;
-          void get().resetBackend();
-          return;
-        }
-      }
-      if (runtimeKey === null) {
-        runtimeKey = key;
-        return;
-      }
-      // A `starting` snapshot can still carry the old generation while the
-      // profile file already names the new target, so it is not evidence of a
-      // replacement: wait for the ready/error that ends the switch.
-      if (status.state === "starting") return;
-      if (runtimeKey === key) return;
-      // A controlled provider-config reload reconnects softly in place; the
-      // hard reset would drop the current session the reload must preserve
-      // (differentiation-visibility FR-005).
-      if (providerReconnectInFlight) {
-        runtimeKey = key;
-        return;
-      }
-      runtimeKey = key;
-      void get().resetBackend();
-    },
+    ...createBackendStatusActions({
+      get,
+      set,
+      backendScope,
+      getRuntimeKey: () => runtimeKey,
+      setRuntimeKey: (value) => {
+        runtimeKey = value;
+      },
+      getProviderReconnectInFlight: () => providerReconnectInFlight,
+    }),
 
     openDiscoveryWizard() {
       set({ discoveryWizardOpen: true });
