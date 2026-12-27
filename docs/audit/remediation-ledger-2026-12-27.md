@@ -98,3 +98,19 @@
   - `ui/src/App.tsx`：`onAlwaysAllowTool` 用 `useCallback([setToolPermissions])`；`startPreview` / `undoLastTurnFiles` 通过 ref 转发，`onPreviewTool` / `onUndoFiles` 变成稳定引用（`useCallback` / `useMemo`）。
 - **验证**：修复经 Vite HMR 生效后同一会话实测：`ChatPane` 399 次渲染共 3813ms（≈9.5ms/次），`ToolCallCardComponent` 仅随变化的卡片重渲染（3946 次 / 399 次 ChatPane 渲染，修复前 ≈361 次/次）；长任务从 450–580ms 降到 60–180ms；打开「设置 → 扩展」到加载完成 0.6s 内（显示 4 个可用扩展），`npm --prefix ui test -- --run` 258 文件 / 2185 通过，`npm --prefix ui run build` exit 0。
 - **状态**：已修复（本地提交，未推送）。
+
+### 追加（三）：同类渲染陷阱排查（20:50–21:00）
+
+- **方法**：① 代码扫描：4 个 `memo(...)` 组件（`DiffView`/`MarkdownMessage`/`MessageBubble`/`ToolCallCard`）的调用点、zustand 选择器是否返回新对象、`useSyncExternalStore` 快照、effect 依赖里的 `on*` 回调 / `t`、每渲染的 `JSON`/`sort`/数组操作、定时器；② 在运行中实例用 CDP 在 React `dispatchSetState` 下断点抓调用者。
+- **发现并修**：
+  1. `SessionList` 的远程搜索 effect 依赖 `onSearchSessions`，而 `App` 传的是内联箭头 `(query) => searchSessions(query)`——每次 App 渲染都产生新引用，effect 每次都重跑并调用 `setRemote(null)`。已把 App 侧的 `onSearchSessions` 改为 `useCallback([searchSessions])`（`searchSessionsHandler`）。
+  2. `TerminalBackendPanel` 每 750ms 轮询一次，无条件 `setProfiles`/`setChatTargets`/`setSelectedProfileId`/`setTerminal`/`setStatus`/`setRawOutput`（全是新数组/新对象）→ 每 tick 重渲染面板。改为先拼 `stamp`（JSON）与 `lastPoll` 比较，数据没变就整个跳过所有 setState；`selectedProfileId` 改为按当前闭包值计算有效 id 后再提交。
+- **已核查、判定无害（不改）**：
+  - `MessageBubble` / `MarkdownMessage` 的 props：文本/回调引用稳定，memo 有效（流式期间只重渲染变化中的气泡）。
+  - 其余 effect 依赖 `t` / `on*` 的 6 处（`useAppEffects.ts:84/101`、`Composer.tsx:220`、`FilePreview.tsx:91`、`RightPanel.tsx:137/193`）：或只调用接口不回写状态，或有 ref 守卫；`updateSessionAttachments` 为 `useCallback([])` 稳定。
+  - 其余 zustand 选择器（`useCapability` 的 `JSON.stringify`、`backendCapabilities` 的 registryVersion 等）返回值稳定，不会因每 3 秒的 `delegationAsks/Gates/delegatedSessions` 更新而重渲染。
+  - `composerBackend` 等 `useMemo` 依赖 `t`（`useT` 每次返回新函数）会每渲染重算，但只是小数组，无可见影响；未改 `i18n.ts`（该文件正被另一会话修改，避免冲突）。
+  - 聊天区 `<details>` 折叠时仍渲染 `output`/DiffView 内容（DOM 大，是内存占用而非循环重渲染），按现有测试与行为未改。
+  - 各 `useAppStore` 订阅在 store 每次 `set` 时重算 selector 属正常开销（每次 `set` 2–4 次/3 秒的 delegation 轮询）。
+- **验证**：`npm --prefix ui run build` exit 0；`npm --prefix ui test -- --run` 258 文件 / 2185 通过；HMR 后 CDP 断点复查 `dispatchSetState`，原先高频出现的 `SessionList.tsx` effect 调用已消失。
+- **状态**：已修复（本地提交，未推送）。

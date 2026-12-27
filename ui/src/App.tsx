@@ -568,6 +568,13 @@ export default function App() {
   const unarchiveSession = useAppStore((state) => state.unarchiveSession);
   const exportSession = useAppStore((state) => state.exportSession);
   const searchSessions = useAppStore((state) => state.searchSessions);
+  // SessionList re-runs its remote-search effect whenever this prop changes
+  // identity; a fresh arrow per render would make that effect run on every
+  // streaming re-render just to call setRemote(null).
+  const searchSessionsHandler = useCallback(
+    (query: string) => searchSessions(query),
+    [searchSessions],
+  );
   const setWorkspace = useAppStore((state) => state.setWorkspace);
   const send = useAppStore((state) => state.send);
   const openSideChat = useAppStore((state) => state.openSideChat);
@@ -1490,7 +1497,7 @@ export default function App() {
         onExportHtmlAs={(session) => void handleExportHtmlAs(session)}
         onArchive={(session) => void archiveSession(session.sessionId)}
         onNewProject={() => setNewProjectOpen(true)}
-        onSearchSessions={(query) => searchSessions(query)}
+        onSearchSessions={searchSessionsHandler}
         onRenameWorkspace={(project) => setWorkspaceRenameTarget(project)}
         onRevealWorkspace={(path) => void revealWorkspace(path)}
         onCopyWorkspace={(path) => void copyWorkspacePath(path)}
