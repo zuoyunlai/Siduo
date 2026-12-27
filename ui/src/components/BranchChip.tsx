@@ -3,6 +3,7 @@ import { errorText } from "../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 
 interface GitBranches {
   current: string;
@@ -30,6 +31,7 @@ export function BranchChip({
   const [current, setCurrent] = useState(branch);
   const [loading, setLoading] = useState(false);
   const [switching, setSwitching] = useState<string | null>(null);
+  const hover = usePopoverHoverDismiss(open, () => setOpen(false), rootRef);
 
   useEffect(() => {
     setCurrent(branch);
@@ -91,7 +93,7 @@ export function BranchChip({
   );
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" {...hover}>
       <button
         type="button"
         aria-label={t("分支")}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { contextPercent, contextZone } from "../contextUsage";
 import { useT } from "../i18n";
 import type { ContextReport } from "../acp/connection";
@@ -6,6 +6,7 @@ import type { TranscriptItem } from "../acp/transcript";
 import { useAppStore, type ConnectionStatus, type Usage } from "../state/store";
 import { formatCost, type SessionUsage, type UsageTotals } from "../usage";
 import { ContextInspector } from "./ContextInspector";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 
 export interface StatusBarProps {
   status: ConnectionStatus;
@@ -60,6 +61,12 @@ export function StatusBar({
   const [copied, setCopied] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
+  const barRef = useRef<HTMLElement | null>(null);
+  const reportHover = usePopoverHoverDismiss(
+    reportOpen,
+    () => setReportOpen(false),
+    barRef,
+  );
   const percent = contextPercent(usage);
   const zone = contextZone(percent);
   const usageClass =
@@ -123,7 +130,11 @@ export function StatusBar({
   }
 
   return (
-    <footer className="relative flex items-center justify-between border-t border-sidebar-border bg-sidebar px-4 py-1.5 text-xs text-muted-foreground">
+        <footer
+          ref={barRef}
+          className="relative flex items-center justify-between border-t border-sidebar-border bg-sidebar px-4 py-1.5 text-xs text-muted-foreground"
+          {...reportHover}
+        >
       <span className="flex items-center gap-2">
         <span className={`h-2 w-2 rounded-full ${STATUS_DOT[status]}`} />
         {t(STATUS_LABEL[status])}

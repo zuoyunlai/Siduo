@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { useT } from "../i18n";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 import {
   attentionTitleKey,
   isTransientAttentionKind,
@@ -100,6 +101,11 @@ export function AttentionCenter({
   const bellRef = useRef<HTMLButtonElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const wasOpen = useRef(false);
+  const hover = usePopoverHoverDismiss(
+    open,
+    () => setOpen(false),
+    containerRef,
+  );
   const restoreFocus = useRef(false);
   const pendingDismissFocus = useRef(false);
   const unread = items.filter((item) => !item.read).length;
@@ -188,7 +194,7 @@ export function AttentionCenter({
   }, [open, visible]);
 
   return (
-    <div ref={containerRef} className="relative">
+    <div ref={containerRef} className="relative" {...hover}>
       <span className="sr-only" aria-live="polite">
         {unread > 0 ? t("{count} 条未读", { count: unread }) : ""}
       </span>

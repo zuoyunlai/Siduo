@@ -15,6 +15,8 @@
 
 ## 方案要点
 
+- 悬停关闭由共享钩子 `ui/src/hooks/usePopoverHoverDismiss.ts` 提供：`onMouseLeave` 启动 250 ms 宽限计时器，`onMouseEnter` 取消；计时器到期时若 `document.activeElement` 仍在包裹元素内（浮层中的搜索框、按钮等）则放弃关闭。包裹元素需要同时容纳触发按钮与浮层，因此各组件把 ref 挂在「按钮 + 浮层」的外层容器上。
+
 ### 1. 数据类型与注册表（FR-001、NFR-005）
 
 新增 `ui/src/shortcuts/`：

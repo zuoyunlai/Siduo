@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Puzzle, Search } from "lucide-react";
 import { extensionName, type ExtensionEntry } from "../extensions";
 import { useT } from "../i18n";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 
 export interface ExtensionChipProps {
   entries: ExtensionEntry[];
@@ -21,6 +22,7 @@ export function ExtensionChip({
   const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const hover = usePopoverHoverDismiss(open, () => setOpen(false), rootRef);
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState<Record<string, boolean>>({});
 
@@ -56,7 +58,7 @@ export function ExtensionChip({
   );
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="relative" {...hover}>
       <button
         type="button"
         aria-label={t("已启用扩展")}

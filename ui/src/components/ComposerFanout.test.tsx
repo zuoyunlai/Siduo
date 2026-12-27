@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Composer, type ComposerFanout } from "./Composer";
 
@@ -50,14 +50,19 @@ describe("Composer fan-out selector (P3 T045)", () => {
     expect(fanout.onSharedWorkspaceChange).toHaveBeenCalledWith(false);
   });
 
-  it("closes the popover when the pointer leaves or when clicking outside", () => {
+  it("closes the popover when the pointer leaves (after the grace period) or when clicking outside", async () => {
     renderFanout();
     const trigger = screen.getByRole("button", { name: "并行扇出后端" });
     fireEvent.click(trigger);
     expect(screen.getByLabelText("Claude")).toBeTruthy();
 
     fireEvent.mouseLeave(trigger.parentElement!);
-    expect(screen.queryByLabelText("Claude")).toBeNull();
+    // Hover dismissal rides a 250 ms grace period so the pointer can travel
+    // from the trigger up to the popover without closing it mid-flight.
+    await waitFor(
+      () => expect(screen.queryByLabelText("Claude")).toBeNull(),
+      { timeout: 600 },
+    );
 
     fireEvent.click(trigger);
     expect(screen.getByLabelText("Claude")).toBeTruthy();

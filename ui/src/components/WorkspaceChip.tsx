@@ -4,6 +4,7 @@ import { Check, Copy, Folder, FolderOpen, GitBranch, Plus } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { useAppStore } from "../state/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 
 export interface WorkspaceChipProps {
   workspace: string;
@@ -39,6 +40,7 @@ export function WorkspaceChip({
   const isRemote = useAppStore((state) => state.workspaceScope) === "remote";
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
+  const hover = usePopoverHoverDismiss(open, () => setOpen(false), rootRef);
   const [pathInput, setPathInput] = useState("");
   const [worktrees, setWorktrees] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -157,7 +159,7 @@ export function WorkspaceChip({
   const otherWorktrees = worktrees.filter((path) => path !== workspace);
 
   return (
-    <div ref={rootRef} className="relative min-w-0">
+    <div ref={rootRef} className="relative min-w-0" {...hover}>
       <button
         type="button"
         aria-label={t("切换工作区")}

@@ -41,3 +41,7 @@
 - [x] T022 [FR-003] 统一剩余弹层（`SettingsDialog`、`BackendTrustDialog`、`BackendSettings` 表单、`PermissionDialog`、`SessionRenameDialog`、`NewProjectDialog`、`WorkspaceTrustDialog`、`ArchiveManager` 等）的 Escape 关闭路径到 `useShortcutScope("dialog")`，保存打开前焦点并在关闭后恢复到触发元素，补组件与叠层测试。per PRODUCT.md FR-003 与验收标准、TECH.md:87-98,151 (partial)
 - [x] T023 [FR-006] 使常用动作按钮的可访问名称包含快捷键说明（当前 `title`/`aria-keyshortcuts` 不进入 accessible name），同时保留 `aria-keyshortcuts` 与可读提示，补可访问性测试。per PRODUCT.md FR-006 与验收标准 (partial)
 - [x] T024 [FR-013] 同步 `docs/specs/keyboard-shortcuts/TECH.md:72` 与 `TASKS.md` T020 中终端标签“imperative handle 或上移到 store”的过时描述到已实现的 terminal scope contribution 机制。per TECH.md:72 / TASKS.md:36 与 TerminalPanel.tsx:393 (contradicts)
+
+## Phase 6: 悬停关闭
+
+- [x] T025 [FR-014] 新增共享钩子 `ui/src/hooks/usePopoverHoverDismiss.ts`（250 ms 宽限 + 焦点保护），为输入框下方「添加」「模式/审批」「模型」「并行扇出」以及分支、扩展、注意力中心、上下文用量、工作区切换器等点击式弹出层接入悬停关闭；补钩子单测与扇出组件用例。

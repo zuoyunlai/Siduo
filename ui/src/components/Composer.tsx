@@ -28,6 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { useT, useLanguage } from "../i18n";
+import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
 import { DictationButton } from "./DictationButton";
 import { symbolKindLabel } from "../symbols";
 import type { MarkdownSection } from "../markdownSections";
@@ -202,6 +203,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const menuRootRef = useRef<HTMLDivElement>(null);
+  const plusMenuRef = useRef<HTMLDivElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+  const fanoutMenuRef = useRef<HTMLDivElement>(null);
   const [selected, setSelected] = useState(0);
   const [attachments, setAttachments] = useState<PromptAttachment[]>(
     initialAttachments ?? [],
@@ -246,6 +251,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [modeOpen, setModeOpen] = useState(false);
   const [fanoutOpen, setFanoutOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
+  const plusHover = usePopoverHoverDismiss(
+    plusOpen,
+    () => setPlusOpen(false),
+    plusMenuRef,
+  );
+  const modeHover = usePopoverHoverDismiss(
+    modeOpen,
+    () => setModeOpen(false),
+    modeMenuRef,
+  );
+  const fanoutHover = usePopoverHoverDismiss(
+    fanoutOpen,
+    () => setFanoutOpen(false),
+    fanoutMenuRef,
+  );
+  const modelHover = usePopoverHoverDismiss(
+    modelOpen,
+    () => setModelOpen(false),
+    modelMenuRef,
+  );
   const [modelView, setModelView] = useState<
     "root" | "models" | "providers" | "efforts"
   >("root");
@@ -1053,7 +1078,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           />
 
           <div className="flex flex-wrap items-center gap-1 border-t border-border/70 px-2 py-1.5">
-            <div className="relative">
+            <div
+              ref={plusMenuRef}
+              className="relative"
+              {...plusHover}
+            >
               <button
                 type="button"
                 aria-label={t("添加")}
@@ -1195,8 +1224,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               ) : null}
               {fanout ? (
                 <div
+                  ref={fanoutMenuRef}
                   className="relative"
-                  onMouseLeave={() => setFanoutOpen(false)}
+                  {...fanoutHover}
                 >
                   <button
                     type="button"
@@ -1263,7 +1293,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 </div>
               ) : null}
               {mode ? (
-                <div className="relative">
+                <div
+                  ref={modeMenuRef}
+                  className="relative"
+                  {...modeHover}
+                >
                   <button
                     type="button"
                     aria-label={t("模式")}
@@ -1303,7 +1337,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               ) : null}
 
               {model ? (
-                <div className="relative">
+                <div
+                  ref={modelMenuRef}
+                  className="relative"
+                  {...modelHover}
+                >
                   <button
                     type="button"
                     aria-label={t("模型")}
