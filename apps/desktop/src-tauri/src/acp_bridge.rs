@@ -18,6 +18,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use url::Url;
 
+mod payload_policy;
+pub(crate) use payload_policy::*;
 mod ws_protocol;
 pub(crate) use ws_protocol::*;
 type LineTransform<'a> = &'a (dyn Fn(&str) -> Result<String, String> + Send + Sync);
