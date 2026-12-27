@@ -1,7 +1,7 @@
 # ADR 0007：外部 ACP 后端统一走本机回环桥与可替换上游
 
-- 状态：提议
-- 日期：2026-12-09
+- 状态：已采纳
+- 日期：2026-12-27（提出于 2026-12-09；2026-12-27 复核确认外部 ACP、SSH 远程工作区与回环票据桥均已落地并默认启用外部后端、多后端并发与共享资产库）
 - 相关规格：[`external-backend`](../specs/external-backend/PRODUCT.md)、[`remote-workspace`](../specs/remote-workspace/PRODUCT.md)
 - 相关代码：`apps/desktop/src-tauri/src/acp_proxy.rs:33`、`apps/desktop/src-tauri/src/bootstrap.rs:15`、`apps/desktop/src-tauri/src/goose.rs:347`、`ui/src/acp/connection.ts:282`、`ui/src/bootstrap.ts:78`
 

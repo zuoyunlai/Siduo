@@ -4,7 +4,7 @@
 - 状态：方向基线（不是规格，也不是实施承诺；用户可见行为仍以 `docs/specs/` 为准）
 - 基线版本：v0.4.0（`fe15dac`）+ 2026-12-24 审计修订工作区
 - 关联计划：[`docs/superpowers/plans/2026-12-24-strategy-remediation.md`](superpowers/plans/2026-12-24-strategy-remediation.md)
-- 关联决策：[`ADR 0008`](adr/0008-acp-bridge-security-baseline.md)（提议）
+- 关联决策：[`ADR 0008`](adr/0008-acp-bridge-security-baseline.md)（已采纳）
 - 依据：[`docs/audit/full-repo-audit-2026-12-24.md`](audit/full-repo-audit-2026-12-24.md)、[`README.md`](../README.md)、`docs/specs/`
 
 ## 定位（一句话）
