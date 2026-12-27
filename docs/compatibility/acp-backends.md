@@ -4,7 +4,7 @@
 - 手工核实：2026-12-10 在本机跑了一轮 `goose acp`（stdio）与 `goose serve`（WS）的 ACP 序列，被测版本 **goose 1.61.1**（PATH 安装的发行版，不是 `.build/goose` 的 v1.62.0，也不是 §5 的规划版本）；结论回填在 §1、§2、§4、§8、§9。同日 21:30–21:33（本机时间）又按 §5 的预设命令逐条跑了四个内置适配器：goose 与 Claude Code 跑通 `initialize` → `session/new` → `session/prompt`，Codex 只到 `initialize`（`session/new` 被拒），Gemini CLI 未安装、只记到启动失败；记录见 §5 与 §8.1
 - 代码核实：`feat/external-backend` 分支，提交 `de9959d` 为止的 T001–T022 与 T028–T033（T032、T033 为文档提交）；T023（文档）、T024（e2e）见各节，T025–T027 为实测，T033 的四个预设手工运行见 §5 与 §8.1，T034–T035 未做；引用 Zoder 自身代码时只给文件与符号，不给行号（行号会漂移）。合并 `origin/main`（`0b53e27`）后，§3.1 与 §4 的分桶/读取方结论已逐条复验，无变化。
 - 上游基线：goose `v1.64.0`（tag `v1.64.0`，commit `360f14ee`，2026-12-26 由 `v1.63.0` 升级，见 `patches/goose/README.md`；本地 `.build/goose` 不提交）。上文的 1.61.1 实测与 §5 的预设兼容记录保留为历史取证，本次升级未重新实测外部 PATH goose。
-- ACP SDK：`@agentclientprotocol/sdk` 1.5.0（`ui/package.json`），其常量 `PROTOCOL_VERSION = 1`
+- ACP SDK：`@agentclientprotocol/sdk` 2.16.1（`ui/package.json`，2026-12-27 由 1.5.0 迁移），协议入口为 `@agentclientprotocol/sdk/unstable`（含 fork 等 unstable 特性），其常量 `PROTOCOL_VERSION = 1`
 - 许可证：Apache-2.0（见 `licenses/goose-LICENSE` 与 `THIRD_PARTY_NOTICES.md`）
 - 适用规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`
 
@@ -77,11 +77,11 @@ Zoder 自己发出的 `initialize`（`ui/src/acp/connection.ts`）：`protocolVe
 | `initialize` | 核心 | 协议必需 | 失败即后端不可用 |
 | `session/new`、`session/load`、`session/prompt`、`session/cancel` | 核心 | 协议必需 | 缺失则不支持该后端；`session/cancel` 例外：没有任何门禁，实测与风险见 §8 |
 | 权限请求回调（`session/request_permission`） | 核心 | 客户端回调，agent 发起 | 无请求时不展示审批 |
-| 结构化提问回调（`createElicitation`） | 标准 | Zoder 声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
+| 结构化提问回调（`elicitation/create`，SDK `methods.client.elicitation.create`） | 标准 | Zoder 声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
 | `session/set_mode`、`session/set_config_option` | 标准 | 会话响应中的 `modes`/`configOptions`（能力桶恒 `unknown`，靠数据出现） | 没有 `availableModes`/`configOptions` 时不显示选择器 |
 | 会话列表 | 标准 | `sessionCapabilities.list`（能力桶已定义，暂无读取方，见 §3.1） | 列表请求失败只显示错误，不隐藏入口 |
 | 删除会话 | 标准 | `sessionCapabilities.delete`；该方法对删除功能实际必需 | 后端没有 `session/delete` 时请求以 JSON-RPC 错误失败，`store` 的 `deleteSession` 用 `errorMessage` 把错误显示到界面（`当前后端不支持删除会话` 那条守卫在 `connectAcp` 下不可达），不会静默跳过 |
-| fork 会话 | 标准（unstable） | `sessionCapabilities.fork` + `session/fork`（SDK `unstable_forkSession`）；该方法对侧聊实际必需 | 后端没有 `session/fork` 时侧聊进入 `error` 状态，错误文本取自 `errorMessage(error)`（`当前后端不支持分叉会话` 那条守卫在 `connectAcp` 下不可达） |
+| fork 会话 | 标准（unstable） | `sessionCapabilities.fork` + `session/fork`（SDK `conn.agent.request(methods.agent.session.fork, …)`，类型从 `/unstable` 入口导入）；该方法对侧聊实际必需 | 后端没有 `session/fork` 时侧聊进入 `error` 状态，错误文本取自 `errorMessage(error)`（`当前后端不支持分叉会话` 那条守卫在 `connectAcp` 下不可达） |
 | 截断最后一条用户消息 | goose 扩展 | `_goose/unstable/session/conversation/truncate_last_user` | 隐藏编辑/重发入口 |
 | steer | goose 扩展 | `_goose/unstable/session/steer`（需要 `_meta.goose.activeRunId` 提供的 `expectedRunId`） | 隐藏插入消息入口 |
 | 归档/取消归档/重命名/工作目录 | goose 扩展 | `_goose/unstable/session/archive`、`/unarchive`、`/rename`、`/working-dir/update` | 隐藏对应操作 |
@@ -264,7 +264,7 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 - **Codex 的失败逐字记录**：`session/new` 的应答是 `` {"code":-32000,"message":"Authentication required"} ``，stderr 为空；适配器此时已经起了自带的原生二进制 `codex.exe`（`@openai/codex-win32-x64\vendor\x86_64-pc-windows-msvc`）。没有登录、没有输入任何密钥或 token，也没有试 `authenticate`。
 - **Claude Code 回合里的那条警告（逐字）**：`` > **Warning:** Git Bash wasn't found, so a SessionStart hook ran in PowerShell. Commands written for bash can fail there. Install Git for Windows (https://git-scm.com/downloads/win) and start a new session, or put the program in "command" and its arguments in "args", or set "shell" to "powershell" on a command written for PowerShell. ``——这是用户自己的 SessionStart hook 在本机没有 Git Bash 时的输出，经适配器变成第一条 `agent_message_chunk`，不是适配器故障。
 - **子进程与回收**：Claude Code 链路是 `node(npx-cli)` → `cmd.exe /d /s /c claude-agent-acp` → `node(…\dist\index.js)` → `claude.exe`，`claude.exe` 又起了用户配置的 MCP 服务器与 hook；Codex 链路是 `node(npx-cli)` → `cmd.exe /d /s /c codex-acp` → `node` → `codex.exe`；goose 没有子进程（只有 `conhost.exe`）。每个适配器跑完都用 `taskkill /T /F` 杀整棵进程树，`snapshotAfterKill` 为空，`goose.exe`/`claude.exe`/`codex.exe`/`gemini.exe` 四个映像名的残留计数都是 0（`t033/leftover-check.txt`）。
-- **本轮没有覆盖**：Codex 登录之后的 `session/new`/`session/prompt`；Gemini CLI 的任何一步；Claude Code 的图片回合、`session/list`/`session/delete`/`session/fork` 的实际调用、`session/request_permission` 与 `createElicitation` 的形状（那一轮提示没有触发工具调用）；`session/cancel` 在 Claude Code / Codex 上的行为；goose 的 `v1.62.0`（本机是 1.61.1）。
+- **本轮没有覆盖**：Codex 登录之后的 `session/new`/`session/prompt`；Gemini CLI 的任何一步；Claude Code 的图片回合、`session/list`/`session/delete`/`session/fork` 的实际调用、`session/request_permission` 与 `elicitation/create` 的形状（那一轮提示没有触发工具调用）；`session/cancel` 在 Claude Code / Codex 上的行为；goose 的 `v1.62.0`（本机是 1.61.1）。
 
 ## 9. Windows x64 真机验证记录
 
