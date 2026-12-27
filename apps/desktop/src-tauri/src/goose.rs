@@ -3,7 +3,6 @@ use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 pub const GOOSE_PROVIDER: &str = "zoder-deepseek";
@@ -83,18 +82,14 @@ impl BackendRunStatus {
 /// Everything the desktop backend needs at runtime: the bundled sidecar fields,
 /// plus which backend is supposed to run and how healthy it is.
 pub struct BackendState {
-    pub port: std::sync::Arc<std::sync::atomic::AtomicU16>,
     pub token: String,
     pub broker_url: String,
     pub broker_token: String,
     pub cwd: String,
     pub home: PathBuf,
     pub pid_file: PathBuf,
-    pub child: Mutex<Option<Child>>,
     /// Set when the app starts shutting down; in-flight restarts abort.
     pub exiting: std::sync::atomic::AtomicBool,
-    /// Keeps the Job Object handle alive so the sidecar dies with the app.
-    pub job: Mutex<Option<usize>>,
     /// Per-backend runtime metadata (P0): generation map, incarnation, liveness
     /// and per-backend restart gates.
     pub runtimes: std::sync::Arc<crate::backend_runtime::RuntimeRegistry>,
@@ -119,8 +114,6 @@ pub struct BackendState {
     pub remote_state: std::sync::RwLock<crate::bootstrap::RemoteConnectionState>,
     /// Human-readable reason for the current remote state (T004).
     pub remote_reason: std::sync::RwLock<Option<String>>,
-    /// The running SSH child for remote connections (T004).
-    pub remote_ssh_child: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
     /// The profile id of the active remote connection (T004). Set by
     /// `remote_connect` on success, cleared by `remote_disconnect`.
     pub remote_profile_id: std::sync::RwLock<Option<String>>,
@@ -328,12 +321,7 @@ impl BackendState {
         for mut child in self.runtimes.drain_pooled_ssh() {
             child.stop();
         }
-        let remote_ssh = self
-            .remote_ssh_child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(mut child) = remote_ssh {
+        if let Some(mut child) = self.runtimes.take_remote_ssh() {
             child.stop();
         }
         self.runtimes.drop_all_proxies();

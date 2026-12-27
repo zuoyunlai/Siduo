@@ -320,7 +320,7 @@ pub fn start_pairing(
         .map_err(|error| error.to_string())?;
     let listen_addr = listener.local_addr().map_err(|error| error.to_string())?;
     let port = listen_addr.port();
-    let acp_port = std::sync::Arc::clone(&goose.port);
+    let acp_port = goose.runtimes.sidecar_port_arc();
     let pair_token = crate::goose::generate_token();
     let goose_token = goose.token.clone();
     let cwd = goose.cwd.clone();

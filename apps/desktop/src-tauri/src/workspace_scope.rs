@@ -94,23 +94,19 @@ pub fn require_connected_profile(state: &BackendState, profile_id: &str) -> Resu
 #[cfg(test)]
 pub(crate) fn test_backend_state() -> BackendState {
     BackendState {
-        port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
         token: String::new(),
         broker_url: String::new(),
         broker_token: String::new(),
         cwd: String::new(),
         home: std::path::PathBuf::new(),
         pid_file: std::path::PathBuf::new(),
-        child: std::sync::Mutex::new(None),
         exiting: std::sync::atomic::AtomicBool::new(false),
-        job: std::sync::Mutex::new(None),
         runtimes: std::sync::Arc::new(crate::backend_runtime::RuntimeRegistry::new()),
         apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(crate::goose::ActiveBackend::Bundled),
         status: std::sync::RwLock::new(crate::goose::BackendRunStatus::Starting),
         remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
-        remote_ssh_child: std::sync::Mutex::new(None),
         remote_profile_id: std::sync::RwLock::new(None),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),

@@ -7,7 +7,7 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Process/session evidence, deliberately three-valued (NFR-002).
@@ -89,6 +89,12 @@ pub struct RuntimeRegistry {
     /// Owned here so promotion/demotion and the death monitor go through one
     /// registry instead of locking a `BackendState` field.
     active_external: Mutex<Option<crate::backend::StdioSupervisor>>,
+    /// The SSH child for the active remote workspace connection (T004).
+    remote_ssh: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
+    /// Bundled sidecar's readiness port, child handle and Job Object handle.
+    sidecar_port: Arc<AtomicU16>,
+    sidecar_child: Mutex<Option<std::process::Child>>,
+    sidecar_job: Mutex<Option<usize>>,
     /// Supervisors for pooled (currently non-active) stdio and SSH runtimes.
     /// The registry is the single owner of these maps; callers go through the
     /// methods below instead of locking fields on `BackendState`.
@@ -237,6 +243,110 @@ impl RuntimeRegistry {
         self.pools
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn remote_ssh_slot(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<crate::remote_ssh::SshSupervisor>> {
+        self.remote_ssh
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn sidecar_port_arc(&self) -> Arc<AtomicU16> {
+        Arc::clone(&self.sidecar_port)
+    }
+
+    pub fn sidecar_port_load(&self) -> u16 {
+        self.sidecar_port.load(Ordering::SeqCst)
+    }
+
+    pub fn sidecar_port_store(&self, port: u16) {
+        self.sidecar_port.store(port, Ordering::SeqCst);
+    }
+
+    pub fn replace_sidecar_job(&self, job: Option<usize>) -> Result<Option<usize>, String> {
+        let mut guard = self
+            .sidecar_job
+            .lock()
+            .map_err(|_| "后端进程状态不可用".to_string())?;
+        Ok(std::mem::replace(&mut *guard, job))
+    }
+
+    pub fn take_sidecar_job(&self) -> Option<usize> {
+        self.sidecar_job
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    pub fn set_sidecar_child(&self, child: Option<std::process::Child>) -> Result<(), String> {
+        let mut guard = self
+            .sidecar_child
+            .lock()
+            .map_err(|_| "后端进程状态不可用".to_string())?;
+        *guard = child;
+        Ok(())
+    }
+
+    pub fn take_sidecar_child(&self) -> Option<std::process::Child> {
+        self.sidecar_child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+    }
+
+    /// Polls the bundled sidecar child; when it has exited, clears the child
+    /// slot and the advertised port so the ticket proxy cannot forward to a
+    /// port another process may reuse. Returns true only when this call observed
+    /// that exit.
+    pub fn poll_exited_sidecar(&self) -> bool {
+        let Ok(mut guard) = self.sidecar_child.lock() else {
+            // Poisoned lock: skip this poll, same policy as the other monitors.
+            return false;
+        };
+        if let Some(child) = guard.as_mut() {
+            if child.try_wait().ok().flatten().is_some() {
+                self.sidecar_port.store(0, Ordering::SeqCst);
+                *guard = None;
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn has_sidecar_child(&self) -> bool {
+        self.sidecar_child
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
+    pub fn set_remote_ssh(&self, child: Option<crate::remote_ssh::SshSupervisor>) {
+        *self.remote_ssh_slot() = child;
+    }
+
+    pub fn take_remote_ssh(&self) -> Option<crate::remote_ssh::SshSupervisor> {
+        self.remote_ssh_slot().take()
+    }
+
+    /// Removes and returns the remote SSH supervisor when it is missing or its
+    /// child is no longer running. A live child stays in the slot and yields None.
+    pub fn take_dead_remote_ssh(&self) -> Option<crate::remote_ssh::SshSupervisor> {
+        let mut slot = self.remote_ssh_slot();
+        let alive = slot
+            .as_mut()
+            .is_some_and(|supervisor| supervisor.is_running());
+        if alive {
+            None
+        } else {
+            slot.take()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_remote_ssh(&self) -> bool {
+        self.remote_ssh_slot().is_some()
     }
 
     fn active_external_slot(

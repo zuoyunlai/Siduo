@@ -208,16 +208,8 @@ impl RestartHost for RealRestartHost<'_> {
 
     fn stop_previous(&mut self) {
         // Stop handing the sidecar secret to a port that is about to be reused.
-        self.state
-            .port
-            .store(0, std::sync::atomic::Ordering::SeqCst);
-        let previous = self
-            .state
-            .child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        if let Some(mut child) = previous {
+        self.state.runtimes.sidecar_port_store(0);
+        if let Some(mut child) = self.state.runtimes.take_sidecar_child() {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -277,25 +269,11 @@ impl RestartHost for RealRestartHost<'_> {
             .child
             .as_ref()
             .ok_or_else(|| "后端进程状态不可用".to_string())?;
-        self.state
-            .port
-            .store(port, std::sync::atomic::Ordering::SeqCst);
+        self.state.runtimes.sidecar_port_store(port);
         let job = crate::platform::keep_sidecar_alive_with_app(child);
-        let old_job = {
-            let mut guard = self
-                .state
-                .job
-                .lock()
-                .map_err(|_| "后端进程状态不可用".to_string())?;
-            std::mem::replace(&mut *guard, job)
-        };
+        let old_job = self.state.runtimes.replace_sidecar_job(job)?;
         crate::platform::close_sidecar_job(old_job);
-        let mut guard = self
-            .state
-            .child
-            .lock()
-            .map_err(|_| "后端进程状态不可用".to_string())?;
-        *guard = self.child.take();
+        self.state.runtimes.set_sidecar_child(self.child.take())?;
         Ok(())
     }
 
@@ -351,7 +329,7 @@ pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
         }
     };
     let bridge = match AcpBridge::start_with_credentials(
-        std::sync::Arc::clone(&state.port),
+        state.runtimes.sidecar_port_arc(),
         state.token.clone(),
         credentials,
     ) {
@@ -1135,12 +1113,8 @@ fn stop_running(state: &BackendState) {
     }
 
     // Never hand the sidecar secret to a port that is about to be reused.
-    state.port.store(0, Ordering::SeqCst);
-    let previous = state
-        .child
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    state.runtimes.sidecar_port_store(0);
+    let previous = state.runtimes.take_sidecar_child();
     if let Some(mut child) = previous {
         let _ = child.kill();
         let _ = child.wait();
@@ -1152,13 +1126,7 @@ fn stop_running(state: &BackendState) {
     }
     crate::platform::clear_sidecar_pid(&state.pid_file);
     // No child of ours is left in the job, so closing it only drops the handle.
-    crate::platform::close_sidecar_job(
-        state
-            .job
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take(),
-    );
+    crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
 }
 
 /// Starts the external backend described by `profile` and records the outcome in
@@ -1294,10 +1262,7 @@ fn apply_external_locked(
                         drop(bridge);
                         return Err(START_SUPERSEDED.to_string());
                     }
-                    *state
-                        .remote_ssh_child
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+                    state.runtimes.set_remote_ssh(Some(supervisor));
                     state.set_proxy(Some(bridge));
                     state.set_status(BackendRunStatus::Ready);
                     Ok(())
@@ -1423,12 +1388,7 @@ fn runtime_is_live(state: &BackendState, backend_id: &str) -> bool {
 fn pooled_target_is_running(state: &BackendState, target: &SwitchTarget) -> bool {
     match target {
         SwitchTarget::Bundled => {
-            runtime_is_live(state, backend::BUNDLED_ID)
-                && state
-                    .child
-                    .lock()
-                    .map(|guard| guard.is_some())
-                    .unwrap_or(false)
+            runtime_is_live(state, backend::BUNDLED_ID) && state.runtimes.has_sidecar_child()
         }
         SwitchTarget::External(profile) => match &profile.transport {
             backend::BackendTransport::Stdio { .. } => {
@@ -1459,12 +1419,7 @@ fn demote_active_runtime(state: &BackendState) {
             }
         }
         "ssh" => {
-            let taken = state
-                .remote_ssh_child
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
-            if let Some(child) = taken {
+            if let Some(child) = state.runtimes.take_remote_ssh() {
                 state.runtimes.insert_pooled_ssh(id, child);
             }
         }
@@ -1492,10 +1447,7 @@ fn promote_pooled_runtime(state: &BackendState, target: &SwitchTarget) -> bool {
                     let Some(child) = state.runtimes.take_pooled_ssh(&profile.id) else {
                         return false;
                     };
-                    *state
-                        .remote_ssh_child
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(child);
+                    state.runtimes.set_remote_ssh(Some(child));
                 }
                 backend::BackendTransport::WebSocket { .. } => {}
                 backend::BackendTransport::Terminal { .. } | backend::BackendTransport::Bundled => {
@@ -1727,13 +1679,9 @@ fn stop_inactive_bundled_runtime(state: &BackendState) {
         return;
     }
     let had_proxy = state.runtimes.take_proxy(backend::BUNDLED_ID).is_some();
-    let child = state
-        .child
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    let child = state.runtimes.take_sidecar_child();
     let had_child = child.is_some();
-    state.port.store(0, Ordering::SeqCst);
+    state.runtimes.sidecar_port_store(0);
     if let Some(mut child) = child {
         let _ = child.kill();
         let _ = child.wait();
@@ -1743,13 +1691,7 @@ fn stop_inactive_bundled_runtime(state: &BackendState) {
             crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
         }
         crate::platform::clear_sidecar_pid(&state.pid_file);
-        crate::platform::close_sidecar_job(
-            state
-                .job
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take(),
-        );
+        crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
         state.runtimes.set_liveness(
             backend::BUNDLED_ID,
             crate::backend_runtime::Liveness::Exited,
@@ -1810,7 +1752,7 @@ fn ensure_bundled_pooled_runtime(state: &BackendState) -> Result<(), String> {
         incarnation,
     };
     let bridge = AcpBridge::start_with_credentials(
-        std::sync::Arc::clone(&state.port),
+        state.runtimes.sidecar_port_arc(),
         state.token.clone(),
         credentials,
     )
@@ -2940,14 +2882,14 @@ mod tests {
             "the cancel arm stamps an error, so the UI shows a banner for a cancel: {arm}"
         );
         // The post-spawn re-check, so a cancel that lands after the child is up
-        // cannot store a session the user just refused. Anchored on the store
-        // itself: `remote_ssh_child` is also touched earlier, to stop the previous
+        // cannot store a session the user just refused. Anchored on the registry
+        // store itself: the remote slot is also touched earlier, to stop the previous
         // connection, and that one is legitimately before the dial.
         let stored_at = connect
             .find("if cancel.load(Ordering::SeqCst)")
             .expect("remote_connect does not re-read the cancel before storing");
         let store = connect
-            .find("= Some(supervisor)")
+            .find("set_remote_ssh(Some(supervisor))")
             .expect("remote_connect never stores the child");
         assert!(
             stored_at < store,
@@ -3833,23 +3775,19 @@ mod tests {
 
     fn test_state(root: &std::path::Path) -> BackendState {
         BackendState {
-            port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
             token: crate::goose::generate_token(),
             broker_url: String::new(),
             broker_token: String::new(),
             cwd: root.to_string_lossy().into_owned(),
             home: root.to_path_buf(),
             pid_file: root.join("goose-sidecar.pid"),
-            child: std::sync::Mutex::new(None),
             exiting: std::sync::atomic::AtomicBool::new(false),
-            job: std::sync::Mutex::new(None),
             runtimes: std::sync::Arc::new(crate::backend_runtime::RuntimeRegistry::new()),
             apply_epoch: std::sync::atomic::AtomicU64::new(0),
             active: std::sync::RwLock::new(ActiveBackend::Bundled),
             status: std::sync::RwLock::new(BackendRunStatus::Starting),
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
-            remote_ssh_child: std::sync::Mutex::new(None),
             remote_profile_id: std::sync::RwLock::new(None),
             remote_error_type: std::sync::RwLock::new(None),
             remote_error_details: std::sync::RwLock::new(None),
@@ -4377,7 +4315,7 @@ mod tests {
         );
         // The stdio supervisor was cleared and the SSH supervisor was recorded.
         assert!(!state.runtimes.has_active_external());
-        assert!(state.remote_ssh_child.lock().unwrap().is_some());
+        assert!(state.runtimes.has_remote_ssh());
         // The old bridge port stops accepting once the dropped bridge's accept
         // loop notices the stop flag (one 50 ms poll), and the child is dead.
         assert!(
@@ -4444,12 +4382,12 @@ mod tests {
         );
         // FR-015: the external restart touched no bundled-sidecar state at all.
         assert_eq!(
-            state.port.load(Ordering::SeqCst),
+            state.runtimes.sidecar_port_load(),
             0,
             "an external restart must never record a sidecar port"
         );
         assert!(
-            state.child.lock().unwrap().is_none(),
+            !state.runtimes.has_sidecar_child(),
             "an external restart started a sidecar"
         );
         assert!(
@@ -4508,18 +4446,15 @@ mod tests {
         );
         // The SSH child was spawned (T003 will monitor its health)
         assert!(
-            state.remote_ssh_child.lock().unwrap().is_some(),
+            state.runtimes.has_remote_ssh(),
             "SSH supervisor must be recorded"
         );
         assert_eq!(
-            state.port.load(Ordering::SeqCst),
+            state.runtimes.sidecar_port_load(),
             0,
             "an SSH restart must never record a sidecar port"
         );
-        assert!(
-            state.child.lock().unwrap().is_none(),
-            "a sidecar was started"
-        );
+        assert!(!state.runtimes.has_sidecar_child(), "a sidecar was started");
         // SSH bridge is up, so there's a proxy port (unlike the old placeholder error).
         assert!(state.proxy_port().is_some(), "SSH bridge must be up");
 
@@ -4576,7 +4511,7 @@ mod tests {
         state.set_status(BackendRunStatus::error("外部后端已退出"));
         // A sidecar port proves the bundled path was not taken: nothing may clear
         // it on a refused restart.
-        state.port.store(4321, Ordering::SeqCst);
+        state.runtimes.sidecar_port_store(4321);
         let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let file = backends_file("local", vec![profile("local", BackendTransport::Bundled)]);
@@ -4599,14 +4534,11 @@ mod tests {
             }
         );
         assert_eq!(
-            state.port.load(Ordering::SeqCst),
+            state.runtimes.sidecar_port_load(),
             4321,
             "the refused restart touched the bundled sidecar port"
         );
-        assert!(
-            state.child.lock().unwrap().is_none(),
-            "a sidecar was started"
-        );
+        assert!(!state.runtimes.has_sidecar_child(), "a sidecar was started");
 
         std::fs::remove_dir_all(root).ok();
     }
@@ -4623,7 +4555,7 @@ mod tests {
         let root = temp_root("restart-bundled-fail");
         let state = test_state(&root);
         state.exiting.store(true, Ordering::SeqCst);
-        state.port.store(4321, Ordering::SeqCst);
+        state.runtimes.sidecar_port_store(4321);
         state.set_status(BackendRunStatus::error("上一次启动失败"));
         let generation = state.active_generation();
 
@@ -4636,7 +4568,7 @@ mod tests {
             "a failed bundled restart must not bump the epoch"
         );
         assert_eq!(
-            state.port.load(Ordering::SeqCst),
+            state.runtimes.sidecar_port_load(),
             4321,
             "a failed bundled restart cleared the sidecar port"
         );
@@ -5133,7 +5065,7 @@ mod tests {
     #[cfg(windows)]
     fn mark_connected(state: &BackendState, supervisor: crate::remote_ssh::SshSupervisor) -> u32 {
         let pid = supervisor.pid().expect("the stand-in has a pid");
-        *state.remote_ssh_child.lock().unwrap() = Some(supervisor);
+        state.runtimes.set_remote_ssh(Some(supervisor));
         *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
         set_remote_state(state, RemoteConnectionState::Connected, None);
         pid
@@ -5189,7 +5121,7 @@ mod tests {
             "the reconnect epoch did not move with the runtime"
         );
         assert!(
-            state.remote_ssh_child.lock().unwrap().is_none(),
+            !state.runtimes.has_remote_ssh(),
             "the supervisor stayed in the shared slot"
         );
         assert!(
@@ -5369,7 +5301,7 @@ mod tests {
 
         // The corpse left the slot and the process is gone: dropping the supervisor
         // closed the job object, which is what takes the tree with it.
-        assert!(state.remote_ssh_child.lock().unwrap().is_none());
+        assert!(!state.runtimes.has_remote_ssh());
         assert!(
             wait_until(|| !process_alive(pid)),
             "the ssh.exe stand-in {pid} outlived the degrade"
@@ -5437,7 +5369,7 @@ mod tests {
         );
         assert_eq!(view.reason, None, "the raw text never existed to display");
         assert_eq!(view.profile_id.as_deref(), Some("ssh-dev"));
-        assert!(state.remote_ssh_child.lock().unwrap().is_none());
+        assert!(!state.runtimes.has_remote_ssh());
         assert!(
             wait_until(|| !process_alive(pid)),
             "the silent ssh.exe stand-in {pid} outlived the degrade"
@@ -5468,7 +5400,7 @@ mod tests {
         // Reconcile removes corpses only; stealing a running supervisor would end a
         // healthy session's process on a status read.
         assert!(
-            state.remote_ssh_child.lock().unwrap().is_some(),
+            state.runtimes.has_remote_ssh(),
             "reconcile took a live child out of the slot"
         );
 
@@ -5479,7 +5411,7 @@ mod tests {
         // `MutexGuard` alive for the whole body (edition 2021), so the direct form would
         // hold the slot lock across `stop()` -- the shape `reconcile_remote_liveness`'s
         // lock order exists to avoid, and which this test must not model as normal.
-        let taken = state.remote_ssh_child.lock().unwrap().take();
+        let taken = state.runtimes.take_remote_ssh();
         if let Some(mut supervisor) = taken {
             supervisor.stop();
         }
@@ -5529,12 +5461,12 @@ mod tests {
             "reconcile classified a corpse no `connected` claim asked about"
         );
         assert!(
-            state.remote_ssh_child.lock().unwrap().is_some(),
+            state.runtimes.has_remote_ssh(),
             "reconcile took the slot while the state was not connected"
         );
 
         // Same local-binding cleanup as `reconcile_leaves_a_live_child_connected`.
-        let taken = state.remote_ssh_child.lock().unwrap().take();
+        let taken = state.runtimes.take_remote_ssh();
         if let Some(mut supervisor) = taken {
             supervisor.stop();
         }

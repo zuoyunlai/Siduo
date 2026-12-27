@@ -79,7 +79,6 @@ mod workspace_watch;
 mod zoder_mcp;
 
 use goose::{prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
-use std::sync::Mutex;
 use tauri::Manager;
 
 pub fn data_root() -> Result<std::path::PathBuf, String> {
@@ -193,23 +192,19 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
 
     let active_workspace = crate::workspace_trust::normalize_key(std::path::Path::new(&cwd));
     app.manage(BackendState {
-        port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
         token,
         broker_url: broker.url.clone(),
         broker_token: broker.token.clone(),
         cwd,
         home,
         pid_file,
-        child: Mutex::new(None),
         exiting: std::sync::atomic::AtomicBool::new(false),
-        job: Mutex::new(None),
         runtimes: std::sync::Arc::new(crate::backend_runtime::RuntimeRegistry::new()),
         apply_epoch: std::sync::atomic::AtomicU64::new(0),
         active: std::sync::RwLock::new(active),
         status: std::sync::RwLock::new(status),
         remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
-        remote_ssh_child: Mutex::new(None),
         remote_profile_id: std::sync::RwLock::new(None),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),
@@ -561,8 +556,7 @@ fn main() {
                 state
                     .exiting
                     .store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Some(mut child) = state.child.lock().ok().and_then(|mut guard| guard.take())
-                {
+                if let Some(mut child) = state.runtimes.take_sidecar_child() {
                     let _ = child.kill();
                     let _ = child.wait();
                 }

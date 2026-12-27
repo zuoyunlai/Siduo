@@ -119,7 +119,7 @@ pub fn preview_open(
 
     let blocked = blocked_preview_ports(
         state.proxy_port(),
-        state.port.load(Ordering::SeqCst),
+        state.runtimes.sidecar_port_load(),
         app.try_state::<crate::local_control::LocalControlState>()
             .and_then(|state| state.port()),
         active_upstream_port(&state),

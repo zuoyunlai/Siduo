@@ -82,22 +82,10 @@ pub(crate) fn spawn_sidecar_monitor(app: &tauri::App) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let state = monitor.state::<BackendState>();
-        let mut guard = match state.child.lock() {
-            Ok(guard) => guard,
-            // A poisoned lock means some other thread panicked while holding
-            // it. Returning here would end the monitor for the rest of the
-            // session: a sidecar that dies would no longer be noticed, the
-            // stale port would stay in `state.port`, and the ticket proxy
-            // would keep forwarding the UI's secret to a port another process
-            // may have taken over. The other two monitors treat the same
-            // error as a skip, so this one does too.
-            Err(_) => continue,
-        };
-        if let Some(child) = guard.as_mut() {
-            if child.try_wait().ok().flatten().is_some() {
-                state.port.store(0, std::sync::atomic::Ordering::SeqCst);
-                *guard = None;
-            }
-        }
+        // A dead sidecar clears the child slot and the advertised port in one
+        // registry call, so the ticket proxy can never forward the secret to a
+        // port another process may reuse. A poisoned child lock is a skip (same
+        // policy as the other monitors), not a permanent monitor exit.
+        state.runtimes.poll_exited_sidecar();
     });
 }

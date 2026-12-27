@@ -157,7 +157,7 @@ pub fn set_remote_ssh_error(state: &BackendState, error_type: String, error_deta
 /// already exist (`remote_status`, `emit_remote_changed`); no thread, timer, or extra
 /// spawn is added, because a poller would be a new background service (AGENTS.md 6).
 ///
-/// Lock order: the `remote_ssh_child` guard is dropped before any `remote_*` field is
+/// Lock order: the runtime remote slot guard is dropped before any `remote_*` field is
 /// written and before the pipe is read, so this cannot invert against the slot's other
 /// holders (`remote_connect`, `remote_disconnect`, `apply_external_locked`, the exit
 /// path in `main.rs`), which all take-then-drop the same way.
@@ -177,22 +177,8 @@ pub fn reconcile_remote_liveness(state: &BackendState) {
         return;
     }
 
-    // Ask the slot under its lock and remove the corpse there, but act on it outside.
-    let dead = {
-        let mut slot = state
-            .remote_ssh_child
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let alive = match slot.as_mut() {
-            Some(supervisor) => supervisor.is_running(),
-            None => false,
-        };
-        if alive {
-            None
-        } else {
-            slot.take()
-        }
-    };
+    // Ask the registry slot under its lock and remove the corpse there, but act on it outside.
+    let dead = state.runtimes.take_dead_remote_ssh();
 
     // Either the child is still up -- the common case, and the reason this is cheap
     // enough to sit in front of a status read -- or the slot holds nothing to observe,
@@ -386,11 +372,7 @@ pub fn retire_remote_session(state: &BackendState) -> bool {
     let had_bridge = bridge.is_some();
     drop(bridge);
 
-    let taken = state
-        .remote_ssh_child
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+    let taken = state.runtimes.take_remote_ssh();
     let had_child = taken.is_some();
     if let Some(mut supervisor) = taken {
         supervisor.stop();
@@ -617,10 +599,7 @@ pub async fn remote_connect(
                 emit_remote_changed(&app, &state);
                 return Err(backend::SPAWN_CANCELLED.to_string());
             }
-            *state
-                .remote_ssh_child
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(supervisor);
+            state.runtimes.set_remote_ssh(Some(supervisor));
             state.set_proxy(Some(bridge));
             // The runtime changed hands, so the public epoch moves with it
             // (`external-backend/TECH.md:107`): a tab still holding the previous
