@@ -43,7 +43,8 @@
 - `npm --prefix ui test -- --run`：260 文件 / 2212 测试通过；`npm --prefix ui run build` exit 0；`npm run check:specs` 0 findings；`scripts/check-versions.ps1` 0.5.0 一致。
 - `cargo fmt --check`、`cargo clippy --all-targets -- -D warnings` exit 0；`cargo test`（`apps/desktop/src-tauri`）966 passed / 0 failed / 10 ignored。
 - `scripts/build-goose.ps1` exit 0（重编 7 分 37 秒，生成改名后补丁的 sidecar）；`npx @tauri-apps/cli build --no-bundle` exit 0，产出 `target/release/Siduo.exe`。
-- `scripts/presubmit.ps1 -SkipPatchCompat` exit 0（版本、脱敏、规格、契约、rustfmt、clippy、Rust 测试、UI 构建与单测、e2e 54 passed）。`check-patch-compat.ps1` 的 `git ls-remote` 因本机无法连接 goose 上游而失败；`scripts/test-goose-patches.ps1 -Full` 进入 goose 单测后 2322 passed / 2 failed（两个 compaction 用例报网络错误，非改名引入）。
+- `scripts/presubmit.ps1`（完整，无跳过开关）exit 0：版本、脱敏、规格、契约、rustfmt、clippy、Rust 测试、UI 构建与单测、e2e 54 passed、`check-patch-compat.ps1 -Pinned` ok=53 failed=0（git 代理恢复后复跑）。
+- `scripts/test-goose-patches.ps1 -Full` 进入 goose 单测后 2322 passed / 2 failed，两个失败均为 `compaction_lifecycle` 的 provider 网络错误；重跑这两个用例（含显式 HTTP(S)_PROXY）结果相同，补丁未改动 compaction 代码。
 - 图标验收：Pillow 校验 `icon.png` 为 512×512 RGBA、`icon.ico` 含 16/24/32/48/64/128/256、`ui/public/siduo.svg` 外部 href 为 0；开发服务器截图确认侧栏显示新舵轮与「司舵」。
 
 ## 回滚
