@@ -190,6 +190,7 @@ import {
   type SessionSnapshot,
 } from "./sessionSnapshots";
 import { createCatalogActions } from "./storeCatalog";
+import { createTerminalTabActions } from "./terminalTabs";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -3408,34 +3409,7 @@ function createState(
       );
     },
 
-    addTerminalTab(tab) {
-      set((state) => ({
-        terminalTabs: [...state.terminalTabs, tab],
-        activeTerminalId: tab.id,
-      }));
-    },
-
-    removeTerminalTab(id) {
-      set((state) => {
-        const index = state.terminalTabs.findIndex((tab) => tab.id === id);
-        const terminalTabs = state.terminalTabs.filter((tab) => tab.id !== id);
-        const activeTerminalId =
-          state.activeTerminalId === id
-            ? (terminalTabs[Math.max(0, index - 1)]?.id ??
-              terminalTabs[0]?.id ??
-              null)
-            : state.activeTerminalId;
-        return { terminalTabs, activeTerminalId };
-      });
-    },
-
-    setActiveTerminalId(id) {
-      set({ activeTerminalId: id });
-    },
-
-    clearTerminalTabs() {
-      set({ terminalTabs: [], activeTerminalId: null });
-    },
+    ...createTerminalTabActions(set),
 
     clearSuggestion() {
       set({ suggestion: null });
