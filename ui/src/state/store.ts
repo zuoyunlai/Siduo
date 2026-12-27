@@ -2969,6 +2969,7 @@ function createState(
         }
         return;
       }
+      const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
       if (status.state === "ready") {
         const threadId = get().currentThreadId;
         if (threadId && get().threadErrors[threadId]) {
@@ -2978,8 +2979,15 @@ function createState(
             return { threadErrors: next };
           });
         }
+        // A ready event while the connection is in the failed state means a
+        // previous init raced the backend startup (cold start) or the last
+        // manual 重连 finished: reconnect instead of keeping the banner.
+        if (get().status === "error") {
+          runtimeKey = key;
+          void get().resetBackend();
+          return;
+        }
       }
-      const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
       if (runtimeKey === null) {
         runtimeKey = key;
         return;

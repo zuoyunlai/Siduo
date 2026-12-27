@@ -18,6 +18,8 @@
 
 ## 方案要点
 
+- `pick_workspace_folder` 使用 `rfd::AsyncFileDialog` 在异步命令中等待，不再在线程上同步阻塞原生对话框；取消返回 `None`，界面据此解除 busy。
+
 整体按四个平面落地，详见设计文档第 5 节；本节只记录实现接口与迁移路径。跨规格引用带规格前缀（如 `external-backend FR-017`）。
 
 ### 1. 运行时平面（FR-001、FR-005、FR-006、FR-017、NFR-002）

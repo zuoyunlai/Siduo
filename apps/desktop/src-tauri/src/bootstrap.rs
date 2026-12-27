@@ -468,6 +468,11 @@ pub fn restart_backend(
         restart_runtime(&state, Some(&file))?;
     } else {
         restart_runtime(&state, None)?;
+        // The bundled restart reuses the bridge (no incarnation bump), but the
+        // UI keys reconnect state on the public generation: without this bump
+        // the event below carries the same runtime key, `applyBackendStatus`
+        // ignores it, and the failure banner survives a successful 重连.
+        state.bump_generation(&active_id);
     }
     // Emitted for both kinds, so an external restart that ended in `error`
     // reaches the UI exactly like a failed select.

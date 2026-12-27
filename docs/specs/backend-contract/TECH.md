@@ -15,6 +15,8 @@
 
 ## 方案要点
 
+- 内置后端冷启动在桥就绪后广播一次 `backend://changed`；`restart_backend` 的内置臂在重启成功后递增公开 generation 再广播（失败路径维持不递增，见既有测试）。界面 `applyBackendStatus` 在「当前连接状态为 error 而新状态为 ready」时无条件走一次重置重连，横幅随之清除。
+
 1. **能力清单（单一事实来源）**
    - 在 `ui/src/backendCapabilities.ts` 的 `CapabilityId` 之上扩展 `DeepCapability` 结构：`{ id, layer, scope, guarantee, bridgeFallback, probe }`，并单独维护 `contractVersion`。
    - 清单以版本化清单文件维护（建议放 `ui/src/`，由脚本校验/生成 Rust 侧可读副本），避免两端手写漂移；Rust 桥只消费 capabilityId 与版本用于握手校验和诊断，不复制业务文案。

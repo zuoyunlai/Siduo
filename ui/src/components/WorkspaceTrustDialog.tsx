@@ -42,8 +42,11 @@ export function WorkspaceTrustDialog({
 
   if (!open) return null;
 
+  // Above plain `app-overlay` (z-50) dialogs: the trust decision must stay
+  // reachable when the folder picker / new-project dialog is up, otherwise
+  // creation hangs on an invisible prompt.
   return (
-    <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
+    <div className="app-overlay fixed inset-0 z-[60] flex items-center justify-center p-6">
       <section
         role="dialog"
         aria-modal="true"

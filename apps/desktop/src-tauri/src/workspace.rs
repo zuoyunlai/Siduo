@@ -2486,11 +2486,15 @@ pub async fn workspace_git_worktrees(
     .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub fn pick_workspace_folder() -> Option<String> {
-    rfd::FileDialog::new()
+/// Async on purpose: the synchronous `rfd::FileDialog` blocks the command
+/// thread without pumping the Windows modal loop, so the picker never showed
+/// and the caller stayed busy forever. `AsyncFileDialog` pumps internally.
+#[tauri::command(async)]
+pub async fn pick_workspace_folder() -> Option<String> {
+    rfd::AsyncFileDialog::new()
         .pick_folder()
-        .map(|path| normalize_workspace_path(&path.to_string_lossy()))
+        .await
+        .map(|handle| normalize_workspace_path(&handle.path().to_string_lossy()))
 }
 
 #[tauri::command]

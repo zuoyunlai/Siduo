@@ -235,6 +235,11 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
             // prefix would double it.
             crate::bootstrap::start_bundled_bridge(&state)?;
             start_preview_proxy(app)?;
+            // The cold start can finish after the WebView attached its
+            // `backend://changed` listener (the window shows while the sidecar
+            // readies). Without this broadcast a UI whose first `init` raced the
+            // bridge stays on the failure banner until a manual restart.
+            crate::bootstrap::emit_backend_changed(app.handle(), &state);
 
             crate::sidecar_events::watch_oauth(
                 app.handle().clone(),
