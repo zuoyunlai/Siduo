@@ -2647,7 +2647,8 @@ mod tests {
 
     /// The other half of (a): the probe's answer for a dial that was **not**
     /// cancelled must not be the cancel sentence, or the arm above proves nothing.
-    /// A refused local port fails fast, so this stays a fast test.
+    /// Uses a non-SSH transport so the spawn fails deterministically instead of
+    /// relying on a local ssh dial finishing inside the probe's 3 s wait.
     #[test]
     fn an_uncancelled_probe_reports_a_failure_and_never_a_cancel() {
         let _gate = test_gate();
@@ -2656,9 +2657,25 @@ mod tests {
         // the run below is genuinely an *uncancelled* dial.
         let _latest = register_test_cancel();
 
-        let view = run_remote_ssh_probe(&dial_transport("127.0.0.1", 1, 1_000), &cancel);
+        // A closed local port is not a deterministic failure: `run_remote_ssh_probe`
+        // counts a child still running after its 3 s wait as connected, and a slow
+        // CI runner can outlast that deadline (observed on windows-latest with
+        // 127.0.0.1:1). A non-SSH transport makes `build_ssh_command` fail on every
+        // attempt without spawning anything.
+        let not_ssh = BackendTransport::Stdio {
+            command: "cmd.exe".to_string(),
+            args: Vec::new(),
+            cwd: ".".to_string(),
+            env_names: Vec::new(),
+        };
+        let view = run_remote_ssh_probe(&not_ssh, &cancel);
 
         assert!(!view.ok);
+        assert_eq!(
+            view.reason.as_deref(),
+            Some("无法启动 SSH 探测"),
+            "a spawn failure must be reported as a failure"
+        );
         assert_ne!(
             view.reason.as_deref(),
             Some("测试已取消"),
