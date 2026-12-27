@@ -125,7 +125,7 @@ export function PermissionDialog({
         {permission.bridgeNotice ? (
           <p
             role="note"
-            className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-200"
+            className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-xs text-warning"
           >
             {permission.bridgeNotice.reason === "destructive-command"
               ? t(

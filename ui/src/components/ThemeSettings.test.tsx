@@ -48,6 +48,7 @@ describe("ThemeSettings", () => {
               background: "oklch(1 0 0)",
               primary: "oklch(0.6 0.1 200)",
               "chart-1": "oklch(0.5 0.1 1)",
+              "unknown-token": "x",
             },
           },
         }),
@@ -61,6 +62,9 @@ describe("ThemeSettings", () => {
     expect(
       document.documentElement.style.getPropertyValue("--font-sans"),
     ).toBe("Inter, system-ui, sans-serif");
+    expect(document.documentElement.style.getPropertyValue("--chart-1")).toBe(
+      "oklch(0.5 0.1 1)",
+    );
     expect(screen.getByText("已应用：Registry")).toBeInTheDocument();
     expect(screen.getByText("已忽略 1 个不支持的变量")).toBeInTheDocument();
   });

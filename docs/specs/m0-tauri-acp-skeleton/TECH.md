@@ -23,6 +23,7 @@
 - 会话更新统一经 transcript 归约，工具调用按 id 去重，`session/load` 重放走同一归约（FR-002、FR-004）。
 - 权限请求只保留一个未决解析器；取消与关闭都以 cancelled 解析（FR-005）。
 - 主题校验按变量前缀白名单与值白名单；递归拒绝任何层级的 `css` / `html` 键；应用前记录并移除旧键（FR-007、NFR-002）。
+- 语义状态色与扩展 token：`ui/src/styles.css` 在 `:root` 与 `.dark` 定义 `--success`、`--warning`、`--info`（及 `-foreground`），并在 `@theme inline` 注册为 `--color-success` 等，Tailwind v4 据此生成 `text-warning`/`bg-success`/`border-info` 等工具类。`ui/src/theme/validate.ts` 的 `COLOR_KEYS` 扩展为包含状态色、`--chart-1..5`、`--sidebar-primary`/`--sidebar-primary-foreground`/`--sidebar-ring`；`--border-width`、`--letter-spacing` 按长度校验，`--tracking-*` 额外接受 `calc(var(--tracking-normal) ± N(em|rem))` 这一固定派生形态，`--shadow-color`/`--shadow-opacity`/`--shadow-blur`/`--shadow-spread`/`--shadow-offset-x`/`--shadow-offset-y` 按各自值形态校验；`--letter-spacing` 由 `apply.ts` 写到 `body.style.letterSpacing`（并随主题移除）。所有提示类组件（保障范围、工作区信任、护栏、会话状态等）的警告/成功/信息色改为语义 token（FR-007、FR-012）。
 - 更新检查的错误文案集中在 `ui/src/update.ts`：文案键与英文条目放在 `ui/src/i18n.ts`，抛出时用 `translate()` 取当前语言，避免错误信息固定为中文（NFR-004）。附件截断标记同理，改走 `t()`。
 - 主题链接抓取的重定向逐跳校验复用 `skill_collection.rs` 的 `redirect_target` 模式：`reqwest` 用 `Policy::none()` 关闭自动跳转，由代码手动跟随并对每一跳校验目标（只允许 https），避免 https 降级到 http 或跳到回环/内网地址（NFR-005）。
 - Markdown 图片：`ui/src/components/MarkdownMessage.tsx` 的 `img` 组件只渲染本地与内联资源，远程 http/https 地址不渲染，与 `ui/src/exportHtml.tsx` 导出侧「Markdown 图片不渲染」的既有策略一致（NFR-006）。

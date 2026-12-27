@@ -2,6 +2,7 @@ import type { ThemeRegistry } from "./types";
 
 let appliedKeys: string[] = [];
 let appliedFont: string | null = null;
+let appliedLetterSpacing: string | null = null;
 
 function removeApplied() {
   for (const key of appliedKeys) {
@@ -11,6 +12,10 @@ function removeApplied() {
   if (appliedFont !== null) {
     document.body.style.removeProperty("font-family");
     appliedFont = null;
+  }
+  if (appliedLetterSpacing !== null) {
+    document.body.style.removeProperty("letter-spacing");
+    appliedLetterSpacing = null;
   }
 }
 
@@ -40,5 +45,11 @@ export function applyTheme(
   if (font) {
     document.body.style.fontFamily = font;
     appliedFont = font;
+  }
+
+  const letterSpacing = variables["--letter-spacing"];
+  if (letterSpacing) {
+    document.body.style.letterSpacing = letterSpacing;
+    appliedLetterSpacing = letterSpacing;
   }
 }

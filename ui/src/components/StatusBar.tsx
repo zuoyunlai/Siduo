@@ -31,9 +31,9 @@ const STATUS_LABEL: Record<ConnectionStatus, string> = {
 };
 
 const STATUS_DOT: Record<ConnectionStatus, string> = {
-  connecting: "bg-amber-500 animate-pulse",
-  ready: "bg-emerald-500",
-  streaming: "bg-sky-500 animate-pulse",
+  connecting: "bg-warning animate-pulse",
+  ready: "bg-success",
+  streaming: "bg-info animate-pulse",
   error: "bg-destructive",
 };
 
@@ -75,9 +75,9 @@ export function StatusBar({
       : percent >= 95
         ? "text-destructive"
         : zone === "critical"
-          ? "text-amber-600 dark:text-amber-400"
+          ? "text-warning"
           : zone === "warning"
-            ? "text-amber-600/80 dark:text-amber-400/80"
+            ? "text-warning/80"
             : "";
   const usageText = usage
     ? `${usage.used.toLocaleString("zh-CN")} / ${usage.size.toLocaleString("zh-CN")}${
@@ -183,7 +183,7 @@ export function StatusBar({
           </button>
         ) : null}
         {zone === "critical" ? (
-          <span className="text-amber-600 dark:text-amber-400">
+          <span className="text-warning">
             {t("上下文较满，建议压缩或新开会话")}
           </span>
         ) : null}
@@ -216,7 +216,7 @@ export function StatusBar({
                 </span>
               </div>
               {contextReport.autoCompactionPending ? (
-                <p className="mt-1 text-amber-600 dark:text-amber-400">
+                <p className="mt-1 text-warning">
                   {t("下一轮将自动压缩")}
                 </p>
               ) : null}

@@ -231,7 +231,7 @@ export function DiagnosticsSettings() {
       ) : null}
 
       {level === "full" ? (
-        <p className="text-xs text-amber-600 dark:text-amber-400">
+        <p className="text-xs text-warning">
           {t("完整报告包含配置与日志，分享前请检查。")}
         </p>
       ) : null}

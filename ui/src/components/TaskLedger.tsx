@@ -21,8 +21,8 @@ const STATUS_LABEL: Record<LedgerTaskStatus, string> = {
 
 const STATUS_DOT: Record<LedgerTaskStatus, string> = {
   pending: "bg-muted-foreground/40",
-  in_progress: "bg-sky-500 animate-pulse",
-  done: "bg-emerald-500",
+  in_progress: "bg-info animate-pulse",
+  done: "bg-success",
   blocked: "bg-destructive",
 };
 

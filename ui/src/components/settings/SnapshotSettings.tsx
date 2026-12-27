@@ -134,7 +134,7 @@ export function SnapshotSettings() {
         </div>
       ) : null}
       {message ? (
-        <p className="text-xs text-emerald-600 dark:text-emerald-400">
+        <p className="text-xs text-success">
           {message}
         </p>
       ) : null}

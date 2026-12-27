@@ -36,10 +36,32 @@ const COLOR_KEYS = new Set([
   "--sidebar-border",
   "--sidebar-accent",
   "--sidebar-accent-foreground",
+  "--sidebar-primary",
+  "--sidebar-primary-foreground",
+  "--sidebar-ring",
+  "--success",
+  "--success-foreground",
+  "--warning",
+  "--warning-foreground",
+  "--info",
+  "--info-foreground",
+  "--chart-1",
+  "--chart-2",
+  "--chart-3",
+  "--chart-4",
+  "--chart-5",
 ]);
 
 const LENGTH_PATTERN = /^\d+(\.\d+)?(rem|px)$/;
 const TRACKING_PATTERN = /^-?\d+(\.\d+)?(em|rem)$/;
+// Ztheme derives the tracking scale from --tracking-normal; only this exact
+// arithmetic form is allowed, never arbitrary calc() expressions.
+const DERIVED_TRACKING_PATTERN =
+  /^calc\(var\(--tracking-normal\) ?([+-]) ?\d+(\.\d+)?(em|rem)\)$/;
+const SHADOW_COLOR_PATTERN =
+  /^(#[0-9a-fA-F]{3,8}|(?:hsl|hsla|oklch|oklab|rgb|rgba)\([^()]*\)|[a-zA-Z]+|var\(--[a-z0-9-]+\))$/;
+const SHADOW_OPACITY_PATTERN = /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/;
+const SHADOW_BASE_LENGTH_PATTERN = /^-?\d+(\.\d+)?(px|rem)?$/;
 const FONT_PATTERN = /^[A-Za-z0-9 _,\-"'.一-鿿]+$/;
 const SHADOW_PATTERN = /^[A-Za-z0-9.%,\s/()-]+$/;
 const FORBIDDEN = /url\(|expression|[;{}<>]/i;
@@ -81,13 +103,15 @@ const SHADOW_BASE_KEYS = new Set([
 ]);
 
 export function isSupportedVariable(name: string): boolean {
-  if (SHADOW_BASE_KEYS.has(name)) return false;
+  if (SHADOW_BASE_KEYS.has(name)) return true;
   return (
     COLOR_KEYS.has(name) ||
     name === "--radius" ||
     name.startsWith("--radius-") ||
     name === "--spacing" ||
     name.startsWith("--spacing-") ||
+    name === "--border-width" ||
+    name === "--letter-spacing" ||
     name === "--tracking" ||
     name.startsWith("--tracking-") ||
     name === "--font" ||
@@ -113,6 +137,41 @@ export function validateVariable(
     return;
   }
 
+  if (name === "--shadow-color") {
+    if (!SHADOW_COLOR_PATTERN.test(value) || value.length > 120 || FORBIDDEN.test(value)) {
+      issues.push(`${path} is not a safe shadow colour`);
+    }
+    return;
+  }
+
+  if (name === "--shadow-opacity") {
+    if (!SHADOW_OPACITY_PATTERN.test(value.trim())) {
+      issues.push(`${path} must be a number between 0 and 1`);
+    }
+    return;
+  }
+
+  if (SHADOW_BASE_KEYS.has(name)) {
+    if (!SHADOW_BASE_LENGTH_PATTERN.test(value.trim())) {
+      issues.push(`${path} must be a px or rem length`);
+    }
+    return;
+  }
+
+  if (name === "--border-width") {
+    if (!LENGTH_PATTERN.test(value)) {
+      issues.push(`${path} must be a rem or px length`);
+    }
+    return;
+  }
+
+  if (name === "--letter-spacing") {
+    if (!TRACKING_PATTERN.test(value)) {
+      issues.push(`${path} must be an em or rem length`);
+    }
+    return;
+  }
+
   if (
     name === "--radius" ||
     name.startsWith("--radius-") ||
@@ -126,7 +185,10 @@ export function validateVariable(
   }
 
   if (name === "--tracking" || name.startsWith("--tracking-")) {
-    if (!TRACKING_PATTERN.test(value)) {
+    if (
+      !TRACKING_PATTERN.test(value) &&
+      !DERIVED_TRACKING_PATTERN.test(value)
+    ) {
       issues.push(`${path} must be an em or rem length`);
     }
     return;

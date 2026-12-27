@@ -44,10 +44,10 @@ function SeverityIcon({ severity }: { severity: DiagnosticSeverity }) {
   }
   if (severity === "warning") {
     return (
-      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" />
     );
   }
-  return <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-sky-500" />;
+  return <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-info" />;
 }
 
 export function FileOutline({
@@ -283,7 +283,7 @@ export function FileOutline({
           {problemCount > 0 ? (
             <div className="border-t border-border">
               <div className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-muted-foreground">
-                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                <AlertTriangle className="h-3.5 w-3.5 text-warning" />
                 <span className="font-medium">{t("问题")}</span>
                 <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-foreground">
                   {problemCount}

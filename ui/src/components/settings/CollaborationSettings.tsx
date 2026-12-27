@@ -178,7 +178,7 @@ export function CollaborationSettings() {
                         stage.status === "failed"
                           ? "text-destructive"
                           : stage.status === "completed"
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-success"
                             : "text-muted-foreground"
                       }
                     >

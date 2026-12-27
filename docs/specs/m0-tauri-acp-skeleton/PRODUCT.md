@@ -37,6 +37,7 @@
 - **FR-009**：浏览器模式必须能通过配对链接连接同一 ACP 端点并看到同一会话。
 - **FR-010**：关闭窗口或应用退出时必须停止 sidecar，端口释放，不留下孤儿进程。
 - **FR-011**：从主题链接导入必须真正拉取到主题 JSON：界面传给桌面端的参数名必须与命令签名一致（Tauri 按 camelCase↔snake_case 对应，参数名本身不得错位）；拉取失败时必须显示失败原因而不是笼统的“无法从链接读取主题”。
+- **FR-012**：主题导入的白名单必须覆盖 Zoder 实际使用的语义 token：除既有表面/品牌/侧栏色外，还接受 `--success`、`--warning`、`--info`（及各自 `-foreground`）、`--chart-1..5`、`--sidebar-primary`/`--sidebar-primary-foreground`/`--sidebar-ring`、`--border-width`、`--letter-spacing`、由 `--tracking-normal` 派生的 `--tracking-*`（仅限该固定 calc 形态）与 `--shadow-*` 基础参数。这些 token 经 Tailwind v4 `@theme inline` 映射为工具类（`bg-warning`、`text-success` 等）；界面中表示警告、成功、信息的提示必须使用语义 token 而非固定色阶，使导入主题能够覆盖。
 - **NFR-001**：API Key 不写入配置文件、日志或界面回显；遥测默认关闭。
 - **NFR-002**：应用主题前必须移除上一次写入的变量；切换明暗时同名变量按预期覆盖。
 - **NFR-003**：模式与模型切换必须通过 ACP 的会话模式与配置项接口完成，配置以服务端响应为准。
@@ -60,6 +61,7 @@
 - **AC-012**（NFR-002）：切换明暗主题后，同名变量取新值且旧变量不残留。
 - **AC-013**（NFR-003）：切换模式或模型时调用对应 ACP 方法，界面以返回的配置项为准更新下拉。
 - **AC-014**（FR-011）：粘贴 ztheme 主题页链接（如 `https://<host>/themes/<slug>`）时解析为 `/r/themes/<slug>` 并成功导入；命令参数名与界面传值一致（跨语言契约测试守住）；拉取失败时错误信息包含具体原因（HTTP 状态、网络错误、URL 非法等）。
+- **AC-015**（FR-012）：导入含 `--warning`、`--success`、`--info`、`--chart-1`、`--sidebar-primary`、`--letter-spacing` 的主题 JSON 后这些变量全部写入根元素且不再出现在 `ignored`；警告/成功/信息提示渲染 `warning`/`success`/`info` 语义类而非 `amber`/`emerald`/`sky` 固定色阶；非法颜色或非法长度仍整体拒绝。
 - **AC-017**（NFR-004）：英文界面下，更新检查超时、更新检查 HTTP 失败、无效版本信息、仅桌面端支持自动更新与附件截断提示均显示英文；`ui/src/i18n.test.ts` 守卫全绿。
 - **AC-018**（NFR-005）：主题链接 302 跳到 http:// 地址或跳到 127.0.0.1 时被抓取拒绝并给出可读错误；跳转到 https 仍可成功；初始地址为本机回环 http 时仍可成功。
 - **AC-019**（NFR-006）：模型输出含远程图片的 Markdown 时，聊天区不发起该图片的网络请求；导出 HTML 同样不渲染远程图片。

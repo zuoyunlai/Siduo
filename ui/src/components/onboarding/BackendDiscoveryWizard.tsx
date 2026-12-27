@@ -513,7 +513,7 @@ export function BackendDiscoveryWizard() {
                           <dt className="text-muted-foreground">{t("形态")}</dt>
                           <dd>{candidate?.surface === "terminal" ? t("终端托管") : t("结构化")}</dd>
                         </dl>
-                        <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">
+                        <p className="mt-2 text-[11px] text-warning">
                           {t("外部后端以当前用户权限运行，不继承 Zoder 的 goose 补丁。")}
                         </p>
                       </>

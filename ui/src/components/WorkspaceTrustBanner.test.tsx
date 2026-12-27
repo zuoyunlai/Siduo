@@ -15,11 +15,11 @@ describe("WorkspaceTrustBanner", () => {
       />,
     );
 
-    expect(
-      screen.getByText(
-        "此工作区未被信任：AGENTS.md、项目技能、hooks、插件与 MCP 不会加载。",
-      ),
-    ).toBeInTheDocument();
+    const message = screen.getByText(
+      "此工作区未被信任：AGENTS.md、项目技能、hooks、插件与 MCP 不会加载。",
+    );
+    expect(message).toBeInTheDocument();
+    expect(message.closest("div")).toHaveClass("text-warning");
   });
 
   it("offers trust and explain actions", () => {

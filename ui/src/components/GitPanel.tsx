@@ -205,11 +205,11 @@ export function GitPanel({ workspace }: { workspace: string }) {
                               key={index}
                               className={
                                 line.startsWith("+")
-                                  ? "block text-emerald-600 dark:text-emerald-400"
+                                  ? "block text-success"
                                   : line.startsWith("-")
                                     ? "block text-destructive"
                                     : line.startsWith("@@")
-                                      ? "block text-sky-600 dark:text-sky-400"
+                                      ? "block text-info"
                                       : "block"
                               }
                             >

@@ -199,7 +199,7 @@ export function ClaudeAgentSettings() {
                 <Field label={t("工具")} value={agent.tools.join(", ")} />
               ) : null}
               {(missingByAgent.get(agent.path) ?? []).length > 0 ? (
-                <span className="text-[11px] text-amber-600 dark:text-amber-400">
+                <span className="text-[11px] text-warning">
                   {t("工具不可用：{names}", {
                     names: (missingByAgent.get(agent.path) ?? []).join("、"),
                   })}

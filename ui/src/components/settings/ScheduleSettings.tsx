@@ -347,12 +347,12 @@ export function ScheduleSettings({
                     {job.cron}
                   </code>
                   {job.paused ? (
-                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+                <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning">
                       {t("已暂停")}
                     </span>
                   ) : null}
                   {job.currentlyRunning ? (
-                    <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] text-sky-700 dark:text-sky-300">
+                    <span className="rounded bg-info/15 px-1.5 py-0.5 text-[10px] text-info">
                       {t("运行中")}
                     </span>
                   ) : null}

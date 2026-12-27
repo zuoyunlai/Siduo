@@ -670,8 +670,8 @@ function AboutSettings() {
         </p>
       ) : null}
       {result?.kind === "available" ? (
-        <div className="rounded-md border border-sky-500/40 bg-sky-500/10 p-3 text-xs">
-          <p className="text-sm font-medium text-sky-700 dark:text-sky-300">
+        <div className="rounded-md border border-info/40 bg-info/10 p-3 text-xs">
+          <p className="text-sm font-medium text-info">
             {t("发现新版本 {version}", { version: result.release.version })}
           </p>
           {getPlatformCapabilities().desktop && result.release.installable ? (
@@ -679,7 +679,7 @@ function AboutSettings() {
               type="button"
               disabled={installing}
               onClick={() => void installUpdate()}
-              className="mt-2 rounded-md border border-sky-500/50 px-2.5 py-1 text-xs text-sky-700 hover:bg-sky-500/10 disabled:opacity-50 dark:text-sky-300"
+                  className="mt-2 rounded-md border border-info/50 px-2.5 py-1 text-xs text-info hover:bg-info/10 disabled:opacity-50"
             >
               {installing ? t("正在下载并安装…") : t("下载并安装")}
             </button>
@@ -693,7 +693,7 @@ function AboutSettings() {
             href={result.release.url}
             target="_blank"
             rel="noreferrer"
-            className="mt-1 inline-block text-sky-600 underline underline-offset-2 dark:text-sky-400"
+            className="mt-1 inline-block text-info underline underline-offset-2"
           >
             {t("查看并下载")}
           </a>
@@ -822,7 +822,7 @@ function AboutSettings() {
           href="https://github.com/zuoyunlai/Zoder"
           target="_blank"
           rel="noreferrer"
-          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+          className="text-info underline underline-offset-2"
         >
           {t("GitHub 仓库")}
         </a>
@@ -830,7 +830,7 @@ function AboutSettings() {
           href="https://github.com/zuoyunlai/Zoder/releases"
           target="_blank"
           rel="noreferrer"
-          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+          className="text-info underline underline-offset-2"
         >
           {t("版本发布")}
         </a>
@@ -838,7 +838,7 @@ function AboutSettings() {
           href="https://github.com/zuoyunlai/Zoder/issues/new/choose"
           target="_blank"
           rel="noreferrer"
-          className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+          className="text-info underline underline-offset-2"
         >
           {t("反馈问题")}
         </a>

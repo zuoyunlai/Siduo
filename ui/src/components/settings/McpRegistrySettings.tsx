@@ -601,7 +601,7 @@ export function McpRegistrySettings() {
             </select>
           </label>
           {importMode === "move" ? (
-            <p role="note" className="text-[11px] text-amber-600 dark:text-amber-400">
+            <p role="note" className="text-[11px] text-warning">
               {t("移动前会备份原配置文件；只删除你勾选的条目。")}
             </p>
           ) : null}
@@ -637,7 +637,7 @@ export function McpRegistrySettings() {
                         {item.origin}
                       </p>
                       {item.hasSecretValues ? (
-                        <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                        <p className="text-[11px] text-warning">
                           {t("包含私密值，仅导入名称，请导入后重新设置值")}
                         </p>
                       ) : null}

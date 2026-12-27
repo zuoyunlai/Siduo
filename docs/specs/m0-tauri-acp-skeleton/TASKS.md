@@ -26,3 +26,4 @@
 - [x] T016 [NFR-004] 在 `ui/src/i18n.test.ts` 补守卫，确保 store 与 update 的用户可见错误文案不会静默失去翻译。
 - [x] T017 [NFR-005] 在 `apps/desktop/src-tauri/src/theme_fetch.rs` 按 `skill_collection.rs` 的模式逐跳校验重定向目标，拒绝 http 降级与回环/内网跳转。
 - [x] T018 [NFR-006] 在 `ui/src/components/MarkdownMessage.tsx` 对图片 src 做 scheme 校验，远程图片不渲染，与 `ui/src/exportHtml.tsx` 的导出策略一致。
+- [x] T019 [FR-012] 在 `ui/src/styles.css` 增加 `--success`/`--warning`/`--info` 语义 token 与 `@theme inline` 映射；扩展 `ui/src/theme/validate.ts` 白名单（状态色、chart、sidebar-primary/ring、border-width、letter-spacing、shadow 基础参数）与 `apply.ts` 的 letter-spacing 应用；把提示与状态组件从字面 `amber`/`emerald`/`sky` 改为语义 token，并补对应测试。

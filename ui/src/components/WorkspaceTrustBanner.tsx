@@ -21,7 +21,7 @@ export function WorkspaceTrustBanner({
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center gap-3 border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-800 dark:text-amber-200"
+      className="flex flex-wrap items-center gap-3 border-b border-warning/40 bg-warning/10 px-4 py-2 text-sm text-warning"
     >
       <AlertTriangle className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1" title={workspace}>
@@ -30,14 +30,14 @@ export function WorkspaceTrustBanner({
       <button
         type="button"
         onClick={() => void onTrust()}
-        className="shrink-0 rounded-md border border-amber-500/50 px-2 py-1 text-xs"
+        className="shrink-0 rounded-md border border-warning/50 px-2 py-1 text-xs"
       >
         {t("信任此工作区")}
       </button>
       <button
         type="button"
         onClick={onExplain}
-        className="shrink-0 rounded-md border border-amber-500/50 px-2 py-1 text-xs"
+        className="shrink-0 rounded-md border border-warning/50 px-2 py-1 text-xs"
       >
         {t("查看说明")}
       </button>

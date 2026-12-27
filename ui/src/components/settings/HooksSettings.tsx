@@ -103,7 +103,7 @@ export function HooksSettings() {
                 <span className="font-medium">{hook.event}</span>
                 {!hookEventKnown(hook.event) ? (
                   <span
-                    className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                    className="rounded border border-warning/40 px-1.5 py-0.5 text-xs text-warning"
                     title="不是 Claude Code 已知事件名"
                   >
                     未知事件
@@ -111,7 +111,7 @@ export function HooksSettings() {
                 ) : !hookEventFired(hook.event) ? (
                   hookEventApplicable(hook.event) ? (
                     <span
-                      className="rounded border border-amber-500/40 px-1.5 py-0.5 text-xs text-amber-600 dark:text-amber-400"
+                      className="rounded border border-warning/40 px-1.5 py-0.5 text-xs text-warning"
                       title="该事件由 Claude Code 定义，但 Zoder 的后端不会触发"
                     >
                       未触发

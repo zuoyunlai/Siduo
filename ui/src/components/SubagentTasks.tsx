@@ -28,7 +28,7 @@ export function SubagentTasks({ progress }: { progress: SubagentProgress }) {
       <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-muted">
         <span
           className={`block h-full rounded-full ${
-            progress.failed > 0 ? "bg-amber-500" : "bg-emerald-500"
+            progress.failed > 0 ? "bg-warning" : "bg-success"
           }`}
           style={{ width: `${percent}%` }}
         />

@@ -593,7 +593,7 @@ export function WorkspaceTree({
         {open && node.truncated ? (
           <p
             role="status"
-            className="text-xs text-amber-600 dark:text-amber-400"
+            className="text-xs text-warning"
             style={{ paddingLeft: (depth + 1) * 12 + 8 }}
           >
             {t("条目过多，此目录仅显示部分结果")}
@@ -712,7 +712,7 @@ export function WorkspaceTree({
         </>
       ) : null}
       {rootNode.truncated ? (
-        <p role="status" className="px-2 text-xs text-amber-600 dark:text-amber-400">
+        <p role="status" className="px-2 text-xs text-warning">
           {t("条目过多，此目录仅显示部分结果")}
         </p>
       ) : null}

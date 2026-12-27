@@ -57,6 +57,18 @@ const PATTERNS: Array<{
     format: (subject) => `${subject} 不是安全的阴影值`,
   },
   {
+    pattern: /^(.*) is not a safe shadow colour$/,
+    format: (subject) => `${subject} 不是安全的阴影颜色`,
+  },
+  {
+    pattern: /^(.*) must be a number between 0 and 1$/,
+    format: (subject) => `${subject} 必须是 0 到 1 之间的数`,
+  },
+  {
+    pattern: /^(.*) must be a px or rem length$/,
+    format: (subject) => `${subject} 必须是 px 或 rem 长度`,
+  },
+  {
     pattern: /^(.*) must be a string$/,
     format: (subject) => `${subject} 必须是字符串`,
   },

@@ -948,12 +948,12 @@ export function SkillSettings() {
           )}
         </p>
         {changedCount > 0 ? (
-          <p className="text-amber-600 dark:text-amber-400">
+          <p className="text-warning">
             {t("{count} 个技能已修改", { count: changedCount })}
           </p>
         ) : null}
         {missingCount > 0 ? (
-          <p className="text-amber-600 dark:text-amber-400">
+          <p className="text-warning">
             {t("{count} 个锁定技能已缺失", { count: missingCount })}
           </p>
         ) : null}
@@ -1045,7 +1045,7 @@ export function SkillSettings() {
                   ) : null}
                   {missingTools.length > 0 ? (
                     <span
-                      className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400"
+                      className="rounded bg-warning/15 px-1.5 py-0.5 text-[10px] text-warning"
                       title={missingTools.join("\n")}
                     >
                       {t("工具不可用：{names}", {

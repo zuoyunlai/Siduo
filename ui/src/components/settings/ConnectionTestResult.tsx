@@ -34,7 +34,7 @@ export function ConnectionTestResult({
       <p
         className={
           view.ok
-            ? "text-emerald-600 dark:text-emerald-400"
+            ? "text-success"
             : "text-destructive"
         }
       >

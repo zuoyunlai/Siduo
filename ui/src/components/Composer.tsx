@@ -957,7 +957,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <span
                       className={
                         tokens >= ATTACHMENT_TOKEN_WARN
-                          ? "shrink-0 text-amber-600 dark:text-amber-400"
+                          ? "shrink-0 text-warning"
                           : "shrink-0 text-muted-foreground"
                       }
                     >

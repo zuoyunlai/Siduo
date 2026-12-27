@@ -2146,7 +2146,7 @@ export default function App() {
                     setSettingsSection("about");
                     setSettingsOpen(true);
                   }}
-                  className="shrink-0 rounded-full border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-700 dark:text-sky-300"
+                  className="shrink-0 rounded-full border border-info/40 bg-info/10 px-2 py-0.5 text-[11px] text-info"
                 >
                   {t("新版本 {version}", {
                     version: availableRelease.version,

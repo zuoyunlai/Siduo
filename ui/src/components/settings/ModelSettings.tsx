@@ -194,7 +194,7 @@ export function ModelSettings() {
       {!activeManagesProviders ? (
         <p
           role="note"
-          className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+          className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
         >
           {t("当前活动后端的模型与凭据由该后端自行配置，不受下方设置影响。")}
         </p>
@@ -950,7 +950,7 @@ export function ModelSettings() {
               <span className="flex min-w-0 items-center gap-2">
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${
-                    provider.hasKey ? "bg-emerald-500" : "bg-muted-foreground/40"
+                    provider.hasKey ? "bg-success" : "bg-muted-foreground/40"
                   }`}
                 />
                 <span className="truncate text-sm font-medium">

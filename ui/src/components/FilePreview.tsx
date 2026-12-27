@@ -635,7 +635,7 @@ export function FilePreview({
           {editing ? (
             <>
               {dirty ? (
-                <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[11px] text-amber-700 dark:text-amber-300">
+                  <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning">
                   {t("未保存")}
                 </span>
               ) : null}
@@ -831,7 +831,7 @@ export function FilePreview({
         </p>
       ) : null}
       {saved && !editing ? (
-        <p className="px-3 py-1 text-xs text-emerald-600 dark:text-emerald-400">
+        <p className="px-3 py-1 text-xs text-success">
           {t("已保存")}
         </p>
       ) : null}

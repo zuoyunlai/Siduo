@@ -343,7 +343,7 @@ export function CollaborationDialog({
               <span>{t("共享同一工作区")}</span>
             </label>
             {needsWorktreeWarning ? (
-              <p className="text-xs text-amber-600 dark:text-amber-400">
+              <p className="text-xs text-warning">
                 {t("共享工作区会有并发修改风险。")}
               </p>
             ) : null}

@@ -70,4 +70,41 @@ describe("validateTheme", () => {
       cssVars: { dark: { "--shadow-lg": "0 0 2px url(x)" } },
     });
   });
+
+  it("accepts status semantic colours and extended theme tokens", () => {
+    expect(() =>
+      validateTheme({
+        cssVars: {
+          light: {
+            "--success": "oklch(0.6 0.14 160)",
+            "--warning": "oklch(0.7 0.15 70)",
+            "--info": "oklch(0.6 0.13 240)",
+            "--chart-3": "oklch(0.55 0.22 263)",
+            "--sidebar-primary": "oklch(0.5 0.1 200)",
+            "--sidebar-ring": "oklch(0.7 0.1 200)",
+            "--border-width": "1px",
+            "--letter-spacing": "0em",
+            "--shadow-color": "hsl(88 22% 35% / 0.15)",
+            "--shadow-opacity": "0.15",
+            "--shadow-blur": "2px",
+            "--shadow-spread": "0px",
+            "--shadow-offset-x": "3px",
+            "--shadow-offset-y": "3px",
+          },
+        },
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects unsafe shadow colour or malformed shadow parameters", () => {
+    expectInvalid({
+      cssVars: { light: { "--shadow-color": "url(x)" } },
+    });
+    expectInvalid({
+      cssVars: { light: { "--shadow-opacity": "1.5" } },
+    });
+    expectInvalid({
+      cssVars: { light: { "--shadow-blur": "4em" } },
+    });
+  });
 });

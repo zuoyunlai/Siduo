@@ -15,10 +15,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
-function isDerivedTracking(name: string, value: string): boolean {
-  return name.startsWith("--tracking-") && value.trim().startsWith("calc(");
-}
-
 export function normalizeTheme(input: unknown): ThemeImportResult {
   if (!isRecord(input)) {
     throw new ThemeValidationError(["theme must be an object"]);
@@ -57,11 +53,6 @@ export function normalizeTheme(input: unknown): ThemeImportResult {
         issues.push(`cssVars.${section}.${name} must be a string`);
         continue;
       }
-      if (isDerivedTracking(name, value)) {
-        ignored.add(name);
-        continue;
-      }
-
       const valueIssues: string[] = [];
       validateVariable(name, value, `cssVars.${section}.${name}`, valueIssues);
       if (valueIssues.length > 0) {

@@ -59,7 +59,7 @@ export function GuardrailBanner({
       className={`mx-4 mt-3 flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-xs ${
         critical
           ? "border-destructive/40 bg-destructive/10 text-destructive"
-          : "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+          : "border-warning/40 bg-warning/10 text-warning"
       }`}
     >
       <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

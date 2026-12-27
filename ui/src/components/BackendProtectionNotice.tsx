@@ -104,11 +104,14 @@ export function BackendProtectionNotice({ kind }: { kind?: string }) {
       (entry) => entry.state === "full",
     );
   const Icon = fullForBundled ? ShieldCheck : ShieldAlert;
+  const tone = fullForBundled
+    ? "border-success/40 bg-success/10 text-success"
+    : "border-warning/40 bg-warning/10 text-warning";
   return (
     <section
       role="note"
       aria-label={t("后端保障范围")}
-      className="mx-3 mt-2 mb-2 flex items-start gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      className={`mx-3 mt-2 mb-2 flex items-start gap-2 rounded-md border px-3 py-2 text-xs ${tone}`}
     >
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <div className="space-y-0.5">

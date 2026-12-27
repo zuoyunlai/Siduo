@@ -199,8 +199,8 @@ export function BackendTrustDialog({
           )}
         </p>
 
-        <div className="mt-3 space-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs">
-          <p className="font-medium text-amber-700 dark:text-amber-300">
+        <div className="mt-3 space-y-1 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+          <p className="font-medium text-warning">
             {t(
               "外部智能体以你的身份运行，不受 Zoder 的工作区信任与命令策略保护。",
             )}
@@ -217,8 +217,8 @@ export function BackendTrustDialog({
             <span
               className={`rounded border px-1.5 py-0.5 text-xs ${
                 test?.confirmed
-                  ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
-                  : "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                  ? "border-success/40 text-success"
+                  : "border-warning/40 text-warning"
               }`}
             >
               {test === null
@@ -776,7 +776,7 @@ function BackendFormDialog({
                         })}
                   </p>
                   {missingDependencies.length > 0 ? (
-                    <p className="text-amber-700 dark:text-amber-300">
+                    <p className="text-warning">
                       {t("缺少：{dependencies}。请先安装后再选择该预设。", {
                         dependencies: missingDependencies
                           .map((token) => PRESET_DEPENDENCY_LABELS[token])
@@ -805,7 +805,7 @@ function BackendFormDialog({
                     href={selectedPreset.sourceUrl}
                     target="_blank"
                     rel="noreferrer noopener"
-                    className="text-sky-600 underline underline-offset-2 dark:text-sky-400"
+                    className="text-info underline underline-offset-2"
                   >
                     {t("来源")}
                   </a>
@@ -850,7 +850,7 @@ function BackendFormDialog({
           {kind === "stdio" || kind === "terminal" ? (
             <>
               {kind === "terminal" ? (
-                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-[11px] text-muted-foreground">
+                <p className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-[11px] text-muted-foreground">
                   {t(
                     "终端托管后端没有结构化 ACP：将在可见终端中运行，不支持审批卡、能力探测与工具卡。",
                   )}
@@ -1434,7 +1434,7 @@ export function BackendSettings(): ReactElement {
                   {t("预装")}
                 </span>
                 {activeId === builtinId ? (
-                  <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] text-emerald-600 dark:text-emerald-400">
+                  <span className="rounded border border-success/40 px-1.5 py-0.5 text-[11px] text-success">
                     {t("活动中")}
                   </span>
                 ) : null}
@@ -1494,7 +1494,7 @@ export function BackendSettings(): ReactElement {
                       {transportLabel(profile.transport)}
                     </span>
                     {active ? (
-                      <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400">
+                      <span className="rounded border border-success/40 px-1.5 py-0.5 text-[11px] font-normal text-success">
                         {t("活动中")}
                       </span>
                     ) : null}

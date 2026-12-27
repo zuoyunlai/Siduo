@@ -121,7 +121,7 @@ function ToolCallCardComponent({
   const outcomeTone =
     outcome?.code === "tool_error" || outcome?.code === "parse_error"
       ? "border-destructive/40 text-destructive"
-      : "border-amber-500/40 text-amber-600 dark:text-amber-400";
+      : "border-warning/40 text-warning";
   // Only a tool that has not finished yet can still be allowed up front; on a
   // completed or failed card the button reads like a pending approval.
   const alwaysAllow =

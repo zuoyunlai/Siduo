@@ -111,7 +111,7 @@ export function SpecPanel({
           </span>
         ) : null}
         {summary.product.clarifications > 0 ? (
-          <span className="flex shrink-0 items-center gap-1 rounded bg-amber-500/10 px-1.5 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">
+          <span className="flex shrink-0 items-center gap-1 rounded bg-warning/10 px-1.5 py-0.5 text-[10px] text-warning">
             <AlertTriangle className="h-3 w-3" />
             {t("待澄清 {count}", { count: summary.product.clarifications })}
           </span>
@@ -499,7 +499,7 @@ function TaskRow({
         className="flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left hover:bg-accent"
       >
         {task.checked ? (
-          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-success" />
         ) : (
           <Circle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         )}

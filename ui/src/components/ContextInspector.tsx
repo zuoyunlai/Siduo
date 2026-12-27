@@ -189,7 +189,7 @@ export function ContextInspector({
             </p>
           ) : null}
           {report.autoCompactionPending ? (
-            <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
+            <p className="mb-3 text-xs text-warning">
               {t("下一轮将自动压缩")}
             </p>
           ) : null}

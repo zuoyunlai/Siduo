@@ -177,7 +177,7 @@ export function ElicitationDialog({
         ) : null}
 
         {!isForm ? (
-          <p className="mt-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+          <p className="mt-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
             {t("该表单需要在浏览器中完成，当前版本暂不支持")}
           </p>
         ) : (
@@ -189,7 +189,7 @@ export function ElicitationDialog({
                 return (
                   <p
                     key={name}
-                    className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300"
+                    className="rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
                   >
                     {t("不支持的表单类型：{type}", {
                       type: property.type ?? "unknown",

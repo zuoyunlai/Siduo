@@ -30,6 +30,7 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     render(<BackendProtectionNotice kind="stdio" />);
     const notice = screen.getByRole("note", { name: "后端保障范围" });
     expect(notice).toHaveClass("mt-2");
+    expect(notice).toHaveClass("text-warning");
     expect(notice.textContent).toContain("桥基线（所有后端）：");
     expect(notice.textContent).toContain("MCP 凭据在桥内解析且不写入日志");
     expect(notice.textContent).toContain("方法级审计");
@@ -49,6 +50,7 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     });
     render(<BackendProtectionNotice kind="bundled" />);
     const notice = screen.getByRole("note", { name: "后端保障范围" });
+    expect(notice).toHaveClass("text-success");
     expect(notice.textContent).toContain("桥基线（所有后端）：");
     expect(notice.textContent).toContain("完整（内置 goose 进程内）：");
     expect(notice.textContent).toContain("工作区信任");
@@ -64,6 +66,7 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     });
     render(<BackendProtectionNotice kind="bundled" />);
     const notice = screen.getByRole("note", { name: "后端保障范围" });
+    expect(notice).toHaveClass("text-warning");
     expect(notice.textContent).toContain("内置 goose 未声明深度契约");
     expect(notice.textContent).toContain("桥层部分：");
     expect(notice.textContent).toContain("不可用：");

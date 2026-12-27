@@ -250,7 +250,7 @@ function RemoteWorkspacePanel(): ReactElement {
             {t("配置到远程后端的 SSH 连接")}
           </p>
           {remoteState === "connected" ? (
-            <p className="mt-1 truncate font-mono text-xs text-emerald-600 dark:text-emerald-400">
+            <p className="mt-1 truncate font-mono text-xs text-success">
               {connectedName ? `${connectedName} · ${remotePath}` : remotePath}
             </p>
           ) : (
@@ -370,12 +370,12 @@ function RemoteWorkspacePanel(): ReactElement {
                         SSH
                       </span>
                       {isConnected ? (
-                        <span className="rounded border border-emerald-500/40 px-1.5 py-0.5 text-[11px] font-normal text-emerald-600 dark:text-emerald-400">
+                        <span className="rounded border border-success/40 px-1.5 py-0.5 text-[11px] font-normal text-success">
                           {t("已连接")}
                         </span>
                       ) : null}
                       {profile.trustedHash ? null : (
-                        <span className="rounded border border-amber-500/40 px-1.5 py-0.5 text-[11px] font-normal text-amber-600 dark:text-amber-400">
+                        <span className="rounded border border-warning/40 px-1.5 py-0.5 text-[11px] font-normal text-warning">
                           {t("需要确认信任")}
                         </span>
                       )}
@@ -444,7 +444,7 @@ function RemoteWorkspacePanel(): ReactElement {
                           setError(null);
                           setTrust(profile);
                         }}
-                        className="rounded-md border border-amber-500/40 px-2 py-0.5 text-xs text-amber-600 hover:text-foreground disabled:opacity-50 dark:text-amber-400"
+                        className="rounded-md border border-warning/40 px-2 py-0.5 text-xs text-warning hover:text-foreground disabled:opacity-50"
                       >
                         {t("确认信任")}
                       </button>

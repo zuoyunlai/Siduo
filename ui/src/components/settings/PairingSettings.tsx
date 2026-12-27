@@ -270,7 +270,7 @@ export function PairingSettings() {
       {pairingLink ? (
         <>
           {readOnlyLink ? (
-            <p className="text-xs text-amber-600 dark:text-amber-400">
+            <p className="text-xs text-warning">
               {t("只读链接：对方可以查看会话，不能发送或审批。")}
             </p>
           ) : null}
@@ -374,7 +374,7 @@ export function PairingSettings() {
             )}
           </p>
           {localControl.running && localControl.readOnly ? (
-            <p className="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
+            <p className="mt-1 text-xs text-success">
               {t("只读模式已启用")}
             </p>
           ) : null}

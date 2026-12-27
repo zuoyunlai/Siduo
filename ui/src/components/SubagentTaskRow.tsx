@@ -10,8 +10,8 @@ export const TASK_LABEL: Record<SubagentTaskStatus, string> = {
 
 export const TASK_DOT: Record<SubagentTaskStatus, string> = {
   pending: "bg-muted-foreground/40",
-  running: "bg-sky-500 animate-pulse",
-  completed: "bg-emerald-500",
+  running: "bg-info animate-pulse",
+  completed: "bg-success",
   failed: "bg-destructive",
 };
 

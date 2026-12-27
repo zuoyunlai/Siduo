@@ -62,4 +62,20 @@ describe("applyTheme", () => {
 
     expect(document.body.style.fontFamily).toBe("Inter, system-ui, sans-serif");
   });
+
+  it("applies and clears letter-spacing from the theme", () => {
+    applyTheme(
+      {
+        cssVars: {
+          light: { "--letter-spacing": "0.02em" },
+          dark: { "--letter-spacing": "-0.01em" },
+        },
+      },
+      "light",
+    );
+    expect(document.body.style.letterSpacing).toBe("0.02em");
+
+    applyTheme({ cssVars: { light: {} } }, "light");
+    expect(document.body.style.letterSpacing).toBe("");
+  });
 });

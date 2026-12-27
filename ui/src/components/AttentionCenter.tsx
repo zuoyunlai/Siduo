@@ -28,9 +28,9 @@ const KIND_LABEL: Record<AttentionKind, string> = {
 };
 
 const KIND_TONE: Record<AttentionKind, string> = {
-  permission: "text-amber-600 dark:text-amber-400",
-  elicitation: "text-sky-600 dark:text-sky-400",
-  done: "text-emerald-600 dark:text-emerald-400",
+  permission: "text-warning",
+  elicitation: "text-info",
+  done: "text-success",
   error: "text-destructive",
 };
 
@@ -372,7 +372,7 @@ export function AttentionCenter({
                                   t(attentionTitleKey(item.kind))}
                               </span>
                               {!item.read ? (
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-sky-500" />
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-info" />
                               ) : null}
                             </span>
                             <span className="block truncate text-xs text-muted-foreground">

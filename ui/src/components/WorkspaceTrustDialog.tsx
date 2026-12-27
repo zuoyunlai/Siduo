@@ -84,7 +84,7 @@ export function WorkspaceTrustDialog({
         </div>
 
         {error ? (
-          <p role="alert" className="mt-3 text-xs text-red-600 dark:text-red-400">
+          <p role="alert" className="mt-3 text-xs text-destructive">
             {t("保存信任设置失败：{message}", { message: error })}
           </p>
         ) : null}

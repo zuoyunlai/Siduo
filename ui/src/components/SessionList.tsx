@@ -271,19 +271,19 @@ export function SessionList({
   } {
     const kinds = attentionBySession[sessionId] ?? [];
     if (kinds.includes("permission")) {
-      return { tone: "bg-amber-500", label: t("等待审批") };
+      return { tone: "bg-warning", label: t("等待审批") };
     }
     if (kinds.includes("elicitation")) {
-      return { tone: "bg-sky-500", label: t("等待输入") };
+      return { tone: "bg-info", label: t("等待输入") };
     }
     if (sessionId === streamingId || runningIds.includes(sessionId)) {
-      return { tone: "bg-sky-500", label: t("生成中") };
+      return { tone: "bg-info", label: t("生成中") };
     }
     if (kinds.includes("error")) {
       return { tone: "bg-destructive", label: t("出错") };
     }
     if (kinds.includes("done")) {
-      return { tone: "bg-emerald-500", label: t("已完成") };
+      return { tone: "bg-success", label: t("已完成") };
     }
     return { tone: "bg-muted-foreground/50", label: t("空闲") };
   }
@@ -581,7 +581,7 @@ export function SessionList({
                               {kinds.includes("permission") ? (
                                 <ShieldCheck
                                   aria-label={t("等待审批")}
-                                  className="h-3.5 w-3.5 shrink-0 text-amber-500"
+                                  className="h-3.5 w-3.5 shrink-0 text-warning"
                                 />
                               ) : kinds.includes("elicitation") ? (
                                 <MessageSquare
@@ -591,7 +591,7 @@ export function SessionList({
                               ) : runningIds.includes(session.sessionId) ? (
                                 <Loader2
                                   aria-label={t("生成中")}
-                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-sky-500"
+                                  className="h-3.5 w-3.5 shrink-0 animate-spin text-info"
                                 />
                               ) : kinds.includes("error") ? (
                                 <AlertTriangle
@@ -601,7 +601,7 @@ export function SessionList({
                               ) : kinds.includes("done") ? (
                                 <CheckCircle2
                                   aria-label={t("已完成")}
-                                  className="h-3.5 w-3.5 shrink-0 text-emerald-500"
+                                  className="h-3.5 w-3.5 shrink-0 text-success"
                                 />
                               ) : (
                                 <MessageSquare className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -610,13 +610,13 @@ export function SessionList({
                                 {title}
                               </span>
                               {copiedId === session.sessionId ? (
-                                <span className="shrink-0 text-xs text-emerald-600 dark:text-emerald-400">
+                                <span className="shrink-0 text-xs text-success">
                                   {t("已复制")}
                                 </span>
                               ) : null}
                               {isPinned ? (
                                 <Star
-                                  className="h-3 w-3 shrink-0 text-amber-500 transition-opacity group-hover:opacity-0"
+                                  className="h-3 w-3 shrink-0 text-warning transition-opacity group-hover:opacity-0"
                                   fill="currentColor"
                                 />
                               ) : null}
@@ -677,7 +677,7 @@ export function SessionList({
                                 onClick={() => togglePin(session.sessionId)}
                                 className={`rounded p-1 hover:text-foreground ${
                                   isPinned
-                                    ? "text-amber-500"
+                                    ? "text-warning"
                                     : "text-muted-foreground"
                                 }`}
                               >

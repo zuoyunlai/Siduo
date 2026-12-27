@@ -46,6 +46,9 @@ describe("GuardrailBanner", () => {
     const callbacks = renderBanner(contextWarning);
 
     expect(screen.getByText(/上下文已用 72%/)).toBeInTheDocument();
+    expect(screen.getByText(/上下文已用 72%/).closest("div")).toHaveClass(
+      "text-destructive",
+    );
     fireEvent.click(screen.getByRole("button", { name: "压缩上下文" }));
     expect(callbacks.onCompact).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "新建会话" }));
@@ -57,9 +60,9 @@ describe("GuardrailBanner", () => {
   it("renders a session budget warning with estimated costs", () => {
     renderBanner(sessionWarning, { estimated: true });
 
-    expect(
-      screen.getByText(/本会话成本 \$1\.20，已达预算 \$1\.00/),
-    ).toBeInTheDocument();
+    const message = screen.getByText(/本会话成本 \$1\.20，已达预算 \$1\.00/);
+    expect(message).toBeInTheDocument();
+    expect(message.closest("div")).toHaveClass("text-warning");
     expect(screen.getByText(/估算/)).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "压缩上下文" }),

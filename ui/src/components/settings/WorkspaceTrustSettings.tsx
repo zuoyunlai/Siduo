@@ -113,8 +113,8 @@ export function WorkspaceTrustSettings() {
                   <span
                     className={`shrink-0 rounded border px-1.5 py-0.5 text-xs ${
                       trusted
-                        ? "border-emerald-500/40 text-emerald-600 dark:text-emerald-400"
-                        : "border-amber-500/40 text-amber-600 dark:text-amber-400"
+                        ? "border-success/40 text-success"
+                        : "border-warning/40 text-warning"
                     }`}
                   >
                     {trusted ? t("已信任") : t("未信任")}
