@@ -50,7 +50,7 @@ import {
 } from "../attachments";
 import { resolveBootstrap, usableAcpUrl, type Bootstrap } from "../bootstrap";
 import { forgetBranchSeed, recordBranchSeed } from "../branchSeeds";
-import { loadQueued, saveQueued } from "../queued";
+import { saveQueued } from "../queued";
 import { publishLocalEvent } from "../localEvents";
 import {
   addAttentionItem,
@@ -189,6 +189,7 @@ import { createHandoffPreviewActions } from "./handoffPreview";
 import { createAttentionReadActions } from "./attentionActions";
 import { createSideChatActions } from "./sideChat";
 import { createPermissionActions } from "./permissionActions";
+import { createPromptQueue } from "./promptQueue";
 import { registerConnectionNotifications } from "./connectionNotifications";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
@@ -663,7 +664,22 @@ function createState(
   }
 
   const pendingSteerMessages = new Set<string>();
-  const queuedBySession = loadQueued();
+  const {
+    queuedBySession,
+    syncQueued,
+    queuedKey,
+    enqueueMessage,
+    takeQueued,
+    drainQueue,
+  } = createPromptQueue({
+    get,
+    set,
+    backendScope,
+    scopedKey,
+    activeRunBySession,
+    promptNow: (text, attachments) => promptNow(text, attachments),
+  });
+
   const sessionSnapshots = new Map<string, SessionSnapshot>();
   /**
    * Replays captured while `openSession` reloads a session whose view was
@@ -701,11 +717,6 @@ function createState(
     });
   }
 
-  function syncQueued() {
-    const id = get().currentId;
-    set({ queued: id ? (queuedBySession.get(queuedKey(id))?.length ?? 0) : 0 });
-    saveQueued(queuedBySession);
-  }
   const idleWaiters = new Map<string, Set<() => void>>();
   const loadingSessions = new Map<string, Promise<void>>();
   const replayCaptures = new Map<string, TranscriptItem[]>();
@@ -865,39 +876,6 @@ function createState(
       notifyIdle(sessionId);
     }
     await awaitIdle(sessionId, 5000);
-  }
-
-  function enqueueMessage(
-    sessionId: string,
-    text: string,
-    attachments: PromptAttachment[],
-    backendId: string = backendScope(),
-  ) {
-    const key = queuedKey(sessionId, backendId);
-    const pending = queuedBySession.get(key) ?? [];
-    pending.push({ text, attachments });
-    queuedBySession.set(key, pending);
-    syncQueued();
-    set({ notice: "已加入队列，本轮结束后发送" });
-  }
-
-  function takeQueued(sessionId: string) {
-    const key = queuedKey(sessionId);
-    const pending = queuedBySession.get(key);
-    const next = pending?.shift();
-    if (pending && pending.length === 0) {
-      queuedBySession.delete(key);
-    }
-    syncQueued();
-    return next ?? null;
-  }
-
-  async function drainQueue(sessionId: string) {
-    if (get().currentId !== sessionId) return;
-    if (get().status === "streaming") return;
-    if (activeRunBySession.has(scopedKey(sessionId))) return;
-    const next = takeQueued(sessionId);
-    if (next) await promptNow(next.text, next.attachments);
   }
 
   function stopNotice(response: unknown): string | null {
@@ -1544,19 +1522,6 @@ function createState(
    * backends never share running, run, queue or capture state. */
   function scopedKey(sessionId: string, backendId: string = backendScope()): string {
     return `${backendId}:${sessionId}`;
-  }
-
-  function queuedKey(
-    sessionId: string,
-    backendId: string = backendScope(),
-  ): string {
-    const key = scopedKey(sessionId, backendId);
-    if (!queuedBySession.has(key) && queuedBySession.has(sessionId)) {
-      const legacy = queuedBySession.get(sessionId);
-      queuedBySession.delete(sessionId);
-      if (legacy) queuedBySession.set(key, legacy);
-    }
-    return key;
   }
 
   /** Stable Zoder thread id for an ACP session on a backend (defaults active). */
