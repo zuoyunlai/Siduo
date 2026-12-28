@@ -560,6 +560,50 @@ type WorkspaceTrustDecision = WorkspaceTrust | "cancelled";
 
 let trustResolver: ((decision: WorkspaceTrustDecision) => void) | null = null;
 
+/** One collaboration stage registered in the unified Task/Dispatch engine. */
+interface ActiveCollaborationStageTask {
+  index: number;
+  taskId: string;
+  dispatchId: string;
+  task?: unknown;
+  started: boolean;
+  finished: boolean;
+  cancelled: boolean;
+}
+
+/** A stage worktree that must be removed once the stage turn ends. */
+interface ActiveCollaborationWorktree {
+  baseWorkspace: string;
+  path: string;
+  removed: boolean;
+}
+
+/**
+ * The collaboration run currently driving the store. Used by the synchronous
+ * `cancelCollaboration` action so cancellation is immediate and does not wait
+ * for an in-flight `send()` to return.
+ */
+interface ActiveCollaborationRun {
+  runId: string;
+  run: CollaborationRun;
+  stages: ActiveCollaborationStageTask[];
+  worktrees: ActiveCollaborationWorktree[];
+  currentIndex: number;
+  originalBackendId: string;
+  baseWorkspace: string;
+}
+
+let activeCollaboration: ActiveCollaborationRun | null = null;
+
+async function cancelCollaborationTask(taskId: string): Promise<void> {
+  try {
+    const core = await import("@tauri-apps/api/core");
+    await core.invoke("orchestration_collaboration_cancel", { taskId });
+  } catch (error) {
+    logError("collaboration-task-cancel", error);
+  }
+}
+
 function createState(
   set: SetState,
   get: GetState,
@@ -2591,6 +2635,7 @@ function createState(
         `阶段 ${ROLE_LABEL_KEYS[issue.role]} 的后端 ${issue.backendId || "(未选择)"} 不可用：${reason}`,
       );
     }
+    const originalBackendId = backendScope();
     const previousRuns = loadCollaborationRuns();
     const code = `${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
     const runId = `collab-${code}`;
@@ -2611,6 +2656,93 @@ function createState(
     };
     collaborationAbort = false;
     collaborationRunning = true;
+    const activeTrack: ActiveCollaborationRun = {
+      runId,
+      run,
+      stages: [],
+      worktrees: [],
+      currentIndex: -1,
+      originalBackendId,
+      baseWorkspace,
+    };
+    activeCollaboration = activeTrack;
+
+    /** Mark running/pending stages cancelled and cancel a registered task. */
+    async function settleCancelled(
+      tracked?: ActiveCollaborationStageTask,
+    ): Promise<void> {
+      for (const stageResult of run.stages) {
+        if (stageResult.status === "running") {
+          stageResult.status = "cancelled";
+          if (stageResult.finishedAt === undefined) {
+            stageResult.finishedAt = Date.now();
+          }
+        } else if (stageResult.status === "pending") {
+          stageResult.status = "cancelled";
+        }
+      }
+      if (
+        tracked &&
+        tracked.started &&
+        !tracked.finished &&
+        !tracked.cancelled
+      ) {
+        tracked.cancelled = true;
+        try {
+          await core.invoke("orchestration_collaboration_cancel", {
+            taskId: tracked.taskId,
+          });
+        } catch (error) {
+          logError("collaboration-task-cancel", error);
+        }
+      }
+      saveCollaborationRun(run);
+    }
+
+    /**
+     * Remove a stage worktree after its turn has ended. The backend command
+     * requires the base workspace to be active, so sync it back first; any
+     * failure is logged and never changes the stage result.
+     */
+    async function removeStageWorktree(
+      entry: ActiveCollaborationWorktree,
+    ): Promise<void> {
+      if (entry.removed) return;
+      try {
+        if (
+          normalizeWorkspacePath(get().workspace) !==
+          normalizeWorkspacePath(entry.baseWorkspace)
+        ) {
+          await setActiveWorkspace(entry.baseWorkspace);
+        }
+      } catch (error) {
+        logError("collaboration-worktree-workspace", error);
+      }
+      try {
+        await core.invoke("workspace_git_worktree_remove", {
+          workspace: entry.baseWorkspace,
+          path: entry.path,
+        });
+      } catch (error) {
+        logError("collaboration-worktree-remove", error);
+      }
+      entry.removed = true;
+    }
+
+    async function finishStageTask(
+      tracked: ActiveCollaborationStageTask,
+      outcome: "succeeded" | "failed",
+      resultText: string,
+    ): Promise<void> {
+      await core.invoke("orchestration_collaboration_finish", {
+        taskId: tracked.taskId,
+        dispatchId: tracked.dispatchId,
+        outcome,
+        result: resultText,
+      });
+      tracked.finished = true;
+    }
+
     let topError: string | undefined;
     try {
       const firstBackend = input.backendIds[0] ?? "";
@@ -2636,12 +2768,7 @@ function createState(
       let previousArtifact: CollaborationArtifact | undefined;
       for (let index = 0; index < input.template.stages.length; index += 1) {
         if (collaborationAbort) {
-          for (let rest = index; rest < run.stages.length; rest += 1) {
-            if (run.stages[rest].status === "pending") {
-              run.stages[rest].status = "cancelled";
-            }
-          }
-          saveCollaborationRun(run);
+          await settleCancelled();
           break;
         }
         const stage = input.template.stages[index];
@@ -2649,6 +2776,9 @@ function createState(
         result.status = "running";
         result.startedAt = Date.now();
         saveCollaborationRun(run);
+        activeTrack.currentIndex = index;
+        let stageWorktree: ActiveCollaborationWorktree | null = null;
+        let tracked: ActiveCollaborationStageTask | undefined;
         try {
           const stageBackend = stage?.backendId;
           if (!stageBackend) throw new Error("请为每个阶段选择后端");
@@ -2676,6 +2806,12 @@ function createState(
               "workspace_git_worktree_create",
               { workspace: baseWorkspace, name },
             );
+            stageWorktree = {
+              baseWorkspace,
+              path: stageWorkspace,
+              removed: false,
+            };
+            activeTrack.worktrees.push(stageWorktree);
             await get().setWorkspace(stageWorkspace);
           }
           const threadId = `${runId}-${index}`;
@@ -2744,17 +2880,53 @@ function createState(
                 }
               : undefined,
           );
+          if (collaborationAbort) {
+            await settleCancelled(tracked);
+            break;
+          }
+          const taskId = `${runId}-${index}`;
+          const dispatchId = `${taskId}-d1`;
+          tracked = {
+            index,
+            taskId,
+            dispatchId,
+            started: false,
+            finished: false,
+            cancelled: false,
+          };
+          activeTrack.stages.push(tracked);
+          const requested = stage.model
+            ? JSON.stringify({ backendId: stageBackend, model: stage.model })
+            : null;
+          const effective = stage.model
+            ? JSON.stringify({ backendId: stageBackend, model: stage.model })
+            : null;
+          let task: unknown;
+          try {
+            task = await core.invoke("orchestration_collaboration_start", {
+              taskId,
+              dispatchId,
+              parentThreadId,
+              spec: prompt,
+              backendId: stageBackend,
+              threadId,
+              requested,
+              effective,
+            });
+          } catch (error) {
+            logError("collaboration-task-start", error);
+            throw error;
+          }
+          tracked.task = task;
+          tracked.started = true;
+          if (collaborationAbort) {
+            await settleCancelled(tracked);
+            break;
+          }
           const before = get().items.length;
           await get().send(prompt);
           if (collaborationAbort) {
-            result.status = "cancelled";
-            result.finishedAt = Date.now();
-            for (let rest = index + 1; rest < run.stages.length; rest += 1) {
-              if (run.stages[rest].status === "pending") {
-                run.stages[rest].status = "cancelled";
-              }
-            }
-            saveCollaborationRun(run);
+            await settleCancelled(tracked);
             break;
           }
           if (get().status === "error" || get().error) {
@@ -2778,23 +2950,78 @@ function createState(
           result.artifacts = [artifact];
           result.output = truncateForHandoff(assistant);
           result.tokens = get().usageBySession[sessionId]?.turn?.total ?? 0;
+          await finishStageTask(tracked, "succeeded", result.output);
+          if (collaborationAbort) {
+            await settleCancelled(tracked);
+            break;
+          }
           result.status = "completed";
           result.finishedAt = Date.now();
           previousOutput = assistant;
           previousArtifact = artifact;
           saveCollaborationRun(run);
         } catch (error) {
+          const message = errorMessage(error);
+          if (collaborationAbort || String(result.status) === "cancelled") {
+            await settleCancelled(tracked);
+            break;
+          }
+          if (
+            tracked &&
+            tracked.started &&
+            !tracked.finished &&
+            !tracked.cancelled
+          ) {
+            try {
+              await finishStageTask(tracked, "failed", message);
+            } catch (finishError) {
+              logError("collaboration-task-finish", finishError);
+              tracked.finished = true;
+            }
+          }
           result.status = "failed";
-          result.error = errorMessage(error);
+          result.error = message;
           result.finishedAt = Date.now();
           topError = result.error;
           saveCollaborationRun(run);
           break;
+        } finally {
+          if (stageWorktree) await removeStageWorktree(stageWorktree);
         }
       }
       return topError ? { run, error: topError } : { run };
     } finally {
-      collaborationRunning = false;
+      try {
+        for (const worktree of activeTrack.worktrees) {
+          if (!worktree.removed) await removeStageWorktree(worktree);
+        }
+      } finally {
+        try {
+          if (originalBackendId && backendScope() !== originalBackendId) {
+            try {
+              await core.invoke("backend_select", {
+                id: originalBackendId,
+              });
+              await get().resetBackend();
+            } catch (error) {
+              logError("collaboration-restore-backend", error);
+            }
+          }
+          if (
+            normalizeWorkspacePath(get().workspace) !==
+            normalizeWorkspacePath(baseWorkspace)
+          ) {
+            try {
+              await get().setWorkspace(baseWorkspace);
+            } catch (error) {
+              logError("collaboration-restore-workspace", error);
+            }
+          }
+        } finally {
+          collaborationRunning = false;
+          if (activeCollaboration?.run === run) activeCollaboration = null;
+        }
+      }
     }
   }
 
@@ -3417,6 +3644,29 @@ function createState(
 
     cancelCollaboration() {
       collaborationAbort = true;
+      if (collaborationRunning && activeCollaboration) {
+        const active = activeCollaboration;
+        const cancelledAt = Date.now();
+        for (const stageResult of active.run.stages) {
+          if (stageResult.status === "running") {
+            stageResult.status = "cancelled";
+            stageResult.finishedAt = cancelledAt;
+          } else if (stageResult.status === "pending") {
+            stageResult.status = "cancelled";
+          }
+        }
+        saveCollaborationRun(active.run);
+        for (const stageTask of active.stages) {
+          if (
+            stageTask.started &&
+            !stageTask.finished &&
+            !stageTask.cancelled
+          ) {
+            stageTask.cancelled = true;
+            void cancelCollaborationTask(stageTask.taskId);
+          }
+        }
+      }
       void get().cancel();
     },
 

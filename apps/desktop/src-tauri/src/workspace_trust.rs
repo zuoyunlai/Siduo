@@ -614,6 +614,12 @@ mod tests {
                 "spawn_blocking",
             ),
             (
+                "workspace_git_worktree_remove",
+                command_body(&workspace, "pub async fn workspace_git_worktree_remove("),
+                "require_trusted_workspace",
+                "spawn_blocking",
+            ),
+            (
                 "library_remove",
                 command_body(&library, "pub fn library_remove("),
                 "require_trusted_library_workspace",

@@ -2225,6 +2225,198 @@ mod tests {
 
         fs::remove_dir_all(root).ok();
     }
+
+    fn init_git_workspace(root: &Path) {
+        let git = |args: &[&str]| {
+            let output = crate::platform::quiet_command("git")
+                .arg("-C")
+                .arg(root)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "audit@siduo.invalid"]);
+        git(&["config", "user.name", "audit"]);
+        fs::write(root.join("base.txt"), "base\n").unwrap();
+        git(&["add", "base.txt"]);
+        git(&["commit", "-q", "-m", "base"]);
+    }
+
+    fn create_worktree_for_test(root: &Path, name: &str) -> String {
+        let path = worktree_path_for(root, name).unwrap();
+        let path_text = path.to_string_lossy().into_owned();
+        let branch = format!("siduo/{name}");
+        let output = crate::platform::quiet_command("git")
+            .arg("-C")
+            .arg(root)
+            .args(["worktree", "add", "-b", &branch, &path_text])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git worktree add failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        path_text
+    }
+
+    #[test]
+    fn removes_created_worktree_and_treats_missing_as_cleaned() {
+        let root = temp_workspace();
+        init_git_workspace(&root);
+        let root_text = root.to_str().unwrap();
+        let worktree = create_worktree_for_test(&root, "lane1");
+        assert!(Path::new(&worktree).is_dir());
+
+        remove_worktree_blocking(root_text, &worktree).unwrap();
+        assert!(!Path::new(&worktree).exists());
+        // Only the worktree is removed; its branch stays for inspection.
+        let branches = run_git(
+            &root,
+            &["branch", "--list", "siduo/lane1"],
+            GIT_READ_DEADLINE,
+        )
+        .unwrap();
+        assert!(branches.contains("siduo/lane1"), "{branches}");
+        let listed = run_git(
+            &root,
+            &["worktree", "list", "--porcelain"],
+            GIT_READ_DEADLINE,
+        )
+        .unwrap();
+        assert!(!listed.contains("lane1"), "{listed}");
+
+        // Repeated removal is idempotent via prune.
+        remove_worktree_blocking(root_text, &worktree).unwrap();
+        assert!(!Path::new(&worktree).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn worktree_remove_prunes_when_worktree_never_existed() {
+        let root = temp_workspace();
+        init_git_workspace(&root);
+        let missing = worktree_path_for(&root, "ghost")
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        remove_worktree_blocking(root.to_str().unwrap(), &missing).unwrap();
+        assert!(!root.join(".worktrees").exists());
+        remove_worktree_blocking(root.to_str().unwrap(), &missing).unwrap();
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn worktree_remove_cleans_stale_directory_without_registration() {
+        let root = temp_workspace();
+        init_git_workspace(&root);
+        let stale = worktree_path_for(&root, "stale").unwrap();
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("leftover.txt"), "x").unwrap();
+        remove_worktree_blocking(root.to_str().unwrap(), stale.to_str().unwrap()).unwrap();
+        assert!(!stale.exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_worktree_removal_paths_outside_dot_worktrees() {
+        let root = temp_workspace();
+        init_git_workspace(&root);
+        let root_text = root.to_str().unwrap();
+        let outside = root
+            .parent()
+            .unwrap()
+            .join(format!("siduo-wt-outside-{}", std::process::id()));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "keep").unwrap();
+
+        let rejected = vec![
+            String::new(),
+            ".worktrees/lane1".to_string(),
+            root.join("base.txt").to_string_lossy().into_owned(),
+            root.join("src").to_string_lossy().into_owned(),
+            root.to_string_lossy().into_owned(),
+            root.join(".worktrees").to_string_lossy().into_owned(),
+            root.join(".worktrees")
+                .join("..")
+                .join("escape")
+                .to_string_lossy()
+                .into_owned(),
+            root.join("other")
+                .join("lane1")
+                .to_string_lossy()
+                .into_owned(),
+            root.join(".worktrees")
+                .join("bad\nname")
+                .to_string_lossy()
+                .into_owned(),
+            root.join(".worktrees")
+                .join("..evil")
+                .to_string_lossy()
+                .into_owned(),
+            outside
+                .join(".worktrees")
+                .join("lane1")
+                .to_string_lossy()
+                .into_owned(),
+        ];
+        for path in rejected {
+            assert!(
+                remove_worktree_blocking(root_text, &path).is_err(),
+                "must reject {path:?}"
+            );
+        }
+        assert!(outside.join("keep.txt").exists());
+        assert!(root.join("base.txt").exists());
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_dot_worktrees_reparse_point_escape() {
+        let root = temp_workspace();
+        init_git_workspace(&root);
+        let outside = root
+            .parent()
+            .unwrap()
+            .join(format!("siduo-wt-junction-{}", std::process::id()));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.txt"), "keep").unwrap();
+        let link = root.join(".worktrees");
+        let created = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !created {
+            fs::remove_dir_all(&outside).ok();
+            fs::remove_dir_all(&root).ok();
+            return;
+        }
+        let target = link.join("lane1");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("keep.txt"), "keep").unwrap();
+        let error =
+            remove_worktree_blocking(root.to_str().unwrap(), target.to_string_lossy().as_ref())
+                .unwrap_err();
+        assert!(error.contains("无法移除工作树"), "{error}");
+        assert!(target.join("keep.txt").exists());
+        assert!(outside.join("keep.txt").exists());
+        fs::remove_dir(&link).ok();
+        fs::remove_dir_all(&outside).ok();
+        fs::remove_dir_all(&root).ok();
+    }
 }
 
 #[tauri::command]
@@ -2715,6 +2907,163 @@ pub async fn workspace_git_worktree_create(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Lexically accepts only `<workspace>/.worktrees/<valid name>` and returns
+/// the validated target directory. Reparse-point/symlink checks happen before
+/// any git or filesystem mutation.
+fn worktree_remove_target(workspace: &Path, path: &str) -> Result<PathBuf, String> {
+    if path.trim().is_empty() || path.contains('\0') {
+        return Err("工作树路径无效".to_string());
+    }
+    if workspace.as_os_str().is_empty() {
+        return Err("工作区路径无效".to_string());
+    }
+    let candidate = Path::new(path);
+    if !candidate.is_absolute() {
+        return Err("工作树路径必须是绝对路径".to_string());
+    }
+    if candidate
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+    {
+        return Err("工作树路径不能包含 ..".to_string());
+    }
+    let relative = candidate
+        .strip_prefix(workspace)
+        .map_err(|_| "只能移除工作区 .worktrees 下的工作树".to_string())?;
+    let components: Vec<Component> = relative.components().collect();
+    let name = match components.as_slice() {
+        [Component::Normal(dir), Component::Normal(name)]
+            if *dir == std::ffi::OsStr::new(".worktrees") =>
+        {
+            name.to_str()
+                .ok_or_else(|| "工作树名称无效".to_string())?
+                .to_string()
+        }
+        _ => return Err("只允许移除 <workspace>/.worktrees/<名称>".to_string()),
+    };
+    worktree_path_for(workspace, &name)
+}
+
+fn is_reparse_or_symlink(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_type().is_symlink()
+            || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+/// Removes one app-managed worktree under `<workspace>/.worktrees/<name>`
+/// (FR-010). Only the worktree is removed; its branch is kept for inspection.
+/// A missing directory or registration is treated as already cleaned via
+/// `git worktree prune`, making repeated removal idempotent.
+fn remove_worktree_blocking(workspace: &str, path: &str) -> Result<(), String> {
+    let root = Path::new(workspace);
+    let target = worktree_remove_target(root, path)?;
+    let root_canonical = root
+        .canonicalize()
+        .map_err(|error| format!("无法移除工作树：{error}"))?;
+    let worktrees_dir = root_canonical.join(".worktrees");
+
+    let dir_exists = match std::fs::symlink_metadata(&worktrees_dir) {
+        Ok(metadata) => {
+            if is_reparse_or_symlink(&metadata) || !metadata.is_dir() {
+                return Err("无法移除工作树：.worktrees 不是普通目录".to_string());
+            }
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("无法移除工作树：{error}")),
+    };
+    let target_exists = match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if is_reparse_or_symlink(&metadata) || !metadata.is_dir() {
+                return Err("无法移除工作树：目标不是普通目录".to_string());
+            }
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(format!("无法移除工作树：{error}")),
+    };
+    if target_exists {
+        if !dir_exists {
+            return Err("无法移除工作树：.worktrees 目录不存在".to_string());
+        }
+        // Re-resolve via the verified non-reparse parent and require the
+        // canonical target to stay inside `<workspace>/.worktrees`.
+        let canonical = target
+            .canonicalize()
+            .map_err(|error| format!("无法移除工作树：{error}"))?;
+        let file_name = target
+            .file_name()
+            .ok_or_else(|| "无法移除工作树：目标路径无效".to_string())?;
+        let expected = worktrees_dir
+            .join(file_name)
+            .canonicalize()
+            .map_err(|error| format!("无法移除工作树：{error}"))?;
+        if crate::workspace_trust::normalize_key(&canonical)
+            != crate::workspace_trust::normalize_key(&expected)
+        {
+            return Err("无法移除工作树：路径逃出工作区工作树目录".to_string());
+        }
+    }
+
+    let registered = run_git(
+        root,
+        &["worktree", "list", "--porcelain"],
+        GIT_READ_DEADLINE,
+    )
+    .map(|output| parse_worktrees(&output))
+    .map_err(|error| format!("无法移除工作树：{error}"))?;
+    let target_key = crate::workspace_trust::normalize_key(&target);
+    let is_registered = registered
+        .iter()
+        .any(|entry| crate::workspace_trust::normalize_key(Path::new(entry)) == target_key);
+
+    if !is_registered || !target_exists {
+        run_git(root, &["worktree", "prune"], GIT_MUTATE_DEADLINE)
+            .map_err(|error| format!("无法移除工作树：{error}"))?;
+        if target_exists && !is_registered {
+            // Registration is already gone but a directory remains under
+            // `.worktrees`; remove the stale directory with the guarded deleter.
+            delete_path(&root_canonical, &target)
+                .map_err(|error| format!("无法移除工作树：{error}"))?;
+        }
+        return Ok(());
+    }
+
+    let path_text = target.to_string_lossy().into_owned();
+    run_git(
+        root,
+        &["worktree", "remove", "--force", &path_text],
+        GIT_MUTATE_DEADLINE,
+    )
+    .map_err(|error| format!("无法移除工作树：{error}"))?;
+    Ok(())
+}
+
+/// Removes an app-managed worktree under `<workspace>/.worktrees/<name>`
+/// (FR-010). Paths outside that shape, reparse points and symlink escapes are
+/// rejected before any git command runs.
+#[tauri::command]
+pub async fn workspace_git_worktree_remove(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    path: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    require_trusted_workspace(&state, &workspace)?;
+    require_active_workspace(&state, &workspace)?;
+    tauri::async_runtime::spawn_blocking(move || remove_worktree_blocking(&workspace, &path))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

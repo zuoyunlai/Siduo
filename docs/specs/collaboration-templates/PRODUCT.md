@@ -39,6 +39,10 @@
 - **NFR-003**：所有新增用户可见文案走 `t()` 中英文成对；键盘可达、焦点管理与主题变量符合现有设置/对话框约定。
 - **NFR-004**：模板与结果存储必须版本化、设大小上限、损坏不崩溃并降级；并发写入经串行化与原子替换。
 
+- **FR-009**（2026-12-28 修订）：协作运行的每个阶段必须同时登记到统一编排 Task/Dispatch 引擎（`orchestration.json`）：阶段开始前调用 `orchestration_collaboration_start(taskId, dispatchId, parentThreadId, spec, backendId, threadId, requested, effective)` 创建 dispatched 任务（`taskId = <runId>-<stageIndex>`，`dispatchId = <taskId>-d1`，parentThreadId 为协作运行父线程，threadId 为阶段线程）；阶段成功/失败调用 `orchestration_collaboration_finish(taskId, dispatchId, outcome, result)` 提交结果；取消阶段调用 `orchestration_collaboration_cancel(taskId)` 将任务置 canceled；引擎写入失败时该阶段失败，不得只在 localStorage 中推进。MCP `task_status` 必须能看到协作阶段任务与状态，MCP `task_cancel` 通过既有 `thread_interrupt` 机制中断阶段回合。
+- **FR-010**（2026-12-28 修订）：worktree 隔离的协作阶段完成后（成功、失败或取消）必须清理其阶段工作树：调用新增命令 `workspace_git_worktree_remove(workspace, path)`（仅允许 `<workspace>/.worktrees/<合法名称>` 内的路径，需本地作用域/受信任/活动工作区，`git worktree remove --force` 并 prune；不存在视为已清理）；清理失败只记日志不掩盖阶段结果。分支可保留供检查，但不得留下悬挂工作树目录。
+- **FR-011**（2026-12-28 修订）：协作运行结束（成功/失败/取消）必须在 `finally` 恢复运行前的全局选择：若运行期间切换了活动后端，切回启动时的后端并重新初始化（`backend_select` + `resetBackend`）；若工作区被阶段切换改变，恢复到启动时的基础工作区；恢复失败只记录日志。`cancelCollaboration()` 必须立即生效：设置中止标记、立即取消当前阶段回合（`cancel()` 触发 `session/cancel`）、把当前运行记录中 running 阶段与后续 pending 阶段立即标为 `cancelled` 并保存、对已登记的任务调用 `orchestration_collaboration_cancel`，不得等待阶段 `send()` 自然返回后才体现取消。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：默认模板包含三个阶段；任一阶段未选择后端时创建按钮禁用；可用后端列表不包含未信任、未启用或未允许被委派的后端。
@@ -53,6 +57,10 @@
 - **AC-010**（NFR-004）：模板与结果存储带版本与大小上限；写入损坏 JSON 后读取不崩溃；并发保存不丢失更新。
 - **AC-011**（FR-007）：完成一个三阶段运行后每个阶段结果都带 `artifacts[0]`，其 `artifactId`、`sha256`、`bytes` 与输出一致；执行阶段提示包含来源角色、线程与 artifactId 的归属且位于不可信引用块内；同角色再次运行得到新 `artifactId` 且 `supersedes` 指向上一版；构造与接收方同源的产物时不会出现在其输入集合中。
 - **AC-012**（FR-008）：选择一个不存在/未信任/终端托管/SSH 阶段后端时，创建运行在启动任何进程与创建 worktree 之前失败并指出阶段；第二阶段失败后第一阶段结果与产物仍可读，第三阶段保持 `pending`。
+
+- **AC-013**（FR-009）：运行一个三阶段协作模板时，`orchestration_collaboration_start` 在第 1/2/3 阶段各调用一次且参数（taskId/dispatchId/parentThreadId/spec/backendId/threadId）正确；成功阶段调 `finish(outcome=succeeded)` 且 result 为阶段输出，失败阶段调 `finish(outcome=failed)` 并保留已完成阶段；`orchestration_list`（或 mock 断言）中任务状态与运行记录一致；引擎 start 失败时阶段失败且不发送该阶段提示。
+- **AC-014**（FR-010）：worktree 隔离运行时每阶段创建的 worktree 在阶段结束（含失败/取消）后调用 `workspace_git_worktree_remove`；清理失败被捕获只记日志、阶段结果仍成功；共享工作区模式不调用 worktree remove；Rust 测试验证只允许 `.worktrees/<name>` 下路径、越界/不存在处理与 git worktree 实际移除。
+- **AC-015**（FR-011）：运行前活动后端为 A、阶段切换到 B 时，运行结束或取消后恢复为 A（`backend_select A` + `resetBackend`）；阶段用 `setWorkspace` 切到 worktree 后结束恢复基础工作区；`cancelCollaboration()` 立即把运行中与后续阶段标为 cancelled、保存记录并调用 `cancel()` 与 `orchestration_collaboration_cancel`，旧阶段的迟到返回不覆盖已取消状态、不启动后续阶段。
 
 ## 成功标准
 

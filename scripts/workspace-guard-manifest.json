@@ -90,6 +90,7 @@
     "workspace_git_log": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_git_status": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_git_worktree_create": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace","require_trusted","require_trusted_workspace"]},
+    "workspace_git_worktree_remove": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace","require_trusted","require_trusted_workspace"]},
     "workspace_git_worktrees": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_set_active": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_trust_status": {"file":"workspace_trust.rs","requires":["require_local_scope"]},

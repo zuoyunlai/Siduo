@@ -1558,6 +1558,125 @@ fn short_quote(value: &str, max_chars: usize) -> String {
     text
 }
 
+/// Creates the orchestration task + dispatch for one collaboration stage
+/// (FR-009). The parent thread and stage thread are upserted by the UI before
+/// the stage starts; the creation helper only validates identifiers and never
+/// reads `thread_store`. Stages run serially, so the default delegation limits
+/// (which count non-terminal children of the parent and currently dispatched
+/// tasks) admit one active stage at a time without rejecting a long run.
+#[allow(clippy::too_many_arguments)]
+pub fn collaboration_start(
+    root: &Path,
+    task_id: &str,
+    dispatch_id: &str,
+    parent_thread_id: &str,
+    spec: &str,
+    backend_id: &str,
+    thread_id: &str,
+    requested: Option<String>,
+    effective: Option<String>,
+) -> Result<Task, String> {
+    let idempotency_key = format!("{task_id}:{dispatch_id}");
+    create_dispatched_task_limited(
+        root,
+        task_id,
+        spec,
+        Some(parent_thread_id.to_string()),
+        None,
+        Vec::new(),
+        dispatch_id,
+        backend_id,
+        thread_id,
+        &idempotency_key,
+        requested,
+        effective,
+        &crate::thread_store::now_iso(),
+        &DelegateLimits::default(),
+    )?;
+    load(root)?
+        .tasks
+        .into_iter()
+        .find(|task| task.task_id == task_id)
+        .ok_or_else(|| format!("任务不存在：{task_id}"))
+}
+
+/// Records the terminal outcome of a collaboration stage dispatch (FR-009).
+/// Completion replay and non-dispatched rejection keep `complete_dispatch`'s
+/// existing contract.
+pub fn collaboration_finish(
+    root: &Path,
+    task_id: &str,
+    dispatch_id: &str,
+    outcome: &str,
+    result: Option<String>,
+) -> Result<Task, String> {
+    let outcome = match outcome {
+        "succeeded" => DispatchOutcome::Succeeded,
+        "failed" => DispatchOutcome::Failed,
+        _ => return Err("outcome 只能是 succeeded 或 failed".to_string()),
+    };
+    complete_dispatch(
+        root,
+        task_id,
+        dispatch_id,
+        outcome,
+        result,
+        &crate::thread_store::now_iso(),
+    )
+}
+
+/// Cancels an unfinished collaboration stage task (FR-009); terminal tasks
+/// surface `cancel_task`'s existing error.
+pub fn collaboration_cancel(root: &Path, task_id: &str) -> Result<Task, String> {
+    cancel_task(root, task_id, &crate::thread_store::now_iso())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn orchestration_collaboration_start(
+    task_id: String,
+    dispatch_id: String,
+    parent_thread_id: String,
+    spec: String,
+    backend_id: String,
+    thread_id: String,
+    requested: Option<String>,
+    effective: Option<String>,
+) -> Result<Task, String> {
+    collaboration_start(
+        &crate::data_root()?,
+        &task_id,
+        &dispatch_id,
+        &parent_thread_id,
+        &spec,
+        &backend_id,
+        &thread_id,
+        requested,
+        effective,
+    )
+}
+
+#[tauri::command]
+pub fn orchestration_collaboration_finish(
+    task_id: String,
+    dispatch_id: String,
+    outcome: String,
+    result: Option<String>,
+) -> Result<Task, String> {
+    collaboration_finish(
+        &crate::data_root()?,
+        &task_id,
+        &dispatch_id,
+        &outcome,
+        result,
+    )
+}
+
+#[tauri::command]
+pub fn orchestration_collaboration_cancel(task_id: String) -> Result<Task, String> {
+    collaboration_cancel(&crate::data_root()?, &task_id)
+}
+
 #[tauri::command]
 pub fn orchestration_list() -> Result<OrchestrationFile, String> {
     load(&crate::data_root()?)
@@ -3068,5 +3187,363 @@ mod tests {
         assert_eq!(load(&root2).unwrap().tasks.len(), 1);
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(root2).ok();
+    }
+
+    fn upsert_collaboration_thread(
+        root: &Path,
+        thread_id: &str,
+        backend_id: &str,
+        relation: crate::thread_store::ThreadRelation,
+        parent_thread_id: Option<&str>,
+    ) {
+        let thread = crate::thread_store::SiduoThread {
+            thread_id: thread_id.to_string(),
+            backend_id: backend_id.to_string(),
+            acp_session_id: Some(format!("session-{thread_id}")),
+            workspace: "C:\\work".to_string(),
+            workspace_scope: "local".to_string(),
+            host_id: "local".to_string(),
+            title: format!("thread {thread_id}"),
+            relation,
+            parent_thread_id: parent_thread_id.map(str::to_string),
+            permission_mode: None,
+            isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            handoff: None,
+            created_at: "1".to_string(),
+            updated_at: "1".to_string(),
+        };
+        crate::thread_store::upsert(root, thread).unwrap();
+    }
+
+    #[test]
+    fn collaboration_start_creates_dispatched_task_and_dispatch_for_stage() {
+        let root = temp_root("collab-start");
+        upsert_collaboration_thread(
+            &root,
+            "run-1",
+            "bundled",
+            crate::thread_store::ThreadRelation::Main,
+            None,
+        );
+        upsert_collaboration_thread(
+            &root,
+            "stage-1-1",
+            "claude-code",
+            crate::thread_store::ThreadRelation::Delegated,
+            Some("run-1"),
+        );
+        let task = collaboration_start(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "run-1",
+            "阶段 1 提示",
+            "claude-code",
+            "stage-1-1",
+            Some("{\"model\":\"requested\"}".to_string()),
+            Some("{\"model\":\"effective\"}".to_string()),
+        )
+        .unwrap();
+        assert_eq!(task.task_id, "run-1-1");
+        assert_eq!(task.status, TaskStatus::Dispatched);
+        assert_eq!(task.spec, "阶段 1 提示");
+        assert_eq!(task.parent_thread_id.as_deref(), Some("run-1"));
+        assert_eq!(task.context_id, "run-1");
+        assert_eq!(task.current_dispatch_id.as_deref(), Some("run-1-1-d1"));
+
+        // orchestration_list / orchestration_changes read through load().
+        let file = load(&root).unwrap();
+        assert_eq!(file.tasks, vec![task]);
+        assert_eq!(file.dispatches.len(), 1);
+        let dispatch = &file.dispatches[0];
+        assert_eq!(dispatch.dispatch_id, "run-1-1-d1");
+        assert_eq!(dispatch.task_id, "run-1-1");
+        assert_eq!(dispatch.backend_id, "claude-code");
+        assert_eq!(dispatch.thread_id, "stage-1-1");
+        assert_eq!(dispatch.attempt, 1);
+        assert_eq!(dispatch.idempotency_key, "run-1-1:run-1-1-d1");
+        assert_eq!(
+            dispatch.requested.as_deref(),
+            Some("{\"model\":\"requested\"}")
+        );
+        assert_eq!(
+            dispatch.effective.as_deref(),
+            Some("{\"model\":\"effective\"}")
+        );
+        assert!(dispatch.outcome.is_none());
+        let changes = changes_since(&root, 0).unwrap();
+        assert!(changes.reset);
+        assert_eq!(changes.tasks.len(), 1);
+        assert_eq!(changes.dispatches.len(), 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn collaboration_finish_records_succeeded_and_failed_outcomes() {
+        let root = temp_root("collab-finish");
+        upsert_collaboration_thread(
+            &root,
+            "run-1",
+            "bundled",
+            crate::thread_store::ThreadRelation::Main,
+            None,
+        );
+        upsert_collaboration_thread(
+            &root,
+            "stage-1-1",
+            "claude-code",
+            crate::thread_store::ThreadRelation::Delegated,
+            Some("run-1"),
+        );
+        collaboration_start(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "run-1",
+            "阶段 1",
+            "claude-code",
+            "stage-1-1",
+            None,
+            None,
+        )
+        .unwrap();
+        let done = collaboration_finish(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "succeeded",
+            Some("阶段输出".to_string()),
+        )
+        .unwrap();
+        assert_eq!(done.status, TaskStatus::Completed);
+        assert_eq!(done.result.as_deref(), Some("阶段输出"));
+        assert_eq!(done.consecutive_failures, 0);
+        let file = load(&root).unwrap();
+        assert_eq!(file.dispatches[0].outcome, Some(DispatchOutcome::Succeeded));
+
+        // Completion replay is idempotent: the first outcome/result wins.
+        let replay = collaboration_finish(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "succeeded",
+            Some("其他".to_string()),
+        )
+        .unwrap();
+        assert_eq!(replay.status, TaskStatus::Completed);
+        assert_eq!(replay.result.as_deref(), Some("阶段输出"));
+
+        // Serial next stage under the same parent is admitted, then fails.
+        collaboration_start(
+            &root,
+            "run-1-2",
+            "run-1-2-d1",
+            "run-1",
+            "阶段 2",
+            "codex",
+            "stage-1-2",
+            None,
+            None,
+        )
+        .unwrap();
+        let failed = collaboration_finish(
+            &root,
+            "run-1-2",
+            "run-1-2-d1",
+            "failed",
+            Some("失败输出".to_string()),
+        )
+        .unwrap();
+        assert_eq!(failed.status, TaskStatus::Failed);
+        assert_eq!(failed.failure_reason.as_deref(), Some("worker_done_failed"));
+        let file = load(&root).unwrap();
+        let dispatch = file
+            .dispatches
+            .iter()
+            .find(|dispatch| dispatch.dispatch_id == "run-1-2-d1")
+            .unwrap();
+        assert_eq!(dispatch.outcome, Some(DispatchOutcome::Failed));
+
+        // Invalid outcome and missing task fail without mutating state.
+        let before = load(&root).unwrap();
+        let error =
+            collaboration_finish(&root, "run-1-2", "run-1-2-d1", "canceled", None).unwrap_err();
+        assert!(error.contains("succeeded"), "{error}");
+        assert!(collaboration_finish(&root, "missing", "missing-d1", "succeeded", None).is_err());
+        assert_eq!(load(&root).unwrap(), before);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn collaboration_cancel_sets_canceled_and_terminal_tasks_error() {
+        let root = temp_root("collab-cancel");
+        upsert_collaboration_thread(
+            &root,
+            "run-1",
+            "bundled",
+            crate::thread_store::ThreadRelation::Main,
+            None,
+        );
+        upsert_collaboration_thread(
+            &root,
+            "stage-1-1",
+            "claude-code",
+            crate::thread_store::ThreadRelation::Delegated,
+            Some("run-1"),
+        );
+        collaboration_start(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "run-1",
+            "阶段 1",
+            "claude-code",
+            "stage-1-1",
+            None,
+            None,
+        )
+        .unwrap();
+        let canceled = collaboration_cancel(&root, "run-1-1").unwrap();
+        assert_eq!(canceled.status, TaskStatus::Canceled);
+        let file = load(&root).unwrap();
+        let dispatch = file
+            .dispatches
+            .iter()
+            .find(|dispatch| dispatch.dispatch_id == "run-1-1-d1")
+            .unwrap();
+        assert_eq!(dispatch.outcome, Some(DispatchOutcome::Failed));
+
+        // Existing complete_dispatch contract: a dispatch that already has an
+        // outcome replays the stored (canceled) task instead of resurrecting it.
+        let replayed = collaboration_finish(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "succeeded",
+            Some("迟到".to_string()),
+        )
+        .unwrap();
+        assert_eq!(replayed.status, TaskStatus::Canceled);
+        assert_eq!(replayed.result, None);
+
+        let error = collaboration_cancel(&root, "run-1-1").unwrap_err();
+        assert!(error.contains("不能取消"), "{error}");
+        assert!(collaboration_cancel(&root, "missing").is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn collaboration_start_validates_ids_and_admits_long_serial_runs() {
+        let root = temp_root("collab-start-validation");
+        upsert_collaboration_thread(
+            &root,
+            "run-1",
+            "bundled",
+            crate::thread_store::ThreadRelation::Main,
+            None,
+        );
+        upsert_collaboration_thread(
+            &root,
+            "stage-1",
+            "claude-code",
+            crate::thread_store::ThreadRelation::Delegated,
+            Some("run-1"),
+        );
+        // Identifier rules follow create_dispatched_task.
+        assert!(collaboration_start(
+            &root,
+            "bad task",
+            "d1",
+            "run-1",
+            "spec",
+            "claude-code",
+            "stage-1",
+            None,
+            None
+        )
+        .is_err());
+        assert!(collaboration_start(
+            &root,
+            "run-1-1",
+            "bad dispatch",
+            "run-1",
+            "spec",
+            "claude-code",
+            "stage-1",
+            None,
+            None
+        )
+        .is_err());
+        assert!(collaboration_start(
+            &root,
+            "run-1-1",
+            "d1",
+            "run-1",
+            "spec",
+            "bad backend",
+            "stage-1",
+            None,
+            None
+        )
+        .is_err());
+        assert!(collaboration_start(
+            &root,
+            "run-1-1",
+            "d1",
+            "run-1",
+            "   ",
+            "claude-code",
+            "stage-1",
+            None,
+            None
+        )
+        .is_err());
+        assert!(load(&root).unwrap().tasks.is_empty());
+
+        // More serial stages than the default max_children (8) still pass
+        // because every previous stage is terminal before the next starts.
+        for index in 1..=10 {
+            let task_id = format!("run-1-{index}");
+            let dispatch_id = format!("run-1-{index}-d1");
+            collaboration_start(
+                &root,
+                &task_id,
+                &dispatch_id,
+                "run-1",
+                &format!("阶段 {index}"),
+                "claude-code",
+                "stage-1",
+                None,
+                None,
+            )
+            .unwrap();
+            let done = collaboration_finish(
+                &root,
+                &task_id,
+                &dispatch_id,
+                "succeeded",
+                Some(format!("out-{index}")),
+            )
+            .unwrap();
+            assert_eq!(done.status, TaskStatus::Completed);
+        }
+        // Duplicate task/dispatch is rejected.
+        assert!(collaboration_start(
+            &root,
+            "run-1-1",
+            "run-1-1-d1",
+            "run-1",
+            "dup",
+            "claude-code",
+            "stage-1",
+            None,
+            None
+        )
+        .is_err());
+        assert_eq!(load(&root).unwrap().tasks.len(), 10);
+        let changes = changes_since(&root, 0).unwrap();
+        assert_eq!(changes.tasks.len(), 10);
+        assert_eq!(changes.dispatches.len(), 10);
+        fs::remove_dir_all(root).ok();
     }
 }

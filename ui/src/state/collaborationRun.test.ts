@@ -1,0 +1,678 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  PromptResponse,
+  SessionNotification,
+} from "@agentclientprotocol/sdk/unstable";
+import type { AcpConnection } from "../acp/connection";
+import type { Bootstrap } from "../bootstrap";
+import type { BackendProfile } from "../backendProfiles";
+import type { CollaborationTemplate } from "../collaboration";
+import { setFeatureEnabled } from "../features";
+
+const invokeMock = vi.hoisted(() =>
+  vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
+);
+
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: invokeMock,
+}));
+
+import { loadCollaborationRuns } from "../collaboration";
+import { createAppStore } from "./store";
+
+interface PendingPrompt {
+  sessionId: string;
+  text: string;
+  resolve: (response: PromptResponse) => void;
+  reject: (error: Error) => void;
+  settled: boolean;
+}
+
+class CollabConnection implements AcpConnection {
+  readonly prompts: PendingPrompt[] = [];
+  readonly cancelledSessions: string[] = [];
+  sessions = 0;
+  private updateHandler: (notification: SessionNotification) => void =
+    () => {};
+  private closeHandlers: Array<() => void> = [];
+
+  constructor(readonly backendId: string) {}
+
+  async initialize() {
+    return { protocolVersion: 1 };
+  }
+  async listSessions() {
+    return { sessions: [] } as never;
+  }
+  async newSession() {
+    this.sessions += 1;
+    return {
+      sessionId: `${this.backendId}-session-${this.sessions}`,
+      configOptions: [],
+    } as never;
+  }
+  async loadSession() {
+    return {} as never;
+  }
+  async prompt(sessionId: string, content: unknown): Promise<PromptResponse> {
+    const text = Array.isArray(content)
+      ? (content as Array<{ text?: string }>)
+          .map((block) => block.text ?? "")
+          .join("")
+      : String(content);
+    return new Promise<PromptResponse>((resolve, reject) => {
+      this.prompts.push({
+        sessionId,
+        text,
+        resolve,
+        reject,
+        settled: false,
+      });
+    });
+  }
+  async cancel(sessionId: string) {
+    this.cancelledSessions.push(sessionId);
+  }
+  async setMode() {
+    return {};
+  }
+  async setConfigOption() {
+    return { configOptions: [] };
+  }
+  async deleteSession() {
+    return {};
+  }
+  onSessionUpdate(handler: (notification: SessionNotification) => void) {
+    this.updateHandler = handler;
+  }
+  onPermissionRequest() {}
+  onElicitationRequest() {}
+  onCustomNotification() {}
+  onClosed(handler: () => void) {
+    this.closeHandlers.push(handler);
+  }
+  close() {
+    for (const handler of [...this.closeHandlers]) handler();
+  }
+  emit(sessionId: string, text: string) {
+    this.updateHandler({
+      sessionId,
+      update: {
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text },
+      },
+    });
+  }
+  answer(output: string, index = 0) {
+    const pending = this.prompts[index];
+    if (!pending) throw new Error(`no prompt queued at ${index}`);
+    pending.settled = true;
+    this.emit(pending.sessionId, output);
+    pending.resolve({ stopReason: "end_turn" } as PromptResponse);
+  }
+  fail(message: string, index = 0) {
+    const pending = this.prompts[index];
+    if (!pending) throw new Error(`no prompt queued at ${index}`);
+    pending.settled = true;
+    pending.reject(new Error(message));
+  }
+}
+
+interface Harness {
+  activeId: string;
+  activeWorkspace: string | null;
+  threads: Array<Record<string, unknown>>;
+  overrides: Map<string, (args: Record<string, unknown>) => unknown>;
+  connections: Map<string, CollabConnection>;
+}
+
+const PROFILES: BackendProfile[] = [
+  {
+    id: "alpha",
+    name: "Alpha",
+    builtin: true,
+    trusted: true,
+    transport: { kind: "bundled" },
+  },
+  {
+    id: "beta",
+    name: "Beta",
+    builtin: false,
+    trusted: true,
+    transport: {
+      kind: "stdio",
+      command: "x",
+      args: [],
+      cwd: "",
+      envNames: [],
+    },
+  },
+];
+
+let harness: Harness;
+let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+function bootFor(id: string): Bootstrap {
+  return {
+    acpUrl: `ws://${id}/acp`,
+    token: `${id}-token`,
+    cwd: "C:\\work",
+    backendId: id,
+    backendKind: "stdio",
+    workspaceScope: "local",
+    generation: 1,
+    incarnation: 1,
+    liveness: "live",
+  };
+}
+
+function connectionFor(id: string): CollabConnection {
+  let connection = harness.connections.get(id);
+  if (!connection) {
+    connection = new CollabConnection(id);
+    harness.connections.set(id, connection);
+  }
+  return connection;
+}
+
+function makeStore() {
+  return createAppStore(
+    async () => connectionFor(harness.activeId),
+    async () => bootFor(harness.activeId),
+  );
+}
+
+function invokeCalls(command: string): Array<Record<string, unknown>> {
+  return invokeMock.mock.calls
+    .filter(([name]) => String(name) === command)
+    .map(([, args]) => (args ?? {}) as Record<string, unknown>);
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  setFeatureEnabled("MultiBackend", true);
+  harness = {
+    activeId: "alpha",
+    activeWorkspace: null,
+    threads: [],
+    overrides: new Map(),
+    connections: new Map(),
+  };
+  consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  invokeMock.mockReset();
+  invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+    const command = String(callArgs[0]);
+    const args = (callArgs[1] ?? {}) as Record<string, unknown>;
+    const override = harness.overrides.get(command);
+    if (override) return override(args);
+    switch (command) {
+      case "backend_list":
+        return { version: 1, activeId: harness.activeId, profiles: PROFILES };
+      case "backend_select":
+        harness.activeId = String(args.id ?? harness.activeId);
+        return { version: 1, activeId: harness.activeId, profiles: PROFILES };
+      case "thread_list":
+        return { version: 1, threads: harness.threads };
+      case "thread_upsert": {
+        const thread = args.thread as Record<string, unknown>;
+        harness.threads = harness.threads.filter(
+          (item) => item.threadId !== thread.threadId,
+        );
+        harness.threads.push(thread);
+        return { version: 1, threads: harness.threads };
+      }
+      case "mcp_registry_list":
+        return { version: 1, entries: [] };
+      case "mcp_grants_list":
+        return { version: 1, grants: [] };
+      case "siduo_stub_sync":
+        return null;
+      case "workspace_trust_status":
+        return "trusted";
+      case "workspace_set_active":
+        harness.activeWorkspace = (args.workspace as string | null) ?? null;
+        return null;
+      case "workspace_git_worktree_create":
+        return `C:\\work\\.worktrees\\${String(args.name)}`;
+      case "orchestration_collaboration_start":
+        return { id: args.taskId, state: "dispatched" };
+      case "orchestration_collaboration_finish":
+        return null;
+      case "orchestration_collaboration_cancel":
+        return null;
+      default:
+        return undefined;
+    }
+  });
+});
+
+afterEach(() => {
+  consoleErrorSpy.mockRestore();
+  setFeatureEnabled("MultiBackend", false);
+});
+
+describe("collaboration run engine integration (batch 8)", () => {
+  it("registers every stage with orchestration start/finish in order and exact arguments", async () => {
+    const template: CollaborationTemplate = {
+      id: "three-stage",
+      name: "Three",
+      isolation: "shared",
+      stages: [
+        {
+          role: "plan",
+          backendId: "alpha",
+          model: "m-plan",
+          prompt: "plan {task}",
+        },
+        {
+          role: "execute",
+          backendId: "alpha",
+          prompt: "execute {task}\n{previous}",
+        },
+        {
+          role: "review",
+          backendId: "alpha",
+          prompt: "review {task}\n{previous}",
+        },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "ship feature",
+      backendIds: ["alpha", "alpha", "alpha"],
+      isolation: "shared",
+    });
+    const outputs = ["plan-output", "exec-output", "review-output"];
+    for (let index = 0; index < outputs.length; index += 1) {
+      await vi.waitFor(() => expect(alpha.prompts.length).toBe(index + 1));
+      alpha.answer(outputs[index], index);
+    }
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    expect(result.run.stages.map((stage) => stage.status)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+
+    const runId = result.run.id;
+    const starts = invokeCalls("orchestration_collaboration_start");
+    const finishes = invokeCalls("orchestration_collaboration_finish");
+    expect(starts).toHaveLength(3);
+    expect(finishes).toHaveLength(3);
+    for (let index = 0; index < 3; index += 1) {
+      const requested =
+        index === 0
+          ? JSON.stringify({ backendId: "alpha", model: "m-plan" })
+          : null;
+      expect(starts[index]).toEqual({
+        taskId: `${runId}-${index}`,
+        dispatchId: `${runId}-${index}-d1`,
+        parentThreadId: runId,
+        spec: alpha.prompts[index].text,
+        backendId: "alpha",
+        threadId: `${runId}-${index}`,
+        requested,
+        effective: requested,
+      });
+      expect(finishes[index]).toEqual({
+        taskId: `${runId}-${index}`,
+        dispatchId: `${runId}-${index}-d1`,
+        outcome: "succeeded",
+        result: outputs[index],
+      });
+    }
+    expect(alpha.prompts[0].text).toContain("ship feature");
+    expect(alpha.prompts[1].text).toContain("plan-output");
+    expect(alpha.prompts[2].text).toContain("exec-output");
+
+    const events = invokeMock.mock.calls
+      .filter(([name]) =>
+        [
+          "orchestration_collaboration_start",
+          "orchestration_collaboration_finish",
+        ].includes(String(name)),
+      )
+      .map(
+        ([name, args]) =>
+          `${String(name)}:${String((args as Record<string, unknown>).taskId)}`,
+      );
+    expect(events).toEqual([
+      `orchestration_collaboration_start:${runId}-0`,
+      `orchestration_collaboration_finish:${runId}-0`,
+      `orchestration_collaboration_start:${runId}-1`,
+      `orchestration_collaboration_finish:${runId}-1`,
+      `orchestration_collaboration_start:${runId}-2`,
+      `orchestration_collaboration_finish:${runId}-2`,
+    ]);
+
+    const stored = loadCollaborationRuns().find((run) => run.id === runId);
+    expect(stored?.stages.map((stage) => stage.status)).toEqual([
+      "completed",
+      "completed",
+      "completed",
+    ]);
+  });
+
+  it("finishes a failed stage as failed, keeps earlier completed stages and stops later ones", async () => {
+    const template: CollaborationTemplate = {
+      id: "three-stage-fail",
+      name: "Three fail",
+      isolation: "shared",
+      stages: [
+        { role: "plan", backendId: "alpha", prompt: "plan {task}" },
+        { role: "execute", backendId: "alpha", prompt: "run {task}" },
+        { role: "review", backendId: "alpha", prompt: "review {task}" },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "fail me",
+      backendIds: ["alpha", "alpha", "alpha"],
+      isolation: "shared",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    alpha.answer("plan-ok", 0);
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    alpha.fail("stage exploded", 1);
+    const result = await runPromise;
+    expect(result.error).toContain("stage exploded");
+    expect(result.run.stages.map((stage) => stage.status)).toEqual([
+      "completed",
+      "failed",
+      "pending",
+    ]);
+    expect(result.run.stages[0].output).toBe("plan-ok");
+    expect(alpha.prompts).toHaveLength(2);
+    const starts = invokeCalls("orchestration_collaboration_start");
+    const finishes = invokeCalls("orchestration_collaboration_finish");
+    expect(starts).toHaveLength(2);
+    expect(finishes).toHaveLength(2);
+    expect(finishes[0]).toEqual({
+      taskId: `${result.run.id}-0`,
+      dispatchId: `${result.run.id}-0-d1`,
+      outcome: "succeeded",
+      result: "plan-ok",
+    });
+    expect(finishes[1]).toEqual({
+      taskId: `${result.run.id}-1`,
+      dispatchId: `${result.run.id}-1-d1`,
+      outcome: "failed",
+      result: "stage exploded",
+    });
+    const stored = loadCollaborationRuns().find(
+      (run) => run.id === result.run.id,
+    );
+    expect(stored?.stages.map((stage) => stage.status)).toEqual([
+      "completed",
+      "failed",
+      "pending",
+    ]);
+    expect(stored?.stages[0].output).toBe("plan-ok");
+  });
+
+  it("fails the stage without sending a prompt when orchestration start fails", async () => {
+    harness.overrides.set("orchestration_collaboration_start", () => {
+      throw new Error("engine start failed");
+    });
+    const template: CollaborationTemplate = {
+      id: "two-stage-start",
+      name: "Two",
+      isolation: "shared",
+      stages: [
+        { role: "plan", backendId: "alpha", prompt: "plan {task}" },
+        { role: "execute", backendId: "alpha", prompt: "run {task}" },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const result = await store.getState().runCollaborationTemplate({
+      template,
+      task: "never send",
+      backendIds: ["alpha", "alpha"],
+      isolation: "shared",
+    });
+    expect(result.error).toContain("engine start failed");
+    expect(result.run.stages.map((stage) => stage.status)).toEqual([
+      "failed",
+      "pending",
+    ]);
+    expect(alpha.prompts).toHaveLength(0);
+    expect(invokeCalls("orchestration_collaboration_start")).toHaveLength(1);
+    expect(invokeCalls("orchestration_collaboration_finish")).toHaveLength(0);
+  });
+
+  it("removes the stage worktree after a successful worktree stage", async () => {
+    const template: CollaborationTemplate = {
+      id: "worktree-one",
+      name: "Worktree",
+      isolation: "worktree",
+      stages: [{ role: "plan", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "worktree task",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    const create = invokeCalls("workspace_git_worktree_create")[0];
+    expect(create).toBeTruthy();
+    const stagePath = `C:\\work\\.worktrees\\${String(create.name)}`;
+    expect(store.getState().workspace).toBe(stagePath);
+    // The stage turn is still running: its worktree must stay in place.
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(0);
+    alpha.answer("worktree done", 0);
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    expect(result.run.stages[0].status).toBe("completed");
+    expect(invokeCalls("workspace_git_worktree_remove")).toEqual([
+      { workspace: "C:\\work", path: stagePath },
+    ]);
+    expect(harness.activeWorkspace).toBe("C:\\work");
+    expect(store.getState().workspace).toBe("C:\\work");
+  });
+
+  it("removes the stage worktree after failure and ignores remove errors", async () => {
+    harness.overrides.set("workspace_git_worktree_remove", () => {
+      throw new Error("remove failed");
+    });
+    const failureTemplate: CollaborationTemplate = {
+      id: "worktree-fail",
+      name: "Worktree fail",
+      isolation: "worktree",
+      stages: [{ role: "plan", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const failedRun = store.getState().runCollaborationTemplate({
+      template: failureTemplate,
+      task: "fail worktree",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    alpha.fail("worktree stage failed", 0);
+    const failed = await failedRun;
+    expect(failed.error).toContain("worktree stage failed");
+    expect(failed.run.stages[0].status).toBe("failed");
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(1);
+    expect(store.getState().workspace).toBe("C:\\work");
+
+    const successTemplate: CollaborationTemplate = {
+      id: "worktree-remove-failure",
+      name: "Worktree remove failure",
+      isolation: "worktree",
+      stages: [{ role: "plan", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const successRun = store.getState().runCollaborationTemplate({
+      template: successTemplate,
+      task: "survive remove failure",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    alpha.answer("still completed", 1);
+    const succeeded = await successRun;
+    expect(succeeded.error).toBeUndefined();
+    expect(succeeded.run.stages[0].status).toBe("completed");
+    expect(succeeded.run.stages[0].output).toBe("still completed");
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(2);
+  });
+
+  it("does not remove worktrees in shared workspace mode", async () => {
+    const template: CollaborationTemplate = {
+      id: "shared-one",
+      name: "Shared",
+      isolation: "shared",
+      stages: [{ role: "plan", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "shared task",
+      backendIds: ["alpha"],
+      isolation: "shared",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    alpha.answer("shared done", 0);
+    const result = await runPromise;
+    expect(result.run.stages[0].status).toBe("completed");
+    expect(invokeCalls("workspace_git_worktree_create")).toHaveLength(0);
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(0);
+  });
+
+  it("cancels immediately, preserves the record against a late send, and allows a new run", async () => {
+    const template: CollaborationTemplate = {
+      id: "cancel-three",
+      name: "Cancel",
+      isolation: "worktree",
+      stages: [
+        { role: "plan", backendId: "alpha", prompt: "plan {task}" },
+        { role: "execute", backendId: "alpha", prompt: "execute {task}" },
+        { role: "review", backendId: "alpha", prompt: "review {task}" },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "cancel me",
+      backendIds: ["alpha", "alpha", "alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    const runId = loadCollaborationRuns()[0].id;
+    let resolved = false;
+    void runPromise.then(() => {
+      resolved = true;
+    });
+
+    store.getState().cancelCollaboration();
+    const immediate = loadCollaborationRuns().find((run) => run.id === runId);
+    expect(immediate?.stages.map((stage) => stage.status)).toEqual([
+      "cancelled",
+      "cancelled",
+      "cancelled",
+    ]);
+    const finishedAt = immediate?.stages[0].finishedAt;
+    expect(typeof finishedAt).toBe("number");
+    expect(alpha.prompts[0].settled).toBe(false);
+    expect(alpha.cancelledSessions.length).toBeGreaterThanOrEqual(1);
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(0);
+    await vi.waitFor(() => {
+      expect(invokeCalls("orchestration_collaboration_cancel")).toEqual([
+        { taskId: `${runId}-0` },
+      ]);
+    });
+    expect(resolved).toBe(false);
+
+    alpha.answer("too late", 0);
+    const result = await runPromise;
+    expect(result.run.stages.map((stage) => stage.status)).toEqual([
+      "cancelled",
+      "cancelled",
+      "cancelled",
+    ]);
+    expect(result.run.stages[0].finishedAt).toBe(finishedAt);
+    expect(alpha.prompts).toHaveLength(1);
+    expect(invokeCalls("orchestration_collaboration_start")).toHaveLength(1);
+    expect(invokeCalls("orchestration_collaboration_finish")).toHaveLength(0);
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(1);
+    const stored = loadCollaborationRuns().find((run) => run.id === runId);
+    expect(stored?.stages.map((stage) => stage.status)).toEqual([
+      "cancelled",
+      "cancelled",
+      "cancelled",
+    ]);
+    expect(stored?.stages[0].finishedAt).toBe(finishedAt);
+    expect(store.getState().workspace).toBe("C:\\work");
+
+    const nextTemplate: CollaborationTemplate = {
+      id: "after-cancel",
+      name: "After cancel",
+      isolation: "shared",
+      stages: [{ role: "plan", backendId: "alpha", prompt: "again {task}" }],
+    };
+    const nextRun = store.getState().runCollaborationTemplate({
+      template: nextTemplate,
+      task: "restart",
+      backendIds: ["alpha"],
+      isolation: "shared",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    alpha.answer("restarted", 1);
+    const next = await nextRun;
+    expect(next.error).toBeUndefined();
+    expect(next.run.stages[0].status).toBe("completed");
+    expect(next.run.stages[0].output).toBe("restarted");
+  });
+
+  it("restores the original backend and workspace after the run", async () => {
+    const template: CollaborationTemplate = {
+      id: "beta-stage",
+      name: "Beta",
+      isolation: "shared",
+      stages: [{ role: "execute", backendId: "beta", prompt: "go {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const originalReset = store.getState().resetBackend;
+    const resetSpy = vi.fn(() => originalReset());
+    store.setState({ resetBackend: resetSpy });
+    const beta = connectionFor("beta");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "switch backend",
+      backendIds: ["beta"],
+      isolation: "shared",
+    });
+    await vi.waitFor(() => expect(beta.prompts.length).toBe(1));
+    expect(harness.activeId).toBe("beta");
+    beta.answer("beta done", 0);
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    expect(harness.activeId).toBe("alpha");
+    expect(store.getState().workspace).toBe("C:\\work");
+    const selects = invokeCalls("backend_select").map((args) => args.id);
+    expect(selects).toContain("beta");
+    expect(selects.at(-1)).toBe("alpha");
+    expect(resetSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+});
