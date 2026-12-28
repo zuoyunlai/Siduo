@@ -44,6 +44,17 @@ export function checkBackendContract() {
     if (!entry.guarantees || typeof entry.guarantees.full !== "string" || !entry.guarantees.full) {
       errors.push(`manifest: capability '${entry.id}' lacks guarantees.full`);
     }
+    if (typeof entry.required !== "boolean") {
+      errors.push(`manifest: capability '${entry.id}' must declare boolean required`);
+    }
+    const since = String(entry.sinceContract ?? "");
+    if (!/^\d+\.\d+\.\d+$/.test(since)) {
+      errors.push(`manifest: capability '${entry.id}' has invalid sinceContract '${since}'`);
+    } else if (compareSemver(since, contractVersion) > 0) {
+      errors.push(
+        `manifest: capability '${entry.id}' sinceContract '${since}' is newer than contractVersion '${contractVersion}'`,
+      );
+    }
   }
   for (const entry of deep) {
     if (!entry.guarantees?.unavailable) {
@@ -127,6 +138,16 @@ export function checkBackendContract() {
     }
   }
   return { errors, patchCount: patchFiles.length, privatePatches, deepCapabilities: deepIds.length };
+}
+
+function compareSemver(left, right) {
+  const leftParts = String(left).split(".").map(Number);
+  const rightParts = String(right).split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const diff = (leftParts[index] || 0) - (rightParts[index] || 0);
+    if (diff !== 0) return diff > 0 ? 1 : -1;
+  }
+  return 0;
 }
 
 const result = checkBackendContract();

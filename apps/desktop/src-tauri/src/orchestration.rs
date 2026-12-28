@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const ORCHESTRATION_FILE: &str = "orchestration.json";
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
 const CORRUPT_PREFIX: &str = "orchestration.corrupt-";
@@ -50,7 +50,42 @@ pub enum TaskStatus {
     Dispatched,
     Completed,
     Failed,
+    Canceled,
+    Rejected,
+    WaitingInput,
+    WaitingAuth,
     Blocked,
+}
+
+impl TaskStatus {
+    /// Terminal states cannot be restarted, re-dispatched or rewritten; a
+    /// refinement starts a new task with its own id and referenceTaskIds.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            TaskStatus::Completed
+                | TaskStatus::Failed
+                | TaskStatus::Canceled
+                | TaskStatus::Rejected
+        )
+    }
+
+    /// Interrupted states wait for user input or authentication and may be
+    /// moved back to ready without creating a new task.
+    pub fn is_interrupted(self) -> bool {
+        matches!(self, TaskStatus::WaitingInput | TaskStatus::WaitingAuth)
+    }
+
+    /// States from which a task may be prepared for another dispatch.
+    pub fn can_become_ready(self) -> bool {
+        matches!(
+            self,
+            TaskStatus::Pending
+                | TaskStatus::WaitingInput
+                | TaskStatus::WaitingAuth
+                | TaskStatus::Blocked
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +101,16 @@ pub struct Task {
     pub task_id: String,
     pub spec: String,
     pub status: TaskStatus,
+    /// Groups related tasks/messages. Defaults to the parent thread id (or the
+    /// task id) so the v1 -> v2 migration is lossless.
+    #[serde(default)]
+    pub context_id: String,
+    /// Earlier tasks this task refines or retries.
+    #[serde(default)]
+    pub reference_task_ids: Vec<String>,
+    /// Monotonic read-model revision; bumped whenever this task changes.
+    #[serde(default)]
+    pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,6 +148,8 @@ pub struct Dispatch {
     pub delivery_state: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_attempts: Option<u32>,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +177,8 @@ pub struct Message {
     pub delivery_attempts: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<String>,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,12 +193,22 @@ pub struct Gate {
     pub resolution: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
+    #[serde(default)]
+    pub revision: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OrchestrationFile {
     pub version: u32,
+    /// Monotonic revision of the whole orchestration file; bumped on every
+    /// persisted mutation and exposed to the task-level read model.
+    #[serde(default)]
+    pub revision: u64,
+    /// Revision at which pruning last removed entries. A delta request older
+    /// than this must fall back to a full reset snapshot.
+    #[serde(default)]
+    pub pruned_at_revision: u64,
     #[serde(default)]
     pub tasks: Vec<Task>,
     #[serde(default)]
@@ -164,6 +223,8 @@ impl Default for OrchestrationFile {
     fn default() -> Self {
         Self {
             version: VERSION,
+            revision: 0,
+            pruned_at_revision: 0,
             tasks: Vec::new(),
             dispatches: Vec::new(),
             messages: Vec::new(),
@@ -185,10 +246,42 @@ pub fn orchestration_path(root: &Path) -> PathBuf {
     root.join(ORCHESTRATION_FILE)
 }
 
+/// v1 -> v2 migration. v1 had no context/reference/revision fields; fill
+/// contextId from the parent thread (or the task id) and reset revisions so the
+/// first delta after migration is a full reset snapshot.
+fn migrate_v1(mut file: OrchestrationFile) -> OrchestrationFile {
+    if file.version == 1 {
+        for task in &mut file.tasks {
+            if task.context_id.is_empty() {
+                task.context_id = task
+                    .parent_thread_id
+                    .clone()
+                    .unwrap_or_else(|| task.task_id.clone());
+            }
+            task.reference_task_ids.clear();
+            task.revision = 0;
+        }
+        for dispatch in &mut file.dispatches {
+            dispatch.revision = 0;
+        }
+        for message in &mut file.messages {
+            message.revision = 0;
+        }
+        for gate in &mut file.gates {
+            gate.revision = 0;
+        }
+        file.version = VERSION;
+        file.revision = 1;
+        file.pruned_at_revision = 1;
+    }
+    file
+}
+
 pub fn load(root: &Path) -> Result<OrchestrationFile, String> {
     let path = orchestration_path(root);
     match crate::persist::load_json::<OrchestrationFile>(&path, MAX_BYTES, CORRUPT_PREFIX)? {
         Some(file) if file.version == VERSION => Ok(file),
+        Some(file) if file.version == 1 => Ok(migrate_v1(file)),
         Some(file) => Err(format!(
             "{} 的版本 {} 不受支持",
             path.display(),
@@ -207,10 +300,55 @@ fn mutate<R>(
         MAX_BYTES,
         CORRUPT_PREFIX,
         |file| {
+            if file.version == 1 {
+                *file = migrate_v1(file.clone());
+            }
             if file.version != VERSION {
                 return Err(format!("编排状态版本 {} 不受支持", file.version));
             }
+            let before_tasks = file.tasks.clone();
+            let before_dispatches = file.dispatches.clone();
+            let before_messages = file.messages.clone();
+            let before_gates = file.gates.clone();
+            file.revision = file.revision.saturating_add(1);
             let value = edit(file)?;
+            let revision = file.revision;
+            for task in &mut file.tasks {
+                let changed = before_tasks
+                    .iter()
+                    .find(|old| old.task_id == task.task_id)
+                    .is_none_or(|old| old != task);
+                if changed {
+                    task.revision = revision;
+                }
+            }
+            for dispatch in &mut file.dispatches {
+                let changed = before_dispatches
+                    .iter()
+                    .find(|old| old.dispatch_id == dispatch.dispatch_id)
+                    .is_none_or(|old| old != dispatch);
+                if changed {
+                    dispatch.revision = revision;
+                }
+            }
+            for message in &mut file.messages {
+                let changed = before_messages
+                    .iter()
+                    .find(|old| old.message_id == message.message_id)
+                    .is_none_or(|old| old != message);
+                if changed {
+                    message.revision = revision;
+                }
+            }
+            for gate in &mut file.gates {
+                let changed = before_gates
+                    .iter()
+                    .find(|old| old.gate_id == gate.gate_id)
+                    .is_none_or(|old| old != gate);
+                if changed {
+                    gate.revision = revision;
+                }
+            }
             prune_file(file);
             Ok(value)
         },
@@ -224,6 +362,7 @@ fn mutate<R>(
 /// removed: a dispatch a kept task still points at is never touched, so
 /// completion authority keeps resolving (audit S9).
 fn prune_file(file: &mut OrchestrationFile) {
+    let mut removed_any = false;
     if file.messages.len() > MAX_MESSAGES {
         let overflow = file.messages.len() - MAX_MESSAGES;
         let mut removed = 0usize;
@@ -239,6 +378,7 @@ fn prune_file(file: &mut OrchestrationFile) {
                 || message.answer.is_some();
             if settled {
                 removed += 1;
+                removed_any = true;
                 false
             } else {
                 true
@@ -255,10 +395,14 @@ fn prune_file(file: &mut OrchestrationFile) {
             }
             let terminal = matches!(
                 task.status,
-                TaskStatus::Completed | TaskStatus::Failed | TaskStatus::Blocked
+                TaskStatus::Completed
+                    | TaskStatus::Failed
+                    | TaskStatus::Canceled
+                    | TaskStatus::Rejected
             );
             if terminal {
                 removed += 1;
+                removed_any = true;
                 dropped_ids.push(task.task_id.clone());
                 false
             } else {
@@ -287,10 +431,14 @@ fn prune_file(file: &mut OrchestrationFile) {
             }
             if dispatch.outcome.is_some() {
                 removed += 1;
+                removed_any = true;
                 return false;
             }
             true
         });
+    }
+    if removed_any {
+        file.pruned_at_revision = file.revision;
     }
 }
 
@@ -304,6 +452,8 @@ pub fn create_dispatched_task(
     task_id: &str,
     spec: &str,
     parent_thread_id: Option<String>,
+    context_id: Option<String>,
+    reference_task_ids: Vec<String>,
     dispatch_id: &str,
     backend_id: &str,
     thread_id: &str,
@@ -324,10 +474,33 @@ pub fn create_dispatched_task(
     if idempotency_key.trim().is_empty() {
         return Err("缺少幂等键".to_string());
     }
+    let mut reference_task_ids = reference_task_ids;
+    reference_task_ids.sort();
+    reference_task_ids.dedup();
+    if reference_task_ids.len() > 32 {
+        return Err("referenceTaskIds 数量过多".to_string());
+    }
+    if reference_task_ids.iter().any(|id| !valid_id(id)) {
+        return Err("referenceTaskIds 含非法 id".to_string());
+    }
+    let context_id = context_id
+        .filter(|value| !value.trim().is_empty())
+        .map(|value| value.trim().to_string())
+        .unwrap_or_else(|| {
+            parent_thread_id
+                .clone()
+                .unwrap_or_else(|| task_id.to_string())
+        });
+    if !valid_id(&context_id) {
+        return Err("contextId 不合法".to_string());
+    }
     let task = Task {
         task_id: task_id.to_string(),
         spec: spec.to_string(),
         status: TaskStatus::Pending,
+        context_id: context_id.clone(),
+        reference_task_ids: reference_task_ids.clone(),
+        revision: 0,
         result: None,
         blocked_reason: None,
         failure_reason: None,
@@ -340,6 +513,11 @@ pub fn create_dispatched_task(
     mutate(root, |file| {
         if file.tasks.iter().any(|task| task.task_id == task_id) {
             return Err(format!("任务已存在：{task_id}"));
+        }
+        for reference_id in &reference_task_ids {
+            if !file.tasks.iter().any(|task| task.task_id == *reference_id) {
+                return Err(format!("referenceTaskIds 含不存在的任务：{reference_id}"));
+            }
         }
         if file
             .dispatches
@@ -358,8 +536,15 @@ pub fn create_dispatched_task(
             .iter()
             .filter(|dispatch| dispatch.task_id == task_id)
             .count();
+        let inherited_failures = reference_task_ids
+            .iter()
+            .filter_map(|reference_id| file.tasks.iter().find(|task| task.task_id == *reference_id))
+            .map(|task| task.consecutive_failures)
+            .max()
+            .unwrap_or(0);
         let mut task = task.clone();
         task.status = TaskStatus::Dispatched;
+        task.consecutive_failures = inherited_failures;
         task.current_dispatch_id = Some(dispatch_id.to_string());
         task.updated_at = now.to_string();
         let dispatch = Dispatch {
@@ -374,6 +559,7 @@ pub fn create_dispatched_task(
             outcome: None,
             delivery_state: None,
             delivery_attempts: None,
+            revision: 0,
         };
         file.tasks.push(task);
         file.dispatches.push(dispatch.clone());
@@ -416,6 +602,11 @@ pub fn create_task(
         task_id: task_id.to_string(),
         spec: spec.to_string(),
         status: TaskStatus::Pending,
+        context_id: parent_thread_id
+            .clone()
+            .unwrap_or_else(|| task_id.to_string()),
+        reference_task_ids: Vec::new(),
+        revision: 0,
         result: None,
         blocked_reason: None,
         failure_reason: None,
@@ -434,19 +625,21 @@ pub fn create_task(
     })
 }
 
-/// Moves a `pending` task to `ready` (or retries a `failed` task). Blocked,
-/// completed and already-dispatched tasks cannot be re-readied.
+/// Moves a `pending` task to `ready`; interrupted tasks and the recoverable
+/// `blocked` state (unverifiable / circuit_open) may also be prepared for a
+/// retry. Terminal tasks (`completed|failed|canceled|rejected`) cannot be
+/// re-readied: retries/refinements create a new task in the same contextId.
 pub fn mark_ready(root: &Path, task_id: &str, now: &str) -> Result<Task, String> {
     mutate(root, |file| {
         let task = find_task_mut(file, task_id)?;
-        match task.status {
-            TaskStatus::Pending | TaskStatus::Failed => {
-                task.status = TaskStatus::Ready;
-                task.failure_reason = None;
-                task.updated_at = now.to_string();
-                Ok(task.clone())
-            }
-            other => Err(format!("任务状态 {other:?} 不能转为 ready")),
+        if task.status.can_become_ready() {
+            task.status = TaskStatus::Ready;
+            task.failure_reason = None;
+            task.blocked_reason = None;
+            task.updated_at = now.to_string();
+            Ok(task.clone())
+        } else {
+            Err(format!("任务状态 {:?} 不能转为 ready", task.status))
         }
     })
 }
@@ -506,6 +699,7 @@ pub fn dispatch_task(
             outcome: None,
             delivery_state: None,
             delivery_attempts: None,
+            revision: 0,
         };
         task.status = TaskStatus::Dispatched;
         task.current_dispatch_id = Some(dispatch_id.to_string());
@@ -845,7 +1039,8 @@ pub fn ack_dispatch(
 }
 
 /// Cancels an unfinished task: a dispatched attempt records `failed` while the
-/// task becomes visibly `blocked` with reason `cancelled`.
+/// task becomes the terminal state `canceled`. Terminal tasks cannot be
+/// canceled again.
 pub fn cancel_task(root: &Path, task_id: &str, now: &str) -> Result<Task, String> {
     mutate(root, |file| {
         let task_index = file
@@ -853,11 +1048,8 @@ pub fn cancel_task(root: &Path, task_id: &str, now: &str) -> Result<Task, String
             .iter()
             .position(|task| task.task_id == task_id)
             .ok_or_else(|| format!("任务不存在：{task_id}"))?;
-        match file.tasks[task_index].status {
-            TaskStatus::Completed | TaskStatus::Blocked => {
-                return Err("任务已结束，不能取消".to_string());
-            }
-            _ => {}
+        if file.tasks[task_index].status.is_terminal() {
+            return Err("任务已结束，不能取消".to_string());
         }
         let current = file.tasks[task_index].current_dispatch_id.clone();
         if let Some(dispatch_id) = current {
@@ -872,8 +1064,8 @@ pub fn cancel_task(root: &Path, task_id: &str, now: &str) -> Result<Task, String
             }
         }
         let task = &mut file.tasks[task_index];
-        task.status = TaskStatus::Blocked;
-        task.blocked_reason = Some("cancelled".to_string());
+        task.status = TaskStatus::Canceled;
+        task.blocked_reason = None;
         task.updated_at = now.to_string();
         Ok(task.clone())
     })
@@ -995,6 +1187,63 @@ pub fn resolve_gate(
 #[tauri::command]
 pub fn orchestration_list() -> Result<OrchestrationFile, String> {
     load(&crate::data_root()?)
+}
+
+/// Incremental read-model payload for task subscriptions (FR-023). When
+/// `reset` is true the caller must replace its local state with the full sets
+/// in this payload; otherwise it merges entities by id.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrchestrationChanges {
+    pub revision: u64,
+    pub reset: bool,
+    pub tasks: Vec<Task>,
+    pub dispatches: Vec<Dispatch>,
+    pub messages: Vec<Message>,
+    pub gates: Vec<Gate>,
+}
+
+pub fn changes_since(root: &Path, since: u64) -> Result<OrchestrationChanges, String> {
+    let file = load(root)?;
+    if since == 0 || since > file.revision || since < file.pruned_at_revision {
+        return Ok(OrchestrationChanges {
+            revision: file.revision,
+            reset: true,
+            tasks: file.tasks,
+            dispatches: file.dispatches,
+            messages: file.messages,
+            gates: file.gates,
+        });
+    }
+    Ok(OrchestrationChanges {
+        revision: file.revision,
+        reset: false,
+        tasks: file
+            .tasks
+            .into_iter()
+            .filter(|task| task.revision > since)
+            .collect(),
+        dispatches: file
+            .dispatches
+            .into_iter()
+            .filter(|dispatch| dispatch.revision > since)
+            .collect(),
+        messages: file
+            .messages
+            .into_iter()
+            .filter(|message| message.revision > since)
+            .collect(),
+        gates: file
+            .gates
+            .into_iter()
+            .filter(|gate| gate.revision > since)
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub fn orchestration_changes(since: u64) -> Result<OrchestrationChanges, String> {
+    changes_since(&crate::data_root()?, since)
 }
 
 /// Convert a turn-end reason + runtime liveness into the settlement rule:
@@ -1500,36 +1749,86 @@ mod tests {
     }
 
     #[test]
-    fn three_consecutive_failures_open_circuit_and_block_task() {
-        let root = temp_root("circuit");
-        create_task(&root, "t1", "work", None, "1").unwrap();
-        for (index, dispatch_id) in ["d1", "d2", "d3"].iter().enumerate() {
-            let _ = dispatch_ready(&root, "t1", dispatch_id, &format!("k{index}")).unwrap();
-            let task =
-                complete_dispatch(&root, "t1", dispatch_id, DispatchOutcome::Failed, None, "4")
-                    .unwrap();
-            if index < 2 {
-                assert_eq!(task.status, TaskStatus::Failed);
-                assert_eq!(task.consecutive_failures as usize, index + 1);
-            } else {
-                assert_eq!(task.status, TaskStatus::Blocked);
-                assert_eq!(task.blocked_reason.as_deref(), Some("circuit_open"));
-                assert_eq!(task.consecutive_failures, 3);
-            }
-        }
-        assert!(mark_ready(&root, "t1", "9").is_err());
-        // Duplicate idempotency key on a ready retry is rejected.
-        create_task(&root, "t2", "work2", None, "1").unwrap();
-        dispatch_ready(&root, "t2", "a1", "same").unwrap();
-        complete_dispatch(&root, "t2", "a1", DispatchOutcome::Failed, None, "4").unwrap();
-        mark_ready(&root, "t2", "5").unwrap();
+    fn task_v2_terminal_states_context_chain_and_circuit_breaker() {
+        let root = temp_root("circuit-v2");
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        let t1 = load(&root).unwrap().tasks[0].clone();
+        assert_eq!(t1.context_id, "p1");
+        assert_eq!(t1.reference_task_ids, Vec::<String>::new());
+        dispatch_ready(&root, "t1", "d1", "k1").unwrap();
+        let task =
+            complete_dispatch(&root, "t1", "d1", DispatchOutcome::Failed, None, "4").unwrap();
+        assert_eq!(task.status, TaskStatus::Failed);
+        assert_eq!(task.consecutive_failures, 1);
+        // Failed is terminal: no re-ready, no re-dispatch, no cancel.
+        assert!(mark_ready(&root, "t1", "5").is_err());
         assert!(
-            dispatch_task(&root, "a2", "t2", "claude", "child", "same", None, None, "6").is_err()
+            dispatch_task(&root, "d2", "t1", "claude", "child", "k2", None, None, "5").is_err()
         );
-        // Re-using a dispatch id is rejected too.
-        assert!(
-            dispatch_task(&root, "a1", "t2", "claude", "child", "other", None, None, "6").is_err()
-        );
+        assert!(cancel_task(&root, "t1", "5").is_err());
+
+        // A refinement/retry is a NEW task in the same context referencing t1;
+        // it inherits the failure count so the circuit breaker survives.
+        create_dispatched_task(
+            &root,
+            "t2",
+            "work2",
+            Some("p1".to_string()),
+            Some("p1".to_string()),
+            vec!["t1".to_string()],
+            "d3",
+            "claude",
+            "child2",
+            "k3",
+            None,
+            None,
+            "6",
+        )
+        .unwrap();
+        let t2 = load(&root)
+            .unwrap()
+            .tasks
+            .into_iter()
+            .find(|task| task.task_id == "t2")
+            .unwrap();
+        assert_eq!(t2.context_id, "p1");
+        assert_eq!(t2.reference_task_ids, vec!["t1".to_string()]);
+        assert_eq!(t2.consecutive_failures, 1);
+        let task2 =
+            complete_dispatch(&root, "t2", "d3", DispatchOutcome::Failed, None, "7").unwrap();
+        assert_eq!(task2.status, TaskStatus::Failed);
+        assert_eq!(task2.consecutive_failures, 2);
+
+        create_dispatched_task(
+            &root,
+            "t3",
+            "work3",
+            Some("p1".to_string()),
+            None,
+            vec!["t2".to_string()],
+            "d4",
+            "claude",
+            "child3",
+            "k4",
+            None,
+            None,
+            "8",
+        )
+        .unwrap();
+        let blocked =
+            complete_dispatch(&root, "t3", "d4", DispatchOutcome::Failed, None, "9").unwrap();
+        assert_eq!(blocked.status, TaskStatus::Blocked);
+        assert_eq!(blocked.blocked_reason.as_deref(), Some("circuit_open"));
+        // Blocked is recoverable, not terminal; cancel produces terminal canceled.
+        let ready = mark_ready(&root, "t3", "10").unwrap();
+        assert_eq!(ready.status, TaskStatus::Ready);
+        let canceled = cancel_task(&root, "t3", "11").unwrap();
+        assert_eq!(canceled.status, TaskStatus::Canceled);
+        assert!(mark_ready(&root, "t3", "12").is_err());
+        assert!(cancel_task(&root, "t3", "12").is_err());
+        assert!(TaskStatus::WaitingInput.can_become_ready());
+        assert!(TaskStatus::WaitingAuth.can_become_ready());
+        assert!(!TaskStatus::Completed.can_become_ready());
         fs::remove_dir_all(root).ok();
     }
 
@@ -1701,6 +2000,7 @@ mod tests {
             delivery_state: Some("pending".to_string()),
             delivery_attempts: None,
             delivered_at: None,
+            revision: 0,
         };
         record_message(&root, wake("w1", Some("p1"))).unwrap();
         record_message(&root, wake("w2", Some("deleted-parent"))).unwrap();
@@ -1740,6 +2040,7 @@ mod tests {
                 options: vec!["A".to_string(), "B".to_string()],
                 resolution: Some("ignored".to_string()),
                 answered_by: None,
+                revision: 0,
             },
         )
         .unwrap();
@@ -1768,6 +2069,7 @@ mod tests {
                 options: vec![],
                 resolution: None,
                 answered_by: None,
+                revision: 0,
             }
         )
         .is_err());
@@ -1786,6 +2088,7 @@ mod tests {
                 delivery_state: None,
                 delivery_attempts: None,
                 delivered_at: None,
+                revision: 0,
             },
         )
         .unwrap();
@@ -1810,6 +2113,58 @@ mod tests {
             "answer_conflict"
         );
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn read_model_changes_and_v1_migration() {
+        let root = temp_root("read-model");
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        let first = load(&root).unwrap();
+        assert!(first.revision >= 1);
+        let empty = changes_since(&root, first.revision).unwrap();
+        assert!(!empty.reset);
+        assert!(empty.tasks.is_empty());
+        mark_ready(&root, "t1", "2").unwrap();
+        let delta = changes_since(&root, first.revision).unwrap();
+        assert!(!delta.reset);
+        assert_eq!(delta.tasks.len(), 1);
+        assert_eq!(delta.tasks[0].status, TaskStatus::Ready);
+        assert!(delta.tasks[0].revision > first.revision);
+        assert!(delta.dispatches.is_empty());
+        let reset = changes_since(&root, 0).unwrap();
+        assert!(reset.reset);
+        assert_eq!(reset.tasks.len(), 1);
+        assert!(changes_since(&root, delta.revision + 100).unwrap().reset);
+        fs::remove_dir_all(root).ok();
+
+        // A v1 file migrates on load without losing tasks.
+        let legacy = temp_root("legacy-v1");
+        let path = orchestration_path(&legacy);
+        crate::persist::save_json(
+            &path,
+            &serde_json::json!({
+                "version": 1,
+                "tasks": [{
+                    "taskId": "old",
+                    "spec": "old work",
+                    "status": "dispatched",
+                    "parentThreadId": "parent-1",
+                    "createdAt": "1",
+                    "updatedAt": "1"
+                }],
+                "dispatches": [],
+                "messages": [],
+                "gates": []
+            }),
+            MAX_BYTES,
+        )
+        .unwrap();
+        let migrated = load(&legacy).unwrap();
+        assert_eq!(migrated.version, VERSION);
+        assert_eq!(migrated.tasks[0].context_id, "parent-1");
+        assert_eq!(migrated.tasks[0].reference_task_ids, Vec::<String>::new());
+        assert!(migrated.revision >= 1);
+        fs::remove_dir_all(legacy).ok();
     }
 
     #[test]

@@ -1014,6 +1014,20 @@ fn tool_delegate_task(
     }
     let child_thread_id =
         opt_str(args, "childThreadId").unwrap_or_else(|| format!("{task_id}-child"));
+    let context_id = opt_str(args, "contextId");
+    let reference_task_ids = match args.get("referenceTaskIds") {
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| "referenceTaskIds 必须是字符串数组".to_string())?
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| "referenceTaskIds 必须是字符串数组".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
+    };
     let requested = json!({
         "backendId": target.backend_id,
         "model": requested_model,
@@ -1033,6 +1047,8 @@ fn tool_delegate_task(
         task_id,
         spec,
         Some(caller_thread.to_string()),
+        context_id,
+        reference_task_ids,
         dispatch_id,
         target.backend_id.as_str(),
         &child_thread_id,
@@ -1068,12 +1084,20 @@ fn tool_delegate_task(
                     task.status,
                     crate::orchestration::TaskStatus::Completed
                         | crate::orchestration::TaskStatus::Failed
+                        | crate::orchestration::TaskStatus::Canceled
+                        | crate::orchestration::TaskStatus::Rejected
+                        | crate::orchestration::TaskStatus::WaitingInput
+                        | crate::orchestration::TaskStatus::WaitingAuth
                         | crate::orchestration::TaskStatus::Blocked
                 );
                 if finished {
                     let status = match task.status {
                         crate::orchestration::TaskStatus::Completed => "completed",
                         crate::orchestration::TaskStatus::Failed => "failed",
+                        crate::orchestration::TaskStatus::Canceled => "canceled",
+                        crate::orchestration::TaskStatus::Rejected => "rejected",
+                        crate::orchestration::TaskStatus::WaitingInput => "waiting_input",
+                        crate::orchestration::TaskStatus::WaitingAuth => "waiting_auth",
                         crate::orchestration::TaskStatus::Blocked => "blocked",
                         _ => "dispatched",
                     };
@@ -1196,6 +1220,7 @@ fn tool_worker_done(
                 delivery_state: Some("pending".to_string()),
                 delivery_attempts: None,
                 delivered_at: None,
+                revision: 0,
             },
         )?;
         response["wakePrompt"] = Value::String(wake);
@@ -1234,6 +1259,7 @@ fn tool_task_ask(
             delivery_state: None,
             delivery_attempts: None,
             delivered_at: None,
+            revision: 0,
         },
     )?;
     let delivery = if context.parent_busy || context.requires_human {
@@ -1273,6 +1299,7 @@ fn tool_task_gate_create(
             options,
             resolution: None,
             answered_by: None,
+            revision: 0,
         },
     )?;
     Ok(json!({ "gateId": gate.gate_id, "taskId": gate.task_id, "options": gate.options }))
@@ -1346,7 +1373,10 @@ fn tool_task_cancel(
     let task_id = arg_str(args, "taskId")?;
     authorize_coordinator(&context.root, scope, task_id)?;
     let task = crate::orchestration::cancel_task(&context.root, task_id, &context.now_iso)?;
-    Ok(json!({ "taskId": task.task_id, "status": task.status, "reason": task.blocked_reason }))
+    let reason = task.blocked_reason.clone().or_else(|| {
+        (task.status == crate::orchestration::TaskStatus::Canceled).then(|| "cancelled".to_string())
+    });
+    Ok(json!({ "taskId": task.task_id, "status": task.status, "reason": reason }))
 }
 
 /// Dispatches one Siduo MCP tool call under `scope`. Permission approvals have
@@ -1444,6 +1474,7 @@ pub fn call_tool(
                     delivery_state: Some("pending".to_string()),
                     delivery_attempts: None,
                     delivered_at: None,
+                    revision: 0,
                 },
             )?;
             Ok(json!({
@@ -1477,6 +1508,7 @@ pub fn call_tool(
                     delivery_state: Some("pending".to_string()),
                     delivery_attempts: None,
                     delivered_at: None,
+                    revision: 0,
                 },
             )?;
             Ok(json!({
@@ -2737,7 +2769,7 @@ mod tests {
         assert!(call_tool(&context, &worker, "task_cancel", &json!({"taskId": "t1"})).is_err());
         let cancelled =
             call_tool(&context, &scope, "task_cancel", &json!({"taskId": "t1"})).unwrap();
-        assert_eq!(cancelled["status"], "blocked");
+        assert_eq!(cancelled["status"], "canceled");
         assert_eq!(cancelled["reason"], "cancelled");
         assert!(call_tool(&context, &scope, "task_cancel", &json!({"taskId": "t1"})).is_err());
 

@@ -5,6 +5,8 @@
     {
       "id": "mcp-credential-bridge",
       "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "MCP 凭据在桥内解析且不写入日志",
       "source": "bridge",
       "guarantees": {
@@ -14,6 +16,8 @@
     {
       "id": "method-audit",
       "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "方法级审计",
       "source": "bridge",
       "guarantees": {
@@ -23,6 +27,8 @@
     {
       "id": "approval-routing",
       "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "按后端隔离的审批路由",
       "source": "bridge",
       "guarantees": {
@@ -32,6 +38,8 @@
     {
       "id": "siduo-mcp-grants",
       "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "司舵 MCP 授权",
       "source": "bridge",
       "guarantees": {
@@ -43,6 +51,8 @@
     {
       "id": "workspace-trust",
       "layer": "deep",
+      "required": true,
+      "sinceContract": "1.0.0",
       "label": "工作区信任",
       "source": "bundled-goose",
       "guarantees": {
@@ -54,6 +64,8 @@
     {
       "id": "command-policy",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "命令策略",
       "source": "bundled-goose",
       "guarantees": {
@@ -65,6 +77,8 @@
     {
       "id": "secret-hygiene",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "工具输出脱敏与密钥代理",
       "source": "bundled-goose",
       "guarantees": {
@@ -76,6 +90,8 @@
     {
       "id": "claude-hooks",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "Claude hooks 兼容",
       "source": "bundled-goose",
       "guarantees": {
@@ -86,6 +102,8 @@
     {
       "id": "skill-agent-semantics",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "技能与代理语义",
       "source": "bundled-goose",
       "guarantees": {
@@ -96,6 +114,8 @@
     {
       "id": "acp-extensions",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "ACP 会话与界面扩展",
       "source": "bundled-goose",
       "guarantees": {
@@ -107,6 +127,8 @@
     {
       "id": "model-reliability",
       "layer": "deep",
+      "required": false,
+      "sinceContract": "1.0.0",
       "label": "模型与供应商可靠性",
       "source": "bundled-goose",
       "guarantees": {

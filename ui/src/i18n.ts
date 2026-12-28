@@ -2466,6 +2466,7 @@ const EN: Record<string, string> = {
   "完整（内置 goose 进程内）：{items}":
     "Complete (bundled goose, in-process): {items}",
   "桥层部分：{items}": "Bridge partial: {items}",
+  "必需能力未激活：{items}": "Required capabilities inactive: {items}",
   "不可用：{items}": "Unavailable: {items}",
   "不保障：不继承司舵的 goose 深度能力，上述保护需由你自行把关。":
     "Not guaranteed: this backend does not inherit Siduo's deep goose capabilities; review the protections above yourself.",

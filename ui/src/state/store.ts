@@ -125,13 +125,20 @@ import {
 import { saveBackendModels } from "../backendModels";
 import {
   ROLE_LABEL_KEYS,
+  artifactsForStage,
   buildStagePrompt,
+  buildStageArtifact,
+  latestArtifactByName,
+  loadCollaborationRuns,
   saveCollaborationRun,
   truncateForHandoff,
+  validateCollaborationStages,
+  type CollaborationArtifact,
   type CollaborationIsolation,
   type CollaborationRun,
   type CollaborationTemplate,
 } from "../collaboration";
+import type { BackendProfile } from "../backendProfiles";
 import {
   BUNDLED_BACKEND_ID,
   forgetLastSession,
@@ -2522,6 +2529,29 @@ function createState(
       throw new Error("协作模板阶段与后端不匹配");
     }
     const core = await import("@tauri-apps/api/core");
+    const backendList = await core.invoke<{ profiles?: BackendProfile[] }>(
+      "backend_list",
+    );
+    const precheck = validateCollaborationStages(
+      input.template.stages,
+      input.backendIds,
+      backendList?.profiles ?? [],
+    );
+    if (!precheck.ok) {
+      const issue = precheck.issue;
+      const reason =
+        issue.reason === "missing"
+          ? "不存在"
+          : issue.reason === "untrusted"
+            ? "未信任"
+            : issue.reason === "terminal"
+              ? "终端托管"
+              : "SSH 远程";
+      throw new Error(
+        `阶段 ${ROLE_LABEL_KEYS[issue.role]} 的后端 ${issue.backendId || "(未选择)"} 不可用：${reason}`,
+      );
+    }
+    const previousRuns = loadCollaborationRuns();
     const code = `${Date.now().toString(36)}${Math.floor(Math.random() * 46656).toString(36)}`;
     const runId = `collab-${code}`;
     const parentThreadId = runId;
@@ -2563,6 +2593,7 @@ function createState(
       recordCollaborationTasks(1);
       saveCollaborationRun(run);
       let previousOutput = "";
+      let previousArtifact: CollaborationArtifact | undefined;
       for (let index = 0; index < input.template.stages.length; index += 1) {
         if (collaborationAbort) {
           for (let rest = index; rest < run.stages.length; rest += 1) {
@@ -2653,7 +2684,26 @@ function createState(
               logError("collaboration-stage-model", error);
             }
           }
-          const prompt = buildStagePrompt(stage, input.task, previousOutput);
+          const visibleArtifacts = previousArtifact
+            ? artifactsForStage([previousArtifact], {
+                runId,
+                stageIndex: index,
+              })
+            : [];
+          const sourceArtifact = visibleArtifacts[0];
+          const prompt = buildStagePrompt(
+            stage,
+            input.task,
+            previousOutput,
+            sourceArtifact
+              ? {
+                  role: sourceArtifact.producer.role,
+                  threadId:
+                    sourceArtifact.producer.threadId ?? result.threadId,
+                  artifactId: sourceArtifact.artifactId,
+                }
+              : undefined,
+          );
           const before = get().items.length;
           await get().send(prompt);
           if (collaborationAbort) {
@@ -2673,11 +2723,25 @@ function createState(
           const assistant =
             lastAssistantOutput(get().items.slice(before)) ||
             lastAssistantOutput(get().items);
+          const artifact = await buildStageArtifact({
+            runId,
+            stageIndex: index,
+            role: stage.role,
+            backendId: stageBackend,
+            threadId: result.threadId,
+            output: assistant,
+            supersedes: latestArtifactByName(
+              previousRuns,
+              `${stage.role}.md`,
+            ),
+          });
+          result.artifacts = [artifact];
           result.output = truncateForHandoff(assistant);
           result.tokens = get().usageBySession[sessionId]?.turn?.total ?? 0;
           result.status = "completed";
           result.finishedAt = Date.now();
           previousOutput = assistant;
+          previousArtifact = artifact;
           saveCollaborationRun(run);
         } catch (error) {
           result.status = "failed";

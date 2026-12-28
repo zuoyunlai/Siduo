@@ -1,4 +1,5 @@
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
 
@@ -180,6 +181,59 @@ pub struct ReviewPackageResult {
     pub path: String,
     pub bytes: usize,
     pub truncated: bool,
+    pub artifact: ArtifactRef,
+}
+
+/// A versioned description of one generated review/acceptance artifact
+/// (FR-013). It is derived only from the file name and content hash; it is a
+/// content digest, not a signature.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArtifactRef {
+    pub artifact_id: String,
+    pub name: String,
+    pub media_type: String,
+    pub path: String,
+    pub sha256: String,
+    pub bytes: usize,
+    pub producer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supersedes: Option<String>,
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn artifact_id(name: &str, sha256: &str) -> String {
+    format!("artifact:{name}:{sha256}")
+}
+
+pub(crate) fn artifact_ref(
+    name: &str,
+    relative: &str,
+    content: &[u8],
+    producer: &str,
+    previous: Option<&[u8]>,
+) -> ArtifactRef {
+    let sha256 = sha256_hex(content);
+    let supersedes = previous.map(|bytes| artifact_id(name, &sha256_hex(bytes)));
+    ArtifactRef {
+        artifact_id: artifact_id(name, &sha256),
+        name: name.to_string(),
+        media_type: "text/markdown".to_string(),
+        path: relative.to_string(),
+        sha256,
+        bytes: content.len(),
+        producer: producer.to_string(),
+        supersedes,
+    }
 }
 
 fn ensure_review_directory(
@@ -226,7 +280,8 @@ pub(crate) fn write_review_artifact(
     workspace: &Path,
     relative: &str,
     content: &[u8],
-) -> Result<usize, String> {
+    producer: &str,
+) -> Result<(usize, ArtifactRef), String> {
     let (root, directory) = ensure_review_directory(workspace)?;
     let _guard = crate::platform::open_dir_guard(&directory, &root)
         .map_err(|_| "审查包目录必须位于工作区内且不能是链接".to_string())?;
@@ -242,9 +297,15 @@ pub(crate) fn write_review_artifact(
     {
         return Err("审查包目标不能是符号链接".to_string());
     }
+    let previous = if target.is_file() {
+        Some(fs::read(&target).map_err(|error| format!("无法读取上一版审查包：{error}"))?)
+    } else {
+        None
+    };
     crate::fsutil::atomic_write(&target, content)
         .map_err(|error| format!("无法写入审查包：{error}"))?;
-    Ok(content.len())
+    let artifact = artifact_ref(file_name, relative, content, producer, previous.as_deref());
+    Ok((content.len(), artifact))
 }
 
 fn write_review_package_at(
@@ -254,11 +315,17 @@ fn write_review_package_at(
     head: &str,
 ) -> Result<ReviewPackageResult, String> {
     let package = review_package(workspace, task_id, base, head)?;
-    let bytes = write_review_artifact(workspace, &package.relative, package.content.as_bytes())?;
+    let (bytes, artifact) = write_review_artifact(
+        workspace,
+        &package.relative,
+        package.content.as_bytes(),
+        "review-package",
+    )?;
     Ok(ReviewPackageResult {
         path: package.relative,
         bytes,
         truncated: package.truncated,
+        artifact,
     })
 }
 
@@ -448,8 +515,47 @@ mod tests {
 
         assert_eq!(result.path, ".siduo/sdd/reviews/task-1.review.md");
         assert!(result.bytes > 0);
+        assert_eq!(result.artifact.name, "task-1.review.md");
+        assert_eq!(result.artifact.media_type, "text/markdown");
+        assert_eq!(
+            result.artifact.artifact_id,
+            format!("artifact:task-1.review.md:{}", result.artifact.sha256)
+        );
         let written = fs::read_to_string(root.join(&result.path)).unwrap();
         assert!(written.contains("## 差异"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn artifact_ref_tracks_content_and_supersedes_previous_version() {
+        let root = unique_root();
+        fs::create_dir_all(&root).unwrap();
+        let first = write_review_artifact(
+            &root,
+            ".siduo/sdd/reviews/task.review.md",
+            b"version one",
+            "review-package",
+        )
+        .unwrap()
+        .1;
+        assert!(first.supersedes.is_none());
+        assert_eq!(first.media_type, "text/markdown");
+        assert_eq!(first.name, "task.review.md");
+        assert_eq!(first.sha256, sha256_hex(b"version one"));
+        let second = write_review_artifact(
+            &root,
+            ".siduo/sdd/reviews/task.review.md",
+            b"version two",
+            "review-package",
+        )
+        .unwrap()
+        .1;
+        assert_ne!(first.artifact_id, second.artifact_id);
+        assert_eq!(
+            second.supersedes.as_deref(),
+            Some(first.artifact_id.as_str())
+        );
+        assert_eq!(second.sha256, sha256_hex(b"version two"));
         fs::remove_dir_all(root).ok();
     }
 }

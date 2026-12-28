@@ -372,6 +372,7 @@ fn main() {
             mcp_oauth::mcp_oauth_refresh,
             mcp_oauth::mcp_oauth_sign_out,
             orchestration::orchestration_list,
+            orchestration::orchestration_changes,
             orchestration::orchestration_policy_get,
             orchestration::orchestration_policy_set,
             orchestration::orchestration_settle_turn,

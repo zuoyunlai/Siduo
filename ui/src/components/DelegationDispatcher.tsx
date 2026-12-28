@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { logError } from "../log";
 import { listThreads } from "../threads";
@@ -10,6 +10,11 @@ import {
   toDelegationNodes,
   type OrchestrationFile,
 } from "../delegationRuntime";
+import {
+  EMPTY_ORCHESTRATION,
+  fetchOrchestrationUpdate,
+  type OrchestrationChanges,
+} from "../orchestrationSubscription";
 
 /**
  * Delivers persisted orchestration wakes and dispatch work while Siduo MCP is
@@ -27,6 +32,7 @@ export function DelegationDispatcher() {
   const setDelegatedSessions = useAppStore(
     (state) => state.setDelegatedSessions,
   );
+  const orchestrationRef = useRef<OrchestrationFile>(EMPTY_ORCHESTRATION);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -38,9 +44,15 @@ export function DelegationDispatcher() {
       try {
         const [file, orchestration] = await Promise.all([
           listThreads(),
-          invoke<OrchestrationFile>("orchestration_list"),
+          fetchOrchestrationUpdate(
+            orchestrationRef.current,
+            () => invoke<OrchestrationFile>("orchestration_list"),
+            (since) =>
+              invoke<OrchestrationChanges>("orchestration_changes", { since }),
+          ),
         ]);
         if (disposed) return;
+        orchestrationRef.current = orchestration;
         const nodes = toDelegationNodes(file.threads);
         setDelegatedSessions(childThreadTitles(file.threads));
         setDelegationState(

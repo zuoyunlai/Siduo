@@ -33,6 +33,7 @@
 - 指纹使用现有 `sha2` crate：对 `## 生成指纹` 之前正文的 UTF-8 字节计算 SHA-256，指纹段再写应用版本（`CARGO_PKG_VERSION`）、后端、模型与生成时间；明确标注“完整性摘要，不是签名”（NFR-003）。
 - 审批轨迹在 `store.ts` 的四个解析点记录：`answerPermissionForSession`（允许/拒绝/取消）、`resolvePermissionsForSession`、`resolveAllPermissions` 与 `cancelBackendRequests`（取消）。
 - 未选方案：纯前端拼接后调用通用写文件；会绕开既有审查目录安全校验，也把路径校验、截断与指纹重新散落到 UI。被拒绝的持久化方案：把审批轨迹写入磁盘或账本，扩大敏感记录面且超出原型范围。
+- 产物描述（FR-013）：`review_package::write_review_artifact` 在完成既有目录守卫与符号链接检查后，先读取目标现有内容（若存在且非链接）计算旧版本摘要，再原子写入新内容并计算新摘要；`ArtifactRef` 由 `name + sha256` 派生 `artifactId`（`artifact:<name>:<sha256>`），`supersedes` 取旧内容对应的同格式 id。`ReviewPackageResult` 与 `AcceptanceSheetResult` 新增 `artifact` 字段，原 `path/bytes/truncated/unverified/fingerprint` 不变；`sha2` 复用既有依赖，不新增存储文件。
 
 ## 宪法检查
 
@@ -65,6 +66,7 @@
 - `acceptance_sheet.rs` 内联测试：六段内容、指纹可重算、缺失简报/审批/outcome 的未验证项、越界简报拒绝且不写文件、id 清洗、`.review.md` 不被覆盖、工具/审批/简报/正文截断、缺少 base/head 与账本缺失的错误路径（FR-009 至 FR-012、NFR-003、NFR-004）。
 - `ui/src/acceptance.test.ts` 与 `approvalTrace.test.ts`：工具项映射（不携带输出正文）、未验证审批轨迹过滤、模型/用量/后端采集与环形缓冲上限。
 - `TaskLedger.test.tsx`：生成验收单成功显示路径与未验证项数量，失败显示错误与原因（FR-009、FR-011）。
+- 产物描述（FR-013）：`review_package.rs` / `acceptance_sheet.rs` 测试断言 `artifact.sha256` 与磁盘内容一致、内容变化后 `artifactId` 变化且 `supersedes` 指向旧 id、首次生成无 `supersedes`。
 - `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 与 UI 构建（SC-002）。
 
 ## 回滚

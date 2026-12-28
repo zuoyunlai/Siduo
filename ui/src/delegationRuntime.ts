@@ -7,22 +7,27 @@ import type {
   DelegationThreadNode,
 } from "./delegation";
 
+export interface OrchestrationMessage {
+  messageId: string;
+  dispatchId?: string;
+  taskId?: string;
+  kind: string;
+  body: string;
+  answer?: string;
+  answeredBy?: string;
+  parentThreadId?: string;
+  deliveryState?: string;
+  deliveryAttempts?: number;
+  deliveredAt?: string;
+  revision?: number;
+}
+
 export interface OrchestrationFile {
+  revision?: number;
+  prunedAtRevision?: number;
   tasks: DelegationTask[];
   dispatches: DelegationDispatch[];
-  messages: Array<{
-    messageId: string;
-    dispatchId?: string;
-    taskId?: string;
-    kind: string;
-    body: string;
-    answer?: string;
-    answeredBy?: string;
-    parentThreadId?: string;
-    deliveryState?: string;
-    deliveryAttempts?: number;
-    deliveredAt?: string;
-  }>;
+  messages: OrchestrationMessage[];
   gates: DelegationGate[];
 }
 

@@ -10,6 +10,7 @@
 - 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx` 的 `protectionLines` 由 `ui/src/backendContract.json` 与当前后端握手生成三类保护态；`PROTECTION_MATRIX_KINDS` 只保留三个后端种类的显示标签。
 - 深度能力载体：`patches/goose/*.patch` 共 53 个（v1.64.0；2026-12-25 外移与按子系统合并后，含 0078 深度契约握手），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
 - 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 53 个补丁；`scripts/check-backend-contract.mjs` 校验清单、0078 握手与归属表一致并接入 presubmit。
+- 扩展协商（2026-12-28，FR-011）：清单每项增加 `required` 与 `sinceContract`（默认 `required:false`、`sinceContract:"1.0.0"`，不改变既有三态）；`backendContract.ts` 解析可选 `activated[]`（缺失按 `capabilities` 处理），新增 `negotiateDeepContract(handshake, requested)` 返回 `declared/activated/unsupportedRequired/rejected`，版本主版本不匹配时 `activated` 为空、required 全部列入 `unsupportedRequired`；未声明请求只忽略、绝不回退到其他能力；`deepProtectionState` 对未激活的 required 能力返回 `unavailable`；`contractSnapshot` 增加 `negotiation`；`BackendProtectionNotice` 用 i18n 文案展示缺失 required 的原因。`scripts/check-backend-contract.mjs` 校验布尔 `required` 与合法 `sinceContract`。
 - 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
 - 状态（2026-12-25）：能力清单、0078 握手声明、三态保护矩阵（`BackendProtectionNotice` 与 `CapabilityGuide`）、补丁归属与私有增量预算已落地并有单测/门禁；设置-诊断页与“关于”页已单独展示后端契约版本（清单 `CONTRACT_VERSION`；当前后端在握手声明时同时显示声明版本，诊断导出同样包含）；安全边界不提供用户关闭开关，能力缺失只做如实降级（FR-009 于 2026-12-25 收敛为宪法 III 兼容的降级语义）。
 
@@ -61,6 +62,7 @@
 ## 测试
 
 - 清单与三态：`ui/src/backendCapabilities.test.ts`（清单 schema、重复 ID、三态计算、按能力门控）；`ui/src/components/BackendProtectionNotice.test.tsx` 增加矩阵来自清单的用例（AC-001、AC-002、AC-003）。
+- 扩展协商：`ui/src/backendContract.test.ts` 覆盖 required 未激活、非法 activated 降级、未声明请求被忽略且不回退、版本主版本不匹配、诊断快照含 negotiation；`BackendProtectionNotice.test.tsx` 覆盖缺失 required 原因文案（AC-015）。
 - 握手：Rust 桥测试覆盖 `_meta.siduo.deepContract` 解析、缺失/畸形时的降级与 `(backendId, generation)` fencing；fake backend 不声明契约时不得完整（AC-002、AC-005）。
 - 交付校验：启动路径测试覆盖 sidecar 缺失/损坏/握手失败三种情形，断言没有 PATH goose 启动（AC-004）。
 - 台账与预算：`scripts/check-patch-weight.ps1` 与 `scripts/check-backend-contract.mjs` 覆盖当前全部补丁（53/53）归属校验、预算口径（`privateInProcessAdded`）与维护类别单独清单（AC-006、AC-007、AC-008）。

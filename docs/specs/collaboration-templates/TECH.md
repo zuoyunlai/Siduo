@@ -18,6 +18,8 @@
 - **审批与停止**：复用现有审批冒泡与按连接路由；停止父任务复用 `cancelThreadSessions` 级联；取消单阶段只停止对应线程与 Dispatch。
 - **审查包**：审查阶段提示要求调用既有审查包能力；结果视图读取审查包与阶段状态，展示耗时与 token（来自既有用量聚合）。
 - **未选方案**：新增独立常驻编排服务（违反简单优先与不新增后台服务）；自动选择最便宜/最强后端（违反「不替用户选后端」与非目标）；把阶段输出写入系统提示（违反 FR-003 与安全边界）。
+- **产物与中继纪律（2026-12-28，借鉴 A2A Artifact 与 collaborative-task 实验扩展）**：`ui/src/collaboration.ts` 的 `CollaborationStageResult` 新增 `artifacts[]`（`CollaborationArtifact`：`artifactId/name/mediaType/sha256/bytes/producer/supersedes?`），以 `crypto.subtle.digest("SHA-256")` 从完整阶段输出计算；`artifactId = artifact:<name>:<sha256>`，`name` 固定为 `<role>.md`，`supersedes` 从既有运行记录中同 name 的最新 artifact 取。`buildStagePrompt` 接收来源归属并放进第 1 行（来源角色/线程/artifactId），正文仍走 `quoteUntrusted(truncateForHandoff(...))`。新增纯函数 `artifactsForStage` 过滤掉与接收方同 `runId + role` 的自有产物（回声抑制）；每个阶段的 `producer` 携带运行 id、阶段序号、角色、backendId 与 threadId（运行 id 即 `contextId`，threadId 为接收方自己的 id，来源 id 只写在归属说明里，不做跨线程写入）。
+- **能力预检（FR-008）**：`runCollaborationTemplate` 在创建任何线程/worktree 之前调用 `backend_list`（仅 Tauri 可用时），要求每个阶段 backendId 命中配置、`isTrustedBackend`、非 terminal、非 ssh；不满足时抛错并带阶段角色/后端/原因。失败阶段只把该阶段标 `failed` 并结束线性流程；后续保持 `pending`，已完成阶段及其 `artifacts` 立即 `saveCollaborationRun` 保留（现有 `break` 语义保留）。
 
 ## 宪法检查
 
@@ -46,6 +48,7 @@
 - UI：模板选择器后端过滤、未选禁用、共享工作区风险确认、阶段状态与结果视图、无障碍与 i18n（FR-001、FR-002、FR-006、NFR-003）。
 - Rust/状态：模板存储版本化/大小上限/损坏与并发（FR-005、NFR-004）；阶段级联停止/单阶段取消（FR-004）；引用块与 2000 字符截断（FR-003、NFR-001）。
 - 端到端：fake agent 三阶段模板跑通并产出审查包（FR-002、FR-006、SC-001）。
+- 产物与预检：`ui/src/collaboration.test.ts` 覆盖 artifact 派生/版本链/发送者归属/回声抑制与阶段能力预检；`ui/src/state/store` 协作运行测试覆盖预检拒绝与失败后已完成阶段保留（FR-007、FR-008）。
 
 ## 回滚
 

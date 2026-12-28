@@ -11,6 +11,9 @@ export interface DelegationThreadNode {
 export interface DelegationTask {
   taskId: string;
   parentThreadId?: string;
+  contextId?: string;
+  referenceTaskIds?: string[];
+  revision?: number;
   status: string;
   spec?: string;
   currentDispatchId?: string;
@@ -27,6 +30,7 @@ export interface DelegationDispatch {
   outcome?: "succeeded" | "failed";
   deliveryState?: string;
   deliveryAttempts?: number;
+  revision?: number;
 }
 
 export interface DelegationAsk {
@@ -57,6 +61,7 @@ export interface DelegationGate {
   options: string[];
   resolution?: string;
   answeredBy?: string;
+  revision?: number;
 }
 
 export type GateResolutionResult =

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-orchestration-changes"
+description = "Enables the orchestration_changes command without any pre-configured scope."
+commands.allow = ["orchestration_changes"]
+
+[[permission]]
+identifier = "deny-orchestration-changes"
+description = "Denies the orchestration_changes command without any pre-configured scope."
+commands.deny = ["orchestration_changes"]

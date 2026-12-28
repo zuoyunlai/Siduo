@@ -233,6 +233,7 @@ const GATED_COMMANDS: &[&str] = &[
     "mcp_oauth_refresh",
     "mcp_oauth_sign_out",
     "orchestration_list",
+    "orchestration_changes",
     "orchestration_policy_get",
     "orchestration_policy_set",
     "orchestration_settle_turn",

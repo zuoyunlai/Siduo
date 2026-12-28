@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { BackendProtectionNotice, formatProtectionLines, protectionLines } from "./BackendProtectionNotice";
 import { useAppStore } from "../state/store";
-import { bundledContractHandshake } from "../backendContract";
+import { CONTRACT_VERSION, bundledContractHandshake } from "../backendContract";
 import type { AgentCapabilities } from "@agentclientprotocol/sdk/unstable";
 
 afterEach(() => {
@@ -96,5 +96,20 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     );
     expect(rendered.some((line) => line.startsWith("完整（内置 goose 进程内）："))).toBe(true);
     expect(rendered).toContain("不保障项：无。");
+  });
+
+  it("surfaces a required capability that was not activated", () => {
+    const lines = protectionLines("bundled", {
+      version: CONTRACT_VERSION,
+      capabilities: ["command-policy"],
+    });
+    const rendered = formatProtectionLines(lines, (text, params) =>
+      params ? `${text}|${params.items}` : text,
+    );
+    expect(
+      rendered.some(
+        (line) => line.startsWith("必需能力未激活：") && line.includes("工作区信任"),
+      ),
+    ).toBe(true);
   });
 });

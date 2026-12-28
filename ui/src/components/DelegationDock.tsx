@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { logError } from "../log";
 import { listThreads } from "../threads";
@@ -17,6 +17,11 @@ import {
   toDelegationNodes as toNodes,
   type OrchestrationFile,
 } from "../delegationRuntime";
+import {
+  EMPTY_ORCHESTRATION,
+  fetchOrchestrationUpdate,
+  type OrchestrationChanges,
+} from "../orchestrationSubscription";
 
 /**
  * Loads persisted delegated threads and orchestration state for the active
@@ -34,14 +39,21 @@ export function DelegationDock({ rootThreadId }: { rootThreadId: string }) {
   const [dispatches, setDispatches] = useState<DelegationDispatch[]>([]);
   const [asks, setAsks] = useState<DelegationAsk[]>([]);
   const [gates, setGates] = useState<DelegationGate[]>([]);
+  const orchestrationRef = useRef<OrchestrationFile>(EMPTY_ORCHESTRATION);
 
   const load = useCallback(async () => {
     if (!isTauri()) return;
     try {
       const [file, orchestration] = await Promise.all([
         listThreads(),
-        invoke<OrchestrationFile>("orchestration_list"),
+        fetchOrchestrationUpdate(
+          orchestrationRef.current,
+          () => invoke<OrchestrationFile>("orchestration_list"),
+          (since) =>
+            invoke<OrchestrationChanges>("orchestration_changes", { since }),
+        ),
       ]);
+      orchestrationRef.current = orchestration;
       const nodes = toNodes(file.threads, rootThreadId);
       const childMap = childThreadTitles(file.threads);
       const mappedAsks: DelegationAsk[] = mapDelegationAsks(

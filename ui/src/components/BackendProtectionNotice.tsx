@@ -2,7 +2,9 @@ import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useT } from "../i18n";
 import {
   BRIDGE_CAPABILITIES,
+  DEEP_CAPABILITIES,
   capabilityStates,
+  negotiateDeepContract,
   readDeepContract,
   type DeepContractHandshake,
   type ProtectionState,
@@ -41,6 +43,7 @@ const TERMINAL_DEGRADED =
   "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。";
 const TERMINAL_APPROVAL =
   "权限与交互提示需在终端视图直接回答，不经过结构化审批。";
+const REQUIRED_MISSING_TEMPLATE = "必需能力未激活：{items}";
 
 export function protectionLines(
   kind: string,
@@ -65,6 +68,15 @@ export function protectionLines(
   if (partial.length > 0) lines.push({ key: PARTIAL_TEMPLATE, items: partial });
   if (unavailable.length > 0) {
     lines.push({ key: UNAVAILABLE_TEMPLATE, items: unavailable });
+  }
+  const negotiation = negotiateDeepContract(handshake);
+  if (negotiation.unsupportedRequired.length > 0) {
+    lines.push({
+      key: REQUIRED_MISSING_TEMPLATE,
+      items: negotiation.unsupportedRequired
+        .map((id) => DEEP_CAPABILITIES.find((entry) => entry.id === id)?.label)
+        .filter((label): label is string => Boolean(label)),
+    });
   }
 
   if (kind === "bundled") {

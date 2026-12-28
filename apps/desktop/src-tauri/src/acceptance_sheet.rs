@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::review_package;
+use crate::review_package::{self, ArtifactRef};
 
 const LEDGER_RELATIVE: &str = ".siduo/sdd/ledger.json";
 const MAX_BRIEF_CHARS: usize = 12_000;
@@ -86,6 +86,7 @@ pub struct AcceptanceSheetResult {
     /// Number of items in the unverified list (FR-011).
     pub unverified: usize,
     pub fingerprint: String,
+    pub artifact: ArtifactRef,
 }
 
 #[derive(Deserialize)]
@@ -712,7 +713,12 @@ fn write_acceptance_sheet_with_limit(
 
     let file_name = format!("{}.evidence.md", review_package::safe_task_id(task_id));
     let relative = format!(".siduo/sdd/reviews/{file_name}");
-    let bytes = review_package::write_review_artifact(workspace, &relative, content.as_bytes())?;
+    let (bytes, artifact) = review_package::write_review_artifact(
+        workspace,
+        &relative,
+        content.as_bytes(),
+        "acceptance-sheet",
+    )?;
 
     Ok(AcceptanceSheetResult {
         path: relative,
@@ -720,6 +726,7 @@ fn write_acceptance_sheet_with_limit(
         truncated: package.truncated || brief_truncated || body_truncated,
         unverified: unverified.len(),
         fingerprint,
+        artifact,
     })
 }
 
@@ -894,6 +901,13 @@ mod tests {
         assert_eq!(result.path, ".siduo/sdd/reviews/task-1.evidence.md");
         let written = fs::read_to_string(repo.root.join(&result.path)).unwrap();
         assert_eq!(result.bytes, written.len());
+        assert_eq!(result.artifact.name, "task-1.evidence.md");
+        assert_eq!(result.artifact.media_type, "text/markdown");
+        assert_eq!(result.artifact.producer, "acceptance-sheet");
+        assert_eq!(
+            result.artifact.artifact_id,
+            format!("artifact:task-1.evidence.md:{}", result.artifact.sha256)
+        );
         assert!(!result.truncated);
         for section in [
             "## 任务契约（agent 撰写）",
@@ -1203,6 +1217,11 @@ mod tests {
         let two = write_acceptance_sheet_at(&repo.root, "task-1", &second).unwrap();
 
         assert_ne!(one.fingerprint, two.fingerprint);
+        assert_ne!(one.artifact.artifact_id, two.artifact.artifact_id);
+        assert_eq!(
+            two.artifact.supersedes.as_deref(),
+            Some(one.artifact.artifact_id.as_str())
+        );
         let written = fs::read_to_string(repo.root.join(&two.path)).unwrap();
         assert!(written.contains("model-b"));
         assert_eq!(recompute_fingerprint(&written), two.fingerprint);
@@ -1302,6 +1321,7 @@ mod tests {
                 &workspace,
                 &package.relative,
                 package.content.as_bytes(),
+                "review-package",
             )
             .expect("write review package");
             println!("DOGFOOD_REVIEW={}", package.relative);
