@@ -3,6 +3,8 @@ import { threadIdForSession } from "../threadBinding";
 import type {
   InitializeResponse,
   PromptResponse,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
   SessionInfo,
   SessionNotification,
   SessionUpdate,
@@ -174,6 +176,7 @@ class FakeConnection implements AcpConnection {
     this.renamed.push([id, title]);
     const session = this.sessionList.find((item) => item.sessionId === id);
     if (session) session.title = title;
+    return {};
   }
 
   async newSession(_cwd?: string, mcpServers?: unknown[], recipeId?: string) {
@@ -263,7 +266,7 @@ class FakeConnection implements AcpConnection {
     sessionId: string,
     prompt: unknown,
     expectedRunId: string,
-  ): Promise<unknown> {
+  ) {
     if (this.failSteer) throw new Error("no active run to steer");
     this.steered.push({ sessionId, prompt, expectedRunId });
     return { runId: expectedRunId, messageId: "steer_1" };
@@ -280,6 +283,7 @@ class FakeConnection implements AcpConnection {
         this.releaseTruncate = resolve;
       });
     }
+    return {};
   }
 
   releasePendingTruncate() {
@@ -292,6 +296,7 @@ class FakeConnection implements AcpConnection {
   }
   async archiveSession(sessionId: string) {
     this.archived.push(sessionId);
+    return {};
   }
   async exportSession(sessionId: string, format: string) {
     this.exported.push(`${sessionId}:${format}`);
@@ -299,8 +304,11 @@ class FakeConnection implements AcpConnection {
   }
   async updateSessionWorkingDir(_sessionId: string, workingDir: string) {
     this.movedTo = workingDir;
+    return {};
   }
-  async unarchiveSession() {}
+  async unarchiveSession() {
+    return {};
+  }
   async setMode() {
     return {};
   }
@@ -329,6 +337,7 @@ class FakeConnection implements AcpConnection {
     entries: Array<{ toolName: string; permission: string }>,
   ) {
     this.permissionUpdates.push(entries);
+    return {};
   }
 
   agentMentionQueries: unknown[] = [];
@@ -388,16 +397,22 @@ class FakeConnection implements AcpConnection {
     this.customHandler(params);
   }
   private permissionHandler:
-    | ((request: unknown) => Promise<unknown>)
+    | ((
+        request: RequestPermissionRequest,
+      ) => Promise<RequestPermissionResponse>)
     | null = null;
-  onPermissionRequest(handler: (request: unknown) => Promise<unknown>) {
+  onPermissionRequest(
+    handler: (
+      request: RequestPermissionRequest,
+    ) => Promise<RequestPermissionResponse>,
+  ) {
     this.permissionHandler = handler;
   }
   requestPermission(request: unknown) {
     if (!this.permissionHandler) {
       throw new Error("permission handler is not registered");
     }
-    return this.permissionHandler(request);
+    return this.permissionHandler(request as RequestPermissionRequest);
   }
   private closedHandler = () => {};
   onClosed(handler: () => void) {

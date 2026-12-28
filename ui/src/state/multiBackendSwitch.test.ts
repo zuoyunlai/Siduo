@@ -3,6 +3,8 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   PromptResponse,
+  RequestPermissionRequest,
+  RequestPermissionResponse,
   SessionNotification,
 } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
@@ -33,7 +35,9 @@ class PoolConnection implements AcpConnection {
   sessionList: Array<Record<string, unknown>> = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private permissionHandler:
-    | ((request: unknown) => Promise<unknown>)
+    | ((
+        request: RequestPermissionRequest,
+      ) => Promise<RequestPermissionResponse>)
     | undefined;
   private elicitationHandler:
     | ((
@@ -71,7 +75,7 @@ class PoolConnection implements AcpConnection {
   requestPermission(sessionId: string) {
     return this.permissionHandler?.({
       sessionId,
-      toolCall: { title: "Edit", kind: "edit" },
+      toolCall: { toolCallId: "t1", title: "Edit", kind: "edit" },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     });
   }
@@ -143,7 +147,11 @@ class PoolConnection implements AcpConnection {
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
   }
-  onPermissionRequest(handler: (request: unknown) => Promise<unknown>) {
+  onPermissionRequest(
+    handler: (
+      request: RequestPermissionRequest,
+    ) => Promise<RequestPermissionResponse>,
+  ) {
     this.permissionHandler = handler;
   }
   onElicitationRequest(

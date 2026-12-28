@@ -342,6 +342,35 @@
 
 - **git 状态**：批次 11 改动（3 个已跟踪文件 + 3 个新 e2e 文件）在台账写入后本地提交。
 
+### 批次 12（C4 剩余两项：Markdown 块级缓存 / AcpConnection 类型收紧，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| C4 长会话 Markdown 每次空行重解析 stable 段 | P2 | 已修复并验证 | `ui/src/components/MarkdownMessage.tsx` 新增导出 `splitMarkdownBlocks(text)`：空白处分顶层块，状态机跟踪围栏代码块（```` ``` ```` / `~~~`、围栏长度/字符、info-string），连续列表/表格/引用/缩进代码块跨空行保守合并，CRLF 归一化，空输入返回 `[]`，追加不同类块前缀稳定；`MarkdownMessage` 按块渲染 `memo(MarkdownBlock)`（key=index，无 wrapper，DOM 子元素仍直接在 `div.markdown-body`），仅新块/尾部增长块重新解析，已稳定块 DOM 节点复用；`lineOffset` 计算每块文档起始行并在 `createComponents(lineOffset)` 的 `sourceLine` 上加偏移，保持 `data-line` 为原始绝对行号（`FilePreview` 选区行号依赖）。测试（`MarkdownMessage.test.tsx` 共 21 条，新增 12）：切分空/空白、段落标题、前缀稳定、``` / ~~~ / 四反引号围栏含空行、不同 fence 长度、列表/表格/引用/缩进代码跨空行、列表后段落切分；分块与整体渲染规范化 HTML 等价且 `data-line` 全序列一致；mock `react-markdown` 解析计数 + DOM identity 断言追加新块只解析一次、旧节点复用。规格：m1-coding-experience FR-010/AC-014 |
+| C4 `AcpConnection` 多方法返回 `unknown` 再强转 | P2 | 已修复并验证 | `ui/src/acp/connection.ts`：接口 22 个方法 + `onPermissionRequest` 回调全部收紧——`listSessions`/`listAllSessions`/`searchSessions`/`listScheduleSessions` → `ListSessionsResponse`、`setMode` → `SetSessionModeResponse`、`deleteSession` → `DeleteSessionResponse`、`setToolPermissions` → `EmptyResponse`、`getDiagnostics` → `DiagnosticsReport`，`truncateLastUser`/`archiveSession`/`unarchiveSession`/`renameSession`/`updateSessionWorkingDir`/schedule/recipe/extension/skill 修改类 → `EmptyResponse = Record<string, never>`、`steer` → `SteerSessionResponse {runId,messageId}`、`onPermissionRequest` 使用 SDK `RequestPermissionRequest/Response`；`controlRequest` 泛型默认改 `<T = Record<string, unknown>, P = unknown>` 且调用点显式泛型；`resumeSession` 移除 `as`；接口中已无 `Promise<unknown>`/`Promise<any>`。`store.ts` 移除 `listAllSessions`/`listSessions`/`searchSessions` 的 3 处 `as ListSessionsResponse` 与多余 import，`getDiagnostics` 返回 `DiagnosticsReport`，移除 permission `request as` 强转；`storeCatalog.ts` 移除 `listScheduleSessions as ListSessionsResponse`。测试 doubles（store/multiBackendSwitch/reconnect）同步返回类型与 `cwd`/`toolCallId`。剩余 `unknown`：`onCustomNotification` 回调负载、`ToolListItem` schema、`lastError`（非接口返回值，保留）。规格：backend-contract FR-019/AC-023 |
+| C4 剩余（store 抽运行时服务）/ E1 收口 / D4 遗留 / `.ts` 旧中文 | P2/P1 | 待开始 | `store.ts` 抽连接池/回合运行/会话加载/重连运行时服务（较大重构，需单独计划）；补丁减负到私有 ≤27 个 / ≤10,732 行并处理 0035/0043 证据；401 反应式刷新（桥层不可观察）、OAuth 清理重试跨重启；`.ts` 225 条白名单中文未清偿 |
+
+#### 批次 12 过程记录（2026-12-28）
+- **Markdown 缓存取舍**：块切分按"能安全独立解析的顶层块"切；连续同类块保守合并，保证分块渲染与整段渲染等价（唯一差异为块间格式化空白文本节点，无语义/样式影响）；`data-line` 行号偏移通过每块 `lineOffset` 保持绝对行号，避免破坏 `FilePreview` 选区行号映射。测试用 DOM identity + mock `react-markdown` 调用计数证明 O(n) 增量解析。
+- **类型收紧边界**：`EmptyResponse = Record<string, never>` 用于忽略响应体的修改类请求，未来 goose 若返回字段需同步类型；其余测试 doubles 原有 `as never` 未动（已能通过类型检查）；没有靠放宽接口回退 unknown。
+- **验证**：Markdown 子代理定向 3 文件 54 passed；类型子代理定向 7 文件 216 passed；合并后主线 UI 全量 281 文件/2384 用例通过、build exit 0；Node 门禁全过。未改 Rust（沿用批次 10 实测：1112 passed/0 failed/10 ignored、clippy/fmt 0）。
+
+#### 批次 12 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm --prefix ui test -- --run`（全量） | **281 files / 2384 tests passed**，exit 0（35.52s） |
+| `npm --prefix ui run build` | exit 0 |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-doc-facts.mjs` / `check-complexity-tracking.mjs` / `check-model-surface.mjs --strict` | 均通过 |
+| `node scripts/check-i18n-visible.mjs` | OK（`.tsx` 0 命中 / `.ts` 225 次在白名单内） |
+| `node scripts/check-workspace-guards.mjs` | 95 命令 / 182 守卫 / 151 host-only / 246 注册 |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（246） |
+| `node scripts/check-backend-contract.mjs` | 7 深度能力 / 53 补丁 / 39 私有 |
+
+- **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e（本批未改 e2e 相关，批次 11 全量 62 passed）、cargo deny、补丁重建。
+- **git 状态**：批次 12 改动（12 个已跟踪文件）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

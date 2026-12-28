@@ -54,6 +54,8 @@
 
 - **FR-018**（2026-12-28 修订）：e2e 必须覆盖 Host 资产与扩展入口及 session/resume：`ui/e2e/` 新增基于 mocked desktop IPC + fake-agent 的用例，覆盖 host-apps（列表/导入/导出/删除）、host-recipes（列表/保存/删除）、host-schedules（列表/保存/暂停/立即执行并确认）、host-agents（列表/新建/编辑/删除）、host-hooks（列表/添加/删除）与扩展页只读列表；`fake-agent.mjs` 支持仅声明 `sessionCapabilities.resume` 的模式并实现 `session/resume`，e2e 验证打开已有会话走 `session/resume`（无回放、保留本地视图）且 `session/load` 能力后端仍走 load。
 
+- **FR-019**（2026-12-28 修订）：`AcpConnection` 接口的会话与控制方法必须返回具体类型而不是 `unknown`：使用 SDK 已有响应类型（如 `ListSessionsResponse`、`NewSessionResponse`、`LoadSessionResponse`、`ResumeSessionResponse`、`ForkSessionResponse`、`SetSessionConfigOptionResponse`、`SetSessionModeResponse`/`DeleteSessionResponse` 等 SDK 提供者；SDK 未提供的方法可在 `ui/src/acp/connection.ts` 内定义最小响应类型）并在 `connectAcp` 实现中让 `controlRequest` 泛型返回该类型；store 与组件调用点移除不必要的 `as`/`unknown` 强转；测试 doubles 同步返回类型（不得靠放宽接口回到 unknown）。
+
 ## 验收标准
 
 - **AC-014**（FR-010）：内置后端就绪后广播 `backend://changed`；界面在「连接失败 → ready」转换时自动重建连接并清除失败横幅；对内置后端的成功重启使 generation 递增一次，失败的重启不递增。
@@ -82,6 +84,8 @@
 - **AC-021**（FR-017）：扫描器对夹具中的 JSX 文本/可见属性及 TS 可见落点未走 `t()` 中文报错、`t("中文")` 不报错、白名单内旧条目放行、新增条目失败；`node scripts/check-i18n-visible.mjs` 在当前仓库通过（`.tsx` 零命中，`.ts` 仅白名单内条目），`node --test scripts/check-i18n-visible.test.mjs` 通过；改动 `.tsx` 加一条硬编码中文即失败。
 
 - **AC-022**（FR-018）：新增 e2e 用例在 Chrome + fake-agent 下通过（或按环境限制记录未运行原因）；host 资产各入口通过 mocked IPC 完成对应 CRUD 往返并断言命令参数；扩展页只读展示授权 MCP；resume-only fake agent 下打开已有会话调用 `session/resume` 且不调用 `session/load`，`loadSession` 为 true 的默认 fake agent 仍走 `session/load`。
+
+- **AC-023**（FR-019）：`AcpConnection` 中 `listSessions`/`listAllSessions`/`searchSessions`（及可行的 setMode/deleteSession/archive/rename/steer 等）声明为具体 SDK/最小响应类型，`connection.ts` 对应实现无 `Promise<unknown>`，调用点无新增 `as never`；`npm --prefix ui run build`（tsc -b）通过、全量 UI 单测通过；剩余仍为 `unknown` 的方法（如有）在台账列出原因。
 
 ## 成功标准
 

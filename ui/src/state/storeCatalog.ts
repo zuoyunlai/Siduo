@@ -250,8 +250,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       const result = await gooseOptional<ListSessionsResponse>(
         "schedules",
         { sessions: [] },
-        async () =>
-          (await conn.listScheduleSessions!(id, limit)) as ListSessionsResponse,
+        async () => conn.listScheduleSessions!(id, limit),
       );
       return result.sessions ?? [];
     },

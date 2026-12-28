@@ -25,6 +25,10 @@
 
 - 新增 `ui/e2e/host-assets.spec.ts`（mocked desktop IPC + fake-agent）覆盖 host-apps/host-recipes/host-schedules/host-agents/host-hooks/扩展页；`ui/e2e/fake-agent.mjs` 增加 resume-only 模式（只声明 `sessionCapabilities.resume` 并响应 `session/resume`），新增 `ui/e2e/session-resume.spec.ts` 验证 resume/load 分支。
 
+### 2026-12-28 批次 12（FR-019 AcpConnection 类型收紧）
+
+- `ui/src/acp/connection.ts`：`AcpConnection` 接口的会话/控制方法改用 SDK 响应类型（`ListSessionsResponse` 等）或模块内最小响应类型；`controlRequest` 调用处显式泛型；`store.ts` 与相关调用点移除多余强转；测试 doubles 同步类型。
+
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 
 - `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 时清除同后端旧 generation 条目（保留同 generation 其它能力）；新增 `resetCapabilityProbesFor(backendId)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用（经 backendReset 注入回调）。测试：backendCapabilities 新增旧 generation 清理/按后端重置用例。

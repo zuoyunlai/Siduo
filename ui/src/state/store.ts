@@ -4,7 +4,6 @@ import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
   InitializeResponse,
-  ListSessionsResponse,
   McpServer,
   PermissionOption,
   RequestPermissionRequest,
@@ -15,6 +14,7 @@ import type {
   AcpConnection,
   AgentMention,
   ContextReport,
+  DiagnosticsReport,
   ToolListItem,
   ToolPermissionLevel,
 } from "../acp/connection";
@@ -520,7 +520,7 @@ export interface AppState {
   dictationAvailability(): Promise<{ ready: boolean; message: string }>;
   transcribeAudio(audio: string, mimeType: string): Promise<string>;
   checkSkillsLock(): Promise<SkillLockStatus[]>;
-  getDiagnostics(level: "summary" | "full"): Promise<unknown>;
+  getDiagnostics(level: "summary" | "full"): Promise<DiagnosticsReport>;
   rejectPermission(): void;
   elicitation: {
     sessionId: string;
@@ -1928,7 +1928,7 @@ function createState(
     });
     connectionFlushers.set(conn, notifications.flush);
     conn.onPermissionRequest((request) => {
-      const candidate = request as RequestPermissionRequest;
+      const candidate = request;
       const target = candidate?.sessionId;
       if (connections.get(scope) !== conn) {
         return Promise.resolve({
@@ -2318,7 +2318,7 @@ function createState(
     const stale = () => epoch !== connectEpoch;
     try {
       if (conn.listAllSessions) {
-        const result = (await conn.listAllSessions()) as ListSessionsResponse;
+        const result = await conn.listAllSessions();
         if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
@@ -2326,9 +2326,7 @@ function createState(
           ),
         });
       } else {
-        const result = (await conn.listSessions(
-          get().workspace,
-        )) as ListSessionsResponse;
+        const result = await conn.listSessions(get().workspace);
         if (stale()) return;
         set({
           sessions: (result.sessions ?? []).filter(
@@ -4469,7 +4467,7 @@ function createState(
     async searchSessions(query) {
       const conn = await ensureConnection();
       if (conn.searchSessions) {
-        const result = (await conn.searchSessions(query)) as ListSessionsResponse;
+        const result = await conn.searchSessions(query);
         return result.sessions ?? [];
       }
       const keyword = query.trim().toLowerCase();

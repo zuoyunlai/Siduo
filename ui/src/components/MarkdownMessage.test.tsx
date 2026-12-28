@@ -1,15 +1,39 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
-import { MarkdownMessage } from "./MarkdownMessage";
+
+const { parseCalls } = vi.hoisted(() => ({ parseCalls: [] as string[] }));
+
+vi.mock("react-markdown", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-markdown")>();
+  const React = await import("react");
+  const Actual = actual.default;
+  return {
+    ...actual,
+    default: (props: Parameters<typeof Actual>[0]) => {
+      parseCalls.push(String(props.children ?? ""));
+      return React.createElement(Actual, props);
+    },
+  };
+});
+
+import {
+  MarkdownBlock,
+  MarkdownMessage,
+  splitMarkdownBlocks,
+} from "./MarkdownMessage";
 import { MessageBubble } from "./MessageBubble";
 
 describe("MarkdownMessage", () => {
+  beforeEach(() => {
+    parseCalls.length = 0;
+  });
   afterEach(cleanup);
 
   it("renders emphasis, lists, and inline code", () => {
@@ -104,6 +128,189 @@ describe("MarkdownMessage", () => {
     expect(boxes[0]).toBeChecked();
     expect(boxes[1]).not.toBeChecked();
     expect(boxes[0].className).toContain("accent-primary");
+  });
+});
+
+describe("splitMarkdownBlocks", () => {
+  it("returns no blocks for empty or whitespace-only text", () => {
+    expect(splitMarkdownBlocks("")).toEqual([]);
+    expect(splitMarkdownBlocks("   \n\n\t\n")).toEqual([]);
+  });
+
+  it("splits paragraphs and headings on blank lines without empty blocks", () => {
+    expect(
+      splitMarkdownBlocks("\n\n# 标题\n\n第一段\n\n第二段\n\n"),
+    ).toEqual(["# 标题", "第一段", "第二段"]);
+  });
+
+  it("keeps the existing prefix stable when appending ordinary blocks", () => {
+    const before = splitMarkdownBlocks("甲\n\n## 乙\n\n丙");
+    const after = splitMarkdownBlocks("甲\n\n## 乙\n\n丙\n\n丁\n\n## 戊");
+    expect(after.slice(0, before.length)).toEqual(before);
+    expect(after).toEqual(["甲", "## 乙", "丙", "丁", "## 戊"]);
+  });
+
+  it("does not split on blank lines inside fenced code blocks", () => {
+    expect(splitMarkdownBlocks("前\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```\n\n后")).toEqual([
+      "前",
+      "```ts\nconst a = 1;\n\nconst b = 2;\n```",
+      "后",
+    ]);
+    expect(splitMarkdownBlocks("~~~\ncode\n\n```\n~~~")).toEqual([
+      "~~~\ncode\n\n```\n~~~",
+    ]);
+    // A shorter fence of the opening character inside a longer fence is content.
+    expect(
+      splitMarkdownBlocks("````md\nline\n\n```\n\nstill code\n````\n\n后"),
+    ).toEqual([
+      "````md\nline\n\n```\n\nstill code\n````",
+      "后",
+    ]);
+  });
+
+  it("keeps continuous list items together across blank lines", () => {
+    expect(splitMarkdownBlocks("- 一\n\n- 二\n\n1. 三")).toEqual([
+      "- 一\n\n- 二\n\n1. 三",
+    ]);
+    expect(splitMarkdownBlocks("- 一\n\n- 二\n\n段落")).toEqual([
+      "- 一\n\n- 二",
+      "段落",
+    ]);
+  });
+
+  it("keeps table rows, blockquotes, and indented code together", () => {
+    expect(splitMarkdownBlocks("| a | b |\n| --- | --- |\n\n| c | d |")).toEqual([
+      "| a | b |\n| --- | --- |\n\n| c | d |",
+    ]);
+    expect(splitMarkdownBlocks("> 一\n\n> 二\n\n段落")).toEqual([
+      "> 一\n\n> 二",
+      "段落",
+    ]);
+    expect(splitMarkdownBlocks("    代码一\n\n    代码二\n\n段落")).toEqual([
+      "    代码一\n\n    代码二",
+      "段落",
+    ]);
+  });
+});
+
+const EQUIVALENCE_FIXTURE = [
+  "# 标题",
+  "",
+  "第一段，**加粗** 和 `code`。",
+  "",
+  "- 无序一",
+  "- 无序二",
+  "",
+  "1. 有序一",
+  "2. 有序二",
+  "",
+  "| 列一 | 列二 |",
+  "| --- | --- |",
+  "| 甲 | 乙 |",
+  "",
+  "> 引用第一行",
+  "> 引用第二行",
+  "",
+  "```ts",
+  "const a = 1;",
+  "",
+  "const b = 2;",
+  "```",
+  "",
+  "#### 四级标题",
+  "",
+  "结尾段落。",
+].join("\n");
+
+/**
+ * Parsing the whole document leaves formatting whitespace text nodes between
+ * top-level elements; per-block parsing has no wrapper and no between-block
+ * whitespace. Those text nodes are not rendered and carry no semantics, so
+ * drop whitespace only between tags (code/pre text stays untouched).
+ */
+function normalizeHtml(html: string): string {
+  return html.replace(/>\s+</g, "><");
+}
+
+describe("MarkdownMessage block rendering", () => {
+  beforeEach(() => {
+    parseCalls.length = 0;
+  });
+  afterEach(cleanup);
+
+  it("matches whole-document rendering for mixed top-level blocks", () => {
+    expect(splitMarkdownBlocks(EQUIVALENCE_FIXTURE).length).toBeGreaterThan(1);
+    const view = render(
+      <div>
+        <div data-testid="chunked">
+          <MarkdownMessage text={EQUIVALENCE_FIXTURE} />
+        </div>
+        <div data-testid="whole">
+          <MarkdownBlock text={EQUIVALENCE_FIXTURE} />
+        </div>
+      </div>,
+    );
+    const chunked = view.getByTestId("chunked");
+    const whole = view.getByTestId("whole");
+    const chunkedBody = chunked.querySelector(".markdown-body");
+    expect(chunkedBody).not.toBeNull();
+    expect(normalizeHtml(chunkedBody!.innerHTML)).toBe(
+      normalizeHtml(whole.innerHTML),
+    );
+
+    const chunkedLines = Array.from(
+      chunked.querySelectorAll("[data-line]"),
+    ).map((element) => element.getAttribute("data-line"));
+    const wholeLines = Array.from(
+      whole.querySelectorAll("[data-line]"),
+    ).map((element) => element.getAttribute("data-line"));
+    expect(chunkedLines).toEqual(wholeLines);
+    expect(chunkedLines).toContain("26");
+    expect(
+      within(chunked).getByText("结尾段落。").closest("[data-line]"),
+    ).toHaveAttribute("data-line", "26");
+    expect(
+      within(chunked)
+        .getByText("第一段，", { exact: false })
+        .closest("[data-line]"),
+    ).toHaveAttribute("data-line", "3");
+    expect(
+      within(chunked).getByText(/引用第一行/).closest("[data-line]"),
+    ).toHaveAttribute("data-line", "15");
+    expect(
+      within(chunked).getByText(/const b = 2;/).closest("[data-line]"),
+    ).toHaveAttribute("data-line", "18");
+  });
+
+  it("keeps existing DOM nodes and skips reparsing when blocks are appended", () => {
+    const firstText = "第一段\n\n## 标题一";
+    const view = render(<MarkdownMessage text={firstText} />);
+    const firstParagraph = screen.getByText("第一段");
+    const firstHeading = screen.getByText("标题一");
+    expect(parseCalls).toEqual(["第一段", "## 标题一"]);
+
+    parseCalls.length = 0;
+    view.rerender(<MarkdownMessage text={`${firstText}\n\n追加段落`} />);
+
+    expect(parseCalls).toEqual(["追加段落"]);
+    expect(screen.getByText("第一段")).toBe(firstParagraph);
+    expect(screen.getByText("标题一")).toBe(firstHeading);
+    expect(screen.getByText("追加段落")).toBeInTheDocument();
+  });
+
+  it("reparses only the growing trailing block", () => {
+    const view = render(<MarkdownMessage text={"第一段\n\n第二段开始"} />);
+    const firstParagraph = screen.getByText("第一段");
+    expect(parseCalls).toEqual(["第一段", "第二段开始"]);
+
+    parseCalls.length = 0;
+    view.rerender(
+      <MarkdownMessage text={"第一段\n\n第二段开始，继续增长"} />,
+    );
+
+    expect(parseCalls).toEqual(["第二段开始，继续增长"]);
+    expect(screen.getByText("第一段")).toBe(firstParagraph);
+    expect(screen.getByText("第二段开始，继续增长")).toBeInTheDocument();
   });
 });
 

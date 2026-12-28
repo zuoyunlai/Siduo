@@ -21,6 +21,11 @@
 - 新增共享 `ui/src/useFocusTrap.ts`：在 document 上以捕获阶段监听 `keydown`（只处理属于本对话框或焦点已落到 body 的 Tab），Tab 在最后一个可聚焦元素回绕到第一个、Shift+Tab 在第一个回绕到最后一个，焦点在对话框外时拉回第一个（无可聚焦元素时聚焦对话框容器），不改初始聚焦与关闭恢复。
 - 在所有 `aria-modal="true"` 的模态框挂载该 hook；单测覆盖 hook 与代表性模态框；既有 Escape/焦点测试保持通过。
 
+### 2026-12-28 批次 12（FR-010 Markdown 块级缓存）
+
+- `ui/src/components/MarkdownMessage.tsx`：新增 `splitMarkdownBlocks(text)`（识别围栏代码块/列表/表格/引用/标题，空白处分块但不拆连续块）；`MarkdownMessage` 按块渲染 `memo(MarkdownBlock)`（每块 `<ReactMarkdown>` 独立 memo，key 用块索引+文本或稳定 key），尾部传入的 `text` 同样按块渲染；`MessageBubble` 的 `split.stable`/`tail` 用法保持。
+- 测试：`ui/src/components/MarkdownMessage.test.tsx` 增加块切分稳定性、围栏代码块/列表/表格/引用等价性与 DOM 节点复用断言。
+
 ### 2026-12-28 批次 4（FR-009）
 
 - `ui/src/App.tsx`：移除 `useAppStore((state) => state.items)` 订阅；续接/接力预览在命令回调执行时读取 `useAppStore.getState().items`；传给 `SessionList` 的回调通过 ref 保持引用稳定（或等效的稳定回调包装）。

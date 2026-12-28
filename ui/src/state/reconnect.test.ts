@@ -24,7 +24,12 @@ class ReconnectConnection implements AcpConnection {
   }
   async listSessions() {
     this.listCalls += 1;
-    return { sessions: this.sessionIds.map((sessionId) => ({ sessionId })) };
+    return {
+      sessions: this.sessionIds.map((sessionId) => ({
+        sessionId,
+        cwd: "C:\\",
+      })),
+    };
   }
   async loadSession() {
     return {} as never;
