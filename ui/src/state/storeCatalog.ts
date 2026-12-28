@@ -487,13 +487,16 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async listSlashCommands() {
       const conn = await ensureConnection();
-      if (!conn.listSlashCommands) {
-        return [];
-      }
-      try {
-        const commands = await gooseOptional<SlashCommand[]>(null, [], () =>
+      const protocol =
+        conn.sessionAvailableCommands?.(get().currentId ?? undefined) ?? [];
+      let commands = protocol;
+      if (conn.listSlashCommands) {
+        const rpc = await gooseOptional<SlashCommand[]>(null, [], () =>
           conn.listSlashCommands!(get().workspace, get().currentId ?? undefined),
         );
+        if (rpc.length > 0) commands = rpc;
+      }
+      try {
         if (!conn.listSkills) return commands;
         try {
           const skills = await gooseOptional<SkillEntry[] | null>(

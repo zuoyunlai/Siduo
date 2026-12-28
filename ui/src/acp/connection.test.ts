@@ -295,12 +295,43 @@ describe("connectAcp", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({
-      update: { sessionUpdate: "status_message" },
-    });
+  expect(received[0]).toMatchObject({
+    update: { sessionUpdate: "status_message" },
   });
+});
 
-  it("sends session/prompt with a text content block", async () => {
+it("records ACP available_commands_update for the session", async () => {
+  const { connection, socket } = await connect();
+  const received: unknown[] = [];
+  connection.onSessionUpdate((notification) => received.push(notification));
+
+  socket.emit("message", {
+    data: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "session/update",
+      params: {
+        sessionId: "s1",
+        update: {
+          sessionUpdate: "available_commands_update",
+          availableCommands: [
+            { name: "review", description: "Review the diff", input: { hint: "paths" } },
+            { name: "init", description: "Initialize project" },
+          ],
+        },
+      },
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(connection.sessionAvailableCommands?.("s1")).toEqual([
+    { name: "review", description: "Review the diff", inputHint: "paths" },
+    { name: "init", description: "Initialize project", inputHint: null },
+  ]);
+  expect(connection.sessionAvailableCommands?.("other")).toEqual([]);
+  expect(received).toHaveLength(1);
+});
+
+it("sends session/prompt with a text content block", async () => {
     const { connection, socket } = await connect();
 
     const pending = connection.prompt("session-1", "你好");

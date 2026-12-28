@@ -245,6 +245,8 @@ export interface AcpConnection {
     sessionId?: string,
   ) => Promise<SlashCommand[]>;
   onSessionUpdate(handler: (notification: SessionNotification) => void): void;
+  /** Slash commands advertised by the backend over the ACP standard update. */
+  sessionAvailableCommands?(sessionId?: string): SlashCommand[];
   onCustomNotification?(handler: (params: unknown) => void): void;
   onPermissionRequest(handler: (request: unknown) => Promise<unknown>): void;
   onElicitationRequest?(
@@ -366,7 +368,8 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
 
   const stream = createWebSocketStream(socket);
 
-  let updateHandler = (_notification: SessionNotification) => {};
+let updateHandler = (_notification: SessionNotification) => {};
+const sessionCommands = new Map<string, SlashCommand[]>();
   let customNotificationHandler = (_params: unknown) => {};
   let permissionHandler: (request: unknown) => Promise<unknown> = async () => ({
     outcome: { outcome: "cancelled" },
@@ -393,6 +396,31 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
       elicitationHandler(params),
     )
     .onNotification(methods.client.session.update, ({ params }) => {
+      const update = (
+        params as {
+          update?: {
+            sessionUpdate?: string;
+            availableCommands?: Array<{
+              name: string;
+              description: string;
+              input?: { hint?: string } | null;
+            }>;
+          };
+        }
+      ).update;
+      if (update?.sessionUpdate === "available_commands_update") {
+        const sessionId = params.sessionId;
+        if (typeof sessionId === "string") {
+          sessionCommands.set(
+            sessionId,
+            (update.availableCommands ?? []).map((command) => ({
+              name: command.name,
+              description: command.description,
+              inputHint: command.input?.hint ?? null,
+            })),
+          );
+        }
+      }
       updateHandler(params);
     })
     .onNotification("*", ({ method, params }) => {
@@ -862,6 +890,10 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     onSessionUpdate: (handler) => {
       updateHandler = handler;
     },
+    sessionAvailableCommands: (sessionId) =>
+      sessionId
+        ? (sessionCommands.get(sessionId) ?? [])
+        : [...sessionCommands.values()].flat(),
     onCustomNotification: (handler) => {
       customNotificationHandler = handler;
     },

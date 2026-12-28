@@ -14,6 +14,7 @@ import { transcriptArchiveContent, writeTranscriptArchive } from "../transcripts
 import { addSessionUsage, mergeBackendUsage, type WireUsage } from "../usage";
 import { saveBackendModels } from "../backendModels";
 import { subagentAttentionItem, type AttentionItem } from "./attention";
+import { retainUnknownUpdate } from "./protocolUpdateRetention";
 import { saveSnapshot, takeSnapshot, type SessionSnapshot } from "./sessionSnapshots";
 import type {
   ActiveSessionPatch,
@@ -38,6 +39,34 @@ const OPEN_REPLAY_LIVE_UPDATES = new Set([
   "usage_update",
   "config_option_update",
 ]);
+
+/** Update kinds this notification handler or `applyUpdate` knows about. */
+const KNOWN_SESSION_UPDATES = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+  "tool_call",
+  "tool_call_update",
+  "plan",
+  "plan_update",
+  "plan_removed",
+  "available_commands_update",
+  "config_option_update",
+  "session_info_update",
+  "usage_update",
+]);
+
+const BATCH_WINDOW_MS = 16;
+const BATCHABLE_TEXT_UPDATES = new Set([
+  "user_message_chunk",
+  "agent_message_chunk",
+  "agent_thought_chunk",
+]);
+
+export interface ConnectionNotificationRuntime {
+  /** Applies any text chunks still waiting in a batching window. */
+  flush(): void;
+}
 
 function toolMayWrite(kind: unknown): boolean {
   return typeof kind !== "string" || !READ_ONLY_TOOL_KINDS.has(kind);
@@ -88,7 +117,7 @@ export interface ConnectionNotificationDeps {
 export function registerConnectionNotifications(
   conn: AcpConnection,
   deps: ConnectionNotificationDeps,
-): void {
+): ConnectionNotificationRuntime {
   const {
     get,
     set,
@@ -121,7 +150,7 @@ export function registerConnectionNotifications(
   const sessionKey = (sessionId: string) =>
     runtimeKey ? runtimeKey(sessionId) : `${connectionBackendId}:${sessionId}`;
 
-  conn.onSessionUpdate((notification: SessionNotification) => {
+  const processNotificationNow = (notification: SessionNotification) => {
     if (!isCurrentConnection()) return;
     if (
       !notification ||
@@ -132,6 +161,15 @@ export function registerConnectionNotifications(
       return;
     }
     const notificationKey = sessionKey(notification.sessionId);
+    if (!KNOWN_SESSION_UPDATES.has(notification.update.sessionUpdate)) {
+      retainUnknownUpdate(notificationKey, notification.update);
+      return;
+    }
+    if (notification.update.sessionUpdate === "available_commands_update") {
+      set((state) => ({
+        slashCommandsEpoch: (state.slashCommandsEpoch ?? 0) + 1,
+      }));
+    }
     const openReplay = openReplayCaptures.get(notificationKey);
     if (
       openReplay &&
@@ -367,12 +405,27 @@ export function registerConnectionNotifications(
       return;
     }
     if (notification.update.sessionUpdate === "usage_update") {
-      set({
+      const cost = (
+        notification.update as {
+          cost?: { amount?: unknown; currency?: unknown } | null;
+        }
+      ).cost;
+      const validCost =
+        cost &&
+        typeof cost === "object" &&
+        typeof cost.amount === "number" &&
+        Number.isFinite(cost.amount) &&
+        typeof cost.currency === "string" &&
+        cost.currency
+          ? { amount: cost.amount, currency: cost.currency }
+          : null;
+      set((state) => ({
         usage: {
           used: notification.update.used,
           size: notification.update.size,
+          cost: validCost ?? state.usage?.cost ?? null,
         },
-      });
+      }));
       return;
     }
     set((state) => ({
@@ -383,6 +436,109 @@ export function registerConnectionNotifications(
           pendingSteerMessages.delete(notification.update.messageId),
       }),
     }));
+  };
+
+  interface ChunkBatch {
+    timer: ReturnType<typeof setTimeout> | null;
+    queue: SessionNotification[];
+  }
+  const chunkBatches = new Map<string, ChunkBatch>();
+
+  const flushSession = (key: string) => {
+    const batch = chunkBatches.get(key);
+    if (!batch) return;
+    if (batch.timer !== null) clearTimeout(batch.timer);
+    chunkBatches.delete(key);
+    if (!isCurrentConnection()) return;
+    for (const queued of batch.queue) processNotificationNow(queued);
+  };
+
+  const isPlainTextChunk = (update: SessionNotification["update"]): boolean => {
+    if ((update as { _meta?: unknown })._meta != null) return false;
+    const content = (update as { content?: unknown }).content as
+      | { type?: unknown; text?: unknown }
+      | undefined;
+    return (
+      !!content && content.type === "text" && typeof content.text === "string"
+    );
+  };
+
+  const canMergeChunks = (
+    a: SessionNotification,
+    b: SessionNotification,
+  ): boolean => {
+    const left = a.update as {
+      sessionUpdate?: unknown;
+      messageId?: unknown;
+    };
+    const right = b.update as {
+      sessionUpdate?: unknown;
+      messageId?: unknown;
+    };
+    return (
+      a.sessionId === b.sessionId &&
+      left.sessionUpdate === right.sessionUpdate &&
+      (left.messageId ?? null) === (right.messageId ?? null) &&
+      isPlainTextChunk(a.update) &&
+      isPlainTextChunk(b.update)
+    );
+  };
+
+  const mergeChunks = (
+    a: SessionNotification,
+    b: SessionNotification,
+  ): SessionNotification => {
+    const left = a.update as { content: { type: "text"; text: string } };
+    const right = b.update as { content: { type: "text"; text: string } };
+    return {
+      ...a,
+      update: {
+        ...(a.update as unknown as Record<string, unknown>),
+        content: { type: "text", text: left.content.text + right.content.text },
+      } as unknown as SessionNotification["update"],
+    };
+  };
+
+  const enqueueChunk = (key: string, notification: SessionNotification) => {
+    const batch = chunkBatches.get(key);
+    if (!batch) {
+      // Leading edge: the first chunk shows immediately; the following window
+      // coalesces whatever arrives within it into one merged write.
+      processNotificationNow(notification);
+      const created: ChunkBatch = { timer: null, queue: [] };
+      created.timer = setTimeout(() => flushSession(key), BATCH_WINDOW_MS);
+      chunkBatches.set(key, created);
+      return;
+    }
+    const last = batch.queue[batch.queue.length - 1];
+    if (last && canMergeChunks(last, notification)) {
+      batch.queue[batch.queue.length - 1] = mergeChunks(last, notification);
+    } else {
+      batch.queue.push(notification);
+    }
+  };
+
+  conn.onSessionUpdate((notification: SessionNotification) => {
+    if (!isCurrentConnection()) return;
+    if (
+      !notification ||
+      typeof notification.sessionId !== "string" ||
+      !notification.update ||
+      typeof notification.update !== "object"
+    ) {
+      return;
+    }
+    const notificationKey = sessionKey(notification.sessionId);
+    const updateKind = notification.update.sessionUpdate;
+    const isCapture =
+      openReplayCaptures.has(notificationKey) ||
+      replayCaptures.has(notificationKey);
+    if (BATCHABLE_TEXT_UPDATES.has(updateKind) && !isCapture) {
+      enqueueChunk(notificationKey, notification);
+      return;
+    }
+    flushSession(notificationKey);
+    processNotificationNow(notification);
   });
   conn.onCustomNotification?.((params) => {
     if (!isCurrentConnection()) return;
@@ -545,4 +701,10 @@ export function registerConnectionNotifications(
       );
     }
   });
+
+  return {
+    flush: () => {
+      for (const key of [...chunkBatches.keys()]) flushSession(key);
+    },
+  };
 }

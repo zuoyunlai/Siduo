@@ -296,6 +296,7 @@ node probe.mjs config-goose.json    # 每个预设一份 config：command + args
 - **应用页（2026-12-28）**：Host 应用库位于 `~/.siduo/library/apps`，由 `native_apps.rs` 管理 JSON 元数据 + HTML 的导入/列表/导出/删除；桌面版所有后端可用，goose RPC 应用（内置 Clock、对话创建、MCP 应用）在支持 `_goose` 的后端与 Host 库合并展示。非 goose 后端没有 MCP 动态应用发现，仅显示 Host 应用库；真实账号下未做端到端验证。
 - **配方页（2026-12-28）**：Host 配方库位于 `~/.siduo/library/recipes`，由 `native_recipes.rs` 管理 YAML 配方的列表/保存/删除/YAML 互转；桌面版所有后端可用，goose RPC 配方在支持 `_goose` 的后端与 Host 库合并展示。deeplink 导入导出与配方启动仍是 goose 能力（`session/new` 的配方注入只有 goose 能解析）；非 goose 后端只做资产管理并如实隐藏「开始对话」。真实账号下未做端到端验证。
 - **定时计划页（2026-12-28）**：Host 定时计划存储于应用数据目录 `host-schedules.json`（`native_schedules.rs`，interval/daily 两种节奏），Rust 30 秒线程收集到期并发 `host-schedule-due` 事件，前端按计划的后端新建会话执行；goose 计划继续走 `_goose/unstable/schedules/*` 并在页面合并展示。应用关闭期间错过即跳过。真实账号下未做端到端验证。
+- **ACP 斜杠命令（2026-12-28）**：连接层识别 `session/update` 的 `available_commands_update` 并按会话缓存命令；`listSlashCommands` 在 goose RPC 无结果时使用协议命令，收到更新时递增 `slashCommandsEpoch` 刷新 `/` 补全。外部后端发送时机各异，未做真实账号端到端验证。
 - **MCP 接受情况**：`initialize` 的 `mcpCapabilities`：Claude Code `{http: true, sse: true, acp: true}`；Codex `{acp: true, http: true, sse: false}`；goose 见 §2。司舵自身通过回环 HTTP MCP（`siduo_mcp.rs`）向显式授予 `siduo` 条目的后端提供工具面，未授予时不注入任何条目；其他 MCP 条目经 host 注册表 + 逐后端 grant 由 Rust 桥在 `session/new`/`session/load` 中解析 `${secret:<name>}` 与 OAuth bearer，host 不匹配即拒绝。
 - **能力层级**：结构化 ACP 为最高层级；Phase 5 的终端托管适配器为降级层级，界面必须标注不带结构化审批卡/能力探测/工具卡；不支持原生续接时“继续”入口禁用。
 - **凭据与审计边界**：秘密/OAuth 令牌只存 Windows 凭据管理器并绑定 `hostId`；桥审计只记录 `backendId`、方法名与时间，不含 params/秘密。

@@ -209,6 +209,8 @@ export interface BackendStatus {
 export interface Usage {
   used: number;
   size: number;
+  /** Standard ACP `usage_update.cost`; cumulative for the session. */
+  cost?: { amount: number; currency: string } | null;
 }
 
 export interface TerminalTab {
@@ -242,6 +244,8 @@ export interface AppState {
    */
   backendInfo: InitializeResponse | null;
   readOnly: boolean;
+  /** Bumped when the backend advertises new ACP slash commands. */
+  slashCommandsEpoch: number;
   sessions: SessionInfo[];
   workspace: string;
   workspaceScope: "local" | "remote";
@@ -606,6 +610,7 @@ function createState(
   let connectEpoch = 0;
   let reconnectInterrupted = false;
   const discardedConnections = new WeakSet<AcpConnection>();
+  const connectionFlushers = new WeakMap<AcpConnection, () => void>();
   let initRetryActive = false;
   // Last backend runtime the UI has seen, as `activeId:kind:generation`. A
   // different value on a non-error status means the runtime was replaced and
@@ -1738,6 +1743,7 @@ function createState(
 
   /** Drops one backend's connection and cancels only that backend's work. */
   function handleClosedConnection(scope: string, conn: AcpConnection) {
+    connectionFlushers.get(conn)?.();
     if (connections.get(scope) === conn) {
       connections.delete(scope);
       connectingByBackend.delete(scope);
@@ -1798,7 +1804,7 @@ function createState(
   }
 
   function bindConnectionHandlers(conn: AcpConnection, scope: string) {
-    registerConnectionNotifications(conn, {
+    const notifications = registerConnectionNotifications(conn, {
       get,
       set,
       uniqueId,
@@ -1831,6 +1837,7 @@ function createState(
       isActiveBackend: () => backendScope() === scope,
       isCurrentConnection: () => connections.get(scope) === conn,
     });
+    connectionFlushers.set(conn, notifications.flush);
     conn.onPermissionRequest((request) => {
       const candidate = request as RequestPermissionRequest;
       const target = candidate?.sessionId;
@@ -2655,7 +2662,8 @@ function createState(
     threadErrors: {},
     discoveryWizardOpen: false,
     backendInfo: null,
-    readOnly: false,
+  readOnly: false,
+  slashCommandsEpoch: 0,
     sessions: [],
     workspace: "",
     workspaceScope: "local",

@@ -593,7 +593,8 @@ export default function App() {
   const setModel = useAppStore((state) => state.setModel);
   const setThinkingEffort = useAppStore((state) => state.setThinkingEffort);
   const setProvider = useAppStore((state) => state.setProvider);
-  const listSlashCommands = useAppStore((state) => state.listSlashCommands);
+const listSlashCommands = useAppStore((state) => state.listSlashCommands);
+const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
   const [slashCommands, setSlashCommands] = useState<
     Awaited<ReturnType<typeof listSlashCommands>>
   >([]);
@@ -1117,7 +1118,7 @@ useHostScheduleListener();
     return () => {
       cancelled = true;
     };
-  }, [status, currentId, workspace, listSlashCommands]);
+  }, [status, currentId, workspace, listSlashCommands, slashCommandsEpoch]);
 
   // A scope flip changes which filesystem `selectedFile` names — the very same string is
   // a different file on the other side. Left alone, the preview effect below re-reads it
