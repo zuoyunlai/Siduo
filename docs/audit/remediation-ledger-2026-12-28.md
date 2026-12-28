@@ -1,0 +1,162 @@
+# 修订执行台账（对应 2026-12-28 全仓审计）
+
+- 依据：[全仓审计报告](full-repo-audit-2026-12-28.md)
+- 开工基线：`main ab42edb`；修订期间另一会话提交了 `39a457d fix(logging): stderr 管道关闭时不再 panic 阻断 ACP 握手`（与本批无关、未触碰）
+- 规则：每条问题在修前/修中即时记录（现象 / 根因 / 影响 / 处置 / 状态），不事后倒填；每项改动先规格后测试再实现。
+
+## 实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| P0-1 Git 配置执行 | P0 | 已修复并验证 | 规格（workspace-trust FR-015/AC-019、task-review-package FR-002/AC-018、entrypoints 清单）+ 代码（git_command、git_log、review_package、acceptance_sheet、结构测试、manifest）+ 负测（workspace 1 + review_package 2）；`cargo fmt --check` clean、`cargo clippy --all-targets -- -D warnings` exit 0、全量 `cargo test` **1013 passed / 0 failed / 10 ignored** |
+| P0-2 团队资产 containment | P0 | 已修复并验证 | 子代理修复 `team_assets.rs`：`ensure_within_siduo` 从 `.siduo` 起步逐段查符号链接/Windows 重解析点并 canonical 校验；备份路径与目标写入前复核；`cargo test ... team_assets` **6 passed**（含 3 个 junction 负测）；单文件 rustfmt clean |
+| P0-3 childThreadId 接管 | P0 | 已修复并验证 | 子代理修复：`thread_store::insert` insert-only；`delegate_task` 先校验并插入子线程，`create_dispatched_task` 失败时删除补偿；`cargo test ... siduo_mcp` **19 passed**、`thread_store` **7 passed**（含冲突/补偿/并发 insert 测试） |
+| B1 MCP 凭据绑定实际目标 | P1 | 已修复并验证 | 子代理修复 `mcp_secrets.rs`：`validate_target` 逐字段校验请求 server 与 registry entry（type/command/args/url/env 名/header 名/cwd），不一致拒且不注入；同名重复 fail-closed；`mcp_registry.rs` 写入口拒绝同 host 重名。主控复审修正 cwd 过严：缺省 cwd 可接受（ACP `McpServerStdio` 无 cwd 字段），显式 cwd 必须一致；`mcp_secrets` 9 passed |
+| B2 WS 分片脱敏 | P1 | 已修复并验证 | 子代理修复 `ws_protocol.rs`：两条 relay 路径重组文本分片（`MAX_MESSAGE_BYTES=16 MiB`）→ 完整消息脱敏 → 重编码；控制帧立即透传、二进制独立跟踪、非法序列/超限 `InvalidData`；新增 10 测试。`ws_protocol` 10 passed、`acp_bridge::tests::` 68 passed/3 ignored |
+| B3 session/resume 桥层覆盖 | P1 | 已修复并验证 | 子代理修复 `mcp_secrets.rs` 白名单与 `credential_pipeline.rs::inject_siduo_server`：`session/new`、`session/load`、`session/resume` 统一解析凭据并幂等注入/刷新司舵 MCP；`credential_pipeline` 2 passed、`sidecar_credentials_transform` 1 passed、`t038_bridge_injects` 1 passed |
+| FR-025 编排写入事务化 | P1 | 已修复并验证 | 主控改写 `orchestration.rs::mutate`：`with_file_locks` + `load_json` + `edit()?` 成功后才 `save_json_unlocked`，失败不落盘/不推进 revision；新增 `failed_mutations_do_not_persist_or_advance_revision` 1 passed |
+| A1/A2/A5（批次 2） | P1 | 已修复并验证 | 编排答复回传（A1）、worker_done 原子化+幂等（A2）、MCP 协议面（A5）；详见下方批次 2 记录 |
+| A3/A4/A6 等其余编排闭环 | P1 | 待开始 | 延后到批次 3（限额入锁、claim 租约与 UI ack 顺序、取消中断 worker、协作模板并入 Task 引擎） |
+
+### 批次 2（编排闭环与 MCP 协议面，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| A1 ask/gate 答复回传 worker | P1 | 已修复并验证 | `orchestration.rs` 的 `answer_message`/`resolve_gate` 在首次写入时同次 mutate 生成发给 worker 线程的 pending wake（`answer-<id>`/`gate-answer-<id>`，引用块+来源）；`task_status` 返回 `messages`/`gates`；测试：orchestration `answers_and_gate_resolutions_create_pending_wakes_for_the_worker`、siduo_mcp `task_status_exposes_answers_and_gates_and_answers_wake_the_worker` |
+| A2 worker_done 与 wake 原子化 + 幂等重放 | P1 | 已修复并验证 | `orchestration.rs::complete_dispatch_with_wake`（同次 mutate 写 outcome/task/wake；已完成 dispatch 重放返回既有结果与既有 `wake-<taskId>-<dispatchId>`，`replayed:true`，首次 outcome 为准）；`tool_worker_done` 接线；测试：orchestration `worker_done_and_wake_are_written_atomically_and_replay_is_idempotent`、生命周期测试改幂等断言、siduo_mcp t041/t046 幂等断言 |
+| A5 MCP 工具 schema 与协议合规 | P1 | 已修复并验证 | `tool_descriptor` 14 工具真实 `inputSchema`/描述；业务失败 `result.isError`；`initialize` 版本协商（2025-06-18/2025-03-26/2024-11-05）；通知 HTTP 202 空 body；`ping` → `{}`；`GET /mcp` 405 `Allow: POST`；非 `/mcp` 404；畸形 JSON -32700；测试：siduo_mcp 25 passed（新增 6 个协议/集成测试） |
+| A3 限额入锁 / A4 claim 租约与取消 | P1 | 待开始 | 延后到批次 3 |
+
+#### 批次 2 过程记录（2026-12-28）
+- **A1**：实现于 `orchestration.rs`（`answer_message` / `resolve_gate` 首次写入时生成 worker wake；消息体为"答复/决议 + 来源 + 问题摘要"引用块，避免把答复当作系统权威）；因 `task_ask` 由 worker 发起，答复经 Tauri `orchestration_answer_ask/gate` 或 MCP `task_gate_resolve` 落库后自动生成 wake，由既有 UI `deliverDelegationWakes`（按 `parentThreadId` 找线程，空闲 prompt/忙碌 queued）投递，无需改 UI。`task_status` 增加 `messages`/`gates`。
+- **A2**：`complete_dispatch_with_wake` 取代 `tool_worker_done` 里"先 complete 再 record_message"两次 mutate；`complete_dispatch` 保留为不看 wake 的包装（重复回报同样幂等）。既有测试中"重复 worker_done 报错"的三处断言（orchestration 生命周期测试、siduo_mcp t041、t046）按新契约改为 `replayed:true`/既有 `wakePrompt`/仅一条 wake；`unverifiable` → `blocked` 后 `complete_dispatch` 仍被拒（dispatch outcome 未设且 task 非 dispatched），原断言保留。
+- **A5**：子代理 `fix-a5-mcp-protocol` 实现并实测；过程中两次协作修正：① 主控新增 orchestration 测试闭包漏 `Some(...)` 导致 A5 编译失败（E0308）→ 修正；② 新生成的 `gate-answer-g1`（kind=wake、taskId=t1）让 t041 宽泛 `find` 选错消息 → t041 改按 `wake-t1-d1` 精确定位。
+- **额外发现（记入后续批次）**：`orchestration::load`/读取与 UI 的 `deliverableMessages` 未按线程过滤，答复 wake 会同时出现在父线程的待办消息流中（由 `parentThreadId` 区分投递目标）；后续可考虑为 ask 答复/决策门决议使用独立 `kind`（如 `answer`）或在 UI 侧按目标线程过滤。
+
+#### 批次 2 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` | **1039 passed; 0 failed; 10 ignored**，exit 0 |
+| `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --offline --all-targets -- -D warnings` | exit 0，零诊断 |
+| `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` | exit 0 |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-workspace-guards.mjs` | `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered` |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（238×4） |
+| `node scripts/check-backend-contract.mjs` | `7 deep capabilities, 53 patches attributed (39 private in-process)` |
+
+- 未运行同批次 1：完整 `presubmit`（UI 单测/构建、e2e、`cargo deny`、补丁兼容/重构建）；批次 2 仅改 `orchestration.rs`、`siduo_mcp.rs` 与 `docs/specs/multi-backend/PRODUCT.md`，未改 UI 与补丁。
+
+### 批次 3（限额/租约/取消/claim，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| A3 委派限额入锁 + 只计活跃子任务 | P1 | 已修复并验证 | `orchestration.rs` 新增 `create_dispatched_task_limited`（在创建任务的同一次 mutate 内校验父线程非终态子任务数 = `max_children`、`dispatched` 子任务数 = `max_concurrency`，超限不落盘不推进 revision）；`siduo_mcp.rs::tool_delegate_task` 移除锁外 children/active 预检（保留深度预检，深度只依赖 insert-only 的线程层级）；测试 `delegation_limits_are_enforced_inside_the_task_mutation`、更新 `t042_permission_widening_child_limit_and_depth_limit` 的子限额夹具（从 8 个历史子线程改为 8 个非终态子任务） |
+| A4 Rust：claim 租约 / ack 状态机 / 取消中断 | P1 | 已修复并验证 | `OrchestrationFile.claims` 内部租约簿记（`#[serde(default, skip_serializing_if = ...)]`，不进入 `orchestration_changes` 读模型；prune 时清理）；`CLAIM_LEASE_SECS = 120`；`claim_wake`/`claim_dispatch` 允许过期（或无时间戳）claimed 重领并递增 attempts，未过期返回空，超过上限标 failed（dispatch 同时标 outcome/任务失败）；`ack_wake`/`ack_dispatch` 只允许从 `claimed` 转移，终态不可回退到 pending；`tool_task_cancel` 成功后写 `interrupt-<taskId>` 的 `thread_interrupt`（parentThreadId=worker 线程） |
+| A4 UI：claimed 过滤 + prompt 后 ack | P1 | 已修复并验证 | `ui/src/state/store.ts`：`deliverDelegationWakes` 过滤包含 `claimed:*`（轮询可触发过期重领，未过期 claim 返回空）；`deliverDelegationDispatches` 把 `orchestration_ack_dispatch("delivered")` 移到 `conn.prompt` 接受之后；`delegationLifecycle.test.ts` 新增 3 用例（claimed wake 进入 claim；prompt 先于 ack;prompt 失败不 delivered） |
+| A6 协作模板并入统一 Task 引擎 | P1 | 待开始 | 延后（涉及 UI 账本与 worktree 生命周期，范围较大） |
+
+#### 批次 3 过程记录（2026-12-28）
+- **A3 根因/处置**：原 `tool_delegate_task` 在锁外读 threads/orchestration 快照判断限额（并发可突破），且 `max_children` 统计历史全部子线程（含已完成）。现改为 `create_dispatched_task_limited` 在编排写锁内统计非终态子任务（child limit）与 dispatched 子任务（concurrency limit）；深度仅在派发前用 threads 计算（insert-only 子线程不会被重挂父级，因此无同源竞态）。P0-3 的 insert→create 补偿顺序保持不变：限额失败会删除刚插入的子线程。测试夹具同步改为"8 个非终态子任务"以匹配新语义（不再用无任务的历史线程判满）。
+- **A4 根因/处置**：原 claimed 状态无时间戳、崩溃后永远卡死；`ack_wake`/`ack_dispatch` 允许从任意状态写 `pending` 从而可能把 delivered/queued/failed 回退重放；UI 在 `conn.prompt` 之前就 ack `delivered`；MCP `task_cancel` 只改记录不停 worker turn。处置为上述表内条目；`interrupt-<taskId>` 用既有 UI `deliverDelegationWakes` 的 `thread_interrupt` 分支（claim → `conn.cancel(sessionId)` → ack）实现，无需新 UI 分支。旧 `wake_outbox_claims_once...` / `dispatch_delivery_claims_once...` 测试与新租约兼容（同 now 重领在租约内仍返回空），另新增 `stale_claims_are_reclaimed_and_terminal_acks_cannot_regress` 覆盖过期重领与终态不可回退。
+- **过程问题**：① `siduo_mcp.rs` 中初写 `&& let Err(...)`（let-chain），项目 edition 2021 不支持 → 改为嵌套 `if`；② 限额语义改变导致 t042 子限额夹具失败 → 改为创建 8 个非终态任务；③ 新增 UI 用例初次 mock 未返回 `thread_list` 导致 store 的 thread-index 记录 stderr 噪声 → 补 mock 后复跑通过（不影响断言）。
+- **边界**：`claims` 随 `orchestration_list` 返回体在非空时多一个内部字段（UI 忽略未知字段；`orchestration_changes` 不含该字段）；`interrupt-<taskId>` 在同一任务取消后只生成一次（重复取消仍报错，不重复生成）；`task_cancel` 写中断失败只记 warn（取消已成功，不掩盖结果）。
+
+#### 批次 3 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` | **1041 passed; 0 failed; 10 ignored**，exit 0 |
+| `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --offline --all-targets -- -D warnings` | exit 0，零诊断 |
+| `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` | exit 0 |
+| `npm --prefix ui test -- --run`（全量） | **277 files / 2312 tests passed**，exit 0（39.11s） |
+| `npm --prefix ui test -- --run src/state/delegationLifecycle.test.ts`（补 mock 后复跑） | 11 passed，exit 0 |
+| `npm --prefix ui run build` | exit 0（`tsc -b && vite build`；仅既有 chunk 警告） |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-workspace-guards.mjs` | `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered` |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（238×4） |
+| `node scripts/check-backend-contract.mjs` | `7 deep capabilities, 53 patches attributed (39 private in-process)` |
+
+- 未运行：e2e（`npm --prefix ui run test:e2e`，需真实浏览器与 fake-agent 端口）、`cargo deny`、goose 补丁兼容/重构建；本批未改补丁/依赖清单，但 UI 行为（ack 顺序、claimed 过滤）与 Rust 委派语义已变，收口前建议在关闭司舵后跑完整 `scripts/presubmit.ps1` 与 e2e。
+
+## 过程记录
+
+### P0-1 Git 配置执行（2026-12-28，进行中）
+- **现象**：`git_command()` 只带 `-c core.fsmonitor=false` 与 `GIT_CONFIG_NOSYSTEM=1`；仓库 `.git/config` 设 `log.showSignature=true` + `gpg.program=<程序>` 后，Git 面板 `git log` 与审查包 `git log` 会执行该程序；审查包 `git diff` 仅加 `--no-ext-diff` 缺 `--no-textconv`；`write_review_package` / `write_acceptance_sheet` 只做 `require_local_scope`，无信任门禁。
+- **根因**：`platform::git_command` 是统一入口但只覆盖了 `core.fsmonitor`；审查包用自己的一组 `run_git_limited` 参数（未同步 `workspace::git_diff` 已加的 `--no-textconv`）；两个写命令未纳入 FR-011 受控入口清单。
+- **影响**：未信任/受污染仓库在打开 Git 面板、生成审查包/验收单时即可执行任意程序（绕过"不加载未信任工作区内容"）。
+- **复现实验（主控，临时目录）**：构造带 `gpgsig` 头的提交（`git hash-object -t commit -w --stdin`），设 `log.showSignature=true` 与 `gpg.program` 指向会写 marker 的 `.cmd`：原始 `git log --format` 触发 marker（marker 存在）；加 `-c log.showSignature=false log --no-show-signature` 后 marker 不存在。`gh`/git 环境可用；textconv 驱动在 DSH 沙箱内会因为 git 调用 cygwin `sh` 创建 signal pipe 被拒（Win32 error 5）而失败，符合"沙箱内 sh 不可用"环境限制，负测写成"带 textconv 配置时 review_package 仍成功且 marker 不生成"，在正常机/CI 上移除 `--no-textconv` 会失败。
+- **处置**：
+  - `platform.rs::git_command` 追加 `-c log.showSignature=false`；单测断言两对 `-c` 参数。
+  - `workspace.rs::git_log` 加 `--no-show-signature`；`review_package.rs` 的 log 加 `--no-show-signature`，`diff`/`diff --stat` 统一 `--no-ext-diff --no-textconv`。
+  - `write_review_package` / `write_acceptance_sheet` 在 `require_local_scope` 后调用 `workspace_trust::require_trusted`（"生成审查包"/"生成验收单"）；更新 `workspace_trust.rs` 结构测试与 `scripts/workspace-guard-manifest.json`（两命令 requires 加 `require_trusted`）。
+  - 规格：`docs/specs/workspace-trust/PRODUCT.md` 新增 FR-015/AC-019，`TECH.md` 补实现/测试说明；`docs/specs/task-review-package/PRODUCT.md` FR-002 与新增 AC-018，`TECH.md` 补说明；`docs/security/workspace-trust-entrypoints.md` 增入口行并更新 git 只读行。
+  - 负测：`workspace.rs` 新增 `git_log_cannot_execute_repo_configured_gpg_program`；`review_package.rs` 新增 textconv 与 gpg 两个负测。
+- **门禁已过**：`node scripts/check-workspace-guards.mjs` → `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered`（exit 0）。
+- **待验证（当时）**：定向 `cargo test`（从零编译，尚无 debug target）、`cargo fmt --check`、`cargo clippy`、`node scripts/check-specs.mjs`。
+- **状态（当时）**：已实现，待验证 → 见下方验证结果（已修复并验证）。
+- **验证结果（合并后实测）**：
+  - `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q`（TEMP 覆盖到可写目录，见下）→ `test result: ok. 1013 passed; 0 failed; 10 ignored`（exit 0）。
+  - `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --offline --all-targets -- -D warnings` → exit 0，零诊断（用 vendored 目录源，见下）。
+  - `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` → exit 0。
+  - `node scripts/check-specs.mjs` → `specs ok (0 findings)`；`node scripts/check-workspace-guards.mjs` → `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered`；`node scripts/check-capabilities.mjs` → `capabilities in sync`（238×4）；`node scripts/check-backend-contract.mjs` → ok（7 deep capabilities, 53 patches）。
+- **状态**：已修复并验证。
+
+### B1 + B3 MCP 凭据绑定与 session/resume（2026-12-28，已修复并验证）
+- **现象/根因**：`resolve_server` 只按 `(host_id, name)` 取第一条 registry entry 并核 grant，不校验请求的 `command`/`args`/`url`/`headers`/`env` 是否与条目一致；`rewrite_value`/`rewrite_client_message` 与 `inject_siduo_server` 只覆盖 `session/new`/`session/load`（注入只 `new`），`session/resume` 会放行 `${secret:...}` / 不刷新令牌；注册表未禁止同 host 重名；`cwd` 在请求中的处理缺失。
+- **处置**：`mcp_secrets.rs` 新增 `validate_target`（http 拒 `command/args/cwd/env`、`url` 全等、headers ⊆ entry.header_names 大小写不敏感；stdio 拒 `url/headers`、`command` 全等、`args` 顺序敏感全等、env ⊆ entry.env_names；`type` 若存在必须等于 transport）；注入前先校验，失败错误不含秘密；同 host 同名重复在 `upsert_entry` 与解析期都拒绝（历史数据不自动改写）；`is_rewrite_method` 列入 `session/resume`；`inject_siduo_server` 覆盖 `new/load/resume`，已有同名条目时原位替换刷新令牌并清除多余副本，未授予保持原样。`mcp_registry.rs` 增写守卫与测试。
+- **主控复审修正**：`validate_target` 曾要求 stdio 请求 `cwd` 与 `entry.cwd` 全等；但 ACP SDK `McpServerStdio` 无 `cwd` 字段、前端 `toAcpMcpServersForGrant` 不带 `cwd`，而 registry 条目可经导入/设置页带非空 `cwd` → 会误拒合法条目。改为：缺省/ null `cwd` 接受，显式携带 `cwd` 必须等于 `entry.cwd`；补“无 cwd 的 stdio 请求仍注入”的正向测试；同步 multi-backend FR-024 措辞。首次修正引入 E0277（`&String == String`），改为按 `&str` 比较后通过。
+- **测试**：子代理实测 `mcp_secrets` **9 passed**、`credential_pipeline` **2 passed**、`mcp_registry` **11 passed**、`sidecar_credentials_transform` 1 passed、`t038_bridge_injects` 1 passed；主控修正 cwd 后 `mcp_secrets` 复跑 **9 passed**（exit 0）。
+- **状态**：已修复并验证。
+
+### B2 WebSocket 分片脱敏（2026-12-28，已修复并验证）
+- **现象/根因**：`ServerFrameRedactor::feed` 与另一条 relay 路径都只在 `opcode==0x1 && fin` 时调用 `transform_server_payload`（以及 `note_server_permission_request`/`lift_subagent_task`），`fin=0` 起始帧 + `0x0` 续帧原样透传，敏感输出可绕过桥层显示脱敏。
+- **处置**（`acp_bridge/ws_protocol.rs`）：新增 `MAX_MESSAGE_BYTES = 16 * 1024 * 1024`；`ServerFrameRedactor` 与 `relay_server_frames`（抽出 `relay_server_frames_io`/`relay_complete_text`）都实现同一分片状态机：文本分片重组 → `transform_server_payload` → 完整文本帧；控制帧（0x8/0x9/0xA）立即按序透传且不打断重组；二进制分片独立跟踪并原样透传；重组中遇新数据起始帧/孤立续帧/超限返回 `InvalidData` 并释放缓冲；第二条路径对完整消息复用 permission/linger/lift/writer 锁内写出。测试模块用 `#[cfg(all(test, not(target_os = "none")))]`：因 `acp_bridge.rs:2365` 的 `both_ws_relay_branches_hand_the_bridge_stop_to_the_watchdog` 测试会拼接源文件并在第一个字面 `#[cfg(test)]` 处截断，该写法避免截断后置 relay 源码（编译等价）。
+- **测试**：`cargo test ... ws_protocol` → **10 passed; 0 failed**；`cargo test ... acp_bridge::tests::` → **68 passed; 0 failed; 3 ignored**；clippy exit 0；单文件 rustfmt。
+- **状态**：已修复并验证。
+
+### FR-025 编排写入事务化（2026-12-28，已修复并验证）
+- **现象/根因**：`orchestration.rs::mutate` 先 `file.revision += 1` 再 `edit(file)?`，而 `persist::with_locked_file` 无论闭包返回 Ok/Err 都保存文件，失败命令（如对 dispatched 任务 `mark_ready`、重复 dispatchId、重复 taskId）会落盘并推进 revision；`orchestration_changes` 读模型因此会出现无实体变化的 revision 推进。
+- **处置**：`mutate` 改为 `persist::with_file_locks(&[path], || { load_json …; edit(&mut file)?; 标记实体 revision; prune; save_json_unlocked(&path,&file,MAX_BYTES)?; persisted=true; Ok(value) })`，只有成功才 `notify_changed()`；不修改共享的 `persist.rs` 语义；规格 multi-backend 新增 FR-025/AC-034。
+- **测试**：新增 `failed_mutations_do_not_persist_or_advance_revision`（失败调用后 `load()` 与 before 完全相等；成功 `complete_dispatch` 后 revision 与任务 revision 递增）→ **1 passed; 0 failed**。
+- **状态**：已修复并验证。
+
+### 最终合并验证（阶段 1 全部条目合并后，2026-12-28）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` | **1031 passed; 0 failed; 10 ignored**，exit 0 |
+| `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --offline --all-targets -- -D warnings` | exit 0，零诊断 |
+| `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` | exit 0 |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-workspace-guards.mjs` | `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered` |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（238×4） |
+| `node scripts/check-backend-contract.mjs` | `7 deep capabilities, 53 patches attributed (39 private in-process)` |
+
+- **未运行（需在收口前补）**：完整 `scripts/presubmit.ps1`（UI 单测 277 文件、UI 构建、e2e、`cargo deny`、goose 补丁兼容/重构建）。本轮 Rust 源码 + 文档 + 一个 manifest JSON 改动，未改 UI 与 `patches/goose/`；UI 构建与 e2e 未受影响但未执行，`presubmit` 需在关闭司舵后由维护者补跑。验证使用 vendored `CARGO_HOME` + 显式可写 `TEMP`（见上方环境问题），与常规 `presubmit` 的环境不同，但编译/测试对象一致。
+- **git 状态**：本批改动未提交（26 个已跟踪文件修改 + 2 个新文档：`full-repo-audit-2026-12-28.md`、`remediation-ledger-2026-12-28.md`）；遵循“提交/推送需用户明确指示”。
+- **临时验证产物（G 盘，非仓库）**：`G:\.siduo-vendor2`、`G:\.siduo-cargo-home`、`G:\.siduo-cargo-target`、`G:\.siduo-tmp-*`、`C:\Users\...\Temp\dsh-0Ad9Lu\...`、`dsh-zivEtb\siduo-team-assets-cargo-target` 等；与业务代码无关，可删除（删除 vendor 的 junction 需用 `cmd /c rmdir`，勿用会递归进目标的删除方式）。
+
+### 全量验证期间的环境问题与处置（2026-12-28，如实记录）
+1. **C 盘满导致编译 ENOSPC**：续编全量测试时 `os error 112`（C 盘可用 0 GB，临时 target 由子代理/本次运行占约 6 GB）。等待/释放后 C 盘恢复 ~17 GB；随后续编成功。未删除他人临时目录（`dsh-SaliDw\siduo-cargo-target` 来源不明，保留）。
+2. **测试进程 `create_dir_all` PermissionDenied（os error 5）**：全量测试第一次 593 passed / 420 failed，单测隔离也复现；PowerShell 写真实 `%TEMP%` 与 `cmd /c mkdir` 都成功，唯独测试二进制写 `std::env::temp_dir()` 被拒。处置：设置 `$env:TEMP=$env:TMP=<可写目录>`（本会话用 `C:\Users\...\Temp\dsh-0Ad9Lu\tmptest`）后全量通过。**这是环境限制，不是代码回归**；记录以免被误读为修复引入的失败。
+3. **cargo 离线缺 `.crate` 归档**：`registry/cache` 为空（`registry/src` 2022 个 crate 中仅 436 个有 `.cargo-checksum.json`），clippy 触发下载且断网失败。处置：未改动用户 `~/.cargo` 与全局配置；用 `Cargo.lock` 限定的 557 个 crate 在 `G:\.siduo-vendor2` 建 vendor 目录（403 junction + 154 复制并按 lock 的 package checksum 补 `.cargo-checksum.json`），用独立 `CARGO_HOME=G:\.siduo-cargo-home`（config 指向该目录源）与 `CARGO_TARGET_DIR=G:\.siduo-cargo-target` 运行 clippy → exit 0。后续子代理验证统一用此配方。
+4. **PowerShell 退出码假红**：`2>&1` 会把 cargo 的 stderr 进度当 ErrorRecord 使退出码为 1；改为 `*> log` 并读 `$LASTEXITCODE` 后确认真实退出码。
+
+### 编译环境观察
+- 本机 `apps/desktop/src-tauri/target/debug` 不存在；sidecar 二进制在 `apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe`（53.9 MB）。定向 cargo 测试需要从零编译。
+- 沙箱内子进程写工作区受限（`apps/desktop/src-tauri/target` 的 `.cargo-build-lock` 打开被拒；`cargo fmt` 直接写源文件、`Tee-Object .tmp/...` 也被拒）。处置：cargo 测试统一用系统临时目录作为 `CARGO_TARGET_DIR`（`%TEMP%\...`）；格式差异由主控用补丁工具手工补齐，`cargo fmt -- --check` 通过（exit 0）。
+
+### P0-2 团队资产 containment（2026-12-28，已修复并验证）
+- **现象/根因**：见报告 P0-2；`ensure_within_siduo` 检查起点是 `workspace/<relative>` 而不是 `workspace/.siduo/<relative>`；`is_symlink()` 不覆盖 Windows junction；备份路径未校验。
+- **处置**（`team_assets.rs`）：新增 `is_reparse_metadata`（Windows 判 `is_symlink()` 或 `FILE_ATTRIBUTE_REPARSE_POINT`）；`ensure_within_siduo` 先校验 `.siduo` 自身、再以 `siduo_root` 为起点逐 component 校验并做 canonical containment（workspace 与 `.siduo` 双重 starts_with）；`apply_bundle` 的备份路径改为 `ensure_within_siduo(workspace, ".team-assets-backup/<stamp>/<relative>")` 并在建目录后复核，替换/新建目标在写前复核。规格：`team-assets/PRODUCT.md` FR-004 更新 + AC-008；`TECH.md` 补实现与测试说明。
+- **测试**（子代理实测，`$env:CARGO_TARGET_DIR=$env:TEMP\siduo-team-assets-cargo-target`）：`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets --offline` → `6 passed; 0 failed`（3 既有 + 3 新增：`.siduo/library` junction、`.siduo` 本身 junction、`.team-assets-backup` junction）；`rustfmt --edition 2021 --check team_assets.rs` exit 0。
+- **过程问题**：测试编译首次被同批 P0-3 新测试的 E0507 编译错误挡住 → 已由 fix-p0-thread 修复后重跑通过；未改动规格外文件。
+- **状态**：已修复并验证。
+
+### P0-3 委派 childThreadId 接管（2026-12-28，已修复并验证）
+- **现象/根因**：见报告 P0-3；`childThreadId` 可指定任意 id，`thread_store::upsert` 无条件整条替换已有线程。
+- **处置**：`thread_store.rs` 新增 `insert`（校验 + 锁内发现重复即报 `线程已存在：<id>`，只追加）；`upsert` 保留给 UI 的 `thread_upsert`。`siduo_mcp.rs::tool_delegate_task` 先 `validate_thread(&child)` 再 `insert`，随后才 `create_dispatched_task`；创建失败用 `thread_store::delete` 补偿并返回原错误。规格：`multi-backend/PRODUCT.md` FR-014/AC-014 补充唯一性与 insert-only 要求；`TECH.md` 协作平面补实现说明。
+- **测试**（子代理实测，`CARGO_TARGET_DIR=G:\Siduo\.p0-target` 运行后清理）：`cargo test ... siduo_mcp --offline` → `19 passed; 0 failed`；`cargo test ... thread_store --offline` → `7 passed; 0 failed`。新增回归：`delegate_task_rejects_existing_child_thread_id_without_mutating_it`、`delegate_task_rejects_reused_child_id_and_compensates_failed_task`、`insert_is_insert_only_and_rejects_duplicate_ids`、`concurrent_insert_same_id_succeeds_once`。
+- **已知边界**：`create_dispatched_task` 失败时 `orchestration.json` 的全局 `revision` 仍会自增（`mutate` 既有语义），新增测试断言任务/派发/消息/门禁集合不变而非整文件 revision 不变；`insert` 成功到任务落盘之间进程崩溃仍可能留下孤立子线程（崩溃窗口已比“覆盖受害者线程”大幅收窄，后续可把两次写并入同一锁域彻底消除）。
+- **状态**：已修复并验证。
