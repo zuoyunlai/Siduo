@@ -19,6 +19,7 @@
 
 - 审查包按固定模板拼接提交列表、变更统计与差异；只对差异段施加字节上限并在字符边界截断（FR-002、NFR-001）。
 - 引用校验限定 4 到 40 位十六进制；git 以参数数组调用并设置禁用交互与系统配置（FR-005）。
+- git 读取统一经 `platform::git_command`（`-c core.fsmonitor=false`、`-c log.showSignature=false`、`GIT_CONFIG_NOSYSTEM=1`）；`log` 显式 `--no-show-signature`，`diff`/`diff --stat` 加 `--no-ext-diff --no-textconv`，阻断仓库级 `gpg.program`/textconv 驱动执行（FR-002，2026-12-28）。两个写命令入口（`write_review_package`、`write_acceptance_sheet`）在 `require_local_scope` 后调用 `workspace_trust::require_trusted`，未信任工作区在运行 git 与写文件之前即被拒绝（FR-002）。
 - 任务 id 清洗保留 `[A-Za-z0-9._-]`，其余替换为 `-`，空值回退为 `task`（FR-004）。
 - 写文件前创建工作区下的审查目录，返回相对路径与是否截断（FR-002、FR-003）。
 - 简报路径经现有工作区文件读取命令读取，越界由该命令拒绝（FR-007）。
@@ -60,6 +61,7 @@
 ## 测试
 
 - `review_package.rs` 内联测试：构建内容、非法引用、非 git 目录、截断、id 清洗、写文件（FR-002 至 FR-006、NFR-001）。
+- `review_package.rs` 内联测试：恶意仓库 `log.showSignature`/`gpg.program` 与 textconv 驱动不执行（marker 不生成）；`workspace_trust.rs` 结构测试断言两个写命令的 `require_trusted` 先于动作（FR-002、AC-018）。
 - `ui/src/ledger.test.ts`：简报字段保留与缺失兼容（FR-001）。
 - `TaskLedger.test.tsx`：查看简报、生成审查包与截断提示（FR-001 至 FR-003）。
 - `SubagentPanel.test.tsx`：账本摘要（FR-008）。

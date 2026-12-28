@@ -130,14 +130,23 @@ fn review_package_with_limits(
     let range = format!("{base}..{head}");
     let (log_raw, log_cut) = run_git_limited(
         workspace,
-        &["log", "--format=%h %s", &range],
+        &["log", "--no-show-signature", "--format=%h %s", &range],
         max_section_bytes,
     )?;
-    let (stat_raw, stat_cut) =
-        run_git_limited(workspace, &["diff", "--stat", &range], max_section_bytes)?;
+    let (stat_raw, stat_cut) = run_git_limited(
+        workspace,
+        &["diff", "--no-ext-diff", "--no-textconv", "--stat", &range],
+        max_section_bytes,
+    )?;
     let (diff_raw, diff_cut) = run_git_limited(
         workspace,
-        &["diff", "--no-color", "--no-ext-diff", &range],
+        &[
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            &range,
+        ],
         max_diff_bytes,
     )?;
 
@@ -341,6 +350,10 @@ pub fn write_review_package(
     // Under a declared-remote scope that path is a POSIX remote path being canonicalized,
     // written and diffed on the local disk, so the scope is decided first.
     crate::workspace_scope::require_local_scope(&backend)?;
+    // FR-002 / FR-015 (audit 2026-12-28): generating a review package reads the
+    // workspace and writes `.siduo`, so an untrusted workspace is refused before
+    // git runs or any file is written.
+    crate::workspace_trust::require_trusted(&backend.home, &workspace, "生成审查包")?;
     write_review_package_at(Path::new(&workspace), &task_id, &base, &head)
 }
 
@@ -425,6 +438,116 @@ mod tests {
         assert!(package.content.contains("-one"));
         assert!(package.content.contains("+two"));
         assert!(!package.truncated);
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Audit 2026-12-28 P0-1: a repo's `.gitattributes` + `diff.<driver>.textconv`
+    /// must not execute a program while generating a review package.
+    #[cfg(windows)]
+    #[test]
+    fn review_package_cannot_execute_repo_configured_textconv() {
+        let (root, base, head) = repo_with_two_commits();
+        let marker = root.join("textconv-marker.txt");
+        let script = root.join("textconv-probe.cmd");
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\necho ran> \"{}\"\r\ntype \"%~1\"\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        fs::write(root.join(".gitattributes"), "*.txt diff=probe\n").unwrap();
+        let script_text = script.to_string_lossy().into_owned();
+        git(&root, &["config", "diff.probe.textconv", &script_text]);
+
+        let package = review_package(&root, "t", &base, &head).unwrap();
+        assert!(package.content.contains("+two"), "{}", package.content);
+        assert!(!package.truncated);
+        assert!(
+            !marker.exists(),
+            "repo-configured textconv driver must not run for a review package"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Audit 2026-12-28 P0-1: repo `log.showSignature=true` + `gpg.program`
+    /// must not run the configured program while collecting review commits.
+    #[cfg(windows)]
+    #[test]
+    fn review_package_cannot_show_repo_configured_gpg_signature() {
+        use std::io::Write;
+
+        let (root, base, _head) = repo_with_two_commits();
+        let rev = |spec: &str| -> String {
+            String::from_utf8(
+                crate::platform::quiet_command("git")
+                    .arg("-C")
+                    .arg(&root)
+                    .args(["rev-parse", spec])
+                    .output()
+                    .unwrap()
+                    .stdout,
+            )
+            .unwrap()
+            .trim()
+            .to_string()
+        };
+        let tree = rev("HEAD^{tree}");
+        let parent = rev("HEAD");
+        let stamp = 1_700_000_000_u64;
+        let raw = format!(
+            "tree {tree}\nparent {parent}\nauthor T <t@e> {stamp} +0000\ncommitter T <t@e> {stamp} +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fakepgp\n -----END PGP SIGNATURE-----\n\nsigned one\n"
+        );
+        let mut child = crate::platform::quiet_command("git");
+        child
+            .arg("-C")
+            .arg(&root)
+            .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = child.spawn().unwrap();
+        child
+            .stdin
+            .as_mut()
+            .expect("git stdin")
+            .write_all(raw.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "hash-object failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let signed = String::from_utf8(output.stdout).unwrap().trim().to_string();
+        git(&root, &["update-ref", "refs/heads/main", &signed]);
+        git(&root, &["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+        let marker = root.join("gpg-marker.txt");
+        let script = root.join("gpg-probe.cmd");
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\necho pwned> \"{}\"\r\necho fake-sig\r\nexit /b 0\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        let script_text = script.to_string_lossy().into_owned();
+        git(&root, &["config", "log.showSignature", "true"]);
+        git(&root, &["config", "gpg.program", &script_text]);
+
+        let package = review_package(&root, "t", &base, &signed).unwrap();
+        assert!(
+            package.content.contains("signed one"),
+            "{}",
+            package.content
+        );
+        assert!(
+            !marker.exists(),
+            "repo-configured gpg.program must not run for a review package"
+        );
         fs::remove_dir_all(root).ok();
     }
 

@@ -202,6 +202,26 @@ pub fn upsert(root: &Path, thread: SiduoThread) -> Result<ThreadsFile, String> {
     Ok(file)
 }
 
+/// Inserts a thread only when its id is unused (insert-only).
+///
+/// Delegated child threads must never overwrite an existing thread's identity
+/// or visibility fields; existing UI callers keep using `upsert`.
+pub fn insert(root: &Path, thread: SiduoThread) -> Result<ThreadsFile, String> {
+    validate_thread(&thread)?;
+    let (_, file) = edit(root, |file| {
+        if file
+            .threads
+            .iter()
+            .any(|existing| existing.thread_id == thread.thread_id)
+        {
+            return Err(format!("线程已存在：{}", thread.thread_id));
+        }
+        file.threads.push(thread);
+        Ok(())
+    })?;
+    Ok(file)
+}
+
 /// Replaces the ACP session binding of a thread without changing its identity.
 pub fn set_binding(
     root: &Path,
@@ -394,6 +414,62 @@ mod tests {
         assert_eq!(stored.host_id, "remote-box");
         assert_eq!(stored.workspace_scope, "remote");
         assert_ne!(file.threads[0].thread_id, file.threads[1].thread_id);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn insert_is_insert_only_and_rejects_duplicate_ids() {
+        let root = temp_root("insert");
+        let original = sample("t1", "bundled");
+        insert(&root, original.clone()).unwrap();
+
+        let mut replacement = sample("t1", "codex");
+        replacement.parent_thread_id = Some("p0".to_string());
+        replacement.workspace = "C:\\other".to_string();
+        replacement.permission_mode = Some("read-only".to_string());
+        let error = insert(&root, replacement).unwrap_err();
+        assert!(error.contains("线程已存在：t1"), "{error}");
+
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded.threads.len(), 1);
+        assert_eq!(loaded.threads[0], original);
+
+        let second = sample("t2", "codex");
+        let file = insert(&root, second.clone()).unwrap();
+        assert_eq!(file.threads.len(), 2);
+        assert_eq!(file.threads[1], second);
+
+        assert!(insert(&root, sample("bad id", "bundled")).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn concurrent_insert_same_id_succeeds_once() {
+        use std::sync::{Arc, Barrier};
+
+        let root = temp_root("insert-race");
+        let barrier = Arc::new(Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|index| {
+                let root = root.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    let mut thread = sample("same", "bundled");
+                    thread.title = format!("writer-{index}");
+                    insert(&root, thread).is_ok()
+                })
+            })
+            .collect();
+        let successes = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|succeeded| *succeeded)
+            .count();
+        assert_eq!(successes, 1);
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded.threads.len(), 1);
+        assert_eq!(loaded.threads[0].thread_id, "same");
         fs::remove_dir_all(root).ok();
     }
 }

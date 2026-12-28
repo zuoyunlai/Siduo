@@ -41,6 +41,7 @@
 - **FR-011**：宿主侧会执行工作区内容的入口（git 变更操作、LSP 诊断、技能投影与移除、仓库 MCP 导入、会执行脚本的 HTML 预览）必须在任何文件、进程或网络副作用之前经过同一个信任判定；入口清单记录在 `docs/security/workspace-trust-entrypoints.md`，并由结构测试锁定每个入口的守卫先于动作。
 - **FR-012**：本地工作区文件与 git 命令必须校验传入的工作区根与当前活动工作区一致；界面在切换或加载工作区时同步活动工作区，未激活或不一致时拒绝执行。
 - **FR-014**：工作区文件监听（`watch_workspace`）、hooks 列举（`list_hooks`）、agents 列举（`list_claude_agents`）必须校验传入的工作区根与当前活动工作区一致，不一致时拒绝执行；用系统默认程序打开文件（`open_path`）的目标路径必须落在当前活动工作区根之内，否则拒绝。在资源管理器中定位（`reveal_path`）是用户显式动作，允许定位工作区外的本机目录（如设置页的诊断目录），不受本条约束。
+- **FR-015**：宿主侧 git 只读命令不得让仓库配置或属性触发外部程序执行：统一禁用 `log.showSignature`（`gpg.program`）与 diff/textconv/ext-diff 驱动（`git log` 加 `--no-show-signature`，`git diff` 加 `--no-ext-diff --no-textconv`）；生成审查包与验收单（写 `.siduo` 并运行本地 git）必须先经工作区信任门禁（`require_trusted`）。
 - **NFR-001**：注册表必须位于工作区之外；工作区内文件不能改变信任。
 - **NFR-002**：未设置注册表环境变量时必须默认全部信任，保持上游行为。
 - **NFR-003**：旧会话缺少信任字段时必须默认信任，行为不变。
@@ -66,6 +67,7 @@
 - **AC-015**（FR-012）：活动工作区为 A 时传入 B 的读文件、写文件、列目录、搜索与 git 命令均被拒；切换到 B 并同步后同一命令成功；大小写与尾部分隔符变体视为同一根。
 - **AC-016**（NFR-004）：注册表缺失或写入损坏内容时，所有受控入口按未信任拒绝，不崩溃。
 - **AC-018**（FR-014）：活动工作区为 A 时，对 B 路径调用 `watch_workspace`、`list_hooks`、`list_claude_agents` 均被拒并给出可读错误；`open_path` 对工作区外的路径被拒、对工作区内的路径成功；`reveal_path` 对工作区外的本机目录仍然可用。
+- **AC-019**（FR-015）：仓库 `.git/config` 设置 `log.showSignature=true` 与 `gpg.program`（指向探测程序）、`.gitattributes` 配置 textconv 驱动时，调用 Git 面板 log/diff 与生成审查包/验收单均不执行探测程序（marker 不生成），正常日志与差异仍返回；未信任工作区调用 `write_review_package` / `write_acceptance_sheet` 被拒，且不写文件、不运行 git。
 
 ## 成功标准
 

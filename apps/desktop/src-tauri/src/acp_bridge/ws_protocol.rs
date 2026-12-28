@@ -110,14 +110,42 @@ impl ByteQueue {
     }
 }
 
+/// Cap on one server message reassembled from WebSocket fragments. A
+/// connection that grows a fragmented message past this is torn down, so a
+/// remote peer cannot make the bridge buffer without bound (FR-013).
+pub(crate) const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
+
+/// The kind of data message whose frames currently span fragments. Text is
+/// accumulated for display redaction; binary is only tracked so its
+/// continuation frames are never mistaken for text.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FragmentedKind {
+    Text,
+    Binary,
+}
+
+fn check_message_size(current: usize, add: usize) -> io::Result<()> {
+    current
+        .checked_add(add)
+        .filter(|total| *total <= MAX_MESSAGE_BYTES)
+        .map(|_| ())
+        .ok_or_else(|| invalid_data("websocket fragmented message exceeds 16 MiB"))
+}
+
 /// Reassembles unmasked server→client WebSocket frames from arbitrary read
-/// chunks, applying display redaction to complete text frames (ADR 0008). The
-/// caller writes the returned frames under the client-writer lock and feeds
-/// each written frame to [`FrameBoundary`], so the heartbeat never lands inside
-/// a frame and incomplete frames are not forwarded early.
+/// chunks, applying display redaction to complete text messages (ADR 0008).
+/// Fragmented text accumulates until its FIN frame; control frames pass
+/// through unchanged and in order in between; binary fragments keep their raw
+/// frames. The caller writes the returned frames under the client-writer lock
+/// and feeds each written frame to [`FrameBoundary`], so the heartbeat never
+/// lands inside a frame and incomplete frames are not forwarded early.
 #[derive(Default)]
 pub(crate) struct ServerFrameRedactor {
     pending: Vec<u8>,
+    /// Data message whose frames are being reassembled, if any.
+    fragmented: Option<FragmentedKind>,
+    /// Payload accumulated for a fragmented text message in progress.
+    text: Vec<u8>,
 }
 
 impl ServerFrameRedactor {
@@ -125,7 +153,25 @@ impl ServerFrameRedactor {
         Self::default()
     }
 
+    /// Drops buffered bytes and reassembly state when a connection fails or a
+    /// fragmented message exceeds [`MAX_MESSAGE_BYTES`].
+    fn reset(&mut self) {
+        self.pending = Vec::new();
+        self.text = Vec::new();
+        self.fragmented = None;
+    }
+
     pub(crate) fn feed(&mut self, data: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+        match self.feed_inner(data) {
+            Ok(frames) => Ok(frames),
+            Err(error) => {
+                self.reset();
+                Err(error)
+            }
+        }
+    }
+
+    fn feed_inner(&mut self, data: &[u8]) -> io::Result<Vec<Vec<u8>>> {
         const MAX_FRAME: u64 = 64 * 1024 * 1024;
         self.pending.extend_from_slice(data);
         let mut out = Vec::new();
@@ -170,18 +216,80 @@ impl ServerFrameRedactor {
                 break;
             }
             let frame: Vec<u8> = self.pending.drain(..total).collect();
-            if opcode == 0x1 && fin {
-                if let Some(redacted) = transform_server_payload(&frame[header_len..]) {
-                    let mut encoded = Vec::with_capacity(redacted.len() + 10);
-                    write_server_text_frame(&mut encoded, &redacted)?;
-                    out.push(encoded);
-                    continue;
+            let payload = &frame[header_len..];
+            match opcode {
+                0x0 => match self.fragmented {
+                    Some(FragmentedKind::Text) => {
+                        check_message_size(self.text.len(), payload.len())?;
+                        self.text.extend_from_slice(payload);
+                        if fin {
+                            self.fragmented = None;
+                            let complete = std::mem::take(&mut self.text);
+                            out.push(encode_server_text(&complete)?);
+                        }
+                    }
+                    Some(FragmentedKind::Binary) => {
+                        out.push(frame);
+                        if fin {
+                            self.fragmented = None;
+                        }
+                    }
+                    None => {
+                        return Err(invalid_data(
+                            "websocket continuation frame without a fragmented message",
+                        ));
+                    }
+                },
+                0x1 => {
+                    if self.fragmented.is_some() {
+                        return Err(invalid_data(
+                            "websocket data frame started while a fragmented message is open",
+                        ));
+                    }
+                    if fin {
+                        if let Some(redacted) = transform_server_payload(payload) {
+                            let mut encoded = Vec::with_capacity(redacted.len() + 10);
+                            write_server_text_frame(&mut encoded, &redacted)?;
+                            out.push(encoded);
+                        } else {
+                            out.push(frame);
+                        }
+                    } else {
+                        check_message_size(0, payload.len())?;
+                        self.text.clear();
+                        self.text.extend_from_slice(payload);
+                        self.fragmented = Some(FragmentedKind::Text);
+                    }
                 }
+                0x2 => {
+                    if self.fragmented.is_some() {
+                        return Err(invalid_data(
+                            "websocket data frame started while a fragmented message is open",
+                        ));
+                    }
+                    out.push(frame);
+                    if !fin {
+                        self.fragmented = Some(FragmentedKind::Binary);
+                    }
+                }
+                // Control frames (close/ping/pong) go out at once, in order,
+                // without touching the message being reassembled; reserved
+                // opcodes keep the old raw pass-through.
+                _ => out.push(frame),
             }
-            out.push(frame);
         }
         Ok(out)
     }
+}
+
+/// Re-encodes one complete text message as a single FIN text frame after
+/// display redaction, whether or not the payload changed.
+fn encode_server_text(payload: &[u8]) -> io::Result<Vec<u8>> {
+    let redacted = transform_server_payload(payload);
+    let effective = redacted.as_deref().unwrap_or(payload);
+    let mut encoded = Vec::with_capacity(effective.len() + 10);
+    write_server_text_frame(&mut encoded, effective)?;
+    Ok(encoded)
 }
 
 /// Server→client relay for the plaintext remote upstream, redacting text
@@ -420,7 +528,30 @@ pub(crate) fn relay_server_frames(
     pending_permissions: Option<Arc<Mutex<HashSet<String>>>>,
     linger: Option<Arc<AtomicBool>>,
 ) -> io::Result<()> {
+    relay_server_frames_io(
+        &mut reader,
+        writer.as_ref(),
+        activity.as_ref(),
+        pending_permissions.as_deref(),
+        linger.as_deref(),
+    )
+}
+
+/// The frame loop behind [`relay_server_frames`], generic over its reader and
+/// writer so the fragment contract can be exercised in memory. Complete text
+/// messages — single-frame or reassembled — share the same permission, linger
+/// and task-lift handling; control frames are forwarded untouched and never
+/// interrupt reassembly.
+fn relay_server_frames_io<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &Mutex<W>,
+    activity: &Mutex<Instant>,
+    pending_permissions: Option<&Mutex<HashSet<String>>>,
+    linger: Option<&AtomicBool>,
+) -> io::Result<()> {
     const MAX_FRAME: u64 = 64 * 1024 * 1024;
+    let mut fragmented = None;
+    let mut text: Vec<u8> = Vec::new();
     loop {
         let mut first = [0u8; 2];
         reader.read_exact(&mut first)?;
@@ -450,91 +581,182 @@ pub(crate) fn relay_server_frames(
 
         let opcode = first[0] & 0x0f;
         let fin = first[0] & 0x80 != 0;
-        if opcode == 0x1 && fin {
-            let mut payload = vec![0u8; payload_len as usize];
-            reader.read_exact(&mut payload)?;
-            let redacted = transform_server_payload(&payload);
-            let effective = redacted.as_deref().unwrap_or(&payload);
-            if let Some(pending) = pending_permissions.as_deref() {
-                note_server_permission_request(effective, pending);
-            }
-            if linger
-                .as_deref()
-                .is_some_and(|flag| flag.load(Ordering::SeqCst))
-            {
-                // No client is attached; keep draining the sidecar so goose
-                // never blocks on a full socket while waiting for a reconnect.
-                if let Ok(mut last) = activity.lock() {
-                    *last = Instant::now();
-                }
-                continue;
-            }
-            let lifted = std::str::from_utf8(effective)
-                .ok()
-                .and_then(lift_subagent_task);
-            let mut guard = writer
-                .lock()
-                .map_err(|_| io::Error::other("client writer poisoned"))?;
-            match lifted {
-                Some((message, native)) => {
-                    write_server_text_frame(&mut *guard, message.as_bytes())?;
-                    if let Some(native) = native {
-                        write_server_text_frame(&mut *guard, native.as_bytes())?;
-                    }
-                }
-                None => match &redacted {
-                    Some(bytes) => write_server_text_frame(&mut *guard, bytes)?,
-                    None => {
-                        guard.write_all(&header)?;
-                        guard.write_all(&payload)?;
-                    }
-                },
-            }
-            guard.flush()?;
-            drop(guard);
-        } else if linger
-            .as_deref()
-            .is_some_and(|flag| flag.load(Ordering::SeqCst))
-        {
-            let mut remaining = payload_len;
-            let mut buffer = [0u8; 8192];
-            while remaining > 0 {
-                let take = remaining.min(buffer.len() as u64) as usize;
-                let read = reader.read(&mut buffer[..take])?;
-                if read == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "websocket frame truncated",
+        match opcode {
+            0x1 => {
+                if fragmented.is_some() {
+                    return Err(invalid_data(
+                        "websocket data frame started while a fragmented message is open",
                     ));
                 }
-                remaining -= read as u64;
+                if fin {
+                    let mut payload = vec![0u8; payload_len as usize];
+                    reader.read_exact(&mut payload)?;
+                    let redacted = transform_server_payload(&payload);
+                    relay_complete_text(
+                        &payload,
+                        redacted,
+                        Some(&header),
+                        writer,
+                        pending_permissions,
+                        linger,
+                        activity,
+                    )?;
+                } else {
+                    check_message_size(0, payload_len as usize)?;
+                    text.resize(payload_len as usize, 0);
+                    reader.read_exact(&mut text)?;
+                    fragmented = Some(FragmentedKind::Text);
+                }
             }
-        } else {
-            let mut guard = writer
-                .lock()
-                .map_err(|_| io::Error::other("client writer poisoned"))?;
-            guard.write_all(&header)?;
-            let mut remaining = payload_len;
-            let mut buffer = [0u8; 8192];
-            while remaining > 0 {
-                let take = remaining.min(buffer.len() as u64) as usize;
-                let read = reader.read(&mut buffer[..take])?;
-                if read == 0 {
-                    return Err(io::Error::new(
-                        io::ErrorKind::UnexpectedEof,
-                        "websocket frame truncated",
+            0x0 => match fragmented {
+                Some(FragmentedKind::Text) => {
+                    check_message_size(text.len(), payload_len as usize)?;
+                    let start = text.len();
+                    text.resize(start + payload_len as usize, 0);
+                    reader.read_exact(&mut text[start..])?;
+                    if fin {
+                        fragmented = None;
+                        let complete = std::mem::take(&mut text);
+                        let redacted = transform_server_payload(&complete);
+                        relay_complete_text(
+                            &complete,
+                            redacted,
+                            None,
+                            writer,
+                            pending_permissions,
+                            linger,
+                            activity,
+                        )?;
+                    }
+                }
+                Some(FragmentedKind::Binary) => {
+                    relay_raw_frame(reader, writer, &header, payload_len, linger)?;
+                    if fin {
+                        fragmented = None;
+                    }
+                }
+                None => {
+                    return Err(invalid_data(
+                        "websocket continuation frame without a fragmented message",
                     ));
                 }
-                guard.write_all(&buffer[..read])?;
-                remaining -= read as u64;
+            },
+            0x2 => {
+                if fragmented.is_some() {
+                    return Err(invalid_data(
+                        "websocket data frame started while a fragmented message is open",
+                    ));
+                }
+                relay_raw_frame(reader, writer, &header, payload_len, linger)?;
+                if !fin {
+                    fragmented = Some(FragmentedKind::Binary);
+                }
             }
-            guard.flush()?;
-            drop(guard);
+            // Control frames (close/ping/pong) and reserved opcodes keep the
+            // original raw pass-through, in order, even mid-message.
+            _ => relay_raw_frame(reader, writer, &header, payload_len, linger)?,
         }
         if let Ok(mut last) = activity.lock() {
             *last = Instant::now();
         }
     }
+}
+
+/// Applies the bundled-sidecar relay's post-reassembly handling to one
+/// complete server text message: permission tracking on the effective payload,
+/// linger discard, task lift, then the write under the client-writer lock. A
+/// fragmented message always leaves as a whole FIN text frame; an unchanged
+/// single frame keeps the raw header + payload fast path.
+fn relay_complete_text<W: Write>(
+    payload: &[u8],
+    redacted: Option<Vec<u8>>,
+    raw_header: Option<&[u8]>,
+    writer: &Mutex<W>,
+    pending_permissions: Option<&Mutex<HashSet<String>>>,
+    linger: Option<&AtomicBool>,
+    activity: &Mutex<Instant>,
+) -> io::Result<()> {
+    let effective = redacted.as_deref().unwrap_or(payload);
+    if let Some(pending) = pending_permissions {
+        note_server_permission_request(effective, pending);
+    }
+    if linger.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        // No client is attached; keep draining the sidecar so goose never
+        // blocks on a full socket while waiting for a reconnect.
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
+        return Ok(());
+    }
+    let lifted = std::str::from_utf8(effective)
+        .ok()
+        .and_then(lift_subagent_task);
+    let mut guard = writer
+        .lock()
+        .map_err(|_| io::Error::other("client writer poisoned"))?;
+    match lifted {
+        Some((message, native)) => {
+            write_server_text_frame(&mut *guard, message.as_bytes())?;
+            if let Some(native) = native {
+                write_server_text_frame(&mut *guard, native.as_bytes())?;
+            }
+        }
+        None => match &redacted {
+            Some(bytes) => write_server_text_frame(&mut *guard, bytes)?,
+            None => match raw_header {
+                Some(header) => {
+                    guard.write_all(header)?;
+                    guard.write_all(payload)?;
+                }
+                None => write_server_text_frame(&mut *guard, payload)?,
+            },
+        },
+    }
+    guard.flush()
+}
+
+/// Forwards one non-text frame as received (binary, control, reserved), or
+/// drains it while lingering. Header and payload are copied verbatim.
+fn relay_raw_frame<R: Read, W: Write>(
+    reader: &mut R,
+    writer: &Mutex<W>,
+    header: &[u8],
+    payload_len: u64,
+    linger: Option<&AtomicBool>,
+) -> io::Result<()> {
+    let mut remaining = payload_len;
+    let mut buffer = [0u8; 8192];
+    if linger.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
+        while remaining > 0 {
+            let take = remaining.min(buffer.len() as u64) as usize;
+            let read = reader.read(&mut buffer[..take])?;
+            if read == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "websocket frame truncated",
+                ));
+            }
+            remaining -= read as u64;
+        }
+        return Ok(());
+    }
+    let mut guard = writer
+        .lock()
+        .map_err(|_| io::Error::other("client writer poisoned"))?;
+    guard.write_all(header)?;
+    while remaining > 0 {
+        let take = remaining.min(buffer.len() as u64) as usize;
+        let read = reader.read(&mut buffer[..take])?;
+        if read == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "websocket frame truncated",
+            ));
+        }
+        guard.write_all(&buffer[..read])?;
+        remaining -= read as u64;
+    }
+    guard.flush()
 }
 
 /// One client heartbeat plus idle watchdog, shared by every upstream kind: the
@@ -901,4 +1123,421 @@ pub(crate) fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {
         }
     }
     None
+}
+
+// The test module is gated with two cfg predicates on purpose: the
+// `both_ws_relay_branches_hand_the_bridge_stop_to_the_watchdog` test in
+// `acp_bridge.rs` concatenates this file ahead of the relay sources and cuts at
+// the first plain test-cfg marker, so a one-predicate marker here would hide
+// the relay functions it scans. This form compiles identically under test.
+#[cfg(all(test, not(target_os = "none")))]
+mod tests {
+    use super::*;
+    use std::io::Cursor;
+
+    const TOKEN: &str = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+
+    fn token_mask() -> String {
+        "*".repeat(TOKEN.len())
+    }
+
+    fn server_frame(opcode: u8, fin: bool, payload: &[u8]) -> Vec<u8> {
+        let first = (if fin { 0x80 } else { 0x00 }) | (opcode & 0x0f);
+        let mut frame = vec![first];
+        match payload.len() {
+            length if length < 126 => frame.push(length as u8),
+            length if length <= u16::MAX as usize => {
+                frame.push(126);
+                frame.extend_from_slice(&(length as u16).to_be_bytes());
+            }
+            length => {
+                frame.push(127);
+                frame.extend_from_slice(&(length as u64).to_be_bytes());
+            }
+        }
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    fn sensitive_message() -> String {
+        format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"text":"{TOKEN}"}}}}"#)
+    }
+
+    fn decode_server_frames(bytes: &[u8]) -> Vec<(u8, bool, Vec<u8>)> {
+        let mut frames = Vec::new();
+        let mut index = 0usize;
+        while index < bytes.len() {
+            assert!(index + 2 <= bytes.len(), "truncated frame header");
+            let first = bytes[index];
+            let second = bytes[index + 1];
+            assert_eq!(second & 0x80, 0, "server frame must not be masked");
+            let (header_len, payload_len) = match second & 0x7f {
+                126 => {
+                    assert!(index + 4 <= bytes.len(), "truncated length");
+                    (
+                        4,
+                        u16::from_be_bytes([bytes[index + 2], bytes[index + 3]]) as usize,
+                    )
+                }
+                127 => {
+                    assert!(index + 10 <= bytes.len(), "truncated length");
+                    let length =
+                        u64::from_be_bytes(bytes[index + 2..index + 10].try_into().unwrap());
+                    (10, length as usize)
+                }
+                short => (2, short as usize),
+            };
+            let start = index + header_len;
+            let end = start + payload_len;
+            assert!(end <= bytes.len(), "truncated frame payload");
+            frames.push((first & 0x0f, first & 0x80 != 0, bytes[start..end].to_vec()));
+            index = end;
+        }
+        frames
+    }
+
+    fn run_relay(
+        input: Vec<u8>,
+        pending: Option<&Mutex<HashSet<String>>>,
+        linger: Option<&AtomicBool>,
+    ) -> (Vec<u8>, io::Result<()>) {
+        let mut reader = Cursor::new(input);
+        let writer = Mutex::new(Vec::new());
+        let activity = Mutex::new(Instant::now());
+        let result = relay_server_frames_io(&mut reader, &writer, &activity, pending, linger);
+        (writer.into_inner().expect("writer lock"), result)
+    }
+
+    fn assert_no_token_in_payloads(frames: &[(u8, bool, Vec<u8>)]) {
+        for (_, _, payload) in frames {
+            assert!(
+                !payload
+                    .windows(TOKEN.len())
+                    .any(|window| window == TOKEN.as_bytes()),
+                "raw token leaked in a forwarded frame"
+            );
+        }
+    }
+
+    #[test]
+    fn redactor_reassembles_fragmented_text_around_control_frames() {
+        let message = sensitive_message();
+        let bytes = message.as_bytes();
+        let first_end = bytes.len() / 3;
+        let second_end = bytes.len() * 2 / 3;
+        let ping = vec![0x89, 0x02, b'h', b'i'];
+        let pong = vec![0x8a, 0x03, b'o', b'k', b'!'];
+        let mut input = server_frame(0x1, false, &bytes[..first_end]);
+        input.extend_from_slice(&ping);
+        input.extend_from_slice(&server_frame(0x0, false, &bytes[first_end..second_end]));
+        input.extend_from_slice(&pong);
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[second_end..]));
+
+        let mut redactor = ServerFrameRedactor::new();
+        let mut frames = Vec::new();
+        for chunk in input.chunks(7) {
+            frames.extend(redactor.feed(chunk).unwrap());
+        }
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0], ping);
+        assert_eq!(frames[1], pong);
+        for frame in &frames {
+            assert!(
+                !frame
+                    .windows(TOKEN.len())
+                    .any(|window| window == TOKEN.as_bytes()),
+                "raw token leaked in a redactor output frame"
+            );
+        }
+        let decoded = decode_server_frames(&frames[2]);
+        assert_eq!(decoded.len(), 1);
+        assert_eq!(decoded[0].0, 0x1);
+        assert!(decoded[0].1);
+        let text = String::from_utf8(decoded[0].2.clone()).unwrap();
+        assert!(
+            text.contains(&token_mask()),
+            "expected masked token: {text}"
+        );
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["method"], "session/update");
+        assert_eq!(parsed["params"]["text"], token_mask());
+    }
+
+    #[test]
+    fn redactor_passes_binary_fragments_through_and_tracks_their_continuations() {
+        let binary_first = server_frame(0x2, false, TOKEN.as_bytes());
+        let ping = vec![0x89, 0x00];
+        let binary_second = server_frame(0x0, false, b"still-binary");
+        let binary_last = server_frame(0x0, true, b"end");
+        let mut input = binary_first.clone();
+        input.extend_from_slice(&ping);
+        input.extend_from_slice(&binary_second);
+        input.extend_from_slice(&binary_last);
+
+        let mut redactor = ServerFrameRedactor::new();
+        let frames = redactor.feed(&input).unwrap();
+        let mut expected = binary_first;
+        expected.extend_from_slice(&ping);
+        expected.extend_from_slice(&binary_second);
+        expected.extend_from_slice(&binary_last);
+        assert_eq!(frames.concat(), expected);
+        assert!(redactor.fragmented.is_none());
+
+        // A following fragmented text message still reassembles and redacts.
+        let message = sensitive_message();
+        let bytes = message.as_bytes();
+        let split = bytes.len() / 2;
+        let mut text_input = server_frame(0x1, false, &bytes[..split]);
+        text_input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+        let frames = redactor.feed(&text_input).unwrap();
+        assert_eq!(frames.len(), 1);
+        let decoded = decode_server_frames(&frames[0]);
+        assert_eq!(decoded.len(), 1);
+        let text = String::from_utf8(decoded[0].2.clone()).unwrap();
+        assert!(text.contains(&token_mask()));
+        assert_no_token_in_payloads(&decoded);
+    }
+
+    #[test]
+    fn redactor_rejects_new_data_frames_during_fragmentation() {
+        let mut redactor = ServerFrameRedactor::new();
+        assert!(redactor
+            .feed(&server_frame(0x1, false, b"first"))
+            .unwrap()
+            .is_empty());
+        for opcode in [0x1, 0x2] {
+            let error = redactor
+                .feed(&server_frame(opcode, true, b"new"))
+                .unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert!(redactor.fragmented.is_none());
+            assert!(redactor.pending.is_empty());
+            assert!(redactor.text.is_empty());
+            if opcode == 0x1 {
+                assert!(redactor
+                    .feed(&server_frame(0x1, false, b"first"))
+                    .unwrap()
+                    .is_empty());
+            }
+        }
+
+        let mut redactor = ServerFrameRedactor::new();
+        let binary_start = server_frame(0x2, false, b"bin");
+        assert_eq!(redactor.feed(&binary_start).unwrap(), vec![binary_start]);
+        let error = redactor
+            .feed(&server_frame(0x1, false, b"new"))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut redactor = ServerFrameRedactor::new();
+        let error = redactor
+            .feed(&server_frame(0x0, true, b"orphan"))
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn redactor_rejects_oversized_fragmented_message_and_releases_buffers() {
+        let mut part = vec![b'a'; MAX_MESSAGE_BYTES];
+        part[..TOKEN.len()].copy_from_slice(TOKEN.as_bytes());
+        let start = server_frame(0x1, false, &part);
+        drop(part);
+        let mut redactor = ServerFrameRedactor::new();
+        assert!(redactor.feed(&start).unwrap().is_empty());
+        drop(start);
+        assert_eq!(redactor.text.len(), MAX_MESSAGE_BYTES);
+        let error = redactor.feed(&server_frame(0x0, true, b"x")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("exceeds 16 MiB"), "{error}");
+        assert!(redactor.text.is_empty());
+        assert!(redactor.pending.is_empty());
+        assert!(redactor.fragmented.is_none());
+    }
+
+    #[test]
+    fn relay_reassembles_fragmented_text_around_control_frames() {
+        let message = sensitive_message();
+        let bytes = message.as_bytes();
+        let split = bytes.len() / 2;
+        let ping = vec![0x89, 0x00];
+        let pong = vec![0x8a, 0x02, b'o', b'k'];
+        let mut input = server_frame(0x1, false, &bytes[..split]);
+        input.extend_from_slice(&ping);
+        input.extend_from_slice(&server_frame(0x0, false, b""));
+        input.extend_from_slice(&pong);
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+
+        let (output, result) = run_relay(input, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let frames = decode_server_frames(&output);
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[0], (0x9, true, Vec::new()));
+        assert_eq!(frames[1], (0xa, true, b"ok".to_vec()));
+        assert_eq!(frames[2].0, 0x1);
+        assert!(frames[2].1);
+        let text = String::from_utf8(frames[2].2.clone()).unwrap();
+        assert!(text.contains(&token_mask()));
+        let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["method"], "session/update");
+        assert_eq!(parsed["params"]["text"], token_mask());
+        assert_no_token_in_payloads(&frames);
+    }
+
+    #[test]
+    fn relay_passes_binary_fragments_through_and_still_redacts_text() {
+        let binary_first = server_frame(0x2, false, TOKEN.as_bytes());
+        let ping = vec![0x89, 0x01, b'p'];
+        let binary_second = server_frame(0x0, false, b"still-binary");
+        let binary_last = server_frame(0x0, true, b"end");
+        let mut expected_raw = binary_first.clone();
+        expected_raw.extend_from_slice(&ping);
+        expected_raw.extend_from_slice(&binary_second);
+        expected_raw.extend_from_slice(&binary_last);
+
+        let message = sensitive_message();
+        let bytes = message.as_bytes();
+        let split = bytes.len() / 2;
+        let mut input = expected_raw.clone();
+        input.extend_from_slice(&server_frame(0x1, false, &bytes[..split]));
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+
+        let (output, result) = run_relay(input, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert!(
+            output.starts_with(&expected_raw),
+            "binary fragments and interleaved ping must pass through byte-for-byte"
+        );
+        let rest = decode_server_frames(&output[expected_raw.len()..]);
+        assert_eq!(rest.len(), 1);
+        assert_eq!(rest[0].0, 0x1);
+        assert!(rest[0].1);
+        let text = String::from_utf8(rest[0].2.clone()).unwrap();
+        assert!(text.contains(&token_mask()));
+        assert_no_token_in_payloads(&rest);
+    }
+
+    #[test]
+    fn relay_fragmented_permission_notes_id_and_discards_while_lingering() {
+        let permission = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 42,
+            "method": "session/request_permission",
+            "params": { "token": TOKEN, "options": [] }
+        })
+        .to_string();
+        let bytes = permission.as_bytes();
+        let split = bytes.len() / 2;
+        let mut input = server_frame(0x1, false, &bytes[..split]);
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+
+        let pending = Mutex::new(HashSet::new());
+        let linger = AtomicBool::new(true);
+        let (output, result) = run_relay(input.clone(), Some(&pending), Some(&linger));
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert!(
+            output.is_empty(),
+            "linger must discard the complete message"
+        );
+        assert!(pending.lock().unwrap().contains("42"));
+
+        let pending = Mutex::new(HashSet::new());
+        let (output, result) = run_relay(input, Some(&pending), None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let frames = decode_server_frames(&output);
+        assert_eq!(frames.len(), 1);
+        let text = String::from_utf8(frames[0].2.clone()).unwrap();
+        assert!(text.contains(&token_mask()));
+        assert_no_token_in_payloads(&frames);
+        assert!(pending.lock().unwrap().contains("42"));
+    }
+
+    #[test]
+    fn relay_lifts_fragmented_subagent_task_into_message_and_native_frames() {
+        let payload = serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": "s1",
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "t1",
+                    "status": "in_progress",
+                    "_meta": {
+                        "toolNotification": {
+                            "type": "message",
+                            "params": {
+                                "data": {
+                                    "type": "task_execution",
+                                    "subtype": "tasks_update",
+                                    "stats": { "total": 1, "completed": 0 },
+                                    "tasks": [],
+                                    "token": TOKEN
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .to_string();
+        let bytes = payload.as_bytes();
+        let split = bytes.len() / 2;
+        let mut input = server_frame(0x1, false, &bytes[..split]);
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+
+        let (output, result) = run_relay(input, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let frames = decode_server_frames(&output);
+        assert_eq!(
+            frames.len(),
+            2,
+            "lifted task writes message and native frames"
+        );
+        for frame in &frames {
+            assert_eq!(frame.0, 0x1);
+            assert!(frame.1);
+            serde_json::from_slice::<serde_json::Value>(&frame.2).unwrap();
+        }
+        assert_no_token_in_payloads(&frames);
+        let message: serde_json::Value = serde_json::from_slice(&frames[0].2).unwrap();
+        assert!(message
+            .pointer("/params/update/_meta/toolNotification")
+            .is_none());
+        let native: serde_json::Value = serde_json::from_slice(&frames[1].2).unwrap();
+        assert_eq!(native["method"], "_goose/unstable/session/update");
+        assert_eq!(native["params"]["update"]["sessionUpdate"], "subagent_task");
+    }
+
+    #[test]
+    fn relay_rejects_new_data_frame_during_fragmentation() {
+        let mut input = server_frame(0x1, false, b"first");
+        input.extend_from_slice(&server_frame(0x1, true, b"second"));
+        let (output, result) = run_relay(input, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(output.is_empty());
+
+        let first_binary = server_frame(0x2, false, b"bin");
+        let mut input = first_binary.clone();
+        input.extend_from_slice(&server_frame(0x2, true, b"next"));
+        let (output, result) = run_relay(input, None, None);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(output, first_binary);
+    }
+
+    #[test]
+    fn relay_rejects_oversized_fragmented_message_without_output() {
+        let mut part = vec![b'a'; MAX_MESSAGE_BYTES];
+        part[..TOKEN.len()].copy_from_slice(TOKEN.as_bytes());
+        let mut input = server_frame(0x1, false, &part);
+        drop(part);
+        input.extend_from_slice(&server_frame(0x0, true, b"overflow"));
+        let (output, result) = run_relay(input, None, None);
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("exceeds 16 MiB"), "{error}");
+        assert!(
+            output.is_empty(),
+            "oversized message must not leak raw text"
+        );
+    }
 }

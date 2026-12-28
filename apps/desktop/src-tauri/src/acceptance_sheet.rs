@@ -292,6 +292,10 @@ pub fn write_acceptance_sheet(
     // FR-012: this reads workspace files, runs local git and writes into the
     // workspace. Decide the scope before touching anything local.
     crate::workspace_scope::require_local_scope(&backend)?;
+    // FR-002 / FR-015 (audit 2026-12-28): the acceptance sheet reads workspace
+    // files, runs git through `review_package` and writes `.siduo`, so an
+    // untrusted workspace is refused before any of those side effects.
+    crate::workspace_trust::require_trusted(&backend.home, &workspace, "生成验收单")?;
     write_acceptance_sheet_at(Path::new(&workspace), &task_id, &evidence)
 }
 

@@ -129,14 +129,22 @@ fn wait_for_child(
 }
 
 /// Hardened `git` base command for every caller that points git at a
-/// user-owned workspace. Repo-local config cannot inject executable hooks:
-/// `core.fsmonitor=<command>` runs on plain `status`/`diff` (audit N1), and
-/// system/global config is excluded. Callers add subcommand args and their
-/// own deadline; per-call `-c` overrides still stack on top.
+/// user-owned workspace. Repo-local config cannot inject executable helpers:
+/// `core.fsmonitor=<command>` runs on plain `status`/`diff` (audit N1) and
+/// `log.showSignature=true` runs `gpg.program` on signed commits (audit
+/// 2026-12-28); system/global config is excluded. Callers add subcommand args
+/// (including `--no-show-signature`, `--no-ext-diff` and `--no-textconv` for
+/// diff callers) and their own deadline; per-call `-c` overrides still stack
+/// on top.
 pub(crate) fn git_command() -> std::process::Command {
     let mut command = quiet_command("git");
     command
-        .args(["-c", "core.fsmonitor=false"])
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "log.showSignature=false",
+        ])
         .env("GIT_CONFIG_NOSYSTEM", "1");
     command
 }
@@ -939,9 +947,23 @@ mod tests {
 
     #[test]
     fn git_command_carries_the_fsmonitor_override() {
-        // The override is observable end to end via the workspace regression
-        // test; here we only pin that the shared base is used consistently by
-        // asserting a plain git invocation succeeds through it.
+        // The overrides are observable end to end via the workspace/review
+        // regression tests; here we pin both `-c` pairs on the shared base so a
+        // future edit cannot silently drop the repo-config exec hardening.
+        let args: Vec<String> = git_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "core.fsmonitor=false"),
+            "git_command lost the fsmonitor override: {args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "log.showSignature=false"),
+            "git_command lost the log.showSignature override: {args:?}"
+        );
         let mut command = git_command();
         command.arg("--version");
         let output = run_command_capped(

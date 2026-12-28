@@ -8,12 +8,14 @@
 - MCP 注册表与授予：`apps/desktop/src-tauri/src/mcp_registry.rs`（host 级注册表、`${secret:name}` 引用、grant 确认哈希）。
 - 导入安全基线：`docs/specs/install-import-safety/`、`apps/desktop/src-tauri/src/skill_files.rs`、`mcp_import.rs`（冲突/哈希/备份/路径 containment）。
 - 已实现（2026-12-24，R4-2）：`apps/desktop/src-tauri/src/team_assets.rs`（导出、计划、应用；支持 `.siduo/command_rules.yaml`、`.siduo/library/skills/**`、`.siduo/recipes/**`、`.siduo/context/**` 的普通 UTF-8 文件并经 `redaction::redact` 脱敏；本地 host MCP 条目只导出命令/参数/URL/环境变量名/header 名称；版本/大小/文件数/校验和/路径穿越/符号链接校验；冲突默认跳过、逐项确认后先备份到 `.siduo/.team-assets-backup/<时间戳>/` 再替换；MCP 只追加缺失 serverId，不写凭据、不建 grant）；三条新命令已同步 `build.rs`/capabilities/权限文件（210/210/210/210）。UI：`ui/src/teamAssets.ts`、`ui/src/components/settings/TeamAssetsSettings.tsx` 与设置 → 团队资产分页（导出走 `save_file_as`，导入先预览计划、冲突逐项勾选覆盖后确认）。
-- 未实现/未验证：真实 fake-agent/真实工作区端到端与 Windows junction 逃逸专项测试（当前单测覆盖路径穿越/绝对路径/不支持路径/版本/校验和/超大文件，未在单测构造 junction）；导入时的技能/配方授权仍由用户在既有页面显式操作（按规格不自动授权）。
+- 2026-12-28 审计 P0-2 修复：`ensure_within_siduo` 的检查起点改为工作区 `.siduo/`（不再是 `workspace`），并对 `.siduo` 自身及其下每个已存在路径组件按符号链接/Windows 重解析点（junction）拒绝；`apply_bundle` 的覆盖前备份路径也经同一 helper 校验；`team_assets.rs` 单测新增 Windows junction 负测（`.siduo/library` 与 `.siduo/.team-assets-backup`），断言 plan/apply 返回错误且工作区外未写出/未覆盖文件，既有正常导入用例保持通过。
+- 未实现/未验证：真实 fake-agent/真实工作区端到端与 Windows junction 逃逸专项测试已覆盖导入计划/应用负测，但尚无真实用户工作区演练；导入时的技能/配方授权仍由用户在既有页面显式操作（按规格不自动授权）。
 
 ## 方案要点
 
 - **包格式**：单一 JSON：`{version: 1, exportedAt, appVersion, assets: [{path, content, sha256}], mcp: [{hostId, serverId, transport, command, args, url, headerNames, secretRefs}]}`；不包含 `env`/header 值或 OAuth 令牌；`secretRefs` 仅名称。
 - **Rust 命令**：新增 `team_assets_export(workspace) -> String` 与 `team_assets_import_plan/apply(workspace, bundle, ...)`；导出读取受支持路径并校验大小/UTF-8/信任门禁；导入先 `plan` 逐项判定 `added/replaced/conflict/skipped`，`apply` 写前复核、备份替换、原子写，路径经 `resolve_within` 式 containment 与符号链接检查。实现时将两个命令加入 `build.rs`/capabilities/permissions 并补文档（四条同步链）。
+- **路径 containment（P0-2 修复）**：资产 `path` 相对 `.siduo/`，因此 `ensure_within_siduo(workspace, relative)` 先校验 `.siduo` 自身（存在时）不是符号链接或重解析点且 `canonicalize` 后以 `workspace` 规范路径为前缀；随后从 `siduo_root = workspace/.siduo` 起步逐段遍历 `relative` 的每个 component（最终 `target` 仍为 `siduo_root.join(relative)`），对每个已存在组件检查 `file_type().is_symlink()` 或 Windows `file_attributes() & 0x400`（`FILE_ATTRIBUTE_REPARSE_POINT`，非 Windows 用 `is_symlink()` 的保守实现），并对已存在目录与最终目标做 `canonicalize` + `starts_with(workspace_canonical)`。`apply_bundle` 的新建/替换写入均在 `create_dir_all` 后再次调用该 helper 复核目标；替换分支的备份相对路径为 `.team-assets-backup/<stamp>/<relative>`（相对 `.siduo`，不含 `.siduo` 前缀），同样经该 helper 校验、创建备份目录后再次复核，再执行备份复制与原子写。
 - **MCP 部分**：从 `mcp_registry` 读取本机 host 注册表条目，去掉值只保留名称与 `${secret:name}` 引用；导入时仅合并注册表条目（不自动创建 grant，不写凭据）；重复 serverId 冲突跳过并报告。
 - **信任与冲突**：复用 `workspace_trust::require_trusted` 与 `library`/`skill_files` 的备份与未改动副本判定；用户自有或哈希不匹配文件默认冲突。
 - **UI**：设置 → 团队资产（或库页面入口）提供导出（生成 JSON 后经既有 `save_file_as` 保存）与导入（选择文件/粘贴 JSON → 计划预览 → 确认），状态与错误完整反馈。
@@ -43,7 +45,7 @@
 
 ## 测试
 
-- Rust：导出筛选与秘密扫描、信任门禁、计划分类、冲突/备份/原子写、路径穿越/junction/超限/损坏 JSON（FR-001 至 FR-004、NFR-003）。
+- Rust：导出筛选与秘密扫描、信任门禁、计划分类、冲突/备份/原子写、路径穿越/junction/超限/损坏 JSON（FR-001 至 FR-004、NFR-003）。2026-12-28 新增：`rejects_junction_under_siduo_for_plan_and_apply` 与 `rejects_junction_in_backup_path`（`#[cfg(windows)]`，用 `cmd /C mklink /J` 创建 `.siduo/library` 与 `.siduo/.team-assets-backup` junction 指向工作区外目录，断言 `build_plan`/`apply_bundle` 返回错误且工作区外文件未变/未新增；`export_bundle` 的正常导入回归用例继续运行）。定向验证命令：`cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets`。
 - UI：导出/导入对话框、计划展示、错误与待配置凭据状态、键盘与 i18n（FR-002、NFR-002）。
 - 端到端：导出→导入往返往返一致且无秘密（SC-001）。
 

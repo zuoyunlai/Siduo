@@ -46,7 +46,7 @@
 - **FR-014**：必须提供一份兼容性矩阵文档，列出司舵依赖的 ACP 方法与能力、最低协议版本、各后端的支持情况，以及不可用功能的降级行为。
 - **FR-015**：外部后端崩溃、握手失败或断开时，状态必须变为 `error` 并给出原因；用户可以选择重试或显式切回内置后端，不得静默重启或静默降级。自动重连只能重连当前外部上游；不得在外部后端失败时启动内置 sidecar 或把会话切到内置后端。
 - **FR-016**：设置页必须提供内置适配器预设，至少包含 Claude Code、Codex、Gemini CLI、Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code 与 `goose acp`。每个预设必须预填命令、参数、依赖探测方式、核实版本、认证方式与官方/项目来源说明；预设不得自动安装、自动升级或绕过 FR-012 的命令确认，用户确认后仍保存为普通 stdio 配置。原生 ACP 的 CLI 预设（Kimi `kimi acp`、Qwen `qwen --acp`、Qoder `qoder --acp`、CodeBuddy `codebuddy --acp`）以用户安装版本为准，依赖探测按其命令名进行，不要求 Node/npx。
-- **FR-017**：MCP 配置必须按后端隔离。外部或远程后端不得自动继承本地 stdio MCP 服务器、`env`、HTTP headers、本地路径或本地凭据；只有用户为该后端显式确认的 MCP 条目才能发送到 `session/new` 与 `session/load`。内置后端的现有行为保持不变。
+- **FR-017**：MCP 配置必须按后端隔离。外部或远程后端不得自动继承本地 stdio MCP 服务器、`env`、HTTP headers、本地路径或本地凭据；只有用户为该后端显式确认的 MCP 条目才能发送到 `session/new`、`session/load` 与 `session/resume`；桥转发前必须校验请求中的 server 目标与已确认条目一致，不一致即拒绝且不注入凭据（`multi-backend` FR-024）。内置后端的现有行为保持不变。
 - **NFR-001**：外部命令必须用参数数组启动，禁止 shell 拼接；命令路径必须存在且由用户确认。URL 与命令中的控制字符必须拒绝。
 - **NFR-002**：司舵拥有的子进程必须有单实例约束、Job Object 生命周期、退出清理与重试上限；切换或退出后不得残留进程。
 - **NFR-003**：测试连接、握手与启动不得阻塞窗口创建；测试超时默认 5 秒（远程 SSH 为 10 秒），失败必须可取消。
@@ -75,7 +75,7 @@
 - **AC-015**（NFR-006、NFR-008）：本机 stdio 切换 20 次（每次含停止旧进程、启动与 `initialize` 握手），p95 ≤ 5 秒；同模型同网络下核心提示延迟增幅 ≤ 20%。
 - **AC-016**（NFR-003）：后端启动失败不会阻止窗口创建；应用显示错误状态并可打开设置修正。
 - **AC-017**（FR-016）：选择 Claude Code / Codex / Gemini CLI / Kimi Code CLI / Qwen Code / Qoder CLI / CodeBuddy Code / `goose acp` 预设后，表单预填命令、参数与核实版本；缺少 `npx`、Node、`gemini`、`goose`、`kimi`、`qwen`、`qoder` 或 `codebuddy` 时显示安装提示且不启动进程；确认后保存为普通 stdio 配置并能通过测试连接；预设不会自动安装、自动升级或跳过确认对话框。
-- **AC-018**（FR-017）：外部/远程后端执行 `session/new` 或 `session/load` 时，请求中的 `mcpServers` 只包含用户为该后端显式确认的条目；本地 stdio MCP 的命令、`env`、HTTP headers 与本地路径不会出现在请求中；内置后端行为不变。
+- **AC-018**（FR-017）：外部/远程后端执行 `session/new`、`session/load` 或 `session/resume` 时，请求中的 `mcpServers` 只包含用户为该后端显式确认的条目；本地 stdio MCP 的命令、`env`、HTTP headers 与本地路径不会出现在请求中；请求把已授权条目改成其他目标时被拒且不注入凭据；内置后端行为不变。
 
 ## 成功标准
 

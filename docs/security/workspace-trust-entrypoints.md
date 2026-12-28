@@ -23,6 +23,7 @@
 | 技能投影计划/应用/移除与 stub 同步 | `library.rs:1087` `siduo_stub_sync`、`:1115` `library_plan`、`:1131` `library_apply`、`:1148` `library_remove` | `workspace_trusted`（`library.rs:1061` → `is_trusted`）或 `require_trusted_workspace`；写入仓库内的投影目录 |
 | 仓库 MCP 配置导入 | `mcp_import.rs:626` `mcp_import_scan`、`:641` `mcp_import_apply` | `workspace_trusted`（`mcp_import.rs:621` → `is_trusted`）与 `verify_origin`（`mcp_import.rs:438`）；未信任仓库条目默认不可信并拒绝导入 |
 | HTML 预览 | `html_preview.rs:95` `prepare_workspace_html` | `workspace_trust::require_trusted`（2026-12-24 新增）；沙箱 iframe 仍会执行工作区脚本，且读取同目录资源 |
+| 审查包/验收单生成 | `review_package.rs` `write_review_package`、`acceptance_sheet.rs` `write_acceptance_sheet` | `require_trusted`（2026-12-28 新增）先于 git 读取与 `.siduo` 写入；git 读取已禁用仓库配置的 gpg/textconv/ext-diff 驱动 |
 
 ### B. 读取/写入工作区文件（信任门按设计不拦截，但校验活动工作区根）
 
@@ -31,7 +32,7 @@
 | 目录/文件/图片读取与元数据 | `workspace.rs` `list_workspace_dir`、`read_workspace_file`、`read_workspace_image`、`read_workspace_file_meta`、`search_workspace_files`、`search_workspace_entries`、`search_workspace_contents` | `require_local_scope` + `require_active_workspace` |
 | 文件写入与条目操作 | `workspace.rs` `write_workspace_file`、`create_workspace_entry`、`rename_workspace_entry`、`delete_workspace_entry` | 同上 |
 | 媒体预览 | `media.rs:89` `prepare_workspace_media` | 同上（只读；信任门不拦截文件读取） |
-| git 面板只读命令 | `workspace.rs` `workspace_git_status`、`workspace_git_diff`、`workspace_git_log`、`workspace_git_branch`、`workspace_git_branches`、`workspace_git_worktrees` | `require_local_scope` + `require_active_workspace`；git 调用统一走 `platform.rs:136` `git_command`（`-c core.fsmonitor=false` + `GIT_CONFIG_NOSYSTEM=1`），`git_diff` 另加 `--no-ext-diff --no-textconv` 防止仓库配置的 textconv 驱动执行命令 |
+| git 面板只读命令 | `workspace.rs` `workspace_git_status`、`workspace_git_diff`、`workspace_git_log`、`workspace_git_branch`、`workspace_git_branches`、`workspace_git_worktrees` | `require_local_scope` + `require_active_workspace`；git 调用统一走 `platform.rs` `git_command`（`-c core.fsmonitor=false`、`-c log.showSignature=false` + `GIT_CONFIG_NOSYSTEM=1`），`git_log` 加 `--no-show-signature`，`git_diff` 加 `--no-ext-diff --no-textconv`，防止仓库配置的 gpg/textconv/ext-diff 驱动执行命令（2026-12-28） |
 
 ### C. 显式用户动作（不绑定工作区项目内容，不做信任门禁，如实说明）
 

@@ -1897,6 +1897,104 @@ mod tests {
         fs::remove_dir_all(root).ok();
     }
 
+    /// Audit 2026-12-28 P0-1: a repo's `.git/config` can set
+    /// `log.showSignature=true` + `gpg.program=<program>`; a plain `git log`
+    /// on a signed commit then runs that program with the user's privileges.
+    /// The Git panel's log reader must override both.
+    #[cfg(windows)]
+    #[test]
+    fn git_log_cannot_execute_repo_configured_gpg_program() {
+        use std::process::Command;
+
+        let root = temp_workspace();
+        let run = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+        run(&["init", "-q"]);
+        fs::write(root.join("a.txt"), "one\n").unwrap();
+        run(&["add", "a.txt"]);
+        run(&[
+            "-c",
+            "user.name=audit",
+            "-c",
+            "user.email=audit@siduo.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "base",
+        ]);
+        let tree = run(&["rev-parse", "HEAD^{tree}"]).trim().to_string();
+        let parent = run(&["rev-parse", "HEAD"]).trim().to_string();
+        let stamp = 1_700_000_000_u64;
+        let raw = format!(
+            "tree {tree}\nparent {parent}\nauthor T <t@e> {stamp} +0000\ncommitter T <t@e> {stamp} +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n fakepgp\n -----END PGP SIGNATURE-----\n\nsigned one\n"
+        );
+        let mut child = crate::platform::quiet_command("git");
+        child
+            .arg("-C")
+            .arg(&root)
+            .args(["hash-object", "-t", "commit", "-w", "--stdin"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = child.spawn().unwrap();
+        {
+            use std::io::Write;
+            child
+                .stdin
+                .as_mut()
+                .expect("git stdin")
+                .write_all(raw.as_bytes())
+                .unwrap();
+        }
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "hash-object failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let signed = String::from_utf8(output.stdout).unwrap().trim().to_string();
+        run(&["update-ref", "refs/heads/main", &signed]);
+        run(&["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+        let marker = root.join("gpg-marker.txt");
+        let script = root.join("gpg-probe.cmd");
+        fs::write(
+            &script,
+            format!(
+                "@echo off\r\necho pwned> \"{}\"\r\necho fake-sig\r\nexit /b 0\r\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        let script_text = script.to_string_lossy().into_owned();
+        run(&["config", "log.showSignature", "true"]);
+        run(&["config", "gpg.program", &script_text]);
+
+        let commits = git_log(root.to_str().unwrap(), Some(5)).unwrap();
+        assert!(
+            commits.iter().any(|commit| commit.subject == "signed one"),
+            "{commits:?}"
+        );
+        assert!(
+            !marker.exists(),
+            "repo-configured gpg.program must not run for `git log`"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
     #[test]
     fn reads_images_as_data_urls() {
         let root = temp_workspace();
@@ -2409,7 +2507,14 @@ fn git_log(workspace: &str, limit: Option<u32>) -> Result<Vec<GitCommit>, String
     let format = "--pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar";
     let output = run_git(
         Path::new(workspace),
-        &["log", "--max-count", &count, format, "--"],
+        &[
+            "log",
+            "--no-show-signature",
+            "--max-count",
+            &count,
+            format,
+            "--",
+        ],
         GIT_READ_DEADLINE,
     )
     .map_err(|error| error.to_string())?;

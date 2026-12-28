@@ -31,6 +31,7 @@
 - **FR-004**：resume 响应中的 `modes` 与 `configOptions` 必须被消费（与 load 相同：记录能力探针、更新状态、缺 `configOptions` 时按既有 `_meta` provider/model 回退逻辑尝试设置、保存最后会话与后端模型）。
 - **FR-005**：resume 失败时的用户可见行为与 load 失败一致：`status` 置为 `error` 并显示错误消息；重连路径还原快照；不得静默新建会话或清空已有视图。
 - **FR-006**：对同一后端，「切换到其它会话再切回」与「恢复当前会话」行为一致：resume-only 后端保留切走前的本地视图（进程内快照）；重连时保留当前视图。
+- **FR-007**（2026-12-28 修订）：`session/resume` 的 `mcpServers` 经司舵桥转发时必须与 `session/new`、`session/load` 走同一凭据解析、目标校验与司舵 MCP 注入（`multi-backend` FR-024）；解析、目标校验或授权失败必须拒绝整条 resume 请求并给出可见错误，不得放行原始 `${secret:...}` 占位符或未授权条目；注入幂等（已有司舵 MCP 条目时只刷新令牌，不重复添加）。
 - **NFR-001**：不新增依赖、不新增 Tauri/Rust 命令、不改 goose 补丁；`AcpConnection` 的 `resumeSession` 为可选方法，现有测试替身与后端无需实现。
 - **NFR-002**：能力缺失或未声明（`undefined`/`null`）时按不支持处理，不得因字段缺失误选 resume。
 
@@ -42,12 +43,13 @@
 - **AC-004**（FR-004）：resume 响应的 `modes`/`configOptions` 落到状态（含无 configOptions 时既有 provider/model 回退）；响应缺少字段时不报错。
 - **AC-005**（FR-005）：resume 拒绝时状态为 `error` 且错误消息可见；不调用 `newSession`；重连场景还原快照。
 - **AC-006**（NFR-001、NFR-002）：`npm --prefix ui test -- --run` 通过；不新增依赖、Tauri 命令与补丁文件变更。
+- **AC-007**（FR-007）：resume-only 后端的 `session/resume` 携带 `${secret:...}` 时，桥解析为真实值（日志/帧中不出现秘密）；把已授权 MCP 名称改成其他目标时被拒且不注入凭据；司舵 MCP 已存在时不重复添加、令牌刷新；resume 请求未获授权时被拒并显示错误。
 
 ## 成功标准
 
 - **SC-001**：resume-only fake 与 load-capable fake 的恢复路径选择各有 1 条自动化测试通过（100% 断言覆盖）。
 - **SC-002**：[非构建型] `docs/compatibility/acp-backends.md` 的方法表、降级规则记录 `session/resume` 能力与 resume-only 后端的恢复行为。
-- **SC-003**：改动仅限前端（`connection.ts`、`store.ts`、测试、文档与规格），0 新增依赖、0 新增 Tauri 命令。
+- **SC-003**：初始实现改动仅限前端（`connection.ts`、`store.ts`、测试、文档与规格），0 新增依赖、0 新增 Tauri 命令；2026-12-28 审计修订（FR-007）把 `session/resume` 纳入桥层凭据改写与司舵 MCP 注入，白名单同步扩展到 `session/resume`，不新增依赖与 Tauri 命令。
 
 ## 不变量
 

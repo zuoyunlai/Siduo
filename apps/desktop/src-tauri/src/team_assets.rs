@@ -351,41 +351,75 @@ fn parse_bundle(bundle: &str) -> Result<TeamAssetsBundle, String> {
     Ok(parsed)
 }
 
+#[cfg(windows)]
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
 fn ensure_within_siduo(workspace: &Path, relative: &Path) -> Result<PathBuf, String> {
     let workspace_canonical = workspace
         .canonicalize()
         .map_err(|error| error.to_string())?;
     let siduo_root = workspace.join(".siduo");
-    if siduo_root.exists() {
-        let metadata = fs::symlink_metadata(&siduo_root).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() {
-            return Err(".siduo 目录不能是符号链接".to_string());
+    let mut siduo_canonical = None;
+    match fs::symlink_metadata(&siduo_root) {
+        Ok(metadata) => {
+            if is_reparse_metadata(&metadata) {
+                return Err(".siduo 目录不能是符号链接或 junction".to_string());
+            }
+            if !metadata.is_dir() {
+                return Err(".siduo 不是目录".to_string());
+            }
+            let canonical_root = siduo_root
+                .canonicalize()
+                .map_err(|error| error.to_string())?;
+            if !canonical_root.starts_with(&workspace_canonical) {
+                return Err(".siduo 目录逃出工作区".to_string());
+            }
+            siduo_canonical = Some(canonical_root);
         }
-        let canonical_root = siduo_root
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        if !canonical_root.starts_with(&workspace_canonical) {
-            return Err(".siduo 目录逃出工作区".to_string());
-        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
     }
     let target = siduo_root.join(relative);
-    // Check every existing ancestor below the workspace for symlink escape.
-    let mut current = workspace.to_path_buf();
+    // Asset paths are relative to `.siduo/`, so the walk must start there
+    // rather than at the workspace root. Every existing component below
+    // `.siduo/` is checked for symlinks and Windows reparse points (junctions).
+    let mut current = siduo_root;
     for component in relative.components() {
-        current.push(component);
+        match component {
+            Component::Normal(part) => current.push(part),
+            _ => return Err("资产路径必须位于 .siduo 内".to_string()),
+        }
         match fs::symlink_metadata(&current) {
             Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
-                    return Err(format!("资产路径包含符号链接：{}", current.display()));
+                if is_reparse_metadata(&metadata) {
+                    return Err(format!(
+                        "资产路径包含符号链接或 junction：{}",
+                        current.display()
+                    ));
                 }
                 if metadata.is_dir() || current == target {
                     let canonical = current.canonicalize().map_err(|error| error.to_string())?;
-                    if !canonical.starts_with(&workspace_canonical) {
+                    if !canonical.starts_with(&workspace_canonical)
+                        || siduo_canonical
+                            .as_ref()
+                            .is_some_and(|root| !canonical.starts_with(root))
+                    {
                         return Err("资产路径逃出工作区".to_string());
                     }
                 }
             }
-            Err(_) => break,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.to_string()),
         }
     }
     Ok(target)
@@ -472,19 +506,23 @@ fn apply_bundle(
                     result.skipped += 1;
                     continue;
                 }
-                let backup = workspace
-                    .join(".siduo")
-                    .join(".team-assets-backup")
+                let backup_relative = Path::new(".team-assets-backup")
                     .join(backup_stamp.to_string())
                     .join(&relative);
+                let backup = ensure_within_siduo(workspace, &backup_relative)?;
                 if let Some(parent) = backup.parent() {
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
+                // Re-check the backup path after creating its directories.
+                let backup = ensure_within_siduo(workspace, &backup_relative)?;
+                let target = ensure_within_siduo(workspace, &relative)?;
                 fs::copy(&target, &backup).map_err(|error| format!("无法备份资产：{error}"))?;
                 result.backed_up += 1;
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
+                // Re-check the target after creating directories and before writing.
+                let target = ensure_within_siduo(workspace, &relative)?;
                 crate::fsutil::atomic_write(&target, asset.content.as_bytes())
                     .map_err(|error| error.to_string())?;
                 result.replaced += 1;
@@ -749,5 +787,124 @@ mod tests {
         assert!(parse_bundle("not json").is_err());
         bundle.assets.clear();
         fs::remove_dir_all(workspace).ok();
+    }
+
+    #[cfg(windows)]
+    fn create_junction(link: &Path, target: &Path) {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("failed to run mklink");
+        assert!(status.success(), "failed to create a junction for the test");
+    }
+
+    #[cfg(windows)]
+    fn remove_junction(link: &Path) {
+        fs::remove_dir(link).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_junction_under_siduo_for_plan_and_apply() {
+        let workspace = temp_root("junction-library");
+        let outside = temp_root("junction-library-outside");
+        fs::create_dir_all(workspace.join(".siduo")).unwrap();
+        fs::create_dir_all(outside.join("skills/demo")).unwrap();
+        fs::write(outside.join("skills/demo/SKILL.md"), "# Outside\n").unwrap();
+        let junction = workspace.join(".siduo").join("library");
+        create_junction(&junction, &outside);
+
+        let bundle = TeamAssetsBundle {
+            version: VERSION,
+            exported_at: 1,
+            app_version: "0.4.0".into(),
+            assets: vec![TeamAsset {
+                path: "library/skills/demo/SKILL.md".into(),
+                sha256: hash_hex("# Demo\n"),
+                content: "# Demo\n".into(),
+            }],
+            mcp: vec![],
+        };
+
+        let plan_error = build_plan(&workspace, &bundle).unwrap_err();
+        assert!(
+            plan_error.contains("链接") || plan_error.contains("junction"),
+            "{plan_error}"
+        );
+        let apply_error = apply_bundle(
+            &workspace,
+            &bundle,
+            &["library/skills/demo/SKILL.md".to_string()],
+        )
+        .unwrap_err();
+        assert!(
+            apply_error.contains("链接") || apply_error.contains("junction"),
+            "{apply_error}"
+        );
+
+        // Nothing was written or overwritten outside the workspace.
+        assert_eq!(
+            fs::read_to_string(outside.join("skills/demo/SKILL.md")).unwrap(),
+            "# Outside\n"
+        );
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+
+        remove_junction(&junction);
+        fs::remove_dir_all(&workspace).ok();
+        fs::remove_dir_all(&outside).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_junction_as_siduo_root() {
+        let workspace = temp_root("junction-siduo-root");
+        let outside = temp_root("junction-siduo-root-outside");
+        let junction = workspace.join(".siduo");
+        create_junction(&junction, &outside);
+
+        let bundle = sample_bundle();
+        assert!(build_plan(&workspace, &bundle).is_err());
+        assert!(apply_bundle(&workspace, &bundle, &[]).is_err());
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+        remove_junction(&junction);
+        fs::remove_dir_all(&workspace).ok();
+        fs::remove_dir_all(&outside).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_junction_in_backup_path() {
+        let workspace = temp_root("junction-backup");
+        let outside = temp_root("junction-backup-outside");
+        fs::create_dir_all(workspace.join(".siduo")).unwrap();
+        fs::write(
+            workspace.join(".siduo").join("command_rules.yaml"),
+            "user file",
+        )
+        .unwrap();
+        let junction = workspace.join(".siduo").join(".team-assets-backup");
+        create_junction(&junction, &outside);
+
+        let bundle = sample_bundle();
+        let error =
+            apply_bundle(&workspace, &bundle, &["command_rules.yaml".to_string()]).unwrap_err();
+        assert!(
+            error.contains("链接") || error.contains("junction"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join(".siduo").join("command_rules.yaml")).unwrap(),
+            "user file"
+        );
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+
+        remove_junction(&junction);
+        fs::remove_dir_all(&workspace).ok();
+        fs::remove_dir_all(&outside).ok();
     }
 }

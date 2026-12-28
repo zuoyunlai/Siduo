@@ -322,16 +322,221 @@ pub fn siduo_mcp_status() -> Value {
     })
 }
 
-fn tool_descriptor(name: &str) -> Value {
-    let description = if name == SIDUO_TOOL_NAME {
-        "Return Siduo's versioned capability guide.".to_string()
+const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+
+fn id_schema() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^[A-Za-z0-9._-]+$"
+    })
+}
+
+fn thread_id_schema() -> Value {
+    json!({
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "pattern": "^[A-Za-z0-9._-]+$"
+    })
+}
+
+fn object_schema(properties: Value, required: &[&str]) -> Value {
+    let mut schema = json!({
+        "type": "object",
+        "properties": properties
+    });
+    if required.is_empty() {
+        schema["additionalProperties"] = json!(false);
     } else {
-        format!("Siduo orchestration tool: {name}")
+        schema["required"] = json!(required);
+    }
+    schema
+}
+
+fn tool_descriptor(name: &str) -> Value {
+    let (description, input_schema) = match name {
+        "list_backends" => (
+            "List backends that are trusted, enabled and delegable for orchestration.",
+            object_schema(json!({}), &[]),
+        ),
+        "orchestrator_capabilities" => (
+            "Report Siduo orchestration capabilities, configured limits and available tools. Permission approvals are never available through MCP.",
+            object_schema(json!({}), &[]),
+        ),
+        "delegate_task" => (
+            "Delegate a task to an allowed backend and create a child thread; permission mode cannot be wider than the parent thread and sync waits are limited to 30 seconds.",
+            object_schema(
+                json!({
+                    "taskId": id_schema(),
+                    "dispatchId": id_schema(),
+                    "spec": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 4000,
+                        "description": "Task description; must not exceed 4000 characters."
+                    },
+                    "backendId": id_schema(),
+                    "model": {
+                        "type": "string",
+                        "description": "Optional model id; must be declared by the target backend."
+                    },
+                    "permissionMode": {
+                        "type": "string",
+                        "description": "Optional permission mode (read-only, plan, default, ask, accept-edits, workspace-write, full-access). It must not be wider than the parent thread's permission mode."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["async", "sync"],
+                        "default": "async",
+                        "description": "Delegation mode; sync waits up to waitBudgetSecs for completion."
+                    },
+                    "waitBudgetSecs": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 30,
+                        "description": "Sync wait budget in seconds; only used in sync mode."
+                    },
+                    "childThreadId": thread_id_schema(),
+                    "contextId": id_schema(),
+                    "referenceTaskIds": {
+                        "type": "array",
+                        "items": id_schema(),
+                        "maxItems": 32
+                    },
+                    "idempotencyKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Optional idempotency key; defaults to taskId:dispatchId."
+                    }
+                }),
+                &["taskId", "dispatchId", "spec", "backendId"],
+            ),
+        ),
+        "worker_done" => (
+            "Report a dispatched task's final outcome and optional result from its worker thread.",
+            object_schema(
+                json!({
+                    "taskId": id_schema(),
+                    "dispatchId": id_schema(),
+                    "outcome": {
+                        "type": "string",
+                        "enum": ["succeeded", "failed"]
+                    },
+                    "result": {
+                        "type": "string",
+                        "maxLength": 2000,
+                        "description": "Optional worker result; stored and replayed, capped at 2000 characters."
+                    }
+                }),
+                &["taskId", "dispatchId", "outcome"],
+            ),
+        ),
+        "task_status" => (
+            "Return a task and its dispatches when the caller is its coordinator or worker.",
+            object_schema(json!({ "taskId": id_schema() }), &["taskId"]),
+        ),
+        "task_cancel" => (
+            "Cancel a task and its active dispatches; only the coordinator thread may cancel.",
+            object_schema(json!({ "taskId": id_schema() }), &["taskId"]),
+        ),
+        "task_ask" => (
+            "Send a worker's question about a dispatched task to its parent thread or a UI card.",
+            object_schema(
+                json!({
+                    "taskId": id_schema(),
+                    "dispatchId": id_schema(),
+                    "messageId": id_schema(),
+                    "body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "Question text; capped at 2000 characters."
+                    }
+                }),
+                &["taskId", "dispatchId", "messageId", "body"],
+            ),
+        ),
+        "task_gate_create" => (
+            "Create a decision gate for a task; only the coordinator thread may create gates.",
+            object_schema(
+                json!({
+                    "taskId": id_schema(),
+                    "gateId": id_schema(),
+                    "question": {
+                        "type": "string",
+                        "minLength": 1
+                    },
+                    "options": {
+                        "type": "array",
+                        "items": { "type": "string" }
+                    }
+                }),
+                &["taskId", "gateId", "question"],
+            ),
+        ),
+        "task_gate_resolve" => (
+            "Resolve a decision gate with an answer; only the coordinator thread may resolve gates and permission approvals must be answered by the user in the UI.",
+            object_schema(
+                json!({
+                    "gateId": id_schema(),
+                    "answer": {
+                        "type": "string",
+                        "minLength": 1
+                    }
+                }),
+                &["gateId", "answer"],
+            ),
+        ),
+        "thread_list" => (
+            "List threads visible to the caller within its own delegation subtree.",
+            object_schema(json!({}), &[]),
+        ),
+        "thread_read" => (
+            "Read metadata for one thread visible to the caller.",
+            object_schema(
+                json!({ "threadId": thread_id_schema() }),
+                &["threadId"],
+            ),
+        ),
+        "thread_send" => (
+            "Queue a message to a visible thread; cross-backend delivery requires an explicit grant.",
+            object_schema(
+                json!({
+                    "threadId": thread_id_schema(),
+                    "messageId": id_schema(),
+                    "body": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 2000,
+                        "description": "Message text; capped at 2000 characters."
+                    }
+                }),
+                &["threadId", "messageId", "body"],
+            ),
+        ),
+        "thread_interrupt" => (
+            "Request an interrupt for a thread visible to the caller.",
+            object_schema(
+                json!({ "threadId": thread_id_schema() }),
+                &["threadId"],
+            ),
+        ),
+        "siduo_guide" => (
+            "Return Siduo's versioned capability, library and permission-approval guide.",
+            object_schema(json!({}), &[]),
+        ),
+        _ => (
+            "Siduo orchestration tool.",
+            object_schema(json!({}), &[]),
+        ),
     };
     json!({
         "name": name,
         "description": description,
-        "inputSchema": { "type": "object", "properties": {} }
+        "inputSchema": input_schema
     })
 }
 
@@ -357,15 +562,41 @@ pub fn handle_rpc_with_service(
     scope: &CallerScope,
     context: &ServiceContext,
 ) -> Option<Value> {
-    let request: Value = serde_json::from_str(body).ok()?;
-    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let request: Value = match serde_json::from_str(body) {
+        Ok(value) => value,
+        Err(_) => {
+            return Some(json!({
+                "jsonrpc": "2.0",
+                "id": null,
+                "error": { "code": -32700, "message": "parse error" }
+            }));
+        }
+    };
+    if !request.is_object() {
+        return Some(json!({
+            "jsonrpc": "2.0",
+            "id": null,
+            "error": { "code": -32600, "message": "invalid request" }
+        }));
+    }
+    // A JSON-RPC notification (no `id` field) never produces a response body.
+    let id = request.get("id").cloned()?;
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let result = match method {
-        "initialize" => json!({
-            "protocolVersion": "2025-06-18",
-            "serverInfo": { "name": "siduo", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "tools": {} }
-        }),
+        "initialize" => {
+            let requested = request
+                .pointer("/params/protocolVersion")
+                .and_then(Value::as_str);
+            let protocol_version = requested
+                .filter(|version| SUPPORTED_PROTOCOL_VERSIONS.contains(version))
+                .unwrap_or(LATEST_PROTOCOL_VERSION);
+            json!({
+                "protocolVersion": protocol_version,
+                "serverInfo": { "name": "siduo", "version": env!("CARGO_PKG_VERSION") },
+                "capabilities": { "tools": {}, "ping": {} }
+            })
+        }
+        "ping" => json!({}),
         "tools/list" => {
             let tools: Vec<Value> = TOOL_NAMES
                 .iter()
@@ -403,11 +634,10 @@ pub fn handle_rpc_with_service(
                     }
                 }
                 Err(message) => {
-                    return Some(json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "error": { "code": -32602, "message": message }
-                    }))
+                    json!({
+                        "content": [{ "type": "text", "text": message }],
+                        "isError": true
+                    })
                 }
             }
         }
@@ -487,10 +717,24 @@ fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
 }
 
 fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+    respond_with_headers(stream, status, body, &[]);
+}
+
+fn respond_with_headers(
+    stream: &mut TcpStream,
+    status: &str,
+    body: &str,
+    headers: &[(&str, &str)],
+) {
+    let mut response = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
         body.len()
     );
+    for (name, value) in headers {
+        response.push_str(&format!("{name}: {value}\r\n"));
+    }
+    response.push_str("Connection: close\r\n\r\n");
+    response.push_str(body);
     let _ = stream.write_all(response.as_bytes());
 }
 
@@ -542,8 +786,17 @@ fn serve_connection(
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap_or_default();
     let target = parts.next().unwrap_or_default();
-    if method != "POST" || target != "/mcp" {
+    if target != "/mcp" {
         respond(&mut stream, "404 Not Found", "{}");
+        return;
+    }
+    if method != "POST" {
+        respond_with_headers(
+            &mut stream,
+            "405 Method Not Allowed",
+            "{}",
+            &[("Allow", "POST")],
+        );
         return;
     }
     // Bound tokens carry the data root they were injected from; the master
@@ -559,7 +812,7 @@ fn serve_connection(
     );
     match handle_rpc_with_service(&body, &caller, &context) {
         Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
-        None => respond(&mut stream, "400 Bad Request", "{}"),
+        None => respond(&mut stream, "202 Accepted", ""),
     }
 }
 
@@ -969,34 +1222,8 @@ fn tool_delegate_task(
     let effective_permission = requested_permission
         .clone()
         .or_else(|| parent.permission_mode.clone());
-    let children = threads
-        .iter()
-        .filter(|thread| thread.parent_thread_id.as_deref() == Some(caller_thread))
-        .count();
-    if children >= context.limits.max_children {
-        return Err(format!(
-            "超过子线程数量上限（{}）",
-            context.limits.max_children
-        ));
-    }
     if thread_depth(&threads, caller_thread) >= context.limits.max_depth {
         return Err(format!("超过委派深度上限（{}）", context.limits.max_depth));
-    }
-    let file = crate::orchestration::load(&context.root)?;
-    // Audit S8: only dispatched work occupies a concurrency slot. Pending and
-    // ready tasks never persist after the delegation became transactional, so
-    // counting them would only re-charge the parent for orphaned history.
-    let active = file
-        .tasks
-        .iter()
-        .filter(|task| task.parent_thread_id.as_deref() == Some(caller_thread))
-        .filter(|task| task.status == crate::orchestration::TaskStatus::Dispatched)
-        .count();
-    if active >= context.limits.max_concurrency {
-        return Err(format!(
-            "超过并发委派上限（{}）",
-            context.limits.max_concurrency
-        ));
     }
     let mode = opt_str(args, "mode").unwrap_or_else(|| "async".to_string());
     if mode != "async" && mode != "sync" {
@@ -1040,23 +1267,6 @@ fn tool_delegate_task(
     });
     let idempotency_key =
         opt_str(args, "idempotencyKey").unwrap_or_else(|| format!("{task_id}:{dispatch_id}"));
-    // Audit S8: one persisted mutation. A failed dispatch no longer leaves a
-    // permanent `ready` orphan behind.
-    crate::orchestration::create_dispatched_task(
-        &context.root,
-        task_id,
-        spec,
-        Some(caller_thread.to_string()),
-        context_id,
-        reference_task_ids,
-        dispatch_id,
-        target.backend_id.as_str(),
-        &child_thread_id,
-        &idempotency_key,
-        Some(requested.to_string()),
-        Some(effective.to_string()),
-        &context.now_iso,
-    )?;
     let title: String = spec.chars().take(80).collect();
     let child = crate::thread_store::SiduoThread {
         thread_id: child_thread_id.clone(),
@@ -1074,7 +1284,39 @@ fn tool_delegate_task(
         created_at: context.now_iso.clone(),
         updated_at: context.now_iso.clone(),
     };
-    crate::thread_store::upsert(&context.root, child)?;
+    // P0-3: delegated child threads are insert-only. A caller-supplied
+    // `childThreadId` that collides with an existing thread is rejected without
+    // touching that thread, and the thread insert and task persist are ordered
+    // so a task failure compensates the just-inserted child instead of leaving
+    // an orphan or overwriting identity/authorization fields.
+    crate::thread_store::validate_thread(&child)?;
+    crate::thread_store::insert(&context.root, child)?;
+    // Audit S8: one persisted mutation. A failed dispatch no longer leaves a
+    // permanent `ready` orphan behind.
+    // FR-029 (audit 2026-12-28 A3): child-count and concurrency limits are
+    // enforced inside the orchestration mutation (create_dispatched_task_limited)
+    // rather than on pre-lock snapshots, so concurrent delegations cannot race
+    // past them. Depth stays a pre-check because it only depends on thread
+    // hierarchy, which insert-only child creation never rewrites.
+    if let Err(error) = crate::orchestration::create_dispatched_task_limited(
+        &context.root,
+        task_id,
+        spec,
+        Some(caller_thread.to_string()),
+        context_id,
+        reference_task_ids,
+        dispatch_id,
+        target.backend_id.as_str(),
+        &child_thread_id,
+        &idempotency_key,
+        Some(requested.to_string()),
+        Some(effective.to_string()),
+        &context.now_iso,
+        &context.limits,
+    ) {
+        let _ = crate::thread_store::delete(&context.root, &child_thread_id);
+        return Err(error);
+    }
     if mode == "sync" {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_budget_secs);
         loop {
@@ -1175,45 +1417,47 @@ fn tool_worker_done(
     // Worker output is stored and replayed; cap it at the source so neither
     // the task record nor the wake can grow without bound (audit S9).
     let result = opt_str(args, "result").map(|value| truncate_chars(&value, MAX_WAKE_RESULT_CHARS));
-    let task = crate::orchestration::complete_dispatch(
+    let result_for_wake = result.clone();
+    let scope_thread = scope.thread_id.clone().unwrap_or_default();
+    // FR-027 (audit 2026-12-28 A2): completion and the parent wake are written
+    // in one persisted mutation. Repeating worker_done for the same dispatch
+    // returns the stored task and wake (`replayed: true`) instead of failing as
+    // a duplicate report or appending another wake; the first outcome wins.
+    let report = crate::orchestration::complete_dispatch_with_wake(
         &context.root,
         task_id,
         dispatch_id,
         outcome,
-        result.clone(),
+        result,
         &context.now_iso,
-    )?;
-    let delivery = delivery_mode(context, task.parent_thread_id.as_deref());
-    let mut response = json!({
-        "taskId": task_id,
-        "dispatchId": dispatch_id,
-        "status": task.status,
-        "delivery": delivery,
-    });
-    if delivery == "prompt" || delivery == "queued" {
-        // Audit S7: worker output is untrusted content, not system text. The
-        // wake names its source, quotes the result and caps its size instead of
-        // presenting it with a `[system]` authority marker and no limit.
-        let wake = format!(
-            "委派任务回报（来源：子线程 {}，任务 {}，结果 {}）\n> {}",
-            scope.thread_id.as_deref().unwrap_or(""),
-            task_id,
-            if outcome == crate::orchestration::DispatchOutcome::Succeeded {
-                "succeeded"
-            } else {
-                "failed"
-            },
-            truncate_chars(&result.unwrap_or_default(), MAX_WAKE_RESULT_CHARS)
-        );
-        let message_id = format!("wake-{task_id}-{dispatch_id}");
-        let _ = crate::orchestration::record_message(
-            &context.root,
-            crate::orchestration::Message {
-                message_id,
+        |task| {
+            let delivery = delivery_mode(context, task.parent_thread_id.as_deref());
+            if delivery != "prompt" && delivery != "queued" {
+                return None;
+            }
+            // Audit S7: worker output is untrusted content, not system text. The
+            // wake names its source, quotes the result and caps its size instead
+            // of presenting it with a `[system]` authority marker and no limit.
+            let wake = format!(
+                "委派任务回报（来源：子线程 {}，任务 {}，结果 {}）\n> {}",
+                scope_thread,
+                task_id,
+                if outcome == crate::orchestration::DispatchOutcome::Succeeded {
+                    "succeeded"
+                } else {
+                    "failed"
+                },
+                truncate_chars(
+                    result_for_wake.as_deref().unwrap_or(""),
+                    MAX_WAKE_RESULT_CHARS
+                )
+            );
+            Some(crate::orchestration::Message {
+                message_id: format!("wake-{task_id}-{dispatch_id}"),
                 dispatch_id: Some(dispatch_id.to_string()),
                 task_id: Some(task_id.to_string()),
                 kind: "wake".to_string(),
-                body: wake.clone(),
+                body: wake,
                 answer: None,
                 answered_by: None,
                 parent_thread_id: task.parent_thread_id.clone(),
@@ -1221,9 +1465,21 @@ fn tool_worker_done(
                 delivery_attempts: None,
                 delivered_at: None,
                 revision: 0,
-            },
-        )?;
-        response["wakePrompt"] = Value::String(wake);
+            })
+        },
+    )?;
+    let delivery = delivery_mode(context, report.task.parent_thread_id.as_deref());
+    let mut response = json!({
+        "taskId": task_id,
+        "dispatchId": dispatch_id,
+        "status": report.task.status,
+        "delivery": delivery,
+        "replayed": report.replayed,
+    });
+    if delivery == "prompt" || delivery == "queued" {
+        if let Some(wake) = report.wake {
+            response["wakePrompt"] = Value::String(wake.body);
+        }
     }
     Ok(response)
 }
@@ -1350,6 +1606,18 @@ fn tool_task_status(
         .filter(|dispatch| dispatch.task_id == task_id)
         .cloned()
         .collect();
+    let gates: Vec<_> = file
+        .gates
+        .iter()
+        .filter(|gate| gate.task_id == task_id)
+        .cloned()
+        .collect();
+    let messages: Vec<_> = file
+        .messages
+        .iter()
+        .filter(|message| message.task_id.as_deref() == Some(task_id))
+        .cloned()
+        .collect();
     let authorized = match scope.thread_id.as_deref() {
         None => true,
         Some(thread) => {
@@ -1362,7 +1630,12 @@ fn tool_task_status(
     if !authorized {
         return Err("任务不存在或无权访问".to_string());
     }
-    Ok(json!({ "task": task, "dispatches": dispatches }))
+    Ok(json!({
+        "task": task,
+        "dispatches": dispatches,
+        "gates": gates,
+        "messages": messages
+    }))
 }
 
 fn tool_task_cancel(
@@ -1373,6 +1646,50 @@ fn tool_task_cancel(
     let task_id = arg_str(args, "taskId")?;
     authorize_coordinator(&context.root, scope, task_id)?;
     let task = crate::orchestration::cancel_task(&context.root, task_id, &context.now_iso)?;
+    // FR-030 (audit 2026-12-28 A4): canceling a task must also interrupt its
+    // running worker turn, not just flip the persisted task state. Persist a
+    // thread_interrupt addressed to the worker thread; the UI wake delivery
+    // turns it into a session/cancel and acks it.
+    let file = crate::orchestration::load(&context.root)?;
+    if let Some(dispatch) = file
+        .dispatches
+        .iter()
+        .rev()
+        .find(|dispatch| dispatch.task_id == task_id)
+    {
+        let message_id = format!("interrupt-{task_id}");
+        if !file
+            .messages
+            .iter()
+            .any(|message| message.message_id == message_id)
+        {
+            if let Err(error) = crate::orchestration::record_message(
+                &context.root,
+                crate::orchestration::Message {
+                    message_id: message_id.clone(),
+                    dispatch_id: Some(dispatch.dispatch_id.clone()),
+                    task_id: Some(task_id.to_string()),
+                    kind: "thread_interrupt".to_string(),
+                    body: format!(
+                        "任务 {task_id} 已被协调者取消（来源：{}）",
+                        scope.thread_id.as_deref().unwrap_or("coordinator")
+                    ),
+                    answer: None,
+                    answered_by: None,
+                    parent_thread_id: Some(dispatch.thread_id.clone()),
+                    delivery_state: Some("pending".to_string()),
+                    delivery_attempts: None,
+                    delivered_at: None,
+                    revision: 0,
+                },
+            ) {
+                // The cancellation itself already succeeded; surface the failure
+                // to queue the interrupt rather than hiding it (not an Err so
+                // the caller still observes the canceled task).
+                crate::log_warn!("siduo-mcp", "task cancel interrupt not queued: {error}");
+            }
+        }
+    }
     let reason = task.blocked_reason.clone().or_else(|| {
         (task.status == crate::orchestration::TaskStatus::Canceled).then(|| "cancelled".to_string())
     });
@@ -1536,6 +1853,237 @@ mod tests {
         let mut response = String::new();
         stream.read_to_string(&mut response).unwrap();
         response
+    }
+
+    fn send_raw(port: u16, raw: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        stream.write_all(raw.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    fn body_of(response: &str) -> &str {
+        response.split("\r\n\r\n").nth(1).unwrap_or("")
+    }
+
+    #[test]
+    fn tools_list_declares_descriptions_and_input_schemas() {
+        let response = handle_rpc(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();
+        let tools = response["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), TOOL_NAMES.len());
+        for tool in tools {
+            let name = tool["name"].as_str().unwrap();
+            let description = tool["description"].as_str().unwrap_or_default();
+            assert!(
+                !description.trim().is_empty(),
+                "tool {name} must have a non-empty description"
+            );
+            let schema = &tool["inputSchema"];
+            assert_eq!(schema["type"], "object", "tool {name}");
+            let properties = schema["properties"]
+                .as_object()
+                .unwrap_or_else(|| panic!("tool {name} has no properties object"));
+            if let Some(required) = schema["required"].as_array() {
+                for key in required {
+                    let key = key.as_str().unwrap();
+                    assert!(
+                        properties.contains_key(key),
+                        "tool {name} requires undeclared property {key}"
+                    );
+                }
+            }
+        }
+        let by_name = |name: &str| {
+            tools
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("missing tool {name}"))
+        };
+        let delegate = by_name("delegate_task");
+        assert_eq!(
+            delegate["inputSchema"]["required"],
+            json!(["taskId", "dispatchId", "spec", "backendId"])
+        );
+        assert_eq!(
+            delegate["inputSchema"]["properties"]["mode"]["enum"],
+            json!(["async", "sync"])
+        );
+        assert_eq!(
+            delegate["inputSchema"]["properties"]["waitBudgetSecs"]["maximum"],
+            30
+        );
+        let worker_done = by_name("worker_done");
+        assert_eq!(
+            worker_done["inputSchema"]["properties"]["outcome"]["enum"],
+            json!(["succeeded", "failed"])
+        );
+        let gate_create = by_name("task_gate_create");
+        assert_eq!(
+            gate_create["inputSchema"]["required"],
+            json!(["taskId", "gateId", "question"])
+        );
+        for name in [
+            "list_backends",
+            "orchestrator_capabilities",
+            "siduo_guide",
+            "thread_list",
+        ] {
+            let schema = &by_name(name)["inputSchema"];
+            assert_eq!(schema["properties"], json!({}), "tool {name}");
+            assert_eq!(schema["additionalProperties"], false, "tool {name}");
+            assert!(schema.get("required").is_none(), "tool {name}");
+        }
+    }
+
+    #[test]
+    fn business_failures_return_is_error_results_not_rpc_errors() {
+        let root = service_root(
+            "a5-protocol",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "50");
+        let unauthorized = CallerScope {
+            backend_id: "claude-code".to_string(),
+            incarnation: 1,
+            thread_id: None,
+            cross_backend: false,
+        };
+        let response = handle_rpc_with_service(
+            r#"{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"task_status","arguments":{"taskId":"missing"}}}"#,
+            &unauthorized,
+            &context,
+        )
+        .unwrap();
+        assert_eq!(response["result"]["isError"], true, "{response}");
+        assert!(response["error"].is_null(), "{response}");
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("任务不存在"));
+
+        let worker_error = handle_rpc_with_service(
+            r#"{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"worker_done","arguments":{"taskId":"t1","dispatchId":"d1","outcome":"succeeded"}}}"#,
+            &unauthorized,
+            &context,
+        )
+        .unwrap();
+        assert_eq!(worker_error["result"]["isError"], true, "{worker_error}");
+        assert!(worker_error["error"].is_null(), "{worker_error}");
+
+        let missing_arg = handle_rpc_with_service(
+            r#"{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"task_status","arguments":{}}}"#,
+            &parent_scope(),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(missing_arg["result"]["isError"], true, "{missing_arg}");
+        assert!(missing_arg["error"].is_null(), "{missing_arg}");
+
+        let unknown_tool = handle_rpc_with_service(
+            r#"{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"not_a_tool","arguments":{}}}"#,
+            &parent_scope(),
+            &context,
+        )
+        .unwrap();
+        assert_eq!(unknown_tool["error"]["code"], -32602, "{unknown_tool}");
+        assert!(unknown_tool["result"].is_null(), "{unknown_tool}");
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn initialize_negotiates_supported_protocol_versions() {
+        for version in ["2025-06-18", "2025-03-26", "2024-11-05"] {
+            let request = format!(
+                r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{"protocolVersion":"{version}"}}}}"#
+            );
+            let response = handle_rpc(&request).unwrap();
+            assert_eq!(response["result"]["protocolVersion"], version, "{response}");
+            assert_eq!(response["result"]["serverInfo"]["name"], "siduo");
+            assert!(response["result"]["capabilities"]["tools"].is_object());
+        }
+        let fallback = handle_rpc(
+            r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#,
+        )
+        .unwrap();
+        assert_eq!(fallback["result"]["protocolVersion"], "2025-06-18");
+        let missing = handle_rpc(r#"{"jsonrpc":"2.0","id":3,"method":"initialize"}"#).unwrap();
+        assert_eq!(missing["result"]["protocolVersion"], "2025-06-18");
+    }
+
+    #[test]
+    fn notifications_get_no_response_body_and_ping_returns_empty_object() {
+        assert!(handle_rpc(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#).is_none());
+        assert!(handle_rpc(
+            r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}"#
+        )
+        .is_none());
+        assert!(handle_rpc(r#"{"jsonrpc":"2.0","method":"tools/list"}"#).is_none());
+        let ping = handle_rpc(r#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#).unwrap();
+        assert_eq!(ping["result"], json!({}));
+        assert_eq!(ping["id"], 7);
+        let unknown = handle_rpc(r#"{"jsonrpc":"2.0","id":8,"method":"no/such"}"#).unwrap();
+        assert_eq!(unknown["error"]["code"], -32601);
+        let malformed = handle_rpc("not json").unwrap();
+        assert_eq!(malformed["error"]["code"], -32700);
+        assert!(malformed["id"].is_null());
+
+        let server = SiduoMcpServer::start().unwrap();
+        let reply = post(
+            server.port,
+            &server.ticket,
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        );
+        assert!(reply.starts_with("HTTP/1.1 202"), "{reply}");
+        assert!(body_of(&reply).is_empty(), "{reply}");
+        assert!(!reply.contains("jsonrpc"), "{reply}");
+
+        let malformed_http = post(server.port, &server.ticket, "{not json");
+        assert!(
+            malformed_http.starts_with("HTTP/1.1 200"),
+            "{malformed_http}"
+        );
+        let parsed: Value = serde_json::from_str(body_of(&malformed_http)).unwrap();
+        assert_eq!(parsed["error"]["code"], -32700);
+    }
+
+    #[test]
+    fn http_rejects_wrong_method_and_path_per_contract() {
+        let server = SiduoMcpServer::start().unwrap();
+        let get = send_raw(
+            server.port,
+            &format!(
+                "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Siduo-Ticket: {}\r\n\r\n",
+                server.ticket
+            ),
+        );
+        assert!(get.starts_with("HTTP/1.1 405"), "{get}");
+        assert!(get.contains("Allow: POST"), "{get}");
+
+        let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        let elsewhere = send_raw(
+            server.port,
+            &format!(
+                "POST /elsewhere HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Siduo-Ticket: {}\r\nContent-Length: {}\r\n\r\n{body}",
+                server.ticket,
+                body.len()
+            ),
+        );
+        assert!(elsewhere.starts_with("HTTP/1.1 404"), "{elsewhere}");
+
+        // Authentication is checked before method/path routing.
+        let unauthorized_get =
+            send_raw(server.port, "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(
+            unauthorized_get.starts_with("HTTP/1.1 401"),
+            "{unauthorized_get}"
+        );
+
+        let ping = post(server.port, &server.ticket, body);
+        assert!(ping.starts_with("HTTP/1.1 200"), "{ping}");
+        let parsed: Value = serde_json::from_str(body_of(&ping)).unwrap();
+        assert_eq!(parsed["result"], json!({}));
     }
 
     #[test]
@@ -1969,10 +2517,11 @@ mod tests {
             "backendId": "codex",
             "model": "gpt-5"
         }));
-        assert!(
-            denied["error"].is_object(),
-            "undelegable target must be rejected: {denied}"
+        assert_eq!(
+            denied["result"]["isError"], true,
+            "undelegable target must be reported as a tool error: {denied}"
         );
+        assert!(denied["error"].is_null(), "{denied}");
 
         // The policy file is read per request, so enabling delegation takes effect
         // on the running production server without restarting it.
@@ -2114,7 +2663,8 @@ mod tests {
                 "model": "gpt-5"
             }),
         );
-        assert!(denied["error"].is_object(), "{denied}");
+        assert_eq!(denied["result"]["isError"], true, "{denied}");
+        assert!(denied["error"].is_null(), "{denied}");
         crate::orchestration::save_policy(&root, policy_target(true)).unwrap();
         let allowed = call(
             "delegate_task",
@@ -2772,6 +3322,17 @@ mod tests {
         assert_eq!(cancelled["status"], "canceled");
         assert_eq!(cancelled["reason"], "cancelled");
         assert!(call_tool(&context, &scope, "task_cancel", &json!({"taskId": "t1"})).is_err());
+        // A4: canceling also persists a thread_interrupt addressed to the
+        // worker thread so its running turn gets stopped by the UI.
+        let interrupt = crate::orchestration::load(&root)
+            .unwrap()
+            .messages
+            .into_iter()
+            .find(|message| message.message_id == "interrupt-t1")
+            .expect("task_cancel queues a worker interrupt");
+        assert_eq!(interrupt.kind, "thread_interrupt");
+        assert_eq!(interrupt.parent_thread_id.as_deref(), Some("child1"));
+        assert_eq!(interrupt.delivery_state.as_deref(), Some("pending"));
 
         // Concurrency limit: t2 active only; add three more active tasks then the fifth fails.
         for index in 3..=5 {
@@ -2830,15 +3391,19 @@ mod tests {
         assert_eq!(narrower["requested"]["permissionMode"], "read-only");
         assert_eq!(narrower["effective"]["permissionMode"], "read-only");
 
-        // Child count limit (8 existing children).
+        // Child count limit: 8 non-terminal child tasks already exist for the
+        // parent (FR-029 counts active tasks, not historical threads).
         let root_children = service_root(
             "children",
             &[test_thread("p1", "claude-code", None, "Parent")],
         );
         for index in 0..8 {
-            crate::thread_store::upsert(
+            crate::orchestration::create_task(
                 &root_children,
-                test_thread(&format!("c{index}"), "codex", Some("p1"), "child"),
+                &format!("tc{index}"),
+                "existing child work",
+                Some("p1".to_string()),
+                "1",
             )
             .unwrap();
         }
@@ -2879,6 +3444,159 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
         std::fs::remove_dir_all(root_children).ok();
         std::fs::remove_dir_all(root_depth).ok();
+    }
+
+    #[test]
+    fn delegate_task_rejects_existing_child_thread_id_without_mutating_it() {
+        let mut victim = test_thread("victim", "claude-code", None, "Victim");
+        victim.acp_session_id = Some("sess-victim".to_string());
+        victim.workspace = "C:\\victim".to_string();
+        victim.workspace_scope = "remote".to_string();
+        victim.host_id = "victim-host".to_string();
+        victim.permission_mode = Some("read-only".to_string());
+        victim.isolation = Some(crate::thread_store::ThreadIsolation::Worktree {
+            path: "C:\\victim-wt".to_string(),
+        });
+        let root = service_root(
+            "child-collision",
+            &[
+                test_thread("p1", "claude-code", None, "Parent"),
+                victim.clone(),
+            ],
+        );
+        let before_threads = crate::thread_store::load(&root).unwrap();
+        let before_orchestration = crate::orchestration::load(&root).unwrap();
+        let context = ServiceContext::new(root.clone(), test_targets(), "33");
+        let error = call_tool(
+            &context,
+            &parent_scope(),
+            "delegate_task",
+            &delegate_args("t-victim", "d-victim", json!({"childThreadId": "victim"})),
+        )
+        .unwrap_err();
+        assert!(error.contains("线程已存在"), "{error}");
+        let after_threads = crate::thread_store::load(&root).unwrap();
+        assert_eq!(after_threads, before_threads);
+        let stored = after_threads
+            .threads
+            .iter()
+            .find(|thread| thread.thread_id == "victim")
+            .unwrap();
+        assert_eq!(stored, &victim);
+        assert_eq!(stored.parent_thread_id, None);
+        assert_eq!(stored.backend_id, "claude-code");
+        assert_eq!(stored.acp_session_id.as_deref(), Some("sess-victim"));
+        assert_eq!(stored.workspace, "C:\\victim");
+        assert_eq!(stored.workspace_scope, "remote");
+        assert_eq!(stored.host_id, "victim-host");
+        assert_eq!(stored.permission_mode.as_deref(), Some("read-only"));
+        assert_eq!(stored.isolation, victim.isolation);
+        let after_orchestration = crate::orchestration::load(&root).unwrap();
+        assert_eq!(after_orchestration, before_orchestration);
+        assert!(after_orchestration.tasks.is_empty());
+        assert!(after_orchestration.dispatches.is_empty());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn delegate_task_rejects_reused_child_id_and_compensates_failed_task() {
+        let root = service_root(
+            "child-reuse",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "34");
+        let scope = parent_scope();
+
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
+        )
+        .unwrap();
+        let threads_after_first = crate::thread_store::load(&root).unwrap();
+        let orchestration_after_first = crate::orchestration::load(&root).unwrap();
+
+        // A different task cannot reuse the existing child thread id.
+        let error = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t2", "d2", json!({"childThreadId": "child1"})),
+        )
+        .unwrap_err();
+        assert!(error.contains("线程已存在：child1"), "{error}");
+        assert_eq!(
+            crate::thread_store::load(&root).unwrap(),
+            threads_after_first
+        );
+        assert_eq!(
+            crate::orchestration::load(&root).unwrap(),
+            orchestration_after_first
+        );
+
+        // A task persist failure removes the child thread inserted just before it.
+        let error = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d3", json!({"childThreadId": "child-comp"})),
+        )
+        .unwrap_err();
+        assert!(error.contains("任务已存在：t1"), "{error}");
+        assert_eq!(
+            crate::thread_store::load(&root).unwrap(),
+            threads_after_first
+        );
+        let orchestration_after_failed_task = crate::orchestration::load(&root).unwrap();
+        assert_eq!(
+            orchestration_after_failed_task.tasks,
+            orchestration_after_first.tasks
+        );
+        assert_eq!(
+            orchestration_after_failed_task.dispatches,
+            orchestration_after_first.dispatches
+        );
+        assert_eq!(
+            orchestration_after_failed_task.messages,
+            orchestration_after_first.messages
+        );
+        assert_eq!(
+            orchestration_after_failed_task.gates,
+            orchestration_after_first.gates
+        );
+        assert_eq!(
+            orchestration_after_failed_task.tasks.len(),
+            orchestration_after_first.tasks.len()
+        );
+        assert!(!orchestration_after_failed_task
+            .dispatches
+            .iter()
+            .any(|dispatch| dispatch.dispatch_id == "d3"));
+        assert!(!crate::thread_store::load(&root)
+            .unwrap()
+            .threads
+            .iter()
+            .any(|thread| thread.thread_id == "child-comp"));
+
+        // Child ids longer than 64 chars are rejected without side effects.
+        let error = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-long", "d-long", json!({"childThreadId": "x".repeat(65)})),
+        )
+        .unwrap_err();
+        assert!(error.contains("线程 id"), "{error}");
+        assert_eq!(
+            crate::thread_store::load(&root).unwrap(),
+            threads_after_first
+        );
+        assert_eq!(
+            crate::orchestration::load(&root).unwrap(),
+            orchestration_after_failed_task
+        );
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]
@@ -3027,19 +3745,32 @@ mod tests {
         let wake = wake_file
             .messages
             .iter()
-            .find(|message| message.kind == "wake" && message.task_id.as_deref() == Some("t1"))
+            .find(|message| message.message_id == "wake-t1-d1")
             .expect("worker_done persists the wake before delivery");
         assert_eq!(wake.parent_thread_id.as_deref(), Some("p1"));
         assert_eq!(wake.delivery_state.as_deref(), Some("pending"));
         assert_eq!(wake.dispatch_id.as_deref(), Some("d1"));
-        // Duplicate report is rejected.
-        assert!(call_tool(
+        // Duplicate report is an idempotent replay: stored status and wake are
+        // returned again, and no second wake message is appended.
+        let replay = call_tool(
             &context,
             &worker,
             "worker_done",
-            &json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
+            &json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"}),
         )
-        .is_err());
+        .unwrap();
+        assert_eq!(replay["replayed"], true);
+        assert_eq!(replay["status"], "completed");
+        assert!(replay["wakePrompt"].as_str().unwrap().contains("all good"));
+        assert_eq!(
+            crate::orchestration::load(&root)
+                .unwrap()
+                .messages
+                .iter()
+                .filter(|m| m.message_id == "wake-t1-d1")
+                .count(),
+            1
+        );
 
         // Busy parent queues the wake; deleted parent keeps result query-only.
         call_tool(
@@ -3166,7 +3897,8 @@ mod tests {
             serde_json::json!({ "threadId": "c1" }),
         );
         let rejected_text = rejected.to_string();
-        assert!(rejected["error"].is_object(), "{rejected_text}");
+        assert_eq!(rejected["result"]["isError"], true, "{rejected_text}");
+        assert!(rejected["error"].is_null(), "{rejected_text}");
         assert!(!rejected_text.contains("Secret child title"));
 
         // Worker thread scope only sees its own subtree.
@@ -3178,12 +3910,13 @@ mod tests {
             .map(|row| row["threadId"].as_str().unwrap())
             .collect();
         assert_eq!(child_ids, vec!["c1"]);
-        assert!(call(
+        let denied_child = call(
             &child_token,
             "thread_read",
-            serde_json::json!({ "threadId": "p1" })
-        )["error"]
-            .is_object());
+            serde_json::json!({ "threadId": "p1" }),
+        );
+        assert_eq!(denied_child["result"]["isError"], true, "{denied_child}");
+        assert!(denied_child["error"].is_null(), "{denied_child}");
 
         // delegate_task over HTTP: persisted task/dispatch + child thread.
         let delegated = call(
@@ -3214,7 +3947,8 @@ mod tests {
                 "model": "gpt-5"
             }),
         );
-        assert!(duplicate["error"].is_object());
+        assert_eq!(duplicate["result"]["isError"], true, "{duplicate}");
+        assert!(duplicate["error"].is_null(), "{duplicate}");
 
         let worker_token = server.issue_caller(
             CallerScope {
@@ -3227,12 +3961,13 @@ mod tests {
             300,
         );
         // Wrong worker cannot complete another dispatch.
-        assert!(call(
+        let wrong_worker = call(
             &child_token,
             "worker_done",
-            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
-        )["error"]
-            .is_object());
+            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"}),
+        );
+        assert_eq!(wrong_worker["result"]["isError"], true, "{wrong_worker}");
+        assert!(wrong_worker["error"].is_null(), "{wrong_worker}");
         let done = call(
             &worker_token,
             "worker_done",
@@ -3258,16 +3993,32 @@ mod tests {
             .find(|message| message.message_id == "wake-t1-d1")
             .expect("HTTP worker_done persists a pending wake addressed to the parent");
         assert_eq!(persisted_wake.delivery_state.as_deref(), Some("pending"));
-        // Duplicate worker_done report is rejected.
-        assert!(call(
+        // Duplicate worker_done report is an idempotent replay: the stored
+        // status and wake are returned and no second wake is persisted.
+        let duplicate_done = call(
             &worker_token,
             "worker_done",
-            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"})
-        )["error"]
-            .is_object());
+            serde_json::json!({"taskId": "t1", "dispatchId": "d1", "outcome": "succeeded"}),
+        );
+        let duplicate = &duplicate_done["result"]["structuredContent"];
+        assert_eq!(duplicate["replayed"], true, "{duplicate_done}");
+        assert_eq!(duplicate["status"], "completed", "{duplicate_done}");
+        assert!(duplicate["wakePrompt"]
+            .as_str()
+            .unwrap()
+            .contains("all good"));
+        assert!(duplicate_done["error"].is_null(), "{duplicate_done}");
+        assert_eq!(
+            crate::orchestration::pending_wakes(&root, Some("p1"))
+                .unwrap()
+                .into_iter()
+                .filter(|m| m.message_id == "wake-t1-d1")
+                .count(),
+            1
+        );
 
         // Gate first answer wins; a conflicting answer is rejected.
-        assert!(call(
+        let gate = call(
             &parent_token,
             "task_gate_create",
             serde_json::json!({
@@ -3275,23 +4026,121 @@ mod tests {
                 "gateId": "g1",
                 "question": "Ship?",
                 "options": ["yes", "no"]
-            })
-        )["error"]
-            .is_null());
+            }),
+        );
+        assert_eq!(
+            gate["result"]["structuredContent"]["gateId"], "g1",
+            "{gate}"
+        );
         let resolved = call(
             &parent_token,
             "task_gate_resolve",
             serde_json::json!({"gateId": "g1", "answer": "yes"}),
         );
         assert_eq!(resolved["result"]["structuredContent"]["resolution"], "yes");
-        assert_eq!(
-            call(
-                &parent_token,
-                "task_gate_resolve",
-                serde_json::json!({"gateId": "g1", "answer": "no"})
-            )["error"]["message"],
-            "answer_conflict"
+        let conflict = call(
+            &parent_token,
+            "task_gate_resolve",
+            serde_json::json!({"gateId": "g1", "answer": "no"}),
         );
+        assert_eq!(conflict["result"]["isError"], true, "{conflict}");
+        assert!(conflict["error"].is_null(), "{conflict}");
+        assert!(
+            conflict["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("answer_conflict"),
+            "{conflict}"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn task_status_exposes_answers_and_gates_and_answers_wake_the_worker() {
+        let root = service_root(
+            "answer-relay",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "60");
+        let scope = parent_scope();
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
+        )
+        .unwrap();
+        let worker = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("child1".to_string()),
+            cross_backend: false,
+        };
+        call_tool(
+            &context,
+            &worker,
+            "task_ask",
+            &json!({"taskId": "t1", "dispatchId": "d1", "messageId": "m1", "body": "Which branch?"}),
+        )
+        .unwrap();
+        crate::orchestration::answer_message(&root, "m1", "main", "user").unwrap();
+        call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({"taskId": "t1", "gateId": "g1", "question": "A or B?", "options": ["A", "B"]}),
+        )
+        .unwrap();
+        call_tool(
+            &context,
+            &scope,
+            "task_gate_resolve",
+            &json!({"gateId": "g1", "answer": "A"}),
+        )
+        .unwrap();
+
+        let status = call_tool(&context, &worker, "task_status", &json!({"taskId": "t1"})).unwrap();
+        assert_eq!(status["gates"][0]["resolution"], "A");
+        assert!(status["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["messageId"] == "m1" && m["answer"] == "main"));
+        assert!(status["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["messageId"] == "answer-m1"));
+        assert!(status["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["messageId"] == "gate-answer-g1"));
+
+        let loaded = crate::orchestration::load(&root).unwrap();
+        let answer_wake = loaded
+            .messages
+            .iter()
+            .find(|m| m.message_id == "answer-m1")
+            .expect("answer wake");
+        assert_eq!(answer_wake.kind, "wake");
+        assert_eq!(answer_wake.parent_thread_id.as_deref(), Some("child1"));
+        assert_eq!(answer_wake.delivery_state.as_deref(), Some("pending"));
+        assert!(answer_wake.body.contains("main"));
+        let gate_wake = loaded
+            .messages
+            .iter()
+            .find(|m| m.message_id == "gate-answer-g1")
+            .expect("gate wake");
+        assert_eq!(gate_wake.parent_thread_id.as_deref(), Some("child1"));
+
+        let outsider = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 2,
+            thread_id: Some("someone-else".to_string()),
+            cross_backend: false,
+        };
+        assert!(call_tool(&context, &outsider, "task_status", &json!({"taskId": "t1"})).is_err());
         std::fs::remove_dir_all(root).ok();
     }
 }

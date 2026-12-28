@@ -19,6 +19,7 @@ class WakeConnection implements AcpConnection {
   holdPrompt = false;
   newSessionId = "s1";
   failNewSession = false;
+  failPrompt = false;
   private release: (() => void) | null = null;
   private updateHandler = (_notification: SessionNotification) => {};
 
@@ -44,6 +45,7 @@ class WakeConnection implements AcpConnection {
           .join("")
       : String(content);
     this.prompts.push({ sessionId, text });
+    if (this.failPrompt) throw new Error("prompt failed");
     if (this.holdPrompt) {
       await new Promise<void>((resolve) => {
         this.release = resolve;
@@ -489,5 +491,155 @@ describe("delegation lifecycle store wiring", () => {
     expect(await store.getState().answerDelegationAsk("m1", "other")).toBe(
       "answer_conflict",
     );
+  });
+
+  it("offers a claimed wake to claim_wake so expired leases can be reclaimed", async () => {
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "thread_list") {
+        return { version: 1, threads: [parentThread] };
+      }
+      if (command === "orchestration_claim_wake") return null;
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    const store = await readyStore(connection);
+    await store.getState().deliverDelegationWakes(
+      [
+        {
+          messageId: "w-claimed",
+          parentThreadId: "p1",
+          body: "done",
+          deliveryState: "claimed:prompt",
+        },
+      ],
+      [parentThread],
+    );
+    expect(commands("orchestration_claim_wake")).toEqual([
+      ["orchestration_claim_wake", { messageId: "w-claimed", mode: "prompt" }],
+    ]);
+    expect(connection.prompts).toEqual([]);
+  });
+
+  it("acks a dispatch delivered only after the child prompt is accepted", async () => {
+    const events: string[] = [];
+    const childThread = {
+      threadId: "c1",
+      backendId: "bundled",
+      workspace: "C:\\work",
+      workspaceScope: "local" as const,
+      hostId: "local",
+      title: "Fix the bug",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      permissionMode: "workspace_write",
+      isolation: { kind: "shared" as const },
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "orchestration_claim_dispatch") {
+        return {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "claimed",
+          deliveryAttempts: 1,
+        };
+      }
+      if (command === "orchestration_ack_dispatch") {
+        const args = callArgs[1] as { state: string };
+        events.push(`ack:${args.state}`);
+        return undefined;
+      }
+      if (command === "thread_list" || command === "thread_upsert") {
+        return { version: 1, threads: [parentThread, childThread] };
+      }
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    connection.newSessionId = "child-session";
+    const originalPrompt = connection.prompt.bind(connection);
+    connection.prompt = async (sessionId: string, content: unknown) => {
+      events.push("prompt");
+      return originalPrompt(sessionId, content);
+    };
+    const store = await readyStore(connection);
+    await store.getState().deliverDelegationDispatches(
+      [{ taskId: "t1", status: "dispatched", spec: "Fix the bug", currentDispatchId: "d1" }],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "claimed",
+        },
+      ],
+      [childThread],
+    );
+    expect(events).toContain("prompt");
+    expect(events).toContain("ack:delivered");
+    expect(events.indexOf("prompt")).toBeLessThan(events.indexOf("ack:delivered"));
+  });
+
+  it("does not ack a dispatch delivered when the child prompt fails", async () => {
+    const childThread = {
+      threadId: "c1",
+      backendId: "bundled",
+      workspace: "C:\\work",
+      workspaceScope: "local" as const,
+      hostId: "local",
+      title: "Fix the bug",
+      relation: "delegated" as const,
+      parentThreadId: "p1",
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+    };
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "orchestration_claim_dispatch") {
+        return {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "claimed",
+          deliveryAttempts: 1,
+        };
+      }
+      if (command === "thread_list" || command === "thread_upsert") {
+        return { version: 1, threads: [parentThread, childThread] };
+      }
+      return undefined;
+    });
+    const connection = new WakeConnection();
+    connection.newSessionId = "child-session";
+    connection.failPrompt = true;
+    const store = await readyStore(connection);
+    await store.getState().deliverDelegationDispatches(
+      [{ taskId: "t1", status: "dispatched", spec: "Fix the bug", currentDispatchId: "d1" }],
+      [
+        {
+          dispatchId: "d1",
+          taskId: "t1",
+          backendId: "bundled",
+          threadId: "c1",
+          attempt: 1,
+          deliveryState: "claimed",
+        },
+      ],
+      [childThread],
+    );
+    expect(connection.prompts).toHaveLength(1);
+    expect(commands("orchestration_ack_dispatch")).not.toContainEqual([
+      "orchestration_ack_dispatch",
+      { dispatchId: "d1", state: "delivered" },
+    ]);
   });
 });

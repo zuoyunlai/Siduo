@@ -8,7 +8,7 @@
 - `apps/desktop/src-tauri/src/workspace.rs`：`workspace_set_active` 与 `require_active_workspace`（FR-012）；文件、搜索与 git 命令在副作用前校验活动工作区根；`require_trusted_workspace` 委托 `require_trusted`。
 - `apps/desktop/src-tauri/src/goose.rs`：启动 sidecar 时传入信任注册表路径；`BackendState.active_workspace` 保存活动工作区根。
 - `patches/goose/0052-workspace-trust.patch`：信任快照类型、会话字段、schema 迁移，以及 hints、技能、hooks、插件、MCP、agents、recipes、checks 的按快照过滤。
-- `apps/desktop/src-tauri/src/lsp.rs`、`library.rs`、`mcp_import.rs`、`html_preview.rs`：受控入口复用统一判定（FR-011）。
+- `apps/desktop/src-tauri/src/lsp.rs`、`library.rs`、`mcp_import.rs`、`html_preview.rs`、`review_package.rs`、`acceptance_sheet.rs`：受控入口复用统一判定（FR-011、FR-015）；生成审查包（`write_review_package`）与验收单（`write_acceptance_sheet`）在副作用前调用 `require_trusted`。
 - `docs/security/workspace-trust-entrypoints.md`：宿主侧会执行工作区内容的入口清单。
 - `scripts/check-workspace-guards.mjs` + `scripts/workspace-guard-manifest.json`：Tauri 命令的工作区守卫清单门禁（2026-12-27）。当前 211 个注册命令中 81 个工作区相关命令列入清单（141 条 required guard links），130 个无路径参数且不可达工作区守卫的 host 命令不要求登记。缺口清单与逐条处置见 `docs/security/workspace-guard-gaps-20261227.md`。
 - `library.rs`：2026-12-27 第二至四轮为 `library_list`、`library_bindings_list`、`library_binding_set`、`library_plan`、`library_apply`、`library_remove`、`siduo_stub_sync` 补 local-scope + active-root 守卫（`require_library_workspace` / `require_trusted_library_workspace`）；`library_copy_remote` 源工作区用 `require_trusted_library_workspace`，`destination` 限定为当前活动工作区根（无 UI 调用方；未来同步远程文件夹需先设计目标根确认机制）。
@@ -31,7 +31,7 @@
 - 界面仅在 Tauri 环境查询信任；浏览器模式不提示，侧车仍按注册表执行（FR-001、FR-009）。
 - 宿主入口统一判定：`lsp` 诊断、技能投影与移除、仓库 MCP 导入、HTML 预览在副作用前调用 `require_trusted` / `is_trusted`；`workspace_trust.rs` 的结构测试锁定守卫先于动作（FR-011）。
 - 活动工作区根：界面在 `setWorkspace`、`enterScope`、连接初始化、后端切换与并行扇出切换工作区时调用 `workspace_set_active`（远程 scope 传 `None`）；文件与 git 命令比较规范化后的根，缺失或不一致即拒绝（FR-012）。信任根与活动根是两层：前者决定项目内容是否加载/执行，后者限制渲染层能把文件命令指向哪里。
-- git 面板只读命令统一经 `platform::git_command`（禁 fsmonitor、禁系统配置），`git_diff` 加 `--no-ext-diff --no-textconv`，避免仓库配置的 diff/textconv 驱动执行命令。
+- git 面板只读命令与审查包/验收单的 git 读取统一经 `platform::git_command`（禁 fsmonitor、禁 `log.showSignature`、禁系统配置）；`git log` 显式加 `--no-show-signature`，所有 `git diff`（含 `--stat`）加 `--no-ext-diff --no-textconv`，避免仓库配置的 `gpg.program`/diff/textconv 驱动执行命令（FR-015，2026-12-28）。
 - 工作区监听、hooks 与 agents 列举的入参是工作区根，与文件命令同口径比较规范化后的活动根（FR-014）。`open_path` 的入参是任意绝对路径，改为要求目标落在活动工作区根之内：`workspace.rs` 的 `resolve_within` 已提供「相对路径 + 根」的 containment 判定，`open_path` 复用同一套根内解析而不是新写一套包含检查。`reveal_path` 保持只挡 UNC：设置页的「数据目录 / 后端目录 / 日志」按钮定位的是工作区外的本机目录，加活动根约束会破坏该功能。
 - 未选方案：每次加载实时读注册表；这会让已创建会话在注册表变化后改变行为，违背快照语义。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
 - 工作区命令守卫门禁按「参数名含路径词元」或「经同文件 helper 可达守卫 token」判定入清单；清单 `requires` 与代码可达集合必须一致，新增未分类命令直接失败。它只验证守卫可达，不判断顺序（顺序由既有结构测试锁定）；接受「新守卫也要登记」的维护成本，换取删除 guard 与新增未登记命令都会在提交前暴露。
@@ -59,6 +59,7 @@
 
 - `workspace_trust.rs` 内联测试：缺失、损坏、继承、最长前缀、路径规范化（FR-005 至 FR-007）；`require_trusted_fails_closed_for_missing_and_untrusted`（NFR-004）；`trusted_entries_guard_before_side_effects`（FR-011）。
 - `workspace.rs` 内联测试：`active_workspace_root_must_match_the_renderer_root`、`file_commands_check_the_active_root_before_touching_disk`（FR-012）。
+- `workspace.rs` / `review_package.rs` 内联测试：带仓库级 `log.showSignature` + `gpg.program` 与 `.gitattributes` textconv 驱动的仓库下，Git 面板 log 与审查包生成不创建探测 marker（FR-015）；`platform.rs` 单测断言 `git_command` 携带 `-c log.showSignature=false`。
 - `scripts/check-workspace-guards.test.mjs`：10 个合成夹具覆盖未分类路径命令、删除直接/helper 守卫、注释中的假守卫、新增守卫未登记、空 `requires` 必须有说明、陈旧条目/文件不符/未知 token 等；`scripts/check-workspace-guards.mjs` 在真实仓库上 exit 0。
 - `library::tests::command_workspace_guard_requires_local_active_and_trust` 与 `mcp_import::tests::workspace_scan_scope_requires_local_active_and_skips_absent_workspace`：覆盖活动根不匹配、未信任/可信、SSH 远程 scope、home-only 扫描豁免；全量 `cargo test` 966 passed / 0 failed / 10 ignored，fmt 与 clippy（`-D warnings`）通过。
 - 侧车补丁测试：快照创建、恢复使用快照、旧会话默认信任、各加载器过滤（FR-002 至 FR-004、NFR-003）。

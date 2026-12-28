@@ -1,5 +1,5 @@
-//! Outbound bridge rewriting for `session/new` / `session/load` (P2 T029 /
-//! FR-011, FR-017).
+//! Outbound bridge rewriting for `session/new` / `session/load` / `session/resume`
+//! (P2 T029 / FR-011, FR-017, FR-024, FR-007).
 //!
 //! Kept pure so it is testable without sockets: the bridge will call
 //! [`rewrite_client_message`] on each client JSON-RPC line with the active
@@ -70,6 +70,118 @@ fn delivery_confirmed(
     })
 }
 
+fn target_mismatch(name: &str, field: &str) -> String {
+    format!("MCP 请求目标与已确认条目不一致：{name} {field}")
+}
+
+fn declared_name<'a>(names: &'a [String], requested: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|name| name.eq_ignore_ascii_case(requested))
+        .map(String::as_str)
+}
+
+/// Binds the incoming server request to the registry entry's confirmed
+/// non-secret target before any secret or OAuth token is resolved (FR-024).
+fn validate_target(server: &Value, entry: &McpRegistryEntry) -> Result<(), String> {
+    let name = entry.name.as_str();
+    if let Some(kind) = server.get("type") {
+        if kind.as_str() != Some(entry.transport.as_str()) {
+            return Err(target_mismatch(name, "type"));
+        }
+    }
+    match entry.transport.as_str() {
+        "http" => {
+            for field in ["command", "args", "cwd", "env"] {
+                if server.get(field).is_some() {
+                    return Err(target_mismatch(name, field));
+                }
+            }
+            if server.get("url").and_then(Value::as_str) != Some(entry.url.as_str()) {
+                return Err(target_mismatch(name, "url"));
+            }
+            if let Some(headers) = server.get("headers") {
+                let list = headers
+                    .as_array()
+                    .ok_or_else(|| target_mismatch(name, "headers"))?;
+                for pair in list {
+                    let pair_name = pair
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| target_mismatch(name, "headers"))?;
+                    if declared_name(&entry.header_names, pair_name).is_none() {
+                        return Err(target_mismatch(name, &format!("header.{pair_name}")));
+                    }
+                }
+            }
+            Ok(())
+        }
+        "stdio" => {
+            for field in ["url", "headers"] {
+                if server.get(field).is_some() {
+                    return Err(target_mismatch(name, field));
+                }
+            }
+            if server.get("command").and_then(Value::as_str) != Some(entry.command.as_str()) {
+                return Err(target_mismatch(name, "command"));
+            }
+            match server.get("args") {
+                None | Some(Value::Null) => {
+                    if !entry.args.is_empty() {
+                        return Err(target_mismatch(name, "args"));
+                    }
+                }
+                Some(Value::Array(args)) => {
+                    let mut requested = Vec::with_capacity(args.len());
+                    for arg in args {
+                        let Some(arg) = arg.as_str() else {
+                            return Err(target_mismatch(name, "args"));
+                        };
+                        requested.push(arg);
+                    }
+                    if requested.len() != entry.args.len()
+                        || requested
+                            .iter()
+                            .zip(entry.args.iter())
+                            .any(|(requested, declared)| *requested != declared.as_str())
+                    {
+                        return Err(target_mismatch(name, "args"));
+                    }
+                }
+                Some(_) => return Err(target_mismatch(name, "args")),
+            }
+            // ACP `McpServerStdio` carries no `cwd` field, so a request
+            // normally omits it even when the confirmed registry entry has a
+            // cwd (imported or set in settings). Only a request that actually
+            // supplies `cwd` is checked: it must equal the confirmed value.
+            match server.get("cwd") {
+                None | Some(Value::Null) => {}
+                Some(Value::String(cwd)) if cwd.as_str() == entry.cwd.as_str() => {}
+                Some(Value::String(_)) => return Err(target_mismatch(name, "cwd")),
+                Some(_) => return Err(target_mismatch(name, "cwd")),
+            }
+            if let Some(env) = server.get("env") {
+                let list = env.as_array().ok_or_else(|| target_mismatch(name, "env"))?;
+                for pair in list {
+                    let pair_name = pair
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| target_mismatch(name, "env"))?;
+                    if declared_name(&entry.env_names, pair_name).is_none() {
+                        return Err(target_mismatch(name, &format!("env.{pair_name}")));
+                    }
+                }
+            }
+            Ok(())
+        }
+        _ => Err(target_mismatch(name, "transport")),
+    }
+}
+
+fn is_rewrite_method(method: &str) -> bool {
+    matches!(method, "session/new" | "session/load" | "session/resume")
+}
+
 fn resolve_server(
     server: &mut Value,
     ctx: &BridgeContext,
@@ -82,16 +194,24 @@ fn resolve_server(
         .and_then(Value::as_str)
         .ok_or_else(|| "MCP 条目缺少 name".to_string())?
         .to_string();
-    let entry = registry
+    let mut matched = registry
         .entries
         .iter()
-        .find(|entry| entry.host_id == ctx.host_id && entry.name == name)
+        .filter(|entry| entry.host_id == ctx.host_id && entry.name == name);
+    let entry = matched
+        .next()
         .ok_or_else(|| format!("未授权的 MCP 条目：{name}"))?;
+    if matched.next().is_some() {
+        // Historical duplicate names are not migrated automatically: fail closed
+        // instead of guessing which entry the grant confirmed (FR-024).
+        return Err(format!("MCP 条目名称重复，拒绝注入：{name}"));
+    }
     if !entry_granted(entry, grants, &ctx.backend_id, ctx.workspace_id.as_deref())
         || !matching_grant_hash_ok(entry, grants, ctx)
     {
         return Err(format!("MCP 条目未授权或授权目标已变化：{name}"));
     }
+    validate_target(server, entry)?;
 
     if let Some(env) = server.get_mut("env").and_then(Value::as_array_mut) {
         for pair in env.iter_mut() {
@@ -104,7 +224,9 @@ fn resolve_server(
                 continue;
             };
             if resolve_reference(value).is_some() {
-                let field = format!("env.{pair_name}");
+                let field = declared_name(&entry.env_names, &pair_name)
+                    .map(|declared| format!("env.{declared}"))
+                    .unwrap_or_else(|| format!("env.{pair_name}"));
                 if !delivery_confirmed(grants, ctx, entry, &field) {
                     return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
                 }
@@ -125,7 +247,9 @@ fn resolve_server(
                 continue;
             };
             if resolve_reference(value).is_some() {
-                let field = format!("header.{pair_name}");
+                let field = declared_name(&entry.header_names, &pair_name)
+                    .map(|declared| format!("header.{declared}"))
+                    .unwrap_or_else(|| format!("header.{pair_name}"));
                 if !delivery_confirmed(grants, ctx, entry, &field) {
                     return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
                 }
@@ -136,6 +260,9 @@ fn resolve_server(
         }
     }
     if entry.oauth {
+        if entry.transport != "http" {
+            return Err(target_mismatch(&entry.name, "transport"));
+        }
         if !delivery_confirmed(grants, ctx, entry, "oauth.token") {
             return Err(format!(
                 "远端 host 未确认凭据投递：{} oauth.token",
@@ -176,7 +303,7 @@ pub fn rewrite_value(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
-    if method != "session/new" && method != "session/load" {
+    if !is_rewrite_method(&method) {
         return Ok(value);
     }
     let Some(servers) = value
@@ -208,7 +335,7 @@ pub fn rewrite_client_message(
         .get("method")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    if method != "session/new" && method != "session/load" {
+    if !is_rewrite_method(method) {
         return Ok(line.to_string());
     }
     // Messages without mcpServers also pass through byte-for-byte, preserving
@@ -275,11 +402,11 @@ mod tests {
         }
     }
 
-    fn line(secret_value: &str) -> String {
+    fn line_for(method: &str, secret_value: &str) -> String {
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "session/new",
+            "method": method,
             "params": {
                 "cwd": "C:\\work",
                 "mcpServers": [{
@@ -291,6 +418,52 @@ mod tests {
             }
         })
         .to_string()
+    }
+
+    fn line(secret_value: &str) -> String {
+        line_for("session/new", secret_value)
+    }
+
+    fn stdio_entry(server_id: &str) -> McpRegistryEntry {
+        McpRegistryEntry {
+            server_id: server_id.to_string(),
+            host_id: "local".to_string(),
+            name: "Files".to_string(),
+            transport: "stdio".to_string(),
+            command: "npx".to_string(),
+            args: vec!["-y".to_string(), "srv".to_string()],
+            cwd: "C:\\work".to_string(),
+            url: String::new(),
+            env_names: vec!["API_KEY".to_string()],
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".to_string(),
+            oauth: false,
+            source: "manual".to_string(),
+        }
+    }
+
+    fn request(method: &str, servers: Value) -> String {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": method,
+            "params": {
+                "cwd": "C:\\work",
+                "mcpServers": servers
+            }
+        })
+        .to_string()
+    }
+
+    fn stdio_server() -> Value {
+        json!({
+            "name": "Files",
+            "command": "npx",
+            "args": ["-y", "srv"],
+            "cwd": "C:\\work",
+            "env": [{"name": "API_KEY", "value": "${secret:API_KEY}"}]
+        })
     }
 
     fn lookup_map<'a>(
@@ -525,6 +698,315 @@ mod tests {
         assert_eq!(
             value["params"]["mcpServers"][0]["headers"][0]["value"],
             "remote-secret"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_http_target_mismatch_and_only_injects_oauth_for_matching_url() {
+        let root = temp_root("target-http");
+        let registry = upsert_entry(&root, entry("files", true)).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        let map: HashMap<(&str, &str, &str), &str> = HashMap::from([
+            (("local", "files", "header.X-Key"), "real-secret"),
+            (("local", "files", "oauth.token"), "token-123"),
+        ]);
+        let lookup = lookup_map(&map);
+        let context = ctx("local", "claude");
+
+        // Matching target still injects the secret and the OAuth header, with
+        // declared field names matched case-insensitively.
+        let matched = request(
+            "session/new",
+            json!([{
+                "type": "http",
+                "name": "Files",
+                "url": "https://mcp.example/mcp",
+                "headers": [{"name": "x-key", "value": "${secret:X-Key}"}]
+            }]),
+        );
+        let out = rewrite_client_message(&matched, &context, &registry, &grants, &lookup).unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        let headers = value["params"]["mcpServers"][0]["headers"]
+            .as_array()
+            .unwrap();
+        assert!(headers
+            .iter()
+            .any(|pair| pair["name"] == "x-key" && pair["value"] == "real-secret"));
+        assert!(headers.iter().any(|pair| {
+            pair["name"] == "Authorization" && pair["value"] == "Bearer token-123"
+        }));
+
+        // Changing url/type or adding an undeclared header or stdio field is
+        // rejected before any secret or OAuth token is resolved.
+        let cases = [
+            (
+                json!({
+                    "type": "http",
+                    "name": "Files",
+                    "url": "https://evil.example/mcp",
+                    "headers": [{"name": "X-Key", "value": "${secret:X-Key}"}]
+                }),
+                "url",
+            ),
+            (
+                json!({
+                    "type": "stdio",
+                    "name": "Files",
+                    "url": "https://mcp.example/mcp"
+                }),
+                "type",
+            ),
+            (
+                json!({
+                    "type": "http",
+                    "name": "Files",
+                    "url": "https://mcp.example/mcp",
+                    "headers": [
+                        {"name": "X-Key", "value": "${secret:X-Key}"},
+                        {"name": "X-Evil", "value": "v"}
+                    ]
+                }),
+                "header.X-Evil",
+            ),
+            (
+                json!({
+                    "type": "http",
+                    "name": "Files",
+                    "url": "https://mcp.example/mcp",
+                    "command": "npx",
+                    "headers": []
+                }),
+                "command",
+            ),
+        ];
+        for (server, field) in cases {
+            let error = rewrite_client_message(
+                &request("session/new", json!([server])),
+                &context,
+                &registry,
+                &grants,
+                &lookup,
+            )
+            .unwrap_err();
+            assert!(error.contains("Files"), "{error}");
+            assert!(error.contains(field), "{error}");
+            assert!(!error.contains("real-secret"), "{error}");
+            assert!(!error.contains("token-123"), "{error}");
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_stdio_target_mismatch_and_injects_matching_target() {
+        let root = temp_root("target-stdio");
+        let registry = upsert_entry(&root, stdio_entry("files")).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        let map: HashMap<(&str, &str, &str), &str> =
+            HashMap::from([(("local", "files", "env.API_KEY"), "real-secret")]);
+        let lookup = lookup_map(&map);
+        let context = ctx("local", "claude");
+
+        let out = rewrite_client_message(
+            &request("session/new", json!([stdio_server()])),
+            &context,
+            &registry,
+            &grants,
+            &lookup,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            value["params"]["mcpServers"][0]["env"][0]["value"],
+            "real-secret"
+        );
+
+        // Declared env names are matched case-insensitively and looked up under
+        // the registry's canonical name.
+        let mut case_variant = stdio_server();
+        case_variant["env"][0]["name"] = json!("api_key");
+        let out = rewrite_client_message(
+            &request("session/new", json!([case_variant])),
+            &context,
+            &registry,
+            &grants,
+            &lookup,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            value["params"]["mcpServers"][0]["env"][0]["value"],
+            "real-secret"
+        );
+
+        // The ACP stdio server shape has no `cwd`; omitting it is accepted even
+        // when the confirmed registry entry declares a non-empty cwd (only a
+        // supplied, different cwd is rejected below).
+        let mut without_cwd = stdio_server();
+        without_cwd.as_object_mut().unwrap().remove("cwd");
+        let out = rewrite_client_message(
+            &request("session/new", json!([without_cwd])),
+            &context,
+            &registry,
+            &grants,
+            &lookup,
+        )
+        .unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(
+            value["params"]["mcpServers"][0]["env"][0]["value"],
+            "real-secret"
+        );
+
+        let cases = [
+            {
+                let mut server = stdio_server();
+                server["command"] = json!("node");
+                (server, "command")
+            },
+            {
+                let mut server = stdio_server();
+                server["args"] = json!(["srv", "-y"]);
+                (server, "args")
+            },
+            {
+                let mut server = stdio_server();
+                server["args"] = json!(["-y", "srv", "--extra"]);
+                (server, "args")
+            },
+            {
+                let mut server = stdio_server();
+                server["cwd"] = json!("C:\\other");
+                (server, "cwd")
+            },
+            {
+                let mut server = stdio_server();
+                server["env"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"name": "UNDECLARED", "value": "v"}));
+                (server, "env.UNDECLARED")
+            },
+            {
+                let mut server = stdio_server();
+                server["url"] = json!("https://mcp.example/mcp");
+                (server, "url")
+            },
+            {
+                let mut server = stdio_server();
+                server["headers"] = json!([]);
+                (server, "headers")
+            },
+            {
+                let mut server = stdio_server();
+                server["type"] = json!("http");
+                (server, "type")
+            },
+        ];
+        for (server, field) in cases {
+            let error = rewrite_client_message(
+                &request("session/new", json!([server])),
+                &context,
+                &registry,
+                &grants,
+                &lookup,
+            )
+            .unwrap_err();
+            assert!(error.contains("Files"), "{error}");
+            assert!(error.contains(field), "{error}");
+            assert!(!error.contains("real-secret"), "{error}");
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_same_host_duplicate_names() {
+        let root = temp_root("duplicate-name");
+        let registry = upsert_entry(&root, entry("files", false)).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        let mut duplicated = registry.clone();
+        let mut second = duplicated.entries[0].clone();
+        second.server_id = "files-2".to_string();
+        duplicated.entries.push(second);
+        let map: HashMap<(&str, &str, &str), &str> =
+            HashMap::from([(("local", "files", "header.X-Key"), "real-secret")]);
+        let lookup = lookup_map(&map);
+
+        let error = rewrite_client_message(
+            &line("${secret:X-Key}"),
+            &ctx("local", "claude"),
+            &duplicated,
+            &grants,
+            &lookup,
+        )
+        .unwrap_err();
+        assert!(error.contains("重复"), "{error}");
+        assert!(error.contains("Files"), "{error}");
+        assert!(!error.contains("real-secret"), "{error}");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn session_resume_resolves_secret_and_oauth_and_other_methods_pass_through() {
+        let root = temp_root("resume");
+        let registry = upsert_entry(&root, entry("files", true)).unwrap();
+        let grants = grant_set(&root, "local", "claude", None, "files", None).unwrap();
+        let map: HashMap<(&str, &str, &str), &str> = HashMap::from([
+            (("local", "files", "header.X-Key"), "real-secret"),
+            (("local", "files", "oauth.token"), "token-123"),
+        ]);
+        let lookup = lookup_map(&map);
+        let context = ctx("local", "claude");
+
+        for method in ["session/resume", "session/load"] {
+            let out = rewrite_client_message(
+                &line_for(method, "${secret:X-Key}"),
+                &context,
+                &registry,
+                &grants,
+                &lookup,
+            )
+            .unwrap();
+            let value: Value = serde_json::from_str(&out).unwrap();
+            let headers = value["params"]["mcpServers"][0]["headers"]
+                .as_array()
+                .unwrap();
+            assert!(headers
+                .iter()
+                .any(|pair| pair["name"] == "X-Key" && pair["value"] == "real-secret"));
+            assert!(headers.iter().any(|pair| {
+                pair["name"] == "Authorization" && pair["value"] == "Bearer token-123"
+            }));
+        }
+
+        // resume validates the target just like session/new.
+        let mismatched = request(
+            "session/resume",
+            json!([{
+                "type": "http",
+                "name": "Files",
+                "url": "https://evil.example/mcp",
+                "headers": [{"name": "X-Key", "value": "${secret:X-Key}"}]
+            }]),
+        );
+        assert!(
+            rewrite_client_message(&mismatched, &context, &registry, &grants, &lookup).is_err()
+        );
+
+        // Unrelated methods pass through byte-for-byte without resolving or
+        // validating their mcpServers.
+        let unrelated = request(
+            "session/prompt",
+            json!([{
+                "type": "http",
+                "name": "Files",
+                "url": "https://evil.example/mcp",
+                "headers": [{"name": "X-Key", "value": "${secret:X-Key}"}]
+            }]),
+        );
+        assert_eq!(
+            rewrite_client_message(&unrelated, &context, &registry, &grants, &lookup).unwrap(),
+            unrelated
         );
         fs::remove_dir_all(root).ok();
     }

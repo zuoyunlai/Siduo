@@ -3742,9 +3742,14 @@ function createState(
 
     async deliverDelegationWakes(messages, threads) {
       if (!isTauri()) return;
+      // Include claimed wakes so a stale claim (lease expired after a crash)
+      // can be re-claimed by claim_wake; claim returns null while the lease is
+      // still live (A4).
       const pending = messages.filter(
         (message) =>
-          message.deliveryState === "pending" && Boolean(message.parentThreadId),
+          (message.deliveryState === "pending" ||
+            Boolean(message.deliveryState?.startsWith("claimed:"))) &&
+          Boolean(message.parentThreadId),
       );
       if (pending.length === 0) return;
       let core: typeof import("@tauri-apps/api/core");
@@ -3895,12 +3900,14 @@ function createState(
               thread.threadId,
             );
             rememberSessionBackend(sessionId, dispatch.backendId);
+            const delegationPrompt = `[Siduo delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
+            await conn.prompt(sessionId, promptContent(delegationPrompt, []));
+            // A4: confirm delivery only after the prompt was accepted, so a
+            // failed prompt does not mark the dispatch delivered.
             await core.invoke("orchestration_ack_dispatch", {
               dispatchId: dispatch.dispatchId,
               state: "delivered",
             });
-            const delegationPrompt = `[Siduo delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
-            await conn.prompt(sessionId, promptContent(delegationPrompt, []));
             await settleDelegationTurn(
               sessionId,
               "completed",

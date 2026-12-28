@@ -597,6 +597,8 @@ mod tests {
         let lsp = include_str!("lsp.rs").replace("\r\n", "\n");
         let html = include_str!("html_preview.rs").replace("\r\n", "\n");
         let mcp_import = include_str!("mcp_import.rs").replace("\r\n", "\n");
+        let review_package = include_str!("review_package.rs").replace("\r\n", "\n");
+        let acceptance_sheet = include_str!("acceptance_sheet.rs").replace("\r\n", "\n");
 
         let guarded = [
             (
@@ -652,6 +654,18 @@ mod tests {
                 command_body(&mcp_import, "pub fn mcp_import_scan("),
                 "workspace_trusted",
                 "scan_workspace_configs",
+            ),
+            (
+                "write_review_package",
+                command_body(&review_package, "pub fn write_review_package("),
+                "require_trusted",
+                "write_review_package_at",
+            ),
+            (
+                "write_acceptance_sheet",
+                command_body(&acceptance_sheet, "pub fn write_acceptance_sheet("),
+                "require_trusted",
+                "write_acceptance_sheet_at",
             ),
         ];
 

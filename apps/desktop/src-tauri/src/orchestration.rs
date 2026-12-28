@@ -17,6 +17,10 @@ pub const ORCHESTRATION_FILE: &str = "orchestration.json";
 pub const VERSION: u32 = 2;
 pub const MAX_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
 pub const MAX_CONSECUTIVE_FAILURES: u32 = 3;
+/// Delivery claim lease in seconds (FR-030 / audit 2026-12-28 A4). A claim
+/// older than this may be re-claimed by the next poll; claims without a
+/// recorded timestamp are treated as stale.
+pub const CLAIM_LEASE_SECS: u64 = 120;
 const CORRUPT_PREFIX: &str = "orchestration.corrupt-";
 pub const CHANGED_EVENT: &str = "orchestration://changed";
 pub const MAX_WAKE_DELIVERY_ATTEMPTS: u32 = 3;
@@ -217,6 +221,10 @@ pub struct OrchestrationFile {
     pub messages: Vec<Message>,
     #[serde(default)]
     pub gates: Vec<Gate>,
+    /// Local delivery-lease bookkeeping (message/dispatch id -> claim epoch
+    /// seconds). Internal: omitted from the read-model payloads.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub claims: std::collections::BTreeMap<String, u64>,
 }
 
 impl Default for OrchestrationFile {
@@ -229,6 +237,7 @@ impl Default for OrchestrationFile {
             dispatches: Vec::new(),
             messages: Vec::new(),
             gates: Vec::new(),
+            claims: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -295,65 +304,75 @@ fn mutate<R>(
     root: &Path,
     edit: impl FnOnce(&mut OrchestrationFile) -> Result<R, String>,
 ) -> Result<R, String> {
-    let result = crate::persist::with_locked_file::<OrchestrationFile, Result<R, String>>(
-        &orchestration_path(root),
-        MAX_BYTES,
-        CORRUPT_PREFIX,
-        |file| {
-            if file.version == 1 {
-                *file = migrate_v1(file.clone());
-            }
-            if file.version != VERSION {
-                return Err(format!("编排状态版本 {} 不受支持", file.version));
-            }
-            let before_tasks = file.tasks.clone();
-            let before_dispatches = file.dispatches.clone();
-            let before_messages = file.messages.clone();
-            let before_gates = file.gates.clone();
-            file.revision = file.revision.saturating_add(1);
-            let value = edit(file)?;
-            let revision = file.revision;
-            for task in &mut file.tasks {
-                let changed = before_tasks
-                    .iter()
-                    .find(|old| old.task_id == task.task_id)
-                    .is_none_or(|old| old != task);
-                if changed {
-                    task.revision = revision;
+    // FR-025 (audit 2026-12-28): a failed edit must neither persist nor advance
+    // the global/entity revision. `persist::with_locked_file` saves
+    // unconditionally, so hold the same per-file lock through
+    // `with_file_locks` and only call `save_json_unlocked` after `edit`
+    // succeeded.
+    let path = orchestration_path(root);
+    let mut persisted = false;
+    let result = crate::persist::with_file_locks(&[path.as_path()], || {
+        let mut file =
+            match crate::persist::load_json::<OrchestrationFile>(&path, MAX_BYTES, CORRUPT_PREFIX)?
+            {
+                Some(file) if file.version == VERSION => file,
+                Some(file) if file.version == 1 => migrate_v1(file),
+                Some(file) => {
+                    return Err(format!("编排状态版本 {} 不受支持", file.version));
                 }
+                None => OrchestrationFile::default(),
+            };
+        let before_tasks = file.tasks.clone();
+        let before_dispatches = file.dispatches.clone();
+        let before_messages = file.messages.clone();
+        let before_gates = file.gates.clone();
+        file.revision = file.revision.saturating_add(1);
+        let value = edit(&mut file)?;
+        let revision = file.revision;
+        for task in &mut file.tasks {
+            let changed = before_tasks
+                .iter()
+                .find(|old| old.task_id == task.task_id)
+                .is_none_or(|old| old != task);
+            if changed {
+                task.revision = revision;
             }
-            for dispatch in &mut file.dispatches {
-                let changed = before_dispatches
-                    .iter()
-                    .find(|old| old.dispatch_id == dispatch.dispatch_id)
-                    .is_none_or(|old| old != dispatch);
-                if changed {
-                    dispatch.revision = revision;
-                }
+        }
+        for dispatch in &mut file.dispatches {
+            let changed = before_dispatches
+                .iter()
+                .find(|old| old.dispatch_id == dispatch.dispatch_id)
+                .is_none_or(|old| old != dispatch);
+            if changed {
+                dispatch.revision = revision;
             }
-            for message in &mut file.messages {
-                let changed = before_messages
-                    .iter()
-                    .find(|old| old.message_id == message.message_id)
-                    .is_none_or(|old| old != message);
-                if changed {
-                    message.revision = revision;
-                }
+        }
+        for message in &mut file.messages {
+            let changed = before_messages
+                .iter()
+                .find(|old| old.message_id == message.message_id)
+                .is_none_or(|old| old != message);
+            if changed {
+                message.revision = revision;
             }
-            for gate in &mut file.gates {
-                let changed = before_gates
-                    .iter()
-                    .find(|old| old.gate_id == gate.gate_id)
-                    .is_none_or(|old| old != gate);
-                if changed {
-                    gate.revision = revision;
-                }
+        }
+        for gate in &mut file.gates {
+            let changed = before_gates
+                .iter()
+                .find(|old| old.gate_id == gate.gate_id)
+                .is_none_or(|old| old != gate);
+            if changed {
+                gate.revision = revision;
             }
-            prune_file(file);
-            Ok(value)
-        },
-    )??;
-    notify_changed();
+        }
+        prune_file(&mut file);
+        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        persisted = true;
+        Ok(value)
+    })?;
+    if persisted {
+        notify_changed();
+    }
     Ok(result)
 }
 
@@ -438,6 +457,17 @@ fn prune_file(file: &mut OrchestrationFile) {
         });
     }
     if removed_any {
+        let live: std::collections::BTreeSet<String> = file
+            .messages
+            .iter()
+            .map(|message| message.message_id.clone())
+            .chain(
+                file.dispatches
+                    .iter()
+                    .map(|dispatch| dispatch.dispatch_id.clone()),
+            )
+            .collect();
+        file.claims.retain(|id, _| live.contains(id));
         file.pruned_at_revision = file.revision;
     }
 }
@@ -447,7 +477,7 @@ fn prune_file(file: &mut OrchestrationFile) {
 /// orphan (counted against `max_concurrency`, never garbage collected) when
 /// `dispatch_task` failed after `mark_ready` had already landed.
 #[allow(clippy::too_many_arguments)]
-pub fn create_dispatched_task(
+fn create_dispatched_task_impl(
     root: &Path,
     task_id: &str,
     spec: &str,
@@ -461,6 +491,7 @@ pub fn create_dispatched_task(
     requested: Option<String>,
     effective: Option<String>,
     now: &str,
+    limits: Option<&DelegateLimits>,
 ) -> Result<Dispatch, String> {
     if !valid_id(task_id) {
         return Err("taskId 不合法".to_string());
@@ -531,6 +562,35 @@ pub fn create_dispatched_task(
         }) {
             return Err("重复的幂等键".to_string());
         }
+        // FR-029 (audit 2026-12-28 A3): delegation limits are checked inside
+        // the same orchestration mutation that creates the task, so concurrent
+        // delegations cannot race past them. The child count covers non-terminal
+        // tasks of this caller; concurrency counts dispatched tasks only.
+        if let Some(limits) = limits {
+            let parent = task.parent_thread_id.as_deref();
+            let active_children = file
+                .tasks
+                .iter()
+                .filter(|candidate| {
+                    candidate.parent_thread_id.as_deref() == parent
+                        && !candidate.status.is_terminal()
+                })
+                .count();
+            if active_children >= limits.max_children {
+                return Err(format!("超过子线程数量上限（{}）", limits.max_children));
+            }
+            let active_dispatched = file
+                .tasks
+                .iter()
+                .filter(|candidate| {
+                    candidate.parent_thread_id.as_deref() == parent
+                        && candidate.status == TaskStatus::Dispatched
+                })
+                .count();
+            if active_dispatched >= limits.max_concurrency {
+                return Err(format!("超过并发委派上限（{}）", limits.max_concurrency));
+            }
+        }
         let dispatch_count = file
             .dispatches
             .iter()
@@ -565,6 +625,79 @@ pub fn create_dispatched_task(
         file.dispatches.push(dispatch.clone());
         Ok(dispatch)
     })
+}
+
+/// Creates a dispatched task without limit checks (kept for existing callers
+/// and tests). Delegation via MCP uses [`create_dispatched_task_limited`].
+#[allow(clippy::too_many_arguments)]
+pub fn create_dispatched_task(
+    root: &Path,
+    task_id: &str,
+    spec: &str,
+    parent_thread_id: Option<String>,
+    context_id: Option<String>,
+    reference_task_ids: Vec<String>,
+    dispatch_id: &str,
+    backend_id: &str,
+    thread_id: &str,
+    idempotency_key: &str,
+    requested: Option<String>,
+    effective: Option<String>,
+    now: &str,
+) -> Result<Dispatch, String> {
+    create_dispatched_task_impl(
+        root,
+        task_id,
+        spec,
+        parent_thread_id,
+        context_id,
+        reference_task_ids,
+        dispatch_id,
+        backend_id,
+        thread_id,
+        idempotency_key,
+        requested,
+        effective,
+        now,
+        None,
+    )
+}
+
+/// Creates a dispatched task while enforcing `limits` inside the orchestration
+/// mutation (FR-029 / audit 2026-12-28 A3).
+#[allow(clippy::too_many_arguments)]
+pub fn create_dispatched_task_limited(
+    root: &Path,
+    task_id: &str,
+    spec: &str,
+    parent_thread_id: Option<String>,
+    context_id: Option<String>,
+    reference_task_ids: Vec<String>,
+    dispatch_id: &str,
+    backend_id: &str,
+    thread_id: &str,
+    idempotency_key: &str,
+    requested: Option<String>,
+    effective: Option<String>,
+    now: &str,
+    limits: &DelegateLimits,
+) -> Result<Dispatch, String> {
+    create_dispatched_task_impl(
+        root,
+        task_id,
+        spec,
+        parent_thread_id,
+        context_id,
+        reference_task_ids,
+        dispatch_id,
+        backend_id,
+        thread_id,
+        idempotency_key,
+        requested,
+        effective,
+        now,
+        Some(limits),
+    )
 }
 
 fn valid_id(value: &str) -> bool {
@@ -770,24 +903,123 @@ pub fn complete_dispatch(
     result: Option<String>,
     now: &str,
 ) -> Result<Task, String> {
+    complete_dispatch_with_wake(root, task_id, dispatch_id, outcome, result, now, |_| None)
+        .map(|report| report.task)
+}
+
+/// Result of recording `worker_done` (FR-027 / audit 2026-12-28 A2).
+#[derive(Clone, Debug)]
+pub struct CompletionReport {
+    pub task: Task,
+    /// Wake message written in the same mutation (the stored one on replay).
+    pub wake: Option<Message>,
+    /// True when this call replayed an already-recorded completion.
+    pub replayed: bool,
+}
+
+/// Atomically records `worker_done` and the optional parent wake (FR-027).
+///
+/// On the first completion the dispatch outcome and task status are updated
+/// and `make_wake(&task)` (when it returns `Some`) is appended in the same
+/// mutation, so a crash cannot leave a terminal task without its wake.
+/// Repeating the call for a dispatch that already has an outcome is
+/// idempotent: it returns the stored task and the stored
+/// `wake-<taskId>-<dispatchId>` message (if any) with `replayed: true`, and
+/// the first outcome wins.
+pub fn complete_dispatch_with_wake<F>(
+    root: &Path,
+    task_id: &str,
+    dispatch_id: &str,
+    outcome: DispatchOutcome,
+    result: Option<String>,
+    now: &str,
+    make_wake: F,
+) -> Result<CompletionReport, String>
+where
+    F: FnOnce(&Task) -> Option<Message>,
+{
     mutate(root, |file| {
-        let (task, dispatch) = current_dispatch_mut(file, task_id, dispatch_id)?;
-        dispatch.outcome = Some(outcome);
-        match outcome {
-            DispatchOutcome::Succeeded => {
-                task.consecutive_failures = 0;
-                task.status = TaskStatus::Completed;
-                task.result = result;
-                task.failure_reason = None;
-                task.blocked_reason = None;
-                task.updated_at = now.to_string();
-            }
-            DispatchOutcome::Failed => {
-                apply_failure(task, now, Some("worker_done_failed".to_string()));
+        let task_index = file
+            .tasks
+            .iter()
+            .position(|task| task.task_id == task_id)
+            .ok_or_else(|| format!("任务不存在：{task_id}"))?;
+        let dispatch_index = file
+            .dispatches
+            .iter()
+            .position(|dispatch| dispatch.dispatch_id == dispatch_id && dispatch.task_id == task_id)
+            .ok_or_else(|| format!("dispatch 不存在或与任务不匹配：{task_id}/{dispatch_id}"))?;
+        if file.dispatches[dispatch_index].outcome.is_some() {
+            let wake = find_wake_message(&file.messages, task_id, dispatch_id);
+            return Ok(CompletionReport {
+                task: file.tasks[task_index].clone(),
+                wake,
+                replayed: true,
+            });
+        }
+        if file.tasks[task_index].current_dispatch_id.as_deref() != Some(dispatch_id) {
+            return Err(format!(
+                "陈旧或不属于该任务的 dispatch：{task_id}/{dispatch_id}"
+            ));
+        }
+        if file.tasks[task_index].status != TaskStatus::Dispatched {
+            return Err("任务当前不在 dispatched 状态".to_string());
+        }
+        file.dispatches[dispatch_index].outcome = Some(outcome);
+        {
+            let task = &mut file.tasks[task_index];
+            match outcome {
+                DispatchOutcome::Succeeded => {
+                    task.consecutive_failures = 0;
+                    task.status = TaskStatus::Completed;
+                    task.result = result;
+                    task.failure_reason = None;
+                    task.blocked_reason = None;
+                    task.updated_at = now.to_string();
+                }
+                DispatchOutcome::Failed => {
+                    apply_failure(task, now, Some("worker_done_failed".to_string()));
+                }
             }
         }
-        Ok(task.clone())
+        // Build the wake inside the same mutation so completion and wake are
+        // persisted together (FR-027).
+        let requested_wake = {
+            let task = &file.tasks[task_index];
+            make_wake(task)
+        };
+        let wake = match requested_wake {
+            Some(message) => {
+                if let Some(existing) = file
+                    .messages
+                    .iter()
+                    .find(|existing| existing.message_id == message.message_id)
+                    .cloned()
+                {
+                    Some(existing)
+                } else {
+                    let mut message = message;
+                    message.revision = 0;
+                    file.messages.push(message.clone());
+                    Some(message)
+                }
+            }
+            None => None,
+        };
+        Ok(CompletionReport {
+            task: file.tasks[task_index].clone(),
+            wake,
+            replayed: false,
+        })
     })
+}
+
+fn find_wake_message(messages: &[Message], task_id: &str, dispatch_id: &str) -> Option<Message> {
+    let id = format!("wake-{task_id}-{dispatch_id}");
+    messages
+        .iter()
+        .find(|message| message.message_id == id)
+        .cloned()
 }
 
 /// Settles a dispatched turn that ended without `worker_done`. Exited or
@@ -891,35 +1123,51 @@ pub fn claim_wake(
     if mode != "prompt" && mode != "queued" {
         return Err("wake 投递模式只能是 prompt 或 queued".to_string());
     }
+    let now_epoch = now.parse::<u64>().unwrap_or(0);
     let parent_exists = |parent: &str| {
         crate::thread_store::load(root)
             .map(|file| file.threads.iter().any(|thread| thread.thread_id == parent))
             .unwrap_or(false)
     };
     mutate(root, |file| {
-        let Some(message) = file.messages.iter_mut().find(|message| {
+        let Some(index) = file.messages.iter().position(|message| {
             message.message_id == message_id && is_deliverable_message_kind(&message.kind)
         }) else {
             return Ok(None);
         };
-        if message.delivery_state.as_deref() != Some("pending") {
-            return Ok(None);
+        match file.messages[index].delivery_state.as_deref() {
+            Some("pending") => {}
+            Some(current) if current.starts_with("claimed:") => {
+                // FR-030 (audit 2026-12-28 A4): a claim older than the lease
+                // may be re-claimed (crash recovery); a live claim is kept.
+                let stale = file
+                    .claims
+                    .get(message_id)
+                    .copied()
+                    .is_none_or(|at| now_epoch.saturating_sub(at) >= CLAIM_LEASE_SECS);
+                if !stale {
+                    return Ok(None);
+                }
+            }
+            _ => return Ok(None),
         }
-        if let Some(parent) = message.parent_thread_id.as_deref() {
-            if !parent_exists(parent) {
-                message.delivery_state = Some("query_only".to_string());
+        if let Some(parent) = file.messages[index].parent_thread_id.clone() {
+            if !parent_exists(&parent) {
+                file.messages[index].delivery_state = Some("query_only".to_string());
+                file.claims.remove(message_id);
                 return Ok(None);
             }
         }
-        let attempts = message.delivery_attempts.unwrap_or(0);
+        let attempts = file.messages[index].delivery_attempts.unwrap_or(0);
         if attempts >= MAX_WAKE_DELIVERY_ATTEMPTS {
-            message.delivery_state = Some("failed".to_string());
+            file.messages[index].delivery_state = Some("failed".to_string());
+            file.claims.remove(message_id);
             return Ok(None);
         }
-        message.delivery_attempts = Some(attempts + 1);
-        message.delivery_state = Some(format!("claimed:{mode}"));
-        let _ = now;
-        Ok(Some(message.clone()))
+        file.messages[index].delivery_attempts = Some(attempts + 1);
+        file.messages[index].delivery_state = Some(format!("claimed:{mode}"));
+        file.claims.insert(message_id.to_string(), now_epoch);
+        Ok(Some(file.messages[index].clone()))
     })
 }
 
@@ -938,24 +1186,26 @@ pub fn ack_wake(
         return Err("wake 状态不合法".to_string());
     }
     mutate(root, |file| {
-        let Some(message) = file.messages.iter_mut().find(|message| {
+        let Some(index) = file.messages.iter().position(|message| {
             message.message_id == message_id && is_deliverable_message_kind(&message.kind)
         }) else {
             return Ok(None);
         };
-        if message
+        // Only a claimed message can be acknowledged (audit A4): a terminal or
+        // queued message must never be moved back to pending or rewritten.
+        if file.messages[index]
             .delivery_state
             .as_deref()
             .is_none_or(|value| !value.starts_with("claimed:"))
-            && state != "pending"
         {
             return Ok(None);
         }
-        message.delivery_state = Some(state.to_string());
+        file.messages[index].delivery_state = Some(state.to_string());
+        file.claims.remove(message_id);
         if matches!(state, "queued" | "delivered") {
-            message.delivered_at = Some(now.to_string());
+            file.messages[index].delivered_at = Some(now.to_string());
         }
-        Ok(Some(message.clone()))
+        Ok(Some(file.messages[index].clone()))
     })
 }
 
@@ -969,6 +1219,7 @@ pub fn claim_dispatch(
     dispatch_id: &str,
     now: &str,
 ) -> Result<Option<Dispatch>, String> {
+    let now_epoch = now.parse::<u64>().unwrap_or(0);
     mutate(root, |file| {
         let Some(dispatch_index) = file
             .dispatches
@@ -991,24 +1242,36 @@ pub fn claim_dispatch(
                 return Ok(None);
             }
             match dispatch.delivery_state.as_deref() {
-                Some("claimed") | Some("delivered") | Some("failed") => return Ok(None),
+                Some("delivered") | Some("failed") => return Ok(None),
+                Some("claimed") => {
+                    // FR-030 (audit 2026-12-28 A4): reclaim a stale lease.
+                    let stale = file
+                        .claims
+                        .get(dispatch_id)
+                        .copied()
+                        .is_none_or(|at| now_epoch.saturating_sub(at) >= CLAIM_LEASE_SECS);
+                    if !stale {
+                        return Ok(None);
+                    }
+                }
                 _ => {}
             }
         }
         let attempts = file.dispatches[dispatch_index]
             .delivery_attempts
             .unwrap_or(0);
-        let dispatch = &mut file.dispatches[dispatch_index];
         if attempts >= MAX_DISPATCH_DELIVERY_ATTEMPTS {
-            dispatch.delivery_state = Some("failed".to_string());
-            dispatch.outcome = Some(DispatchOutcome::Failed);
+            file.dispatches[dispatch_index].delivery_state = Some("failed".to_string());
+            file.dispatches[dispatch_index].outcome = Some(DispatchOutcome::Failed);
+            file.claims.remove(dispatch_id);
             let task = &mut file.tasks[task_index];
             apply_failure(task, now, Some("dispatch_delivery_failed".to_string()));
             return Ok(None);
         }
-        dispatch.delivery_attempts = Some(attempts + 1);
-        dispatch.delivery_state = Some("claimed".to_string());
-        Ok(Some(dispatch.clone()))
+        file.dispatches[dispatch_index].delivery_attempts = Some(attempts + 1);
+        file.dispatches[dispatch_index].delivery_state = Some("claimed".to_string());
+        file.claims.insert(dispatch_id.to_string(), now_epoch);
+        Ok(Some(file.dispatches[dispatch_index].clone()))
     })
 }
 
@@ -1023,18 +1286,21 @@ pub fn ack_dispatch(
         return Err("dispatch 投递状态不合法".to_string());
     }
     mutate(root, |file| {
-        let Some(dispatch) = file
+        let Some(index) = file
             .dispatches
-            .iter_mut()
-            .find(|dispatch| dispatch.dispatch_id == dispatch_id)
+            .iter()
+            .position(|dispatch| dispatch.dispatch_id == dispatch_id)
         else {
             return Ok(None);
         };
-        if dispatch.delivery_state.as_deref() != Some("claimed") && state != "pending" {
+        // Only a claimed dispatch can be acknowledged; delivered/failed are
+        // terminal and cannot be regressed to pending (audit A4).
+        if file.dispatches[index].delivery_state.as_deref() != Some("claimed") {
             return Ok(None);
         }
-        dispatch.delivery_state = Some(state.to_string());
-        Ok(Some(dispatch.clone()))
+        file.dispatches[index].delivery_state = Some(state.to_string());
+        file.claims.remove(dispatch_id);
+        Ok(Some(file.dispatches[index].clone()))
     })
 }
 
@@ -1106,20 +1372,65 @@ pub fn answer_message(
         return Err("回答与回答者不能为空".to_string());
     }
     mutate(root, |file| {
-        let message = file
+        let index = file
             .messages
-            .iter_mut()
-            .find(|message| message.message_id == message_id)
+            .iter()
+            .position(|message| message.message_id == message_id)
             .ok_or_else(|| format!("消息不存在：{message_id}"))?;
-        if let Some(existing) = message.answer.as_deref() {
+        if let Some(existing) = file.messages[index].answer.as_deref() {
             if existing == answer {
-                return Ok(message.clone());
+                return Ok(file.messages[index].clone());
             }
             return Err("answer_conflict".to_string());
         }
-        message.answer = Some(answer.to_string());
-        message.answered_by = Some(answered_by.to_string());
-        Ok(message.clone())
+        file.messages[index].answer = Some(answer.to_string());
+        file.messages[index].answered_by = Some(answered_by.to_string());
+        let snapshot = file.messages[index].clone();
+        // FR-026 (audit 2026-12-28 A1): relay the first answer to the worker
+        // thread as a persisted wake addressed to that thread.
+        let worker_thread = snapshot
+            .dispatch_id
+            .as_deref()
+            .and_then(|dispatch_id| {
+                file.dispatches
+                    .iter()
+                    .find(|dispatch| dispatch.dispatch_id == dispatch_id)
+                    .map(|dispatch| dispatch.thread_id.clone())
+            })
+            .or_else(|| {
+                snapshot
+                    .task_id
+                    .as_deref()
+                    .and_then(|task_id| current_worker_thread(file, task_id))
+            });
+        if let Some(thread_id) = worker_thread {
+            let wake_id = format!("answer-{message_id}");
+            if !file
+                .messages
+                .iter()
+                .any(|message| message.message_id == wake_id)
+            {
+                file.messages.push(Message {
+                    message_id: wake_id,
+                    dispatch_id: snapshot.dispatch_id.clone(),
+                    task_id: snapshot.task_id.clone(),
+                    kind: "wake".to_string(),
+                    body: format!(
+                        "委派任务答复（来源：{answered_by}；消息 {message_id}；问题摘要：{}）\n> {}",
+                        short_quote(&snapshot.body, 200),
+                        answer
+                    ),
+                    answer: None,
+                    answered_by: None,
+                    parent_thread_id: Some(thread_id),
+                    delivery_state: Some("pending".to_string()),
+                    delivery_attempts: None,
+                    delivered_at: None,
+                    revision: 0,
+                });
+            }
+        }
+        Ok(snapshot)
     })
 }
 
@@ -1164,24 +1475,87 @@ pub fn resolve_gate(
         return Err("决议与回答者不能为空".to_string());
     }
     mutate(root, |file| {
-        let gate = file
+        let index = file
             .gates
-            .iter_mut()
-            .find(|gate| gate.gate_id == gate_id)
+            .iter()
+            .position(|gate| gate.gate_id == gate_id)
             .ok_or_else(|| format!("决策门不存在：{gate_id}"))?;
-        if let Some(existing) = gate.resolution.as_deref() {
+        if let Some(existing) = file.gates[index].resolution.as_deref() {
             if existing == answer {
-                return Ok(gate.clone());
+                return Ok(file.gates[index].clone());
             }
             return Err("answer_conflict".to_string());
         }
-        if !gate.options.is_empty() && !gate.options.iter().any(|option| option == answer) {
+        if !file.gates[index].options.is_empty()
+            && !file.gates[index]
+                .options
+                .iter()
+                .any(|option| option == answer)
+        {
             return Err("决议不在选项中".to_string());
         }
-        gate.resolution = Some(answer.to_string());
-        gate.answered_by = Some(answered_by.to_string());
-        Ok(gate.clone())
+        file.gates[index].resolution = Some(answer.to_string());
+        file.gates[index].answered_by = Some(answered_by.to_string());
+        let snapshot = file.gates[index].clone();
+        // FR-026 (audit 2026-12-28 A1): relay the first resolution to the
+        // worker thread as a persisted wake addressed to that thread.
+        if let Some(thread_id) = current_worker_thread(file, &snapshot.task_id) {
+            let wake_id = format!("gate-answer-{gate_id}");
+            if !file
+                .messages
+                .iter()
+                .any(|message| message.message_id == wake_id)
+            {
+                file.messages.push(Message {
+                    message_id: wake_id,
+                    dispatch_id: None,
+                    task_id: Some(snapshot.task_id.clone()),
+                    kind: "wake".to_string(),
+                    body: format!(
+                        "委派任务决策门决议（来源：{answered_by}；决策门 {gate_id}；问题摘要：{}）\n> {}",
+                        short_quote(&snapshot.question, 200),
+                        answer
+                    ),
+                    answer: None,
+                    answered_by: None,
+                    parent_thread_id: Some(thread_id),
+                    delivery_state: Some("pending".to_string()),
+                    delivery_attempts: None,
+                    delivered_at: None,
+                    revision: 0,
+                });
+            }
+        }
+        Ok(snapshot)
     })
+}
+
+/// Thread currently responsible for a task (current dispatch, else the latest
+/// dispatch), used as the target of answer/gate wake relays (FR-026).
+fn current_worker_thread(file: &OrchestrationFile, task_id: &str) -> Option<String> {
+    let task = file.tasks.iter().find(|task| task.task_id == task_id)?;
+    if let Some(dispatch_id) = task.current_dispatch_id.as_deref() {
+        if let Some(dispatch) = file
+            .dispatches
+            .iter()
+            .find(|dispatch| dispatch.dispatch_id == dispatch_id)
+        {
+            return Some(dispatch.thread_id.clone());
+        }
+    }
+    file.dispatches
+        .iter()
+        .rev()
+        .find(|dispatch| dispatch.task_id == task_id)
+        .map(|dispatch| dispatch.thread_id.clone())
+}
+
+fn short_quote(value: &str, max_chars: usize) -> String {
+    let mut text: String = value.chars().take(max_chars).collect();
+    if value.chars().count() > max_chars {
+        text.push('…');
+    }
+    text
 }
 
 #[tauri::command]
@@ -1710,7 +2084,7 @@ mod tests {
     }
 
     #[test]
-    fn task_moves_pending_ready_dispatched_completed_and_rejects_stale_duplicate_reports() {
+    fn task_moves_pending_ready_dispatched_completed_and_replays_duplicate_reports() {
         let root = temp_root("lifecycle");
         let task = create_task(&root, "t1", "do work", Some("parent".to_string()), "1").unwrap();
         assert_eq!(task.status, TaskStatus::Pending);
@@ -1734,10 +2108,12 @@ mod tests {
         assert_eq!(task.status, TaskStatus::Completed);
         assert_eq!(task.result.as_deref(), Some("done"));
 
-        // Duplicate report and mismatched pair are rejected.
-        assert!(
-            complete_dispatch(&root, "t1", "d1", DispatchOutcome::Succeeded, None, "5").is_err()
-        );
+        // A duplicate report is an idempotent replay of the first result; a
+        // mismatched pair is still rejected.
+        let replay =
+            complete_dispatch(&root, "t1", "d1", DispatchOutcome::Succeeded, None, "5").unwrap();
+        assert_eq!(replay.status, TaskStatus::Completed);
+        assert_eq!(replay.result.as_deref(), Some("done"));
         assert!(
             complete_dispatch(&root, "t2", "d1", DispatchOutcome::Succeeded, None, "5").is_err()
         );
@@ -1745,6 +2121,95 @@ mod tests {
         let file = load(&root).unwrap();
         assert_eq!(file.tasks.len(), 1);
         assert_eq!(file.dispatches.len(), 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Audit 2026-12-28 FR-025: failed orchestration edits must not persist or
+    /// advance the revision; only successful edits save and bump revision.
+    #[test]
+    fn failed_mutations_do_not_persist_or_advance_revision() {
+        let root = temp_root("failed-mutations");
+        create_task(&root, "t1", "work", None, "1").unwrap();
+        mark_ready(&root, "t1", "2").unwrap();
+        dispatch_task(
+            &root,
+            "d1",
+            "t1",
+            "backend-a",
+            "thread-1",
+            "key-1",
+            None,
+            None,
+            "3",
+        )
+        .unwrap();
+        let before = load(&root).unwrap();
+        assert_eq!(before.tasks[0].status, TaskStatus::Dispatched);
+        assert!(before.revision > 0);
+
+        // mark_ready on a dispatched task is a business error.
+        let error = mark_ready(&root, "t1", "4").unwrap_err();
+        assert!(error.contains("不能转为 ready"), "{error}");
+        assert_eq!(load(&root).unwrap(), before);
+
+        // Duplicate dispatch identity / task identity are business errors.
+        let error = dispatch_task(
+            &root,
+            "d1",
+            "t1",
+            "backend-a",
+            "thread-1",
+            "key-2",
+            None,
+            None,
+            "5",
+        )
+        .unwrap_err();
+        assert!(error.contains("重复的 dispatchId"), "{error}");
+        assert_eq!(load(&root).unwrap(), before);
+
+        let error = create_dispatched_task(
+            &root,
+            "t9",
+            "spec",
+            None,
+            None,
+            vec![],
+            "d1",
+            "backend-a",
+            "thread-9",
+            "key-9",
+            None,
+            None,
+            "6",
+        )
+        .unwrap_err();
+        assert!(error.contains("重复的 dispatchId"), "{error}");
+        assert_eq!(load(&root).unwrap(), before);
+
+        let error = create_task(&root, "t1", "again", None, "7").unwrap_err();
+        assert!(error.contains("任务已存在"), "{error}");
+        assert_eq!(load(&root).unwrap(), before);
+
+        let error = resolve_gate(&root, "missing-gate", "yes", "user").unwrap_err();
+        assert!(error.contains("决策门不存在"), "{error}");
+        assert_eq!(load(&root).unwrap(), before);
+
+        // A successful edit still persists and advances the global revision.
+        let done = complete_dispatch(
+            &root,
+            "t1",
+            "d1",
+            DispatchOutcome::Succeeded,
+            Some("done".to_string()),
+            "8",
+        )
+        .unwrap();
+        assert_eq!(done.status, TaskStatus::Completed);
+        let after = load(&root).unwrap();
+        assert!(after.revision > before.revision);
+        assert_eq!(after.tasks[0].status, TaskStatus::Completed);
+        assert!(after.tasks[0].revision > before.tasks[0].revision);
         fs::remove_dir_all(root).ok();
     }
 
@@ -2195,5 +2660,413 @@ mod tests {
         fs::write(&path, vec![b' '; MAX_BYTES + 1]).unwrap();
         assert!(load(&root).is_err());
         fs::remove_dir_all(root).ok();
+    }
+
+    fn wake_message(task_id: &str, dispatch_id: &str, parent: Option<&str>) -> Message {
+        Message {
+            message_id: format!("wake-{task_id}-{dispatch_id}"),
+            dispatch_id: Some(dispatch_id.to_string()),
+            task_id: Some(task_id.to_string()),
+            kind: "wake".to_string(),
+            body: format!("done {task_id}/{dispatch_id}"),
+            answer: None,
+            answered_by: None,
+            parent_thread_id: parent.map(str::to_string),
+            delivery_state: Some("pending".to_string()),
+            delivery_attempts: None,
+            delivered_at: None,
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn worker_done_and_wake_are_written_atomically_and_replay_is_idempotent() {
+        let root = temp_root("worker-done-wake");
+        let _ = create_dispatched_task(
+            &root,
+            "t1",
+            "spec",
+            Some("parent-1".to_string()),
+            None,
+            vec![],
+            "d1",
+            "backend-a",
+            "worker-1",
+            "key-1",
+            None,
+            None,
+            "1",
+        )
+        .unwrap();
+        let report = complete_dispatch_with_wake(
+            &root,
+            "t1",
+            "d1",
+            DispatchOutcome::Succeeded,
+            Some("done".to_string()),
+            "2",
+            |task| Some(wake_message("t1", "d1", task.parent_thread_id.as_deref())),
+        )
+        .unwrap();
+        assert!(!report.replayed);
+        assert_eq!(report.task.status, TaskStatus::Completed);
+        assert_eq!(
+            report.wake.as_ref().map(|m| m.message_id.as_str()),
+            Some("wake-t1-d1")
+        );
+        let loaded = load(&root).unwrap();
+        assert_eq!(loaded.tasks[0].status, TaskStatus::Completed);
+        assert_eq!(
+            loaded.dispatches[0].outcome,
+            Some(DispatchOutcome::Succeeded)
+        );
+        assert_eq!(loaded.messages.len(), 1);
+        assert_eq!(
+            loaded.messages[0].delivery_state.as_deref(),
+            Some("pending")
+        );
+        assert_eq!(
+            loaded.messages[0].parent_thread_id.as_deref(),
+            Some("parent-1")
+        );
+
+        // A replay (even with a conflicting outcome) returns the first result
+        // and never appends a second wake.
+        let replay = complete_dispatch_with_wake(
+            &root,
+            "t1",
+            "d1",
+            DispatchOutcome::Failed,
+            Some("different".to_string()),
+            "3",
+            |task| Some(wake_message("t1", "d1", task.parent_thread_id.as_deref())),
+        )
+        .unwrap();
+        assert!(replay.replayed);
+        assert_eq!(replay.task.status, TaskStatus::Completed);
+        assert_eq!(
+            replay.wake.as_ref().map(|m| m.message_id.as_str()),
+            Some("wake-t1-d1")
+        );
+        let after = load(&root).unwrap();
+        assert_eq!(after.messages.len(), 1);
+        assert_eq!(after.tasks[0].status, TaskStatus::Completed);
+        assert_eq!(
+            after.dispatches[0].outcome,
+            Some(DispatchOutcome::Succeeded)
+        );
+
+        assert!(complete_dispatch_with_wake(
+            &root,
+            "t1",
+            "missing",
+            DispatchOutcome::Succeeded,
+            None,
+            "4",
+            |_| None,
+        )
+        .is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn answers_and_gate_resolutions_create_pending_wakes_for_the_worker() {
+        let root = temp_root("answer-relay");
+        let _ = create_dispatched_task(
+            &root,
+            "t1",
+            "spec",
+            Some("parent-1".to_string()),
+            None,
+            vec![],
+            "d1",
+            "backend-a",
+            "worker-1",
+            "key-1",
+            None,
+            None,
+            "1",
+        )
+        .unwrap();
+        record_message(
+            &root,
+            Message {
+                message_id: "ask-1".to_string(),
+                dispatch_id: Some("d1".to_string()),
+                task_id: Some("t1".to_string()),
+                kind: "ask".to_string(),
+                body: "Which file?".to_string(),
+                answer: None,
+                answered_by: None,
+                parent_thread_id: Some("parent-1".to_string()),
+                delivery_state: None,
+                delivery_attempts: None,
+                delivered_at: None,
+                revision: 0,
+            },
+        )
+        .unwrap();
+        answer_message(&root, "ask-1", "src/main.rs", "user").unwrap();
+        let loaded = load(&root).unwrap();
+        let wake = loaded
+            .messages
+            .iter()
+            .find(|m| m.message_id == "answer-ask-1")
+            .expect("answer wake");
+        assert_eq!(wake.kind, "wake");
+        assert_eq!(wake.parent_thread_id.as_deref(), Some("worker-1"));
+        assert_eq!(wake.delivery_state.as_deref(), Some("pending"));
+        assert!(wake.body.contains("src/main.rs"), "{}", wake.body);
+        assert!(wake.body.contains("user"), "{}", wake.body);
+
+        answer_message(&root, "ask-1", "src/main.rs", "user").unwrap();
+        assert!(answer_message(&root, "ask-1", "other", "user")
+            .unwrap_err()
+            .contains("answer_conflict"));
+        assert_eq!(
+            load(&root)
+                .unwrap()
+                .messages
+                .iter()
+                .filter(|m| m.message_id == "answer-ask-1")
+                .count(),
+            1
+        );
+
+        create_gate(
+            &root,
+            Gate {
+                gate_id: "g1".to_string(),
+                task_id: "t1".to_string(),
+                question: "Ship it?".to_string(),
+                options: vec!["yes".to_string(), "no".to_string()],
+                resolution: None,
+                answered_by: None,
+                revision: 0,
+            },
+        )
+        .unwrap();
+        resolve_gate(&root, "g1", "yes", "user").unwrap();
+        let loaded = load(&root).unwrap();
+        let gate_wake = loaded
+            .messages
+            .iter()
+            .find(|m| m.message_id == "gate-answer-g1")
+            .expect("gate wake");
+        assert_eq!(gate_wake.kind, "wake");
+        assert_eq!(gate_wake.parent_thread_id.as_deref(), Some("worker-1"));
+        assert_eq!(gate_wake.delivery_state.as_deref(), Some("pending"));
+        assert!(gate_wake.body.contains("yes"), "{}", gate_wake.body);
+        resolve_gate(&root, "g1", "yes", "user").unwrap();
+        assert!(resolve_gate(&root, "g1", "no", "user")
+            .unwrap_err()
+            .contains("answer_conflict"));
+        assert_eq!(
+            load(&root)
+                .unwrap()
+                .messages
+                .iter()
+                .filter(|m| m.message_id == "gate-answer-g1")
+                .count(),
+            1
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn stale_claims_are_reclaimed_and_terminal_acks_cannot_regress() {
+        let root = temp_root("claims-lease");
+        let parent = crate::thread_store::SiduoThread {
+            thread_id: "p1".to_string(),
+            backend_id: "bundled".to_string(),
+            acp_session_id: Some("s1".to_string()),
+            workspace: "C:\\work".to_string(),
+            workspace_scope: "local".to_string(),
+            host_id: "local".to_string(),
+            title: "Parent".to_string(),
+            relation: crate::thread_store::ThreadRelation::Main,
+            parent_thread_id: None,
+            permission_mode: None,
+            isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+            handoff: None,
+            created_at: "1".to_string(),
+            updated_at: "1".to_string(),
+        };
+        crate::thread_store::upsert(&root, parent).unwrap();
+        let wake = Message {
+            message_id: "w1".to_string(),
+            dispatch_id: Some("d1".to_string()),
+            task_id: Some("t1".to_string()),
+            kind: "wake".to_string(),
+            body: "done".to_string(),
+            answer: None,
+            answered_by: None,
+            parent_thread_id: Some("p1".to_string()),
+            delivery_state: Some("pending".to_string()),
+            delivery_attempts: None,
+            delivered_at: None,
+            revision: 0,
+        };
+        record_message(&root, wake).unwrap();
+        let first = claim_wake(&root, "w1", "prompt", "100").unwrap().unwrap();
+        assert_eq!(first.delivery_attempts, Some(1));
+        assert_eq!(load(&root).unwrap().claims.get("w1"), Some(&100));
+        // A live lease cannot be re-claimed.
+        assert!(claim_wake(&root, "w1", "queued", "150").unwrap().is_none());
+        // A stale lease can be reclaimed and counts another attempt.
+        let reclaimed = claim_wake(&root, "w1", "queued", &(100 + CLAIM_LEASE_SECS).to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(reclaimed.delivery_attempts, Some(2));
+        let delivered = ack_wake(&root, "w1", "delivered", "230").unwrap().unwrap();
+        assert_eq!(delivered.delivery_state.as_deref(), Some("delivered"));
+        assert!(!load(&root).unwrap().claims.contains_key("w1"));
+        // Terminal states cannot be regressed via an ack.
+        assert!(ack_wake(&root, "w1", "pending", "231").unwrap().is_none());
+        assert!(claim_wake(&root, "w1", "prompt", "500").unwrap().is_none());
+        assert_eq!(
+            load(&root)
+                .unwrap()
+                .messages
+                .iter()
+                .find(|m| m.message_id == "w1")
+                .unwrap()
+                .delivery_state
+                .as_deref(),
+            Some("delivered")
+        );
+
+        // Dispatch delivery claims follow the same lease/ack rules.
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        mark_ready(&root, "t1", "2").unwrap();
+        dispatch_task(
+            &root, "d1", "t1", "codex", "child1", "key-1", None, None, "3",
+        )
+        .unwrap();
+        let claimed = claim_dispatch(&root, "d1", "100").unwrap().unwrap();
+        assert_eq!(claimed.delivery_attempts, Some(1));
+        assert!(claim_dispatch(&root, "d1", "150").unwrap().is_none());
+        let reclaimed = claim_dispatch(&root, "d1", &(100 + CLAIM_LEASE_SECS).to_string())
+            .unwrap()
+            .unwrap();
+        assert_eq!(reclaimed.delivery_attempts, Some(2));
+        ack_dispatch(&root, "d1", "delivered").unwrap().unwrap();
+        assert!(ack_dispatch(&root, "d1", "pending").unwrap().is_none());
+        assert!(claim_dispatch(&root, "d1", "500").unwrap().is_none());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn delegation_limits_are_enforced_inside_the_task_mutation() {
+        let root = temp_root("limits-in-lock");
+        let limits = DelegateLimits {
+            max_children: 1,
+            max_depth: 2,
+            max_concurrency: 1,
+        };
+        create_dispatched_task_limited(
+            &root,
+            "t1",
+            "work",
+            Some("p1".to_string()),
+            None,
+            vec![],
+            "d1",
+            "backend-a",
+            "w1",
+            "k1",
+            None,
+            None,
+            "1",
+            &limits,
+        )
+        .unwrap();
+        let before = load(&root).unwrap();
+        let error = create_dispatched_task_limited(
+            &root,
+            "t2",
+            "work",
+            Some("p1".to_string()),
+            None,
+            vec![],
+            "d2",
+            "backend-a",
+            "w2",
+            "k2",
+            None,
+            None,
+            "2",
+            &limits,
+        )
+        .unwrap_err();
+        assert!(error.contains("子线程数量上限"), "{error}");
+        // A rejected create persists nothing and advances no revision.
+        assert_eq!(load(&root).unwrap(), before);
+
+        // Finishing the active child frees a child slot.
+        complete_dispatch(&root, "t1", "d1", DispatchOutcome::Succeeded, None, "3").unwrap();
+        create_dispatched_task_limited(
+            &root,
+            "t2",
+            "work",
+            Some("p1".to_string()),
+            None,
+            vec![],
+            "d2",
+            "backend-a",
+            "w2",
+            "k2",
+            None,
+            None,
+            "4",
+            &limits,
+        )
+        .unwrap();
+
+        // Concurrency is counted separately (max_children 2, max_concurrency 1).
+        let root2 = temp_root("limits-concurrency");
+        let limits2 = DelegateLimits {
+            max_children: 2,
+            max_depth: 2,
+            max_concurrency: 1,
+        };
+        create_dispatched_task_limited(
+            &root2,
+            "u1",
+            "work",
+            Some("p2".to_string()),
+            None,
+            vec![],
+            "e1",
+            "backend-a",
+            "x1",
+            "m1",
+            None,
+            None,
+            "1",
+            &limits2,
+        )
+        .unwrap();
+        let error = create_dispatched_task_limited(
+            &root2,
+            "u2",
+            "work",
+            Some("p2".to_string()),
+            None,
+            vec![],
+            "e2",
+            "backend-a",
+            "x2",
+            "m2",
+            None,
+            None,
+            "2",
+            &limits2,
+        )
+        .unwrap_err();
+        assert!(error.contains("并发委派上限"), "{error}");
+        assert_eq!(load(&root2).unwrap().tasks.len(), 1);
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(root2).ok();
     }
 }

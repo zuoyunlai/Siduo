@@ -32,7 +32,7 @@
 ## 功能需求
 
 - **FR-001**：账本任务必须支持可选的简报路径；有简报时提供“查看简报”，读取并显示文本，可收起；读取失败显示错误。
-- **FR-002**：任务同时有 base 与 head 时必须提供“生成审查包”，在 `.siduo/sdd/reviews/` 写出包含提交、变更统计与差异的 Markdown。
+- **FR-002**：任务同时有 base 与 head 时必须提供“生成审查包”，在 `.siduo/sdd/reviews/` 写出包含提交、变更统计与差异的 Markdown；生成审查包与验收单必须在已信任工作区执行（`require_trusted`），且 git 读取不得触发仓库配置的外部程序（`log.showSignature`/`gpg.program`、textconv、ext-diff）。
 - **FR-003**：生成完成后必须显示相对路径；diff 超过上限时截断并显示已截断提示。
 - **FR-004**：任务 id 中非 `[A-Za-z0-9._-]` 的字符必须替换为 `-`，空 id 变为 `task`，不得逃逸审查目录。
 - **FR-005**：base 与 head 必须为 4 到 40 位十六进制；以 `-` 开头或含 `..` 的引用必须在运行 git 前拒绝。
@@ -68,6 +68,7 @@
 - **AC-015**（NFR-003）：指纹段包含 SHA-256、应用版本、后端、模型与生成时间；正文（含模型名）变化后指纹随之变化。
 - **AC-016**（NFR-004）：超过 12000 字符的简报按字符边界截断并追加标记；结果 `bytes` 等于文件长度；超过 512 KiB 的正文被截断并标注。
 - **AC-017**（FR-013）：生成的审查包与验收单结果都带 `artifact`，其 `sha256` 与磁盘文件 SHA-256 一致、`artifactId = artifact:${name}:${sha256}`、`name` 为实际文件名、`mediaType` 为 `text/markdown`；同一任务内容变化后再次生成得到新 `artifactId` 且 `supersedes` 指向上一版 id；首次生成省略 `supersedes`；文件正文与既有 `path/bytes/truncated/unverified/fingerprint` 字段不变。
+- **AC-018**（FR-002）：未信任工作区调用 `write_review_package` / `write_acceptance_sheet` 被拒；仓库 `.git/config` 设置 `log.showSignature=true` + `gpg.program` 或 `.gitattributes` 配置 textconv 驱动时，生成审查包/验收单不执行探测程序（marker 不生成），正文仍包含提交、变更统计与差异。
 
 ## 成功标准
 

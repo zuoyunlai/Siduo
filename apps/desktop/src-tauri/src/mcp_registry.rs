@@ -301,6 +301,20 @@ pub fn upsert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryF
     let grants_file = grants_path(root);
     crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
         let mut file = load_registry(root)?;
+        // Server names are the bridge's lookup key per host; a duplicate name
+        // would make credential injection ambiguous. New entries and renames
+        // are rejected here; historical duplicates stay untouched on disk and
+        // fail closed at resolution time (FR-024).
+        if file.entries.iter().any(|existing| {
+            existing.host_id == entry.host_id
+                && existing.server_id != entry.server_id
+                && existing.name == entry.name
+        }) {
+            return Err(format!(
+                "同一 host 下 MCP 服务器名称必须唯一：{}",
+                entry.name
+            ));
+        }
         let mut revoke_grants = false;
         if let Some(existing) = file.entries.iter_mut().find(|existing| {
             existing.host_id == entry.host_id && existing.server_id == entry.server_id
@@ -1141,6 +1155,61 @@ mod tests {
         // Oversized file is rejected.
         fs::write(registry_path(&root), vec![b' '; MAX_BYTES + 1]).unwrap();
         assert!(load_registry(&root).is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_duplicate_server_names_on_the_same_host_but_allows_other_hosts() {
+        let root = temp_root("unique-name");
+        upsert_entry(&root, entry("files", "npx")).unwrap();
+
+        // Another server id with the same name on the same host is rejected.
+        let mut duplicate = entry("files-other", "npx");
+        let error = upsert_entry(&root, duplicate.clone()).unwrap_err();
+        assert!(error.contains("唯一"), "{error}");
+        assert!(error.contains("Files"), "{error}");
+        assert_eq!(load_registry(&root).unwrap().entries.len(), 1);
+
+        // A distinct name on the same host is accepted.
+        duplicate.name = "Other".to_string();
+        upsert_entry(&root, duplicate.clone()).unwrap();
+        assert_eq!(load_registry(&root).unwrap().entries.len(), 2);
+
+        // Renaming the second entry onto the first entry's name is rejected.
+        duplicate.name = "Files".to_string();
+        let error = upsert_entry(&root, duplicate).unwrap_err();
+        assert!(error.contains("唯一"), "{error}");
+        let stored = load_registry(&root).unwrap();
+        assert_eq!(
+            stored
+                .entries
+                .iter()
+                .find(|item| item.server_id == "files-other")
+                .unwrap()
+                .name,
+            "Other"
+        );
+
+        // Updating the same entry in place keeps its name.
+        let mut same = entry("files", "npx");
+        same.status = "needs-sign-in".to_string();
+        upsert_entry(&root, same).unwrap();
+        assert_eq!(
+            load_registry(&root)
+                .unwrap()
+                .entries
+                .iter()
+                .find(|item| item.server_id == "files")
+                .unwrap()
+                .status,
+            "needs-sign-in"
+        );
+
+        // The same name on a different host is allowed.
+        let mut remote = entry("files-remote", "npx");
+        remote.host_id = "remote-box".to_string();
+        upsert_entry(&root, remote).unwrap();
+        assert_eq!(load_registry(&root).unwrap().entries.len(), 3);
         fs::remove_dir_all(root).ok();
     }
 }
