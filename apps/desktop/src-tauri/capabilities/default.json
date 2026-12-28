@@ -223,6 +223,7 @@
     "allow-terminal-backend-stop",
     "allow-terminal-backend-start-saved",
     "allow-terminal-backend-status",
+    "allow-native-skill-targets",
     "allow-native-skill-scope",
     "allow-native-skill-list",
     "allow-native-skill-create",

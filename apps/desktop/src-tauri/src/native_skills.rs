@@ -5,6 +5,7 @@
 //! This is deliberately a filesystem layer, not a reimplementation of goose's
 //! `sources/*` protocol: the backend loads its own native `SKILL.md` files.
 
+use crate::fsutil::{is_directory_metadata, is_link_like, is_regular_file, is_reparse_metadata};
 use crate::goose::BackendState;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -21,36 +22,11 @@ const MAX_SUPPORTING_FILE_BYTES: usize = 1024 * 1024;
 const MAX_SUPPORTING_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SUPPORTING_DEPTH: usize = 8;
 const SKILL_FILE: &str = "SKILL.md";
-const CLAUDE_CODE_PRESET: &str = "claude-code";
-const CODEX_PRESET: &str = "codex";
-const GEMINI_PRESET: &str = "gemini";
-const QWEN_CODE_PRESET: &str = "qwen-code";
-const KIMI_PRESET: &str = "kimi";
-const QODER_PRESET: &str = "qoder";
-const CODEBUDDY_PRESET: &str = "codebuddy";
-const CLAUDE_SKILLS_DIR: &str = ".claude/skills";
-const CODEX_PROJECT_SKILLS_DIR: &str = ".agents/skills";
-const CODEX_HOME_SKILLS_DIR: &str = ".codex/skills";
-const GEMINI_SKILLS_DIR: &str = ".gemini/skills";
-const QWEN_SKILLS_DIR: &str = ".qwen/skills";
-const KIMI_SKILLS_DIR: &str = ".kimi/skills";
-const QODER_SKILLS_DIR: &str = ".qoder/skills";
-const CODEBUDDY_SKILLS_DIR: &str = ".codebuddy/skills";
 
 /// Presets whose backend natively loads `SKILL.md` from a verified directory
-/// layout. Only presets with a verified target on this host belong here.
+/// layout, derived from the single adapter facts table (FR-035).
 fn host_skill_targets(preset: &str) -> Option<(&'static str, &'static str)> {
-    match preset {
-        CLAUDE_CODE_PRESET => Some((CLAUDE_SKILLS_DIR, CLAUDE_SKILLS_DIR)),
-        CODEX_PRESET => Some((CODEX_PROJECT_SKILLS_DIR, CODEX_HOME_SKILLS_DIR)),
-        GEMINI_PRESET => Some((GEMINI_SKILLS_DIR, GEMINI_SKILLS_DIR)),
-        QWEN_CODE_PRESET => Some((QWEN_SKILLS_DIR, QWEN_SKILLS_DIR)),
-        KIMI_PRESET => Some((KIMI_SKILLS_DIR, KIMI_SKILLS_DIR)),
-        QODER_PRESET => Some((QODER_SKILLS_DIR, QODER_SKILLS_DIR)),
-        CODEBUDDY_PRESET => Some((CODEBUDDY_SKILLS_DIR, CODEBUDDY_SKILLS_DIR)),
-        "goose" => Some((".agents/skills", ".agents/skills")),
-        _ => None,
-    }
+    crate::adapter_facts::fact(preset).map(|fact| (fact.project_dir, fact.global_dir))
 }
 
 fn active_host_preset(state: &BackendState) -> Result<Option<&'static str>, String> {
@@ -71,8 +47,24 @@ fn active_host_preset(state: &BackendState) -> Result<Option<&'static str>, Stri
 #[serde(rename_all = "camelCase")]
 pub struct NativeSkillScope {
     pub preset: String,
+    pub display_name: String,
     pub project_dir: String,
     pub global_dir: String,
+}
+
+/// One exported adapter preset: its display name, skill directories and
+/// verified Library projection facts. Derived from `adapter_facts::ADAPTER_FACTS`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSkillTarget {
+    pub preset: String,
+    pub display_name: String,
+    pub project_dir: String,
+    pub global_dir: String,
+    pub projectable: bool,
+    pub projection_dir: Option<String>,
+    pub binding_id: Option<String>,
+    pub native_switch: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -136,96 +128,12 @@ fn default_export_type() -> String {
     "skill".to_string()
 }
 
-#[cfg(windows)]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_type().is_symlink()
-        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
-
-fn is_link_like(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| is_reparse_metadata(&metadata))
-        .unwrap_or(false)
-}
-
-fn is_regular_file(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.is_file() && !is_reparse_metadata(&metadata))
-        .unwrap_or(false)
-}
-
-/// True for an ordinary directory or a directory reparse point (junction /
-/// directory symlink). `FileType::is_dir` is false for link metadata on
-/// Windows, so the directory attribute is checked explicitly before removing
-/// a link entry.
-#[cfg(windows)]
-fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-    metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
-}
-
-#[cfg(not(windows))]
-fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.is_dir()
-}
-
 fn existing_root(base: &Path, relative: &str) -> Result<Option<PathBuf>, String> {
-    let mut current = base.to_path_buf();
-    for part in relative.split(['/', '\\']) {
-        if part.is_empty() {
-            continue;
-        }
-        current = current.join(part);
-        if !current.exists() {
-            return Ok(None);
-        }
-        if is_link_like(&current) {
-            return Err("技能目录位于符号链接或 junction 内，拒绝访问".to_string());
-        }
-        if !current.is_dir() {
-            return Ok(None);
-        }
-    }
-    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
-    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.starts_with(&canonical_base) {
-        return Err("技能目录逃出了允许的根目录".to_string());
-    }
-    Ok(Some(canonical))
+    crate::fsutil::existing_dir_under(base, relative, "技能")
 }
 
 fn ensure_root(base: &Path, relative: &str) -> Result<PathBuf, String> {
-    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
-    let mut current = canonical_base.clone();
-    for part in relative.split(['/', '\\']) {
-        if part.is_empty() {
-            continue;
-        }
-        let next = current.join(part);
-        if next.exists() {
-            if is_link_like(&next) {
-                return Err("技能目录位于符号链接或 junction 内，拒绝访问".to_string());
-            }
-            if !next.is_dir() {
-                return Err("技能目录路径不是文件夹".to_string());
-            }
-        } else {
-            fs::create_dir(&next).map_err(|error| format!("无法创建技能目录：{error}"))?;
-        }
-        current = next.canonicalize().map_err(|error| error.to_string())?;
-        if !current.starts_with(&canonical_base) {
-            return Err("技能目录逃出了允许的根目录".to_string());
-        }
-    }
-    Ok(current)
+    crate::fsutil::ensure_dir_under(base, relative, "技能")
 }
 
 fn workspace_root(workspace: &str) -> Result<PathBuf, String> {
@@ -917,6 +825,31 @@ fn remove_skill_tree_no_follow(dir: &Path) -> Result<(), String> {
     fs::remove_dir(dir).map_err(|error| format!("无法删除技能目录：{error}"))
 }
 
+/// Every backend preset with a Host-managed native skill directory, with its
+/// display name, project/global directories and verified projection facts.
+/// Read-only and workspace-independent, so the UI can label presets before a
+/// workspace is selected.
+#[tauri::command]
+pub fn native_skill_targets() -> Vec<NativeSkillTarget> {
+    crate::adapter_facts::ADAPTER_FACTS
+        .iter()
+        .map(|fact| NativeSkillTarget {
+            preset: fact.preset.to_string(),
+            display_name: fact.display_name.to_string(),
+            project_dir: fact.project_dir.to_string(),
+            global_dir: format!("~/{}", fact.global_dir),
+            projectable: fact.projection.is_some(),
+            projection_dir: fact.projection.map(|_| fact.project_dir.to_string()),
+            binding_id: fact
+                .projection
+                .map(|projection| projection.binding_id.to_string()),
+            native_switch: fact
+                .projection
+                .is_some_and(|projection| projection.native_switch),
+        })
+        .collect()
+}
+
 #[tauri::command]
 pub fn native_skill_scope(
     state: tauri::State<'_, BackendState>,
@@ -927,12 +860,13 @@ pub fn native_skill_scope(
     let Some(preset) = active_host_preset(&state)? else {
         return Ok(None);
     };
-    let (project_dir, global_dir) =
-        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    let fact =
+        crate::adapter_facts::fact(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
     Ok(Some(NativeSkillScope {
         preset: preset.to_string(),
-        project_dir: project_dir.to_string(),
-        global_dir: format!("~/{}", global_dir),
+        display_name: fact.display_name.to_string(),
+        project_dir: fact.project_dir.to_string(),
+        global_dir: format!("~/{}", fact.global_dir),
     }))
 }
 
@@ -1258,38 +1192,71 @@ mod tests {
     #[test]
     fn only_verified_presets_declare_a_host_skill_directory() {
         assert_eq!(
-            host_skill_targets("claude-code"),
-            Some((CLAUDE_SKILLS_DIR, CLAUDE_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("codex"),
-            Some((CODEX_PROJECT_SKILLS_DIR, CODEX_HOME_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("gemini"),
-            Some((GEMINI_SKILLS_DIR, GEMINI_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("qwen-code"),
-            Some((QWEN_SKILLS_DIR, QWEN_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("kimi"),
-            Some((KIMI_SKILLS_DIR, KIMI_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("qoder"),
-            Some((QODER_SKILLS_DIR, QODER_SKILLS_DIR))
-        );
-        assert_eq!(
-            host_skill_targets("codebuddy"),
-            Some((CODEBUDDY_SKILLS_DIR, CODEBUDDY_SKILLS_DIR))
-        );
-        assert_eq!(
             host_skill_targets("goose"),
             Some((".agents/skills", ".agents/skills"))
         );
+        assert_eq!(
+            host_skill_targets("claude-code"),
+            Some((".claude/skills", ".claude/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("codex"),
+            Some((".agents/skills", ".codex/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("gemini"),
+            Some((".gemini/skills", ".gemini/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("qwen-code"),
+            Some((".qwen/skills", ".qwen/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("kimi"),
+            Some((".kimi/skills", ".kimi/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("qoder"),
+            Some((".qoder/skills", ".qoder/skills"))
+        );
+        assert_eq!(
+            host_skill_targets("codebuddy"),
+            Some((".codebuddy/skills", ".codebuddy/skills"))
+        );
         assert_eq!(host_skill_targets("unknown-preset"), None);
+    }
+
+    #[test]
+    fn native_skill_scope_carries_the_display_name_from_the_adapter_table() {
+        // The table is the single source for labels; verify the exported rows
+        // carry a display name for every preset with a native directory.
+        let targets = native_skill_targets();
+        for target in &targets {
+            assert!(!target.display_name.is_empty(), "{}", target.preset);
+            assert!(!target.project_dir.is_empty(), "{}", target.preset);
+            assert!(!target.global_dir.is_empty(), "{}", target.preset);
+            assert!(target.global_dir.starts_with("~/"), "{}", target.preset);
+        }
+        let claude = targets
+            .iter()
+            .find(|target| target.preset == "claude-code")
+            .unwrap();
+        assert_eq!(claude.display_name, "Claude Code");
+        assert!(claude.projectable);
+        assert_eq!(claude.projection_dir.as_deref(), Some(".claude/skills"));
+        assert_eq!(claude.binding_id.as_deref(), Some("claude-code"));
+        let goose = targets
+            .iter()
+            .find(|target| target.preset == "goose")
+            .unwrap();
+        assert_eq!(goose.display_name, "goose");
+        assert_eq!(goose.projection_dir.as_deref(), Some(".agents/skills"));
+        let codex = targets
+            .iter()
+            .find(|target| target.preset == "codex")
+            .unwrap();
+        assert!(!codex.projectable);
+        assert_eq!(codex.projection_dir, None);
     }
 
     #[cfg(windows)]

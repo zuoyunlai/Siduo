@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use url::Url;
 
@@ -506,34 +506,120 @@ async fn post_token(
     parse_token_response(&body, now_secs())
 }
 
-fn store_tokens(host_id: &str, server_id: &str, tokens: &TokenSet) -> Result<(), String> {
-    crate::secrets::set_mcp_oauth(host_id, server_id, "token", &tokens.access_token)?;
-    if let Some(refresh) = tokens.refresh_token.as_deref() {
-        crate::secrets::set_mcp_oauth(host_id, server_id, "refresh", refresh)?;
+/// Every credential kind written for an OAuth MCP server. Sign-out and entry
+/// deletion clear all of them, collecting failures per kind.
+const TOKEN_KINDS: [&str; 7] = [
+    "token",
+    "refresh",
+    "expires_at",
+    "client_id",
+    "client_secret",
+    "token_endpoint",
+    "revocation_endpoint",
+];
+
+/// Restores one credential field to its previous stored value (`None` clears
+/// it). Used only to roll back a partially applied [`store_tokens`].
+fn restore_oauth_value(
+    host_id: &str,
+    server_id: &str,
+    kind: &str,
+    previous: Option<&str>,
+) -> Result<(), String> {
+    match previous {
+        Some(value) => crate::secrets::set_mcp_oauth(host_id, server_id, kind, value),
+        None => crate::secrets::clear_mcp_oauth(host_id, server_id, kind),
     }
-    match tokens.expires_at {
-        Some(expires_at) => crate::secrets::set_mcp_oauth(
-            host_id,
-            server_id,
-            "expires_at",
-            &expires_at.to_string(),
-        )?,
-        None => crate::secrets::clear_mcp_oauth(host_id, server_id, "expires_at")?,
+}
+
+/// Writes a token set without leaving a half-updated triple behind.
+///
+/// Order matters (FR-034): the rotated refresh token first (only when the
+/// response carries one that differs from what is stored), then the access
+/// token, and expiry last. That way a new access token is never written before
+/// its refresh token, and it is never left paired with the old `expires_at`
+/// (which would make a fresh token look expired). Any failure rolls the
+/// already-written fields back to their previous values. Error messages name
+/// only the field/op, never a token value.
+fn store_tokens(host_id: &str, server_id: &str, tokens: &TokenSet) -> Result<(), String> {
+    let previous_token = crate::secrets::get_mcp_oauth(host_id, server_id, "token");
+    let previous_refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh");
+    let rotated_refresh = tokens
+        .refresh_token
+        .as_deref()
+        .filter(|refresh| previous_refresh.as_deref() != Some(*refresh));
+
+    // 1) Rotated refresh token.
+    if let Some(refresh) = rotated_refresh {
+        if let Err(error) = crate::secrets::set_mcp_oauth(host_id, server_id, "refresh", refresh) {
+            // A failed set leaves the previous refresh in place; nothing else
+            // was written, so there is no half-update to undo.
+            return Err(format!("写入 OAuth 刷新令牌失败：{error}"));
+        }
+    }
+
+    // 2) Access token.
+    if let Err(error) =
+        crate::secrets::set_mcp_oauth(host_id, server_id, "token", &tokens.access_token)
+    {
+        let mut message = format!("写入 OAuth 访问令牌失败：{error}");
+        if rotated_refresh.is_some() {
+            if let Err(rollback) =
+                restore_oauth_value(host_id, server_id, "refresh", previous_refresh.as_deref())
+            {
+                message.push_str(&format!("；回滚刷新令牌失败：{rollback}"));
+            }
+        }
+        return Err(message);
+    }
+
+    // 3) Expiry last; `None` clears the previous expiry.
+    let expiry_result = match tokens.expires_at {
+        Some(expires_at) => {
+            crate::secrets::set_mcp_oauth(host_id, server_id, "expires_at", &expires_at.to_string())
+        }
+        None => crate::secrets::clear_mcp_oauth(host_id, server_id, "expires_at"),
+    };
+    if let Err(error) = expiry_result {
+        // A failed set/clear leaves the previous expiry in place, so roll the
+        // freshly written token/refresh back to match it instead of leaving a
+        // new token judged expired against the old `expires_at`.
+        let mut message = format!("写入 OAuth 过期时间失败：{error}");
+        if let Err(rollback) =
+            restore_oauth_value(host_id, server_id, "token", previous_token.as_deref())
+        {
+            message.push_str(&format!("；回滚访问令牌失败：{rollback}"));
+        }
+        if rotated_refresh.is_some() {
+            if let Err(rollback) =
+                restore_oauth_value(host_id, server_id, "refresh", previous_refresh.as_deref())
+            {
+                message.push_str(&format!("；回滚刷新令牌失败：{rollback}"));
+            }
+        }
+        return Err(message);
     }
     Ok(())
 }
 
-pub(crate) fn clear_tokens(host_id: &str, server_id: &str) {
-    for kind in [
-        "token",
-        "refresh",
-        "expires_at",
-        "client_id",
-        "client_secret",
-        "token_endpoint",
-        "revocation_endpoint",
-    ] {
-        let _ = crate::secrets::clear_mcp_oauth(host_id, server_id, kind);
+/// Clears every stored OAuth kind for one server. Every kind is attempted so a
+/// single failure does not skip the rest; failures are aggregated into a
+/// readable error naming the kinds (never the secret values). Retrying is
+/// idempotent: kinds already cleared succeed without a stored entry.
+pub(crate) fn clear_tokens(host_id: &str, server_id: &str) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for kind in TOKEN_KINDS {
+        if let Err(error) = crate::secrets::clear_mcp_oauth(host_id, server_id, kind) {
+            failures.push(format!("{kind}（{error}）"));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "清理 {host_id}/{server_id} 的 OAuth 凭据失败：{}",
+            failures.join("；")
+        ))
     }
 }
 
@@ -774,10 +860,181 @@ pub async fn mcp_oauth_complete_paste(
     finish_flow(&state, &callback).await
 }
 
-/// Blocking refresh used by the ACP bridge (which runs on its own OS threads
-/// outside the async runtime) before wiring an HTTP MCP session.
-pub fn refresh_blocking(host_id: &str, server_id: &str) -> Result<TokenSet, String> {
-    let Some(refresh) = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh") else {
+/// Everything one refresh attempt needs after the stored metadata is read.
+/// Deliberately not `Debug`: it carries the refresh token and client secret.
+struct RefreshRequest {
+    token_endpoint: String,
+    client_id: String,
+    client_secret: Option<String>,
+    refresh_token: String,
+}
+
+/// The network half of a refresh; injectable so tests can count requests and
+/// drive overlap without touching the network.
+type RefreshFetch = dyn Fn(&RefreshRequest) -> Result<TokenSet, String> + Send + Sync;
+
+/// One in-flight refresh shared by every caller for the same
+/// `(host_id, server_id)`: the leader performs the refresh and stores the
+/// result; followers wait on the condvar and receive a clone of the same
+/// `Result<TokenSet, String>` (including the same error string on failure).
+/// Async and blocking paths share this table, so they single-flight together.
+struct RefreshFlight {
+    result: Mutex<Option<Result<TokenSet, String>>>,
+    ready: Condvar,
+    /// Test-only observer: how many callers joined this flight as followers.
+    #[cfg(test)]
+    followers: std::sync::atomic::AtomicUsize,
+}
+
+type RefreshKey = (String, String);
+type RefreshFlightTable = HashMap<RefreshKey, Arc<RefreshFlight>>;
+
+fn refresh_flights() -> &'static Mutex<RefreshFlightTable> {
+    static FLIGHTS: OnceLock<Mutex<RefreshFlightTable>> = OnceLock::new();
+    FLIGHTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_flights() -> std::sync::MutexGuard<'static, RefreshFlightTable> {
+    refresh_flights()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Publishes the leader's result once and removes the entry when dropped. If
+/// the leader unwinds (panic), the drop guard still publishes an error so
+/// followers never wait forever.
+struct RefreshLeader {
+    key: (String, String),
+    flight: Arc<RefreshFlight>,
+    published: bool,
+}
+
+impl RefreshLeader {
+    fn publish(&mut self, result: Result<TokenSet, String>) {
+        if self.published {
+            return;
+        }
+        self.published = true;
+        {
+            let mut slot = self
+                .flight
+                .result
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if slot.is_none() {
+                *slot = Some(result);
+            }
+        }
+        self.flight.ready.notify_all();
+    }
+
+    fn finish(mut self, result: Result<TokenSet, String>) -> Result<TokenSet, String> {
+        self.publish(result.clone());
+        result
+    }
+}
+
+impl Drop for RefreshLeader {
+    fn drop(&mut self) {
+        if !self.published {
+            self.publish(Err("刷新令牌失败：刷新任务被中断".to_string()));
+        }
+        let mut flights = lock_flights();
+        if flights
+            .get(&self.key)
+            .is_some_and(|current| Arc::ptr_eq(current, &self.flight))
+        {
+            flights.remove(&self.key);
+        }
+    }
+}
+
+fn wait_for_flight(flight: &RefreshFlight) -> Result<TokenSet, String> {
+    let mut slot = flight
+        .result
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    while slot.is_none() {
+        slot = flight
+            .ready
+            .wait(slot)
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+    }
+    slot.clone()
+        .expect("refresh result is published before notifying")
+}
+
+fn refresh_single_flight_with(
+    host_id: &str,
+    server_id: &str,
+    fetch: Arc<RefreshFetch>,
+) -> Result<TokenSet, String> {
+    let key = (host_id.to_string(), server_id.to_string());
+    // Hold the in-flight table lock only long enough to join or create the
+    // entry; never while fetching or waiting. The secrets store is never
+    // locked here either, so different servers refresh independently.
+    let (flight, is_leader) = {
+        let mut flights = lock_flights();
+        match flights.get(&key) {
+            Some(existing) => {
+                #[cfg(test)]
+                existing
+                    .followers
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                (Arc::clone(existing), false)
+            }
+            None => {
+                let flight = Arc::new(RefreshFlight {
+                    result: Mutex::new(None),
+                    ready: Condvar::new(),
+                    #[cfg(test)]
+                    followers: std::sync::atomic::AtomicUsize::new(0),
+                });
+                flights.insert(key.clone(), Arc::clone(&flight));
+                (flight, true)
+            }
+        }
+    };
+    if is_leader {
+        let leader = RefreshLeader {
+            key,
+            flight,
+            published: false,
+        };
+        let result = perform_refresh(host_id, server_id, fetch.as_ref());
+        leader.finish(result)
+    } else {
+        wait_for_flight(&flight)
+    }
+}
+
+fn latest_stored_tokens(
+    host_id: &str,
+    server_id: &str,
+    current_refresh: Option<&str>,
+) -> Result<TokenSet, String> {
+    let Some(access_token) = crate::secrets::get_mcp_oauth(host_id, server_id, "token") else {
+        return Err("刷新结果已被并发刷新取代，且当前没有可用令牌".to_string());
+    };
+    let expires_at = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at")
+        .and_then(|value| value.parse::<u64>().ok());
+    Ok(TokenSet {
+        access_token,
+        refresh_token: current_refresh.map(str::to_string),
+        expires_at,
+    })
+}
+
+fn perform_refresh(
+    host_id: &str,
+    server_id: &str,
+    fetch: &RefreshFetch,
+) -> Result<TokenSet, String> {
+    // Remember which refresh token this attempt is derived from before the
+    // network call so we can tell afterwards whether another refresh replaced
+    // it while we were in flight.
+    let Some(previous_refresh) = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh")
+    else {
         return Err("需要重新授权：没有可用的刷新令牌".to_string());
     };
     let Some((client_id, token_endpoint, client_secret, _)) = cached_metadata(host_id, server_id)
@@ -787,20 +1044,41 @@ pub fn refresh_blocking(host_id: &str, server_id: &str) -> Result<TokenSet, Stri
     if !valid_endpoint(&token_endpoint) {
         return Err("令牌端点无效".to_string());
     }
+    let request = RefreshRequest {
+        token_endpoint,
+        client_id,
+        client_secret,
+        refresh_token: previous_refresh.clone(),
+    };
+    let tokens = fetch(&request)?;
+    // Compare-and-swap on the stored refresh token. If another refresh (or a
+    // sign-out) changed it while this request was in flight, the newer stored
+    // credentials win: this stale result is discarded, never written. The
+    // caller gets the latest stored tokens; if no usable token remains we
+    // return an error saying the refresh was superseded.
+    let current_refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh");
+    if current_refresh.as_deref() != Some(previous_refresh.as_str()) {
+        return latest_stored_tokens(host_id, server_id, current_refresh.as_deref());
+    }
+    store_tokens(host_id, server_id, &tokens)?;
+    Ok(tokens)
+}
+
+fn fetch_refresh_network(request: &RefreshRequest) -> Result<TokenSet, String> {
     let client = reqwest::blocking::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|error| error.to_string())?;
-    let mut request = client.post(&token_endpoint).form(&[
+    let mut builder = client.post(&request.token_endpoint).form(&[
         ("grant_type", "refresh_token"),
-        ("refresh_token", refresh.as_str()),
-        ("client_id", client_id.as_str()),
+        ("refresh_token", request.refresh_token.as_str()),
+        ("client_id", request.client_id.as_str()),
     ]);
-    if let Some(secret) = client_secret.as_deref() {
-        request = request.basic_auth(&client_id, Some(secret));
+    if let Some(secret) = request.client_secret.as_deref() {
+        builder = builder.basic_auth(&request.client_id, Some(secret));
     }
-    let response = request
+    let response = builder
         .send()
         .map_err(|error| format!("刷新令牌请求失败：{error}"))?;
     let status = response.status();
@@ -814,26 +1092,40 @@ pub fn refresh_blocking(host_id: &str, server_id: &str) -> Result<TokenSet, Stri
     if !status.is_success() {
         return Err("需要重新授权：刷新令牌被拒绝".to_string());
     }
-    let tokens = parse_token_response(&String::from_utf8_lossy(&bytes), now_secs())?;
-    store_tokens(host_id, server_id, &tokens)?;
-    Ok(tokens)
+    parse_token_response(&String::from_utf8_lossy(&bytes), now_secs())
 }
 
-/// Token provider for the ACP bridge: usable tokens are returned as-is;
-/// expired tokens are refreshed first, and an unrecoverable failure resolves to
-/// `None` so the session request is rejected instead of carrying a stale token.
-pub fn token_for_bridge(host_id: &str, server_id: &str) -> Option<String> {
+/// Blocking refresh used by the ACP bridge (which runs on its own OS threads
+/// outside the async runtime) before wiring an HTTP MCP session. Shares the
+/// process-wide single-flight entry for `(host_id, server_id)` with
+/// [`refresh_for`].
+pub fn refresh_blocking(host_id: &str, server_id: &str) -> Result<TokenSet, String> {
+    refresh_single_flight_with(host_id, server_id, Arc::new(fetch_refresh_network))
+}
+
+fn token_for_bridge_with(
+    host_id: &str,
+    server_id: &str,
+    fetch: Arc<RefreshFetch>,
+) -> Option<String> {
     let token = crate::secrets::get_mcp_oauth(host_id, server_id, "token")?;
     let refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh").is_some();
     let expires_at = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at")
         .and_then(|value| value.parse::<u64>().ok());
     match token_action(expires_at, refresh, now_secs()) {
         TokenAction::Usable => Some(token),
-        TokenAction::NeedsRefresh => refresh_blocking(host_id, server_id)
+        TokenAction::NeedsRefresh => refresh_single_flight_with(host_id, server_id, fetch)
             .ok()
             .map(|tokens| tokens.access_token),
         TokenAction::NeedsReauth => None,
     }
+}
+
+/// Token provider for the ACP bridge: usable tokens are returned as-is;
+/// expired tokens are refreshed first, and an unrecoverable failure resolves to
+/// `None` so the session request is rejected instead of carrying a stale token.
+pub fn token_for_bridge(host_id: &str, server_id: &str) -> Option<String> {
+    token_for_bridge_with(host_id, server_id, Arc::new(fetch_refresh_network))
 }
 
 #[tauri::command]
@@ -842,34 +1134,28 @@ pub fn mcp_oauth_status(host_id: String, server_id: String) -> Result<OAuthStatu
     status_for(&host_id, &server_id)
 }
 
+#[cfg(test)]
+async fn refresh_for_with(
+    host_id: &str,
+    server_id: &str,
+    fetch: Arc<RefreshFetch>,
+) -> Result<TokenSet, String> {
+    let host = host_id.to_string();
+    let server = server_id.to_string();
+    // The shared flight waits on a condvar; run it on the blocking pool so
+    // async callers never block a tokio worker while another refresh is in
+    // flight.
+    tauri::async_runtime::spawn_blocking(move || refresh_single_flight_with(&host, &server, fetch))
+        .await
+        .map_err(|error| format!("刷新令牌任务失败：{error}"))?
+}
+
 pub async fn refresh_for(host_id: &str, server_id: &str) -> Result<TokenSet, String> {
-    let Some(refresh) = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh") else {
-        return Err("需要重新授权：没有可用的刷新令牌".to_string());
-    };
-    let Some((client_id, token_endpoint, client_secret, _)) = cached_metadata(host_id, server_id)
-    else {
-        return Err("需要重新授权：缺少客户端信息".to_string());
-    };
-    if !valid_endpoint(&token_endpoint) {
-        return Err("令牌端点无效".to_string());
-    }
-    let client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|error| error.to_string())?;
-    let tokens = post_token(
-        &client,
-        &token_endpoint,
-        &[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", refresh.as_str()),
-            ("client_id", client_id.as_str()),
-        ],
-        client_secret.as_deref(),
-    )
-    .await?;
-    store_tokens(host_id, server_id, &tokens)?;
-    Ok(tokens)
+    let host = host_id.to_string();
+    let server = server_id.to_string();
+    tauri::async_runtime::spawn_blocking(move || refresh_blocking(&host, &server))
+        .await
+        .map_err(|error| format!("刷新令牌任务失败：{error}"))?
 }
 
 #[tauri::command]
@@ -903,7 +1189,7 @@ pub async fn mcp_oauth_sign_out(host_id: String, server_id: String) -> Result<()
             }
         }
     }
-    clear_tokens(&host_id, &server_id);
+    clear_tokens(&host_id, &server_id)?;
     Ok(())
 }
 
@@ -1054,5 +1340,651 @@ mod tests {
             read_limited_response(response, 16).await
         });
         assert_eq!(result, Err(BoundedReadError::TooLarge));
+    }
+
+    // ---- Batch 6 / FR-034: token write order, single-flight, cleanup -----
+
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    fn unique_oauth_target(tag: &str) -> (String, String) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::SeqCst);
+        (format!("host-{tag}-{id}"), format!("server-{tag}-{id}"))
+    }
+
+    fn seed_oauth(host: &str, server: &str, token: &str, refresh: &str, expires_at: u64) {
+        crate::secrets::set_mcp_oauth(host, server, "token", token).unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "refresh", refresh).unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "expires_at", &expires_at.to_string()).unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "client_id", "client-1").unwrap();
+        crate::secrets::set_mcp_oauth(
+            host,
+            server,
+            "token_endpoint",
+            "https://auth.example.test/token",
+        )
+        .unwrap();
+    }
+
+    fn stored_oauth(host: &str, server: &str, kind: &str) -> Option<String> {
+        crate::secrets::get_mcp_oauth(host, server, kind)
+    }
+
+    fn oauth_account_prefix(host: &str, server: &str) -> String {
+        crate::secrets::mcp_oauth_account(host, server, "")
+    }
+
+    fn oauth_kinds(ops: &[(String, String)]) -> Vec<(String, String)> {
+        ops.iter()
+            .map(|(op, account)| {
+                let kind = account.rsplit('.').next().unwrap_or(account).to_string();
+                (op.clone(), kind)
+            })
+            .collect()
+    }
+
+    #[derive(Clone)]
+    struct Gate {
+        state: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl Gate {
+        fn new() -> Self {
+            Self {
+                state: Arc::new((Mutex::new(false), Condvar::new())),
+            }
+        }
+
+        fn wait(&self) {
+            let (lock, ready) = &*self.state;
+            let mut released = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+            while !*released {
+                released = ready
+                    .wait(released)
+                    .unwrap_or_else(|poison| poison.into_inner());
+            }
+        }
+
+        fn release(&self) {
+            let (lock, ready) = &*self.state;
+            *lock.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
+            ready.notify_all();
+        }
+    }
+
+    fn token_set(access: &str, refresh: Option<&str>) -> TokenSet {
+        TokenSet {
+            access_token: access.to_string(),
+            refresh_token: refresh.map(str::to_string),
+            expires_at: Some(now_secs() + 3600),
+        }
+    }
+
+    fn gated_fetcher(
+        calls: Arc<AtomicUsize>,
+        started: Arc<AtomicBool>,
+        gate: Gate,
+        response: Result<TokenSet, String>,
+    ) -> Arc<RefreshFetch> {
+        Arc::new(move |_request: &RefreshRequest| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            started.store(true, Ordering::SeqCst);
+            gate.wait();
+            response.clone()
+        })
+    }
+
+    fn wait_until(mut condition: impl FnMut() -> bool) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !condition() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for concurrent refresh state"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn follower_count(host: &str, server: &str) -> usize {
+        let key = (host.to_string(), server.to_string());
+        lock_flights()
+            .get(&key)
+            .map(|flight| flight.followers.load(Ordering::SeqCst))
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn store_tokens_writes_refresh_then_token_then_expiry() {
+        let (host, server) = unique_oauth_target("order");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let prefix = oauth_account_prefix(&host, &server);
+        let before = crate::secrets::test_store::ops_for(&prefix).len();
+        store_tokens(
+            &host,
+            &server,
+            &TokenSet {
+                access_token: "new-access".to_string(),
+                refresh_token: Some("new-refresh".to_string()),
+                expires_at: Some(777),
+            },
+        )
+        .unwrap();
+        let ops = crate::secrets::test_store::ops_for(&prefix);
+        assert_eq!(
+            oauth_kinds(&ops[before..]),
+            vec![
+                ("set".to_string(), "refresh".to_string()),
+                ("set".to_string(), "token".to_string()),
+                ("set".to_string(), "expires_at".to_string()),
+            ]
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("new-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("new-refresh")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some("777")
+        );
+    }
+
+    #[test]
+    fn store_tokens_clears_missing_expiry_and_skips_unchanged_refresh() {
+        let (host, server) = unique_oauth_target("order-none");
+        seed_oauth(&host, &server, "old-access", "same-refresh", 100);
+        let prefix = oauth_account_prefix(&host, &server);
+        let before = crate::secrets::test_store::ops_for(&prefix).len();
+        store_tokens(
+            &host,
+            &server,
+            &TokenSet {
+                access_token: "new-access".to_string(),
+                refresh_token: Some("same-refresh".to_string()),
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        let ops = crate::secrets::test_store::ops_for(&prefix);
+        assert_eq!(
+            oauth_kinds(&ops[before..]),
+            vec![
+                ("set".to_string(), "token".to_string()),
+                ("clear".to_string(), "expires_at".to_string()),
+            ]
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("new-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("same-refresh")
+        );
+        assert_eq!(stored_oauth(&host, &server, "expires_at"), None);
+    }
+
+    #[test]
+    fn store_tokens_rolls_back_partial_writes_without_leaking_values() {
+        // Failure while writing the access token: the rotated refresh is rolled
+        // back and the old triple remains.
+        let (host, server) = unique_oauth_target("rollback-token");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let token_account = crate::secrets::mcp_oauth_account(&host, &server, "token");
+        crate::secrets::test_store::fail_set(&token_account);
+        let error = store_tokens(
+            &host,
+            &server,
+            &TokenSet {
+                access_token: "secret-new-access".to_string(),
+                refresh_token: Some("secret-new-refresh".to_string()),
+                expires_at: Some(777),
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("访问令牌"), "{error}");
+        assert!(!error.contains("secret-new-access"), "{error}");
+        assert!(!error.contains("secret-new-refresh"), "{error}");
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("old-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("old-refresh")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some("100")
+        );
+        crate::secrets::test_store::unfail(&token_account);
+
+        // Failure while writing expiry: new token/refresh are rolled back so a
+        // fresh token is never left paired with the old (expired) expiry.
+        let (host, server) = unique_oauth_target("rollback-expiry");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let expiry_account = crate::secrets::mcp_oauth_account(&host, &server, "expires_at");
+        crate::secrets::test_store::fail_set(&expiry_account);
+        let error = store_tokens(
+            &host,
+            &server,
+            &TokenSet {
+                access_token: "secret-new-access".to_string(),
+                refresh_token: Some("secret-new-refresh".to_string()),
+                expires_at: Some(777),
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("过期时间"), "{error}");
+        assert!(!error.contains("secret-new-access"), "{error}");
+        assert!(!error.contains("secret-new-refresh"), "{error}");
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("old-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("old-refresh")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some("100")
+        );
+        crate::secrets::test_store::unfail(&expiry_account);
+
+        // Failure while clearing expiry (`expires_at = None`): roll back the
+        // new token/refresh so the old expiry stays paired with the old token.
+        let (host, server) = unique_oauth_target("rollback-clear-expiry");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let expiry_account = crate::secrets::mcp_oauth_account(&host, &server, "expires_at");
+        crate::secrets::test_store::fail_clear(&expiry_account);
+        let error = store_tokens(
+            &host,
+            &server,
+            &TokenSet {
+                access_token: "secret-new-access".to_string(),
+                refresh_token: Some("secret-new-refresh".to_string()),
+                expires_at: None,
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("过期时间"), "{error}");
+        assert!(!error.contains("secret-new-access"), "{error}");
+        assert!(!error.contains("secret-new-refresh"), "{error}");
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("old-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("old-refresh")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some("100")
+        );
+        crate::secrets::test_store::unfail(&expiry_account);
+    }
+
+    #[test]
+    fn clear_tokens_reports_failed_kinds_without_secret_values() {
+        let (host, server) = unique_oauth_target("clear");
+        seed_oauth(
+            &host,
+            &server,
+            "secret-token-value",
+            "secret-refresh-value",
+            100,
+        );
+        crate::secrets::set_mcp_oauth(&host, &server, "client_secret", "secret-client-value")
+            .unwrap();
+        crate::secrets::set_mcp_oauth(
+            &host,
+            &server,
+            "revocation_endpoint",
+            "https://auth.example.test/revoke",
+        )
+        .unwrap();
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        let client_secret_account =
+            crate::secrets::mcp_oauth_account(&host, &server, "client_secret");
+        crate::secrets::test_store::fail_clear(&refresh_account);
+        crate::secrets::test_store::fail_clear(&client_secret_account);
+
+        let error = clear_tokens(&host, &server).unwrap_err();
+        assert!(error.contains("refresh"), "{error}");
+        assert!(error.contains("client_secret"), "{error}");
+        assert!(!error.contains("secret-token-value"), "{error}");
+        assert!(!error.contains("secret-refresh-value"), "{error}");
+        assert!(!error.contains("secret-client-value"), "{error}");
+
+        // Failed kinds remain; every other kind was cleared by the same call.
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("secret-refresh-value")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "client_secret").as_deref(),
+            Some("secret-client-value")
+        );
+        assert_eq!(stored_oauth(&host, &server, "token"), None);
+        assert_eq!(stored_oauth(&host, &server, "expires_at"), None);
+        assert_eq!(stored_oauth(&host, &server, "client_id"), None);
+        assert_eq!(stored_oauth(&host, &server, "token_endpoint"), None);
+        assert_eq!(stored_oauth(&host, &server, "revocation_endpoint"), None);
+
+        crate::secrets::test_store::unfail(&refresh_account);
+        crate::secrets::test_store::unfail(&client_secret_account);
+        clear_tokens(&host, &server).unwrap();
+        assert_eq!(stored_oauth(&host, &server, "refresh"), None);
+        assert_eq!(stored_oauth(&host, &server, "client_secret"), None);
+    }
+
+    #[test]
+    fn concurrent_async_refreshes_make_one_fetch_and_share_result() {
+        let (host, server) = unique_oauth_target("async-pair");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let fetch = gated_fetcher(
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            gate.clone(),
+            Ok(token_set("new-access", Some("new-refresh"))),
+        );
+        let first_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            tauri::async_runtime::spawn(
+                async move { refresh_for_with(&host, &server, fetch).await },
+            )
+        };
+        let second_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            tauri::async_runtime::spawn(
+                async move { refresh_for_with(&host, &server, fetch).await },
+            )
+        };
+        wait_until(|| started.load(Ordering::SeqCst) && follower_count(&host, &server) >= 1);
+        gate.release();
+        let first = tauri::async_runtime::block_on(first_handle)
+            .unwrap()
+            .unwrap();
+        let second = tauri::async_runtime::block_on(second_handle)
+            .unwrap()
+            .unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(first, second);
+        assert_eq!(first.access_token, "new-access");
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("new-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("new-refresh")
+        );
+    }
+
+    #[test]
+    fn concurrent_blocking_refreshes_make_one_fetch_and_share_result() {
+        let (host, server) = unique_oauth_target("blocking-pair");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let fetch = gated_fetcher(
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            gate.clone(),
+            Ok(token_set("new-access", Some("new-refresh"))),
+        );
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let host = host.clone();
+                let server = server.clone();
+                let fetch = Arc::clone(&fetch);
+                std::thread::spawn(move || refresh_single_flight_with(&host, &server, fetch))
+            })
+            .collect();
+        wait_until(|| started.load(Ordering::SeqCst) && follower_count(&host, &server) >= 1);
+        gate.release();
+        let results: Vec<Result<TokenSet, String>> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(results[0], results[1]);
+        assert_eq!(results[0].as_ref().unwrap().access_token, "new-access");
+    }
+
+    #[test]
+    fn concurrent_refresh_failure_is_shared_without_a_second_request() {
+        let (host, server) = unique_oauth_target("fail-pair");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let fetch = gated_fetcher(
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            gate.clone(),
+            Err("模拟刷新失败".to_string()),
+        );
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let host = host.clone();
+                let server = server.clone();
+                let fetch = Arc::clone(&fetch);
+                std::thread::spawn(move || refresh_single_flight_with(&host, &server, fetch))
+            })
+            .collect();
+        wait_until(|| started.load(Ordering::SeqCst) && follower_count(&host, &server) >= 1);
+        gate.release();
+        let results: Vec<Result<TokenSet, String>> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(results[0], Err("模拟刷新失败".to_string()));
+        assert_eq!(results[1], Err("模拟刷新失败".to_string()));
+        // Failed refresh leaves the stored tokens untouched.
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("old-access")
+        );
+    }
+
+    #[test]
+    fn async_and_blocking_refresh_share_one_flight() {
+        let (host, server) = unique_oauth_target("cross");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let fetch = gated_fetcher(
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            gate.clone(),
+            Ok(token_set("new-access", Some("new-refresh"))),
+        );
+        let async_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            tauri::async_runtime::spawn(
+                async move { refresh_for_with(&host, &server, fetch).await },
+            )
+        };
+        let blocking_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            std::thread::spawn(move || refresh_single_flight_with(&host, &server, fetch))
+        };
+        wait_until(|| started.load(Ordering::SeqCst) && follower_count(&host, &server) >= 1);
+        gate.release();
+        let from_async = tauri::async_runtime::block_on(async_handle)
+            .unwrap()
+            .unwrap();
+        let from_blocking = blocking_handle.join().unwrap().unwrap();
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(from_async, from_blocking);
+    }
+
+    #[test]
+    fn bridge_token_refresh_joins_the_same_flight() {
+        let (host, server) = unique_oauth_target("bridge");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let fetch = gated_fetcher(
+            Arc::clone(&calls),
+            Arc::clone(&started),
+            gate.clone(),
+            Ok(token_set("new-access", Some("new-refresh"))),
+        );
+        let async_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            tauri::async_runtime::spawn(
+                async move { refresh_for_with(&host, &server, fetch).await },
+            )
+        };
+        wait_until(|| started.load(Ordering::SeqCst));
+        let bridge_handle = {
+            let host = host.clone();
+            let server = server.clone();
+            let fetch = Arc::clone(&fetch);
+            std::thread::spawn(move || token_for_bridge_with(&host, &server, fetch))
+        };
+        wait_until(|| follower_count(&host, &server) >= 1);
+        gate.release();
+        let from_bridge = bridge_handle.join().unwrap();
+        let from_async = tauri::async_runtime::block_on(async_handle)
+            .unwrap()
+            .unwrap();
+        assert_eq!(from_bridge.as_deref(), Some("new-access"));
+        assert_eq!(from_async.access_token, "new-access");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn different_servers_refresh_without_blocking_each_other() {
+        let (slow_host, slow_server) = unique_oauth_target("slow");
+        let (fast_host, fast_server) = unique_oauth_target("fast");
+        seed_oauth(&slow_host, &slow_server, "old-a", "old-refresh-a", 100);
+        seed_oauth(&fast_host, &fast_server, "old-b", "old-refresh-b", 100);
+        let slow_calls = Arc::new(AtomicUsize::new(0));
+        let slow_started = Arc::new(AtomicBool::new(false));
+        let gate = Gate::new();
+        let slow_fetch = gated_fetcher(
+            Arc::clone(&slow_calls),
+            Arc::clone(&slow_started),
+            gate.clone(),
+            Ok(token_set("new-a", Some("new-refresh-a"))),
+        );
+        let slow_handle = {
+            let host = slow_host.clone();
+            let server = slow_server.clone();
+            std::thread::spawn(move || refresh_single_flight_with(&host, &server, slow_fetch))
+        };
+        wait_until(|| slow_started.load(Ordering::SeqCst));
+        let fast_calls = Arc::new(AtomicUsize::new(0));
+        let fast_fetch: Arc<RefreshFetch> = {
+            let calls = Arc::clone(&fast_calls);
+            Arc::new(move |_request: &RefreshRequest| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(token_set("new-b", Some("new-refresh-b")))
+            })
+        };
+        let fast = refresh_single_flight_with(&fast_host, &fast_server, fast_fetch).unwrap();
+        assert_eq!(fast.access_token, "new-b");
+        assert_eq!(fast_calls.load(Ordering::SeqCst), 1);
+        gate.release();
+        let slow = slow_handle.join().unwrap().unwrap();
+        assert_eq!(slow.access_token, "new-a");
+        assert_eq!(slow_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn stale_refresh_does_not_overwrite_newer_stored_tokens() {
+        let (host, server) = unique_oauth_target("cas");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let prefix = oauth_account_prefix(&host, &server);
+        let before = crate::secrets::test_store::ops_for(&prefix).len();
+        let fetch: Arc<RefreshFetch> = {
+            let host = host.clone();
+            let server = server.clone();
+            Arc::new(move |_request: &RefreshRequest| {
+                // Simulate another refresh completing while this request is in
+                // flight: the stored triple is replaced with newer values.
+                crate::secrets::set_mcp_oauth(&host, &server, "token", "newer-access").unwrap();
+                crate::secrets::set_mcp_oauth(&host, &server, "refresh", "newer-refresh").unwrap();
+                crate::secrets::set_mcp_oauth(&host, &server, "expires_at", "9999999999").unwrap();
+                Ok(TokenSet {
+                    access_token: "stale-access".to_string(),
+                    refresh_token: Some("stale-refresh".to_string()),
+                    expires_at: Some(42),
+                })
+            })
+        };
+        let tokens = refresh_single_flight_with(&host, &server, fetch).unwrap();
+        // The stale result is discarded and the caller receives the newer
+        // stored tokens instead.
+        assert_eq!(tokens.access_token, "newer-access");
+        assert_eq!(tokens.refresh_token.as_deref(), Some("newer-refresh"));
+        assert_eq!(tokens.expires_at, Some(9999999999));
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("newer-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("newer-refresh")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some("9999999999")
+        );
+        // Only the three simulated concurrent writes happened; the stale
+        // refresh performed no writes after detecting the replacement.
+        let ops = crate::secrets::test_store::ops_for(&prefix);
+        assert_eq!(ops.len(), before + 3);
+    }
+
+    #[test]
+    fn stale_refresh_without_usable_token_returns_error() {
+        let (host, server) = unique_oauth_target("cas-empty");
+        seed_oauth(&host, &server, "old-access", "old-refresh", 100);
+        let fetch: Arc<RefreshFetch> = {
+            let host = host.clone();
+            let server = server.clone();
+            Arc::new(move |_request: &RefreshRequest| {
+                crate::secrets::clear_mcp_oauth(&host, &server, "token").unwrap();
+                crate::secrets::set_mcp_oauth(&host, &server, "refresh", "newer-refresh").unwrap();
+                Ok(TokenSet {
+                    access_token: "stale-access".to_string(),
+                    refresh_token: Some("stale-refresh".to_string()),
+                    expires_at: Some(42),
+                })
+            })
+        };
+        let error = refresh_single_flight_with(&host, &server, fetch).unwrap_err();
+        assert!(error.contains("并发刷新"), "{error}");
+        assert_eq!(stored_oauth(&host, &server, "token"), None);
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("newer-refresh")
+        );
     }
 }

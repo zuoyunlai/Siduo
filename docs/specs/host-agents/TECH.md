@@ -9,6 +9,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-006 锁与版本校验）
+
+- `apps/desktop/src-tauri/src/claude_agents.rs`：创建/更新/删除在共享锁内读改写（锁内同名检查与 slug 生成），写前重读比对/有限重试，保留未知 frontmatter，拒绝未知/未来版本改写，大小上限与原子写一致。
+
 - `claude_agents.rs` 新增 `NativeAgentInput`、`render_agent_text`（frontmatter 以 `serde_yaml::Mapping` 读-改-写，保留未知字段）、`ensure_dir_under`/`existing_dir_under`（拒绝重解析点与越界）、`agent_file_in_dir`（规范化父目录校验 + `regular_file_within`）、`create_agent_at`/`update_agent_at`/`delete_agent_at` 与三个 Tauri 命令；`ClaudeAgentInfo` 增加 `content`（正文）供编辑回填。
 - 命令：三个命令均先 `require_local_scope` + `require_active_workspace`；项目级再 `require_trusted`（`state.home`、workspace），全局级使用 `dirs::home_dir()` 下的 `.claude/agents`。
 - 前端 `ClaudeAgentSettings.tsx`：抽出 `reloadAgents`；增加 `editor` 状态与表单；`saveAgent` 调 `native_agent_create`/`native_agent_update`，`removeAgent` 经 `confirmDialog` 后调 `native_agent_delete`；新增中英文案进入 `i18n.ts`。

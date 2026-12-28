@@ -5,13 +5,27 @@ import type { SkillEntry, SkillInput } from "./skills";
 /** Host-provided skill directory for a backend preset (currently claude-code). */
 export interface NativeSkillScope {
   preset: string;
+  displayName?: string;
   projectDir: string;
   globalDir: string;
+}
+
+/** One row exported from the Rust adapter facts table (`native_skill_targets`). */
+export interface NativeSkillTarget {
+  preset: string;
+  displayName: string;
+  projectDir: string;
+  globalDir: string;
+  projectable: boolean;
+  projectionDir: string | null;
+  bindingId: string | null;
+  nativeSwitch: boolean;
 }
 
 export interface NativeSkillProviderState {
   loading: boolean;
   scope: NativeSkillScope | null;
+  targets: NativeSkillTarget[];
 }
 
 export interface NativeSkillSupportingFile {
@@ -19,26 +33,93 @@ export interface NativeSkillSupportingFile {
   content: string;
 }
 
-/** Human-readable backend name for the native skill-managed presets. */
-export function nativeSkillBackendName(preset: string): string {
-  switch (preset) {
-    case "claude-code":
-      return "Claude Code";
-    case "codex":
-      return "Codex";
-    case "gemini":
-      return "Gemini CLI";
-    case "qwen-code":
-      return "Qwen Code";
-    case "kimi":
-      return "Kimi Code";
-    case "qoder":
-      return "Qoder";
-    case "codebuddy":
-      return "CodeBuddy";
-    default:
-      return preset;
+let nativeSkillTargetsCache: NativeSkillTarget[] | null = null;
+let nativeSkillTargetsPromise: Promise<NativeSkillTarget[]> | null = null;
+
+function normalizeNativeSkillTargets(raw: unknown): NativeSkillTarget[] {
+  if (!Array.isArray(raw)) return [];
+  const targets: NativeSkillTarget[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (
+      typeof record.preset !== "string" ||
+      typeof record.displayName !== "string" ||
+      typeof record.projectDir !== "string" ||
+      typeof record.globalDir !== "string"
+    ) {
+      continue;
+    }
+    const projectionDir =
+      typeof record.projectionDir === "string" ? record.projectionDir : null;
+    targets.push({
+      preset: record.preset,
+      displayName: record.displayName,
+      projectDir: record.projectDir,
+      globalDir: record.globalDir,
+      projectable:
+        typeof record.projectable === "boolean"
+          ? record.projectable
+          : projectionDir !== null,
+      projectionDir,
+      bindingId: typeof record.bindingId === "string" ? record.bindingId : null,
+      nativeSwitch: record.nativeSwitch === true,
+    });
   }
+  return targets;
+}
+
+/** Targets already loaded from the Host, or an empty list before load. */
+export function cachedNativeSkillTargets(): readonly NativeSkillTarget[] {
+  return nativeSkillTargetsCache ?? [];
+}
+
+/** Test seam: inject (or clear) the exported target cache without IPC. */
+export function setNativeSkillTargetsForTest(
+  targets: readonly NativeSkillTarget[] | null,
+): void {
+  nativeSkillTargetsCache = targets ? [...targets] : null;
+  nativeSkillTargetsPromise = null;
+}
+
+/**
+ * Loads the adapter facts table exported by Rust once per session. Fails
+ * closed to an empty list outside Tauri or when the command is unavailable,
+ * so callers fall back to the raw preset instead of crashing.
+ */
+export async function loadNativeSkillTargets(): Promise<NativeSkillTarget[]> {
+  if (nativeSkillTargetsCache) return nativeSkillTargetsCache;
+  if (nativeSkillTargetsPromise) return nativeSkillTargetsPromise;
+  nativeSkillTargetsPromise = (async () => {
+    try {
+      if (typeof isTauri !== "function" || !isTauri()) return [];
+      const raw = await invoke<unknown>("native_skill_targets");
+      const targets = normalizeNativeSkillTargets(raw);
+      nativeSkillTargetsCache = targets;
+      return targets;
+    } catch {
+      return [];
+    } finally {
+      nativeSkillTargetsPromise = null;
+    }
+  })();
+  return nativeSkillTargetsPromise;
+}
+
+/**
+ * Human-readable backend name for a native skill-managed preset, resolved from
+ * the exported targets table. Falls back to the scope-provided label and then
+ * to the raw preset when the table has not loaded.
+ */
+export function nativeSkillBackendName(
+  preset: string,
+  targets: readonly NativeSkillTarget[] = cachedNativeSkillTargets(),
+  fallback?: string,
+): string {
+  if (!preset) return preset;
+  const exported = targets.find((target) => target.preset === preset);
+  if (exported) return exported.displayName;
+  return fallback || preset;
 }
 
 /**
@@ -58,9 +139,10 @@ export async function nativeSkillScope(
 ): Promise<NativeSkillScope | null> {
   try {
     if (!workspace || typeof isTauri !== "function" || !isTauri()) return null;
-    const scope = await invoke<NativeSkillScope | null>("native_skill_scope", {
-      workspace,
-    });
+    const [scope] = await Promise.all([
+      invoke<NativeSkillScope | null>("native_skill_scope", { workspace }),
+      loadNativeSkillTargets(),
+    ]);
     if (
       !scope ||
       typeof scope !== "object" ||

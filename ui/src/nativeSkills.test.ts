@@ -11,43 +11,154 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  cachedNativeSkillTargets,
   exportNativeSkill,
   exportNativeSkillWithFiles,
   listNativeSkills,
+  loadNativeSkillTargets,
   nativeSkillBackendName,
   nativeSkillScope,
+  setNativeSkillTargetsForTest,
   skillPageDisabled,
+  type NativeSkillProviderState,
+  type NativeSkillTarget,
 } from "./nativeSkills";
+
+const provider = (
+  overrides: Partial<NativeSkillProviderState>,
+): NativeSkillProviderState => ({
+  loading: false,
+  scope: null,
+  targets: [],
+  ...overrides,
+});
+
+const claudeTarget: NativeSkillTarget = {
+  preset: "claude-code",
+  displayName: "Claude Code",
+  projectDir: ".claude/skills",
+  globalDir: "~/.claude/skills",
+  projectable: true,
+  projectionDir: ".claude/skills",
+  bindingId: "claude-code",
+  nativeSwitch: true,
+};
 
 describe("native skill gating", () => {
   it("disables the page only when goose skills are off and no host scope exists", () => {
-    expect(skillPageDisabled("off", { loading: false, scope: null })).toBe(true);
-    expect(skillPageDisabled("off", { loading: true, scope: null })).toBe(false);
+    expect(skillPageDisabled("off", provider({}))).toBe(true);
+    expect(skillPageDisabled("off", provider({ loading: true }))).toBe(false);
     expect(
-      skillPageDisabled("off", {
-        loading: false,
-        scope: {
-          preset: "claude-code",
-          projectDir: ".claude/skills",
-          globalDir: "~/.claude/skills",
-        },
-      }),
+      skillPageDisabled(
+        "off",
+        provider({
+          scope: {
+            preset: "claude-code",
+            projectDir: ".claude/skills",
+            globalDir: "~/.claude/skills",
+          },
+        }),
+      ),
     ).toBe(false);
-    expect(skillPageDisabled("on", { loading: false, scope: null })).toBe(false);
-    expect(skillPageDisabled("unknown", { loading: false, scope: null })).toBe(
-      false,
-    );
+    expect(skillPageDisabled("on", provider({}))).toBe(false);
+    expect(skillPageDisabled("unknown", provider({}))).toBe(false);
   });
 
-  it("labels the verified native backends", () => {
+  it("resolves display names from the exported targets table, not a switch", () => {
+    const newPreset: NativeSkillTarget = {
+      preset: "brand-new",
+      displayName: "Brand New CLI",
+      projectDir: ".brand/skills",
+      globalDir: "~/.brand/skills",
+      projectable: false,
+      projectionDir: null,
+      bindingId: null,
+      nativeSwitch: false,
+    };
+    setNativeSkillTargetsForTest([claudeTarget, newPreset]);
+
     expect(nativeSkillBackendName("claude-code")).toBe("Claude Code");
-    expect(nativeSkillBackendName("codex")).toBe("Codex");
-    expect(nativeSkillBackendName("gemini")).toBe("Gemini CLI");
-    expect(nativeSkillBackendName("qwen-code")).toBe("Qwen Code");
-    expect(nativeSkillBackendName("kimi")).toBe("Kimi Code");
-    expect(nativeSkillBackendName("qoder")).toBe("Qoder");
-    expect(nativeSkillBackendName("codebuddy")).toBe("CodeBuddy");
+    // A preset that only exists in exported data (no UI code change) still
+    // gets its display name from the table.
+    expect(nativeSkillBackendName("brand-new")).toBe("Brand New CLI");
+    expect(nativeSkillBackendName("brand-new", [newPreset])).toBe(
+      "Brand New CLI",
+    );
+    // Unknown presets and missing exports fall back without crashing.
     expect(nativeSkillBackendName("other")).toBe("other");
+    setNativeSkillTargetsForTest(null);
+    expect(cachedNativeSkillTargets()).toEqual([]);
+    expect(nativeSkillBackendName("claude-code")).toBe("claude-code");
+    expect(nativeSkillBackendName("claude-code", [], "Scope Label")).toBe(
+      "Scope Label",
+    );
+    expect(nativeSkillBackendName("")).toBe("");
+  });
+});
+
+describe("native skill targets IPC", () => {
+  beforeEach(() => {
+    invokeMock.mockReset();
+    tauri.value = true;
+    setNativeSkillTargetsForTest(null);
+  });
+
+  it("loads the exported targets once into the module cache", async () => {
+    const newPreset: NativeSkillTarget = {
+      preset: "brand-new",
+      displayName: "Brand New CLI",
+      projectDir: ".brand/skills",
+      globalDir: "~/.brand/skills",
+      projectable: false,
+      projectionDir: null,
+      bindingId: null,
+      nativeSwitch: false,
+    };
+    invokeMock.mockResolvedValue([claudeTarget, newPreset]);
+
+    const first = await loadNativeSkillTargets();
+    expect(first).toHaveLength(2);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+    expect(invokeMock).toHaveBeenCalledWith("native_skill_targets");
+    expect(cachedNativeSkillTargets()).toEqual([claudeTarget, newPreset]);
+    expect(nativeSkillBackendName("brand-new")).toBe("Brand New CLI");
+
+    const second = await loadNativeSkillTargets();
+    expect(second).toEqual(first);
+    expect(invokeMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("filters malformed rows and tolerates missing optional fields", async () => {
+    invokeMock.mockResolvedValue([
+      { preset: "broken" },
+      {
+        preset: "minimal",
+        displayName: "Minimal",
+        projectDir: ".minimal/skills",
+        globalDir: "~/.minimal/skills",
+      },
+    ]);
+
+    const targets = await loadNativeSkillTargets();
+    expect(targets).toEqual([
+      {
+        preset: "minimal",
+        displayName: "Minimal",
+        projectDir: ".minimal/skills",
+        globalDir: "~/.minimal/skills",
+        projectable: false,
+        projectionDir: null,
+        bindingId: null,
+        nativeSwitch: false,
+      },
+    ]);
+  });
+
+  it("returns no targets outside Tauri without calling the command", async () => {
+    tauri.value = false;
+    await expect(loadNativeSkillTargets()).resolves.toEqual([]);
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(cachedNativeSkillTargets()).toEqual([]);
   });
 });
 
@@ -55,20 +166,26 @@ describe("native skill IPC", () => {
   beforeEach(() => {
     invokeMock.mockReset();
     tauri.value = true;
+    setNativeSkillTargetsForTest(null);
   });
 
   it("returns the reported claude-code scope", async () => {
     const scope = {
       preset: "claude-code",
+      displayName: "Claude Code",
       projectDir: ".claude/skills",
       globalDir: "~/.claude/skills",
     };
-    invokeMock.mockResolvedValue(scope);
+    invokeMock.mockImplementation(async (command: unknown) =>
+      command === "native_skill_targets" ? [claudeTarget] : scope,
+    );
 
     await expect(nativeSkillScope("G:\\work")).resolves.toEqual(scope);
     expect(invokeMock).toHaveBeenCalledWith("native_skill_scope", {
       workspace: "G:\\work",
     });
+    // The scope lookup also warms the exported targets cache.
+    expect(nativeSkillBackendName("claude-code")).toBe("Claude Code");
   });
 
   it("treats failures and non-desktop contexts as no native scope", async () => {
@@ -76,7 +193,9 @@ describe("native skill IPC", () => {
     await expect(nativeSkillScope("G:\\work")).resolves.toBeNull();
 
     tauri.value = false;
+    invokeMock.mockReset();
     await expect(nativeSkillScope("G:\\work")).resolves.toBeNull();
+    expect(invokeMock).not.toHaveBeenCalled();
   });
 
   it("lists entries through the host command", async () => {

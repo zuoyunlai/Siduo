@@ -7,6 +7,9 @@
 //! `.siduo/backups/library/`, and only untouched Siduo-owned copies are ever
 //! rewritten or removed.
 
+use crate::fsutil::{
+    is_directory_metadata, is_link_like as is_link_path, is_reparse_metadata as is_link_metadata,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -20,50 +23,63 @@ pub const MANIFEST_NAME: &str = ".siduo-manifest.json";
 /// Only these directories are ever written; adding a backend requires a
 /// verified directory entry first. A backend claims a directory by the preset
 /// declared on its profile — never by matching a runtime instance id.
+/// Derived from the single adapter facts table (FR-035).
 #[derive(Clone, Copy, Debug)]
 pub struct ProjectionTarget {
     /// Verified directory, relative to the workspace root.
     pub dir: &'static str,
     /// Stable binding scope used by `.siduo/library/bindings.json`.
+    #[allow(dead_code)]
     pub binding_id: &'static str,
     /// Backend preset that discovers this directory natively.
+    #[allow(dead_code)]
     pub preset: Option<&'static str>,
     /// True when the backend exposes its own native on/off switch.
     #[allow(dead_code)]
     pub native_switch: bool,
 }
 
-pub const VERIFIED_TARGETS: [ProjectionTarget; 2] = [
-    ProjectionTarget {
-        dir: ".agents/skills",
-        binding_id: "shared",
-        preset: Some("goose"),
-        native_switch: false,
-    },
-    ProjectionTarget {
-        dir: ".claude/skills",
-        binding_id: "claude-code",
-        preset: Some("claude-code"),
-        native_switch: true,
-    },
-];
-pub const TARGET_DIRS: [&str; 2] = [VERIFIED_TARGETS[0].dir, VERIFIED_TARGETS[1].dir];
+/// The verified projection targets derived from `adapter_facts::ADAPTER_FACTS`.
+pub fn verified_targets() -> Vec<ProjectionTarget> {
+    crate::adapter_facts::ADAPTER_FACTS
+        .iter()
+        .filter_map(|fact| {
+            fact.projection.map(|projection| ProjectionTarget {
+                dir: fact.project_dir,
+                binding_id: projection.binding_id,
+                preset: Some(fact.preset),
+                native_switch: projection.native_switch,
+            })
+        })
+        .collect()
+}
+
+pub fn target_dirs() -> Vec<&'static str> {
+    verified_targets()
+        .into_iter()
+        .map(|target| target.dir)
+        .collect()
+}
 
 /// The verified directory for a declared backend preset, if one exists.
 fn target_for_preset(preset: &str) -> Option<&'static str> {
-    VERIFIED_TARGETS
-        .iter()
-        .find(|spec| spec.preset == Some(preset))
-        .map(|spec| spec.dir)
+    crate::adapter_facts::fact(preset)
+        .filter(|fact| fact.projection.is_some())
+        .map(|fact| fact.project_dir)
 }
 
 /// Binding scopes are stable ids (`shared`, or a preset id), never runtime
 /// backend instance ids.
 fn target_for_binding_scope(scope: &str) -> Option<&'static str> {
-    VERIFIED_TARGETS
+    crate::adapter_facts::ADAPTER_FACTS
         .iter()
-        .find(|spec| spec.binding_id == scope)
-        .map(|spec| spec.dir)
+        .filter(|fact| fact.projection.is_some())
+        .find(|fact| {
+            fact.projection
+                .map(|projection| projection.binding_id == scope)
+                .unwrap_or(false)
+        })
+        .map(|fact| fact.project_dir)
 }
 
 /// Serializes projection writes per process so two concurrent apply/remove
@@ -377,29 +393,6 @@ fn load_manifest(path: &Path) -> Result<ProjectionManifest, String> {
     }
 }
 
-#[cfg(windows)]
-fn is_link_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_type().is_symlink()
-        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-/// True for an ordinary directory or a directory reparse point (junction /
-/// directory symlink); `FileType::is_dir` is false for link metadata on
-/// Windows.
-#[cfg(windows)]
-fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
-    metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
-}
-
-#[cfg(not(windows))]
-fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.is_dir()
-}
-
 /// True when any existing component below `workspace` on `relative` is a
 /// symlink or reparse point (Windows junction), which could escape the
 /// workspace or redirect a write somewhere the user never pointed at.
@@ -434,12 +427,6 @@ fn is_symlink(path: &Path) -> bool {
 /// is rejected before any path is inspected for projection.
 pub fn plan_update(workspace: &Path, name: &str, trusted: bool) -> Result<UpdatePlan, String> {
     plan_update_with_options(workspace, name, trusted, false)
-}
-
-fn is_link_path(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| is_link_metadata(&metadata))
-        .unwrap_or(false)
 }
 
 /// One regular file of the canonical skill directory (SKILL.md or a supporting
@@ -677,7 +664,7 @@ fn plan_from_files(
     let mut entries = Vec::new();
     let canonical_rel = format!("{LIBRARY_SKILLS_DIR}/{name}");
     let bindings = load_bindings(workspace)?;
-    for target in TARGET_DIRS {
+    for target in target_dirs() {
         let manifest = load_manifest(&manifest_path(workspace, target))?;
         let binding = effective_binding(&bindings, workspace, target);
         if binding.is_some_and(|binding| binding.state == "off") {
@@ -1160,7 +1147,7 @@ pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, Strin
     let name_prefix = format!("{name}/");
     let mut removed = 0;
     let mut retained_modified = 0;
-    for target in TARGET_DIRS {
+    for target in target_dirs() {
         let manifest_file = manifest_path(workspace, target);
         let mut manifest = load_manifest(&manifest_file)?;
         let target_dir = workspace.join(target).join(name);
@@ -1421,7 +1408,7 @@ pub fn sync_siduo_stub(
     let mut projected = 0;
     let mut removed = 0;
     let mut retained_modified = 0;
-    for target in TARGET_DIRS {
+    for target in target_dirs() {
         let manifest_file = manifest_path(workspace, target);
         let mut manifest = load_manifest(&manifest_file)?;
         let target_file = workspace.join(target).join(&relative_file);
@@ -1676,7 +1663,7 @@ mod tests {
 
         let outcome = apply_plan(&root, "demo", &plan.digest, true).unwrap();
         assert_eq!(outcome.updated, 2);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             let target_file = root.join(target).join("demo/SKILL.md");
             assert_eq!(fs::read_to_string(&target_file).unwrap(), "first version");
             let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
@@ -1976,7 +1963,7 @@ mod tests {
             .all(|entry| entry.action == PlanAction::WillLink));
         let outcome = apply_plan_with_options(&root, "demo", &plan.digest, true, true).unwrap();
         assert_eq!(outcome.linked + outcome.fallback_copied, 2);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
             if outcome.linked > 0 {
                 assert!(
@@ -2211,7 +2198,7 @@ mod tests {
         );
         assert_eq!(outcome.fallback_copied, 0);
         use std::os::windows::fs::MetadataExt;
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             let target_dir = root.join(target).join("demo");
             let metadata = fs::symlink_metadata(&target_dir).unwrap();
             assert!(
@@ -2352,7 +2339,7 @@ mod tests {
 
         let plan = plan_update(&root, "demo", true).unwrap();
         assert_eq!(plan.entries.len(), 6);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             let relative: Vec<String> = plan
                 .entries
                 .iter()
@@ -2374,7 +2361,7 @@ mod tests {
             .all(|entry| entry.action == PlanAction::WillUpdate));
         let outcome = apply_plan(&root, "demo", &plan.digest, true).unwrap();
         assert_eq!(outcome.updated, 2);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             assert_eq!(
                 fs::read_to_string(root.join(target).join("demo/SKILL.md")).unwrap(),
                 "first version"
@@ -2500,7 +2487,7 @@ mod tests {
             .all(|entry| entry.action == PlanAction::WillLink));
         let outcome = apply_plan_with_options(&root, "demo", &plan.digest, true, true).unwrap();
         assert_eq!(outcome.linked + outcome.fallback_copied, 2);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             assert_eq!(
                 fs::read_to_string(root.join(target).join("demo/references/a.md")).unwrap(),
                 "guide"
@@ -2541,7 +2528,7 @@ mod tests {
             apply_plan_with_link(&root, "demo", &plan.digest, true, true, |_, _| false).unwrap();
         assert_eq!(outcome.linked, 0);
         assert_eq!(outcome.fallback_copied, 2);
-        for target in TARGET_DIRS {
+        for target in target_dirs() {
             let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
             assert!(manifest.links.is_empty());
             assert_eq!(manifest.files.len(), 3);

@@ -962,7 +962,11 @@ export function SkillSettings() {
               {t(
                 "当前为 {name} 原生技能：保存在 {project}（工作区）与 {global}（全局），由 {name} 自行加载。",
                 {
-                  name: nativeSkillBackendName(native.scope?.preset ?? ""),
+                  name: nativeSkillBackendName(
+                    native.scope?.preset ?? "",
+                    native.targets,
+                    native.scope?.displayName,
+                  ),
                   project: native.scope?.projectDir ?? "",
                   global: native.scope?.globalDir ?? "",
                 },

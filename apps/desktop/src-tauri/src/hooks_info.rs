@@ -555,9 +555,14 @@ fn ensure_claude_dir(workspace: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn read_settings_value(workspace: &str, path: &Path) -> Result<Value, String> {
+const MAX_SETTINGS_WRITE_ATTEMPTS: usize = 3;
+
+/// Reads the raw bytes so a read-modify-write can detect an external writer
+/// (for example the Claude CLI) by re-reading before it commits. A missing
+/// file is represented by empty bytes, same as an empty/blank settings file.
+fn read_settings_bytes(workspace: &str, path: &Path) -> Result<Vec<u8>, String> {
     if !path.exists() {
-        return Ok(Value::Object(serde_json::Map::new()));
+        return Ok(Vec::new());
     }
     let root = Path::new(workspace)
         .canonicalize()
@@ -566,27 +571,61 @@ fn read_settings_value(workspace: &str, path: &Path) -> Result<Value, String> {
         return Err(".claude/settings.json 不是工作区内的普通文件".to_string());
     };
     match crate::fsutil::read_capped(&file, MAX_JSON_BYTES as usize) {
-        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => {
-            let text =
-                String::from_utf8(bytes).map_err(|_| "settings.json 不是 UTF-8".to_string())?;
-            if text.trim().is_empty() {
-                return Ok(Value::Object(serde_json::Map::new()));
-            }
-            serde_json::from_str::<Value>(&text)
-                .map_err(|error| format!("settings.json 不是合法 JSON：{error}"))
-        }
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => Ok(bytes),
         Ok(crate::fsutil::CappedRead::TooLarge) => Err("settings.json 超过 1 MB 上限".to_string()),
-        Ok(crate::fsutil::CappedRead::Missing) => Ok(Value::Object(serde_json::Map::new())),
+        Ok(crate::fsutil::CappedRead::Missing) => Ok(Vec::new()),
         Err(error) => Err(format!("无法读取 settings.json：{error}")),
     }
 }
 
-fn write_settings_value(workspace: &str, path: &Path, value: &Value) -> Result<(), String> {
-    ensure_claude_dir(workspace)?;
-    let body = serde_json::to_vec_pretty(value)
-        .map_err(|error| format!("无法序列化 settings.json：{error}"))?;
-    crate::fsutil::atomic_write(path, &body)
-        .map_err(|error| format!("无法写入 settings.json：{error}"))
+fn parse_settings_bytes(bytes: &[u8]) -> Result<Value, String> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "settings.json 不是 UTF-8".to_string())?;
+    if text.trim().is_empty() {
+        return Ok(Value::Object(serde_json::Map::new()));
+    }
+    serde_json::from_str::<Value>(text)
+        .map_err(|error| format!("settings.json 不是合法 JSON：{error}"))
+}
+
+/// Locked read-modify-write of the project `.claude/settings.json`.
+///
+/// The whole operation runs under the shared per-path in-process lock. Before
+/// committing, the file is re-read and compared byte-for-byte with the snapshot
+/// the edit was based on; if an external process (for example the Claude CLI)
+/// changed it meanwhile, the edit is recomputed on the fresh bytes, up to
+/// `MAX_SETTINGS_WRITE_ATTEMPTS` times. If the file keeps changing, a readable
+/// error is returned and the external content is left untouched.
+fn update_settings_with<R>(
+    workspace: &str,
+    path: &Path,
+    mutate: impl Fn(&mut Value) -> Result<(R, bool), String>,
+    mut before_write_check: impl FnMut(&Path),
+) -> Result<R, String> {
+    crate::persist::with_path_lock(path, || {
+        for _attempt in 0..MAX_SETTINGS_WRITE_ATTEMPTS {
+            let snapshot = read_settings_bytes(workspace, path)?;
+            let mut value = parse_settings_bytes(&snapshot)?;
+            let (output, changed) = mutate(&mut value)?;
+            if !changed {
+                return Ok(output);
+            }
+            let body = serde_json::to_vec_pretty(&value)
+                .map_err(|error| format!("无法序列化 settings.json：{error}"))?;
+            if body.len() as u64 > MAX_JSON_BYTES {
+                return Err("settings.json 超过 1 MB 上限".to_string());
+            }
+            before_write_check(path);
+            let current = read_settings_bytes(workspace, path)?;
+            if current != snapshot {
+                continue;
+            }
+            ensure_claude_dir(workspace)?;
+            crate::fsutil::atomic_write(path, &body)
+                .map_err(|error| format!("无法写入 settings.json：{error}"))?;
+            return Ok(output);
+        }
+        Err("settings.json 正被其他程序修改，合并重试后仍未写入，请稍后重试".to_string())
+    })
 }
 
 #[tauri::command]
@@ -603,9 +642,15 @@ pub fn native_hook_add(
     let matcher = normalize_hook_matcher(matcher.as_deref());
     validate_hook_fields(&event, matcher.as_deref(), &command)?;
     let path = project_settings_path(&workspace);
-    let mut value = read_settings_value(&workspace, &path)?;
-    add_hook_to_value(&mut value, &event, matcher.as_deref(), &command)?;
-    write_settings_value(&workspace, &path, &value)
+    update_settings_with(
+        &workspace,
+        &path,
+        |value| {
+            add_hook_to_value(value, &event, matcher.as_deref(), &command)?;
+            Ok(((), true))
+        },
+        |_| {},
+    )
 }
 
 #[tauri::command]
@@ -622,15 +667,15 @@ pub fn native_hook_delete(
     let matcher = normalize_hook_matcher(matcher.as_deref());
     validate_hook_fields(&event, matcher.as_deref(), &command)?;
     let path = project_settings_path(&workspace);
-    if !path.exists() {
-        return Ok(false);
-    }
-    let mut value = read_settings_value(&workspace, &path)?;
-    let removed = delete_hook_from_value(&mut value, &event, matcher.as_deref(), &command);
-    if removed {
-        write_settings_value(&workspace, &path, &value)?;
-    }
-    Ok(removed)
+    update_settings_with(
+        &workspace,
+        &path,
+        |value| {
+            let removed = delete_hook_from_value(value, &event, matcher.as_deref(), &command);
+            Ok((removed, removed))
+        },
+        |_| {},
+    )
 }
 
 #[cfg(test)]
@@ -1258,5 +1303,201 @@ mod tests {
         assert!(validate_hook_fields("Stop", Some("bad\nmatcher"), "x.sh").is_err());
         assert!(validate_hook_fields("Stop", None, "bad\u{0}cmd").is_err());
         assert!(validate_hook_fields("PreToolUse", Some("Bash"), "echo ok").is_ok());
+    }
+
+    fn hook_events(workspace: &Path) -> Vec<HookInfo> {
+        collect_hooks_with(workspace.to_string_lossy().as_ref(), None)
+    }
+
+    fn add_test_hook(workspace: &str, path: &Path, command: &str) {
+        update_settings_with(
+            workspace,
+            path,
+            |value| {
+                add_hook_to_value(value, "PreToolUse", Some("Bash"), command)?;
+                Ok(((), true))
+            },
+            |_| {},
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn add_retries_and_merges_an_external_change_before_write() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let workspace = temp_workspace();
+        let path = workspace.join(".claude/settings.json");
+        fs::write(
+            &path,
+            r#"{"model":"sonnet","keep":true,"hooks":{"Stop":[{"hooks":[{"type":"command","command":"done.sh"}]}]}}"#,
+        )
+        .unwrap();
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&attempts);
+        let ws = workspace.to_string_lossy().into_owned();
+        update_settings_with(
+            &ws,
+            &path,
+            |value| {
+                add_hook_to_value(value, "PreToolUse", Some("Bash"), "ours.sh")?;
+                Ok(((), true))
+            },
+            |check_path| {
+                let attempt = seen.fetch_add(1, Ordering::SeqCst);
+                if attempt == 0 {
+                    // Simulates the Claude CLI rewriting the file between our
+                    // initial read and our write: adds its own hook + unknown field.
+                    fs::write(
+                        check_path,
+                        r#"{"model":"sonnet","keep":true,"externalField":{"enabled":true},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"done.sh"}]}],"PreToolUse":[{"matcher":"Write","hooks":[{"type":"command","command":"external.sh"}]}]}}"#,
+                    )
+                    .unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["model"], "sonnet");
+        assert_eq!(stored["keep"], true);
+        assert_eq!(stored["externalField"]["enabled"], true);
+        assert_eq!(stored["hooks"]["Stop"][0]["hooks"][0]["command"], "done.sh");
+        let listed = hook_events(&workspace);
+        assert!(listed.iter().any(|hook| hook.detail == "ours.sh"));
+        assert!(listed.iter().any(|hook| hook.detail == "external.sh"));
+        assert!(listed.iter().any(|hook| hook.detail == "done.sh"));
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn add_gives_up_without_overwriting_when_the_file_keeps_changing() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let workspace = temp_workspace();
+        let path = workspace.join(".claude/settings.json");
+        fs::write(&path, r#"{"hooks":{}}"#).unwrap();
+        let counter = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&counter);
+        let ws = workspace.to_string_lossy().into_owned();
+        let error = update_settings_with(
+            &ws,
+            &path,
+            |value| {
+                add_hook_to_value(value, "Stop", None, "ours.sh")?;
+                Ok(((), true))
+            },
+            |check_path| {
+                let attempt = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                fs::write(
+                    check_path,
+                    format!(
+                        r#"{{"external":"{attempt}","hooks":{{"Stop":[{{"hooks":[{{"type":"command","command":"external-{attempt}.sh"}}]}}]}}}}"#
+                    ),
+                )
+                .unwrap();
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("其他程序修改"), "{error}");
+        assert_eq!(counter.load(Ordering::SeqCst), 3);
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["external"], "3");
+        let listed = hook_events(&workspace);
+        assert!(!listed.iter().any(|hook| hook.detail == "ours.sh"));
+        assert!(listed.iter().any(|hook| hook.detail == "external-3.sh"));
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn add_rejects_oversized_settings_and_keeps_unknown_fields() {
+        let workspace = temp_workspace();
+        let path = workspace.join(".claude/settings.json");
+        let original = format!(
+            r#"{{"unknown":{{"deep":[1,2,3]}},"padding":"{}"}}"#,
+            "x".repeat(MAX_JSON_BYTES as usize)
+        );
+        fs::write(&path, &original).unwrap();
+        let ws = workspace.to_string_lossy().into_owned();
+        let error = update_settings_with(
+            &ws,
+            &path,
+            |value| {
+                add_hook_to_value(value, "Stop", None, "ours.sh")?;
+                Ok(((), true))
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.contains("1 MB"), "{error}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+
+        // A writable file with unknown fields keeps them after the add.
+        fs::write(&path, r#"{"unknown":{"deep":[1,2,3]},"hooks":{}}"#).unwrap();
+        add_test_hook(&ws, &path, "ours.sh");
+        let stored: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(stored["unknown"]["deep"], serde_json::json!([1, 2, 3]));
+        assert_eq!(
+            stored["hooks"]["PreToolUse"][0]["hooks"][0]["command"],
+            "ours.sh"
+        );
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn concurrent_add_and_delete_do_not_lose_either_side() {
+        use std::sync::{Arc, Barrier};
+
+        let workspace = temp_workspace();
+        let path = workspace.join(".claude/settings.json");
+        fs::write(
+            &path,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"old.sh"}]}]}}"#,
+        )
+        .unwrap();
+
+        let barrier = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        {
+            let barrier = Arc::clone(&barrier);
+            let path = path.clone();
+            let ws = workspace.to_string_lossy().into_owned();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                add_test_hook(&ws, &path, "new.sh");
+            }));
+        }
+        {
+            let barrier = Arc::clone(&barrier);
+            let path = path.clone();
+            let ws = workspace.to_string_lossy().into_owned();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                update_settings_with(
+                    &ws,
+                    &path,
+                    |value| {
+                        let removed =
+                            delete_hook_from_value(value, "PreToolUse", Some("Bash"), "old.sh");
+                        Ok((removed, removed))
+                    },
+                    |_| {},
+                )
+                .unwrap();
+            }));
+        }
+        barrier.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+
+        let listed = hook_events(&workspace);
+        let details: Vec<&str> = listed.iter().map(|hook| hook.detail.as_str()).collect();
+        assert!(details.contains(&"new.sh"), "{details:?}");
+        assert!(!details.contains(&"old.sh"), "{details:?}");
+        fs::remove_dir_all(workspace).ok();
     }
 }

@@ -27,6 +27,8 @@
 - **FR-004**：HookInfo 增加 `command`（完整命令文本，`detail` 仍截断）；HooksSettings 增加添加表单与项目 command hook 删除按钮，新增文案走 `t()` 中英文成对。
 - **NFR-001**：命令注册进 `main.rs`、`build.rs` 权限清单、`capabilities/default.json` 与 workspace-guard-manifest；不新增补丁或依赖。
 
+- **FR-005**（2026-12-28 修订）：`.claude/settings.json` 中 hooks 的读-改-写必须在共享进程内锁内进行，并对可能同时修改该文件的外部 CLI 做重读比对重试：读取原始字节 → 在内存中修改 → 写入前重读文件，若内容已变化则基于最新内容重做有限次；仍冲突时返回可读错误且不得覆盖外部修改；保留未知字段，大小上限与原子写一致，失败不留下半写文件。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试中向已有 settings 值添加同类 matcher 的 hooks 追加到同一规则、不同 matcher 创建新规则，其他顶层字段保留。
@@ -34,6 +36,8 @@
 - **AC-003**（FR-003）：代码审查确认三个门禁调用与路径/大小校验存在；workspace-guards 检查通过。
 - **AC-004**（FR-004）：UI 测试中填写 Hook 命令并点击添加会调用 `native_hook_add` 且显示已添加消息，i18n 测试通过。
 - **AC-005**（NFR-001）：capabilities 同步检查、cargo test、clippy、UI build 通过，无新增依赖。
+
+- **AC-006**（FR-005）：在写前模拟外部进程修改 `.claude/settings.json`（内容变化）→ 实现基于最新内容重试成功合并两者的 hooks；持续变化超过重试上限返回可读错误且文件保持外部内容；大文件超限被拒；未知字段保留；并发 add/delete 不会丢失其中一方。
 
 ## 成功标准
 

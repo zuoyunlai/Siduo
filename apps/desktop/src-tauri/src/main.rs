@@ -5,6 +5,7 @@ compile_error!("Siduo desktop currently supports Windows only");
 
 mod acceptance_sheet;
 mod acp_bridge;
+mod adapter_facts;
 mod app_store;
 mod audit;
 mod backend;
@@ -541,6 +542,7 @@ fn main() {
             lsp::lsp_diagnostics,
             lsp::lsp_invalidate_cache,
             skill_files::skill_supporting_digests,
+            native_skills::native_skill_targets,
             native_skills::native_skill_scope,
             native_skills::native_skill_list,
             native_skills::native_skill_create,

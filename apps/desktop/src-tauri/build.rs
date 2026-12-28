@@ -168,6 +168,7 @@ const GATED_COMMANDS: &[&str] = &[
     "lsp_diagnostics",
     "lsp_invalidate_cache",
     "skill_supporting_digests",
+    "native_skill_targets",
     "native_skill_scope",
     "native_skill_list",
     "native_skill_create",

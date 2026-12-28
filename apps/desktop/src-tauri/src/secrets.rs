@@ -1,6 +1,9 @@
 use keyring::Entry;
 
 pub const SERVICE: &str = "siduo";
+// Only the real keyring path reads the legacy service name; test builds use
+// the in-memory store and never touch either service.
+#[cfg(not(test))]
 const LEGACY_SERVICE: &str = "rustcode";
 
 pub const PROVIDERS: [(&str, &str); 6] = [
@@ -11,6 +14,88 @@ pub const PROVIDERS: [(&str, &str); 6] = [
     ("doubao", "ARK_API_KEY"),
     ("minimax", "MINIMAX_API_KEY"),
 ];
+
+/// In-memory credential store used only by unit tests. Without it every test
+/// that exercises OAuth storage or MCP cleanup would write to (and delete from)
+/// the real Windows credential manager. Accounts use the same account string as
+/// production, so tests can target one account precisely: individual accounts
+/// can be armed to fail a set or clear, and every operation is recorded so write
+/// ordering and rollback can be asserted.
+#[cfg(test)]
+pub(crate) mod test_store {
+    use std::collections::{HashMap, HashSet};
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    #[derive(Default)]
+    struct Store {
+        values: HashMap<String, String>,
+        fail_set: HashSet<String>,
+        fail_clear: HashSet<String>,
+        ops: Vec<(String, String)>,
+    }
+
+    fn store() -> &'static Mutex<Store> {
+        static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
+        STORE.get_or_init(|| Mutex::new(Store::default()))
+    }
+
+    fn lock() -> MutexGuard<'static, Store> {
+        store()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn get(account: &str) -> Option<String> {
+        lock().values.get(account).cloned()
+    }
+
+    pub(crate) fn set(account: &str, value: &str) -> Result<(), String> {
+        let mut guard = lock();
+        guard.ops.push(("set".to_string(), account.to_string()));
+        if guard.fail_set.contains(account) {
+            return Err("credential store unavailable".to_string());
+        }
+        guard.values.insert(account.to_string(), value.to_string());
+        Ok(())
+    }
+
+    pub(crate) fn clear(account: &str) -> Result<(), String> {
+        let mut guard = lock();
+        guard.ops.push(("clear".to_string(), account.to_string()));
+        if guard.fail_clear.contains(account) {
+            return Err("credential store unavailable".to_string());
+        }
+        guard.values.remove(account);
+        Ok(())
+    }
+
+    /// Makes every future set on `account` fail until [`unfail`] is called.
+    pub(crate) fn fail_set(account: &str) {
+        lock().fail_set.insert(account.to_string());
+    }
+
+    /// Makes every future clear on `account` fail until [`unfail`] is called.
+    pub(crate) fn fail_clear(account: &str) {
+        lock().fail_clear.insert(account.to_string());
+    }
+
+    pub(crate) fn unfail(account: &str) {
+        let mut guard = lock();
+        guard.fail_set.remove(account);
+        guard.fail_clear.remove(account);
+    }
+
+    /// Recorded `(op, account)` pairs in order, filtered by account prefix so
+    /// parallel tests with distinct host/server ids do not observe each other.
+    pub(crate) fn ops_for(prefix: &str) -> Vec<(String, String)> {
+        lock()
+            .ops
+            .iter()
+            .filter(|(_, account)| account.starts_with(prefix))
+            .cloned()
+            .collect()
+    }
+}
 
 pub fn provider_env_var(provider: &str) -> Option<&'static str> {
     PROVIDERS
@@ -23,6 +108,12 @@ fn raw_entry(service: &str, account: &str) -> Result<Entry, String> {
     Entry::new(service, account).map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
+pub fn get_service_key(account: &str) -> Option<String> {
+    test_store::get(account)
+}
+
+#[cfg(not(test))]
 pub fn get_service_key(account: &str) -> Option<String> {
     let entry = raw_entry(SERVICE, account).ok()?;
     match entry.get_password() {
@@ -61,12 +152,24 @@ pub fn get_service_key(account: &str) -> Option<String> {
     Some(password)
 }
 
+#[cfg(test)]
+pub fn set_service_key(account: &str, key: &str) -> Result<(), String> {
+    test_store::set(account, key)
+}
+
+#[cfg(not(test))]
 pub fn set_service_key(account: &str, key: &str) -> Result<(), String> {
     raw_entry(SERVICE, account)?
         .set_password(key)
         .map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
+pub fn clear_service_key(account: &str) -> Result<(), String> {
+    test_store::clear(account)
+}
+
+#[cfg(not(test))]
 pub fn clear_service_key(account: &str) -> Result<(), String> {
     let mut failure = None;
     for service in [SERVICE, LEGACY_SERVICE] {

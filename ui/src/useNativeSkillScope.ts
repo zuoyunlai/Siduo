@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 import { useAppStore } from "./state/store";
 import {
+  cachedNativeSkillTargets,
+  loadNativeSkillTargets,
   nativeSkillScope,
   type NativeSkillProviderState,
   type NativeSkillScope,
+  type NativeSkillTarget,
 } from "./nativeSkills";
 
 /**
@@ -24,22 +27,31 @@ export function useNativeSkillScope(
   const [state, setState] = useState<{
     key: string;
     scope: NativeSkillScope | null;
+    targets: NativeSkillTarget[];
   } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     if (!workspace) {
-      setState({ key, scope: null });
+      setState({ key, scope: null, targets: [...cachedNativeSkillTargets()] });
       return;
     }
-    void nativeSkillScope(workspace).then((scope) => {
-      if (!cancelled) setState({ key, scope });
-    });
+    void Promise.all([nativeSkillScope(workspace), loadNativeSkillTargets()]).then(
+      ([scope, targets]) => {
+        if (!cancelled) setState({ key, scope, targets });
+      },
+    );
     return () => {
       cancelled = true;
     };
   }, [key, workspace]);
 
-  if (state?.key === key) return { loading: false, scope: state.scope };
-  return { loading: true, scope: null };
+  if (state?.key === key) {
+    return { loading: false, scope: state.scope, targets: state.targets };
+  }
+  return {
+    loading: true,
+    scope: null,
+    targets: [...cachedNativeSkillTargets()],
+  };
 }

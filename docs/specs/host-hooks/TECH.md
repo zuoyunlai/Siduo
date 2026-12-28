@@ -9,6 +9,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-005 锁与外部并发）
+
+- `apps/desktop/src-tauri/src/hooks_info.rs`：settings.json 的 add/delete 改为在 `persist` 路径锁内执行带原始字节快照的读-改-写，写前重读比对，变化则基于最新内容有限重试，仍冲突返回可读错误；保留未知字段、大小上限与原子写。
+
 - `hooks_info.rs`：`HookInfo` 增加 `command: Option<String>`（完整命令）；新增纯函数 `validate_hook_fields`、`add_hook_to_value`、`delete_hook_from_value`，命令 `native_hook_add`/`native_hook_delete` 负责门禁与读写。
 - 读取 `read_settings_value`：工作区普通文件校验（`fsutil::regular_file_within`）、1 MB 上限、空文件视作空对象、非法 JSON 报错不覆写；写入 `write_settings_value` 经 `ensure_claude_dir`（拒绝重解析点/越界）与 `fsutil::atomic_write`。
 - 删除匹配：事件 → matcher 归一后相等 → 第一条 `{type:"command", command}` 动作；规则清空移除规则。

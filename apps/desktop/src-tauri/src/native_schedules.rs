@@ -273,17 +273,50 @@ fn store_file_at<R>(
     path: &std::path::Path,
     edit: impl FnOnce(&mut HostScheduleFile) -> R,
 ) -> Result<R, String> {
-    crate::persist::with_locked_file::<HostScheduleFile, R>(
-        path,
-        STORE_MAX_BYTES,
-        "host-schedules-corrupt-",
-        |file| {
-            if file.version == 0 {
-                file.version = STORE_VERSION;
+    // `with_locked_file` always writes its value back, which would rewrite a
+    // future-version file through today's struct and drop unknown fields. Do
+    // the read-modify-write explicitly under the same per-path lock so the
+    // version check can reject before anything is written.
+    crate::persist::with_path_lock(path, || {
+        let raw = crate::persist::load_json::<serde_json::Value>(
+            path,
+            STORE_MAX_BYTES,
+            "host-schedules-corrupt-",
+        )?
+        .unwrap_or_else(|| serde_json::Value::Object(serde_json::Map::new()));
+        match store_version_of(&raw)? {
+            None | Some(0) => {}
+            Some(version) if version == u64::from(STORE_VERSION) => {}
+            Some(other) => {
+                return Err(format!(
+                    "host-schedules.json 版本 {other} 不受支持（当前版本 {STORE_VERSION}），已拒绝加载且未改动文件"
+                ));
             }
-            edit(file)
-        },
-    )
+        }
+        let mut file: HostScheduleFile = serde_json::from_value(raw)
+            .map_err(|error| format!("host-schedules.json 内容损坏：{error}"))?;
+        if file.version == 0 {
+            // Missing or 0 version is the old format: migrate on next write.
+            file.version = STORE_VERSION;
+        }
+        let output = edit(&mut file);
+        crate::persist::save_json_unlocked(path, &file, STORE_MAX_BYTES)?;
+        Ok(output)
+    })
+}
+
+fn store_version_of(value: &serde_json::Value) -> Result<Option<u64>, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "host-schedules.json 内容损坏：顶层不是对象".to_string())?;
+    match object.get("version") {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::Number(number)) => number
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| "host-schedules.json 的版本字段无效".to_string()),
+        Some(_) => Err("host-schedules.json 的版本字段无效".to_string()),
+    }
 }
 
 fn store_file<R>(edit: impl FnOnce(&mut HostScheduleFile) -> R) -> Result<R, String> {
@@ -1110,6 +1143,72 @@ mod tests {
         );
         let missing = save_at(&path, save_input(Some("ghost"), "ghost"), 1_500).unwrap_err();
         assert!(missing.contains("不存在"), "{missing}");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn rejects_unknown_or_future_schedule_file_versions_without_rewriting_them() {
+        let path = temp_store("future-version");
+        let original = r#"{"version":99,"futureField":{"keep":true},"schedules":[]}"#;
+        std::fs::write(&path, original).unwrap();
+
+        let read_error = store_file_at(&path, |file| file.schedules.clone()).unwrap_err();
+        assert!(
+            read_error.contains("版本") && read_error.contains("99"),
+            "{read_error}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+        let save_error = save_at(&path, save_input(None, "tick"), 1_000).unwrap_err();
+        assert!(save_error.contains("版本"), "{save_error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+        let collect_error = collect_due_at(&path, 1_300, "2026-12-28", 0).unwrap_err();
+        assert!(collect_error.contains("版本"), "{collect_error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+        let confirm_error =
+            confirm_run_at(&path, "tick", "claim", 1_300, "2026-12-28").unwrap_err();
+        assert!(confirm_error.contains("版本"), "{confirm_error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+        let release_error = release_run_at(&path, "tick", "claim", 1_300).unwrap_err();
+        assert!(release_error.contains("版本"), "{release_error}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn migrates_missing_or_zero_schedule_file_version_to_current() {
+        for (label, legacy_version) in [("missing", None), ("zero", Some(0u32))] {
+            let path = temp_store(&format!("migrate-{label}"));
+            let plan = schedule("legacy", ScheduleKind::Interval { minutes: 10 });
+            let mut doc = serde_json::json!({ "schedules": [plan] });
+            if let Some(version) = legacy_version {
+                doc["version"] = serde_json::json!(version);
+            }
+            std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+            let listed = store_file_at(&path, |file| file.schedules.clone()).unwrap();
+            assert_eq!(listed.len(), 1, "{label}");
+            assert_eq!(listed[0].name, "legacy", "{label}");
+
+            let stored: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(stored["version"], STORE_VERSION, "{label}");
+            assert_eq!(stored["schedules"].as_array().unwrap().len(), 1, "{label}");
+            std::fs::remove_file(&path).ok();
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_schedule_files_without_rewriting_them() {
+        let path = temp_store("oversize");
+        let oversized = vec![b' '; STORE_MAX_BYTES + 1];
+        std::fs::write(&path, &oversized).unwrap();
+        let error = store_file_at(&path, |file| file.schedules.clone()).unwrap_err();
+        assert!(error.contains("超过大小上限"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), oversized);
         std::fs::remove_file(&path).ok();
     }
 }

@@ -11,6 +11,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-007 锁与版本校验）
+
+- `apps/desktop/src-tauri/src/native_apps.rs`：导入/删除/扫描在进程内锁内读改写（锁内扫描分配 `_N`），未知/未来 `version` 拒绝加载与改写，统一大小上限与原子写。
+
 ### 2026-12-28 批次 5（FR-006 单一 Host 库与一次性迁移）
 
 - `ui/src/state/storeCatalog.ts` 与 `ui/src/nativeApps.ts`：Host 可用时 list/import/export/delete 只走 Host；一次性迁移把 goose 应用导入 Host（名称冲突保留 Host，失败不标记）；未命中不再回退 RPC。测试更新为单一来源、迁移与不回退用例。

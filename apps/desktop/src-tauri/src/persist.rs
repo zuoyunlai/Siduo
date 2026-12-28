@@ -31,6 +31,22 @@ fn lock_for(path: &Path) -> Arc<Mutex<()>> {
         .clone()
 }
 
+/// Runs `run` while holding the per-path in-process lock for `path`.
+///
+/// `path` is only used as a lock key and does not need to exist on disk. The
+/// lock is the same one used by `with_locked_file` / `save_json`, so modules
+/// that own a directory of independent files can pass a stable key inside that
+/// directory (for example `<root>/.siduo.lock`) to serialize whole-library
+/// operations while sharing the lock map with the JSON store helpers.
+pub(crate) fn with_path_lock<R>(
+    path: &Path,
+    run: impl FnOnce() -> Result<R, String>,
+) -> Result<R, String> {
+    let lock = lock_for(path);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    run()
+}
+
 fn now_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -220,6 +236,47 @@ mod tests {
             handle.join().unwrap();
         }
         assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn with_path_lock_serializes_callers_for_the_same_key() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Barrier};
+        use std::time::Duration;
+
+        let root = temp_root("pathlock");
+        let key = root.join(".siduo.lock");
+        let barrier = Arc::new(Barrier::new(3));
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let barrier = Arc::clone(&barrier);
+            let active = Arc::clone(&active);
+            let max_active = Arc::clone(&max_active);
+            let key = key.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                with_path_lock(&key, || {
+                    let now = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_active.fetch_max(now, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(20));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .unwrap();
+            }));
+        }
+        barrier.wait();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        assert_eq!(max_active.load(Ordering::SeqCst), 1);
+        assert!(
+            !key.exists(),
+            "the lock key is virtual and must not be created"
+        );
         fs::remove_dir_all(root).ok();
     }
 

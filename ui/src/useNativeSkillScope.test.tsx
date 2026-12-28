@@ -14,22 +14,42 @@ vi.mock("./state/store", () => ({
 }));
 
 import { useNativeSkillScope } from "./useNativeSkillScope";
+import { setNativeSkillTargetsForTest } from "./nativeSkills";
 
 describe("useNativeSkillScope", () => {
-  beforeEach(() => invokeMock.mockReset());
+  beforeEach(() => {
+    invokeMock.mockReset();
+    setNativeSkillTargetsForTest(null);
+  });
   afterEach(() => cleanup());
 
   it("resolves the host scope for the active workspace", async () => {
     const scope = {
       preset: "claude-code",
+      displayName: "Claude Code",
       projectDir: ".claude/skills",
       globalDir: "~/.claude/skills",
     };
-    invokeMock.mockResolvedValue(scope);
+    const targets = [
+      {
+        preset: "claude-code",
+        displayName: "Claude Code",
+        projectDir: ".claude/skills",
+        globalDir: "~/.claude/skills",
+        projectable: true,
+        projectionDir: ".claude/skills",
+        bindingId: "claude-code",
+        nativeSwitch: true,
+      },
+    ];
+    invokeMock.mockImplementation(async (command: unknown) =>
+      command === "native_skill_targets" ? targets : scope,
+    );
 
     const { result } = renderHook(() => useNativeSkillScope("G:\\work"));
     expect(result.current.loading).toBe(true);
     await waitFor(() => expect(result.current.scope).toEqual(scope));
+    await waitFor(() => expect(result.current.targets).toEqual(targets));
     expect(result.current.loading).toBe(false);
   });
 

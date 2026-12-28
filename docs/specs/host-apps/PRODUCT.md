@@ -33,6 +33,8 @@ goose 的「应用」是带 JSON-LD 元数据的 HTML 资产；设置页的预�
 
 - **FR-006**（2026-12-28 修订，取代 FR-005 中的合并/回退口径）：桌面 Tauri 下 Host 应用库是唯一规范库：Host 可用时 `listApps` 只返回 Host 条目（`hostManaged: true`），`importApp`/`exportApp`/`deleteApp` 只读写 Host，不合并 goose RPC，也不在导出/删除未命中时回退 goose RPC；首次启用 Host 库前做一次性迁移：读取 goose 应用并导入 Host（同名大小写不敏感时保留 Host 条目；迁移失败不标记已迁移并可重试），完成后持久化标记；非 Tauri 或 Host 不可用时保持原 goose RPC 行为。
 
+- **FR-007**（2026-12-28 修订）：原生应用的导入/删除/扫描在共享进程内锁内完成读-改-写（导入在锁内重新扫描分配 `_N` 后缀，并发导入同名不互相覆盖）；`StoredApp` 的 `version`/结构版本未知或高于当前版本时拒绝加载与改写（不丢未知字段）；读取与写入统一大小上限、原子写；可被外部并发修改的文件用 reread-retry 或 OS 级锁，冲突上限后返回可读错误且不覆盖。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试中导入应用后 `native_app_list` 返回名称、描述、Uri、HTML 与 `deletable: true`；命令在 `main.rs` 注册并写入 `build.rs` 权限清单。
@@ -42,6 +44,8 @@ goose 的「应用」是带 JSON-LD 元数据的 HTML 资产；设置页的预�
 - **AC-005**（FR-005）：UI 单测中 `isTauri` 为真时 `listApps` 合并 goose RPC 与 Host 条目（同名 Host 胜出），`exportApp` 在 Host 未命中时回退 RPC；`isTauri` 为假时保持原 RPC 路径；`AppSettings` 在 `apps` 为 off 且 Host 可用时显示应用页而非不支持提示。
 
 - **AC-006**（FR-006）：Host 可用且已迁移时 `listApps` 只含 Host 条目（goose 返回同名/额外条目时不出现也不复活）；`deleteApp` 只删 Host 条目且不触发 goose 删除；`exportApp` 未命中 Host 时返回错误而非回退 goose RPC；首次迁移把 goose 独有应用导入 Host；迁移失败可重试；`isTauri` 为假时保持原 RPC 路径；`AppSettings` 在 `apps` 为 off 且 Host 可用时显示应用页。
+
+- **AC-007**（FR-007）：并发导入两个同名应用得到不同名称且都完整；未知/未来版本的存储文件被读取时拒绝且内容不变、不被改写；删除/扫描与导入互斥（并发不丢条目）；超限被拒；原子写失败不留半写文件。
 
 ## 成功标准
 

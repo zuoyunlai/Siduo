@@ -8,7 +8,9 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 pub const REGISTRY_FILE: &str = "mcp-registry.json";
 pub const GRANTS_FILE: &str = "mcp-grants.json";
@@ -406,6 +408,134 @@ pub fn delete_entry_with_removed(
     })
 }
 
+type PendingCleanup = (Vec<String>, bool);
+
+fn pending_cleanups() -> &'static Mutex<HashMap<(String, String), PendingCleanup>> {
+    static PENDING: OnceLock<Mutex<HashMap<(String, String), PendingCleanup>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn lock_pending_cleanups(
+) -> std::sync::MutexGuard<'static, HashMap<(String, String), PendingCleanup>> {
+    pending_cleanups()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Clears the credentials of one MCP entry: every declared secret env/header
+/// field plus, when `oauth` is set, every OAuth token kind. Every field is
+/// attempted even if an earlier one fails, and failures are aggregated into a
+/// readable error naming the fields/kinds (never their values). Idempotent:
+/// clearing an already-absent field succeeds.
+fn clear_entry_credentials(
+    host_id: &str,
+    server_id: &str,
+    fields: &[String],
+    oauth: bool,
+) -> Result<(), String> {
+    let mut failures = Vec::new();
+    for field in fields {
+        if let Err(error) = crate::secrets::clear_mcp_secret(host_id, server_id, field) {
+            crate::log_warn!(
+                "mcp",
+                "failed to clear MCP secret {host_id}/{server_id}/{field}: {error}"
+            );
+            failures.push(format!("{field}（{error}）"));
+        }
+    }
+    if oauth {
+        if let Err(error) = crate::mcp_oauth::clear_tokens(host_id, server_id) {
+            crate::log_warn!(
+                "mcp",
+                "failed to clear MCP OAuth tokens {host_id}/{server_id}: {error}"
+            );
+            failures.push(error);
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("；"))
+    }
+}
+
+/// Deletes a registry entry and its grants first (so the entry/authorization
+/// is invalidated before any credential cleanup), then clears the entry's
+/// secret fields and OAuth tokens.
+///
+/// A cleanup failure is returned as a readable error while the deletion stays
+/// committed (FR-034: never roll the deletion back to make cleanup failures
+/// silent); the failed field list is remembered so retrying this same function
+/// -- even though the entry is already gone -- resumes the idempotent cleanup.
+pub(crate) fn delete_registry_entry_with_cleanup(
+    root: &Path,
+    host_id: &str,
+    server_id: &str,
+) -> Result<McpRegistryFile, String> {
+    let (registry, removed) = delete_entry_with_removed(root, host_id, server_id)?;
+    let key = (host_id.to_string(), server_id.to_string());
+    let pending = lock_pending_cleanups().get(&key).cloned();
+    let (fields, oauth) = match (&removed, pending) {
+        (Some(entry), Some((mut pending_fields, pending_oauth))) => {
+            let mut fields = credential_fields(entry);
+            for field in pending_fields.drain(..) {
+                if !fields.contains(&field) {
+                    fields.push(field);
+                }
+            }
+            (fields, entry.oauth || pending_oauth)
+        }
+        (Some(entry), None) => (credential_fields(entry), entry.oauth),
+        (None, Some((fields, oauth))) => (fields, oauth),
+        (None, None) => return Ok(registry),
+    };
+    match clear_entry_credentials(host_id, server_id, &fields, oauth) {
+        Ok(()) => {
+            lock_pending_cleanups().remove(&key);
+            Ok(registry)
+        }
+        Err(error) => {
+            lock_pending_cleanups().insert(key, (fields, oauth));
+            Err(format!(
+                "MCP 服务器 {host_id}/{server_id} 已删除并撤销相关授权，但清理凭据失败（可重试）：{error}"
+            ))
+        }
+    }
+}
+
+/// Clears one grant; when it was the last grant for an OAuth entry, also
+/// clears that entry's tokens. Grants are already revoked when token cleanup
+/// fails, so the failure is surfaced as a readable error (retrying this call
+/// repeats the idempotent cleanup).
+pub(crate) fn clear_grant_and_maybe_tokens(
+    root: &Path,
+    host_id: &str,
+    backend_id: &str,
+    workspace_id: Option<&str>,
+    server_id: &str,
+) -> Result<McpGrantsFile, String> {
+    let grants = grant_clear(root, host_id, backend_id, workspace_id, server_id)?;
+    if !has_grants_for_server(&grants, host_id, server_id) {
+        let oauth_entry = load_registry(root)
+            .ok()
+            .and_then(|registry| {
+                registry
+                    .entries
+                    .into_iter()
+                    .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+            })
+            .is_some_and(|entry| entry.oauth);
+        if oauth_entry {
+            if let Err(error) = crate::mcp_oauth::clear_tokens(host_id, server_id) {
+                return Err(format!(
+                    "MCP 授权已撤销，但清理 OAuth 令牌失败（可重试）：{error}"
+                ));
+            }
+        }
+    }
+    Ok(grants)
+}
+
 pub fn grant_set(
     root: &Path,
     host_id: &str,
@@ -637,21 +767,7 @@ pub fn mcp_registry_save(entry: McpRegistryEntry) -> Result<McpRegistryFile, Str
 pub fn mcp_registry_delete(host_id: String, server_id: String) -> Result<McpRegistryFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let root = crate::data_root()?;
-    let (registry, removed) = delete_entry_with_removed(&root, &host_id, &server_id)?;
-    if let Some(entry) = removed {
-        for field in credential_fields(&entry) {
-            if let Err(error) = crate::secrets::clear_mcp_secret(&host_id, &server_id, &field) {
-                crate::log_warn!(
-                    "mcp",
-                    "failed to clear MCP secret {host_id}/{server_id}/{field}: {error}"
-                );
-            }
-        }
-        if entry.oauth {
-            crate::mcp_oauth::clear_tokens(&host_id, &server_id);
-        }
-    }
-    Ok(registry)
+    delete_registry_entry_with_cleanup(&root, &host_id, &server_id)
 }
 
 #[tauri::command(async)]
@@ -715,28 +831,13 @@ pub fn mcp_grant_clear(
 ) -> Result<McpGrantsFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let root = crate::data_root()?;
-    let grants = grant_clear(
+    clear_grant_and_maybe_tokens(
         &root,
         &host_id,
         &backend_id,
         workspace_id.as_deref(),
         &server_id,
-    )?;
-    if !has_grants_for_server(&grants, &host_id, &server_id) {
-        let oauth_entry = load_registry(&root)
-            .ok()
-            .and_then(|registry| {
-                registry
-                    .entries
-                    .into_iter()
-                    .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
-            })
-            .is_some_and(|entry| entry.oauth);
-        if oauth_entry {
-            crate::mcp_oauth::clear_tokens(&host_id, &server_id);
-        }
-    }
-    Ok(grants)
+    )
 }
 
 #[tauri::command]
@@ -1210,6 +1311,139 @@ mod tests {
         remote.host_id = "remote-box".to_string();
         upsert_entry(&root, remote).unwrap();
         assert_eq!(load_registry(&root).unwrap().entries.len(), 3);
+        fs::remove_dir_all(root).ok();
+    }
+
+    // ---- Batch 6 / FR-034: credential cleanup failure is surfaced and retryable
+
+    fn unique_delete_target(tag: &str) -> (String, String) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::SeqCst);
+        (format!("host-{tag}-{id}"), format!("srv-{tag}-{id}"))
+    }
+
+    fn oauth_http_entry(host: &str, server: &str) -> McpRegistryEntry {
+        let mut record = entry(server, "");
+        record.host_id = host.to_string();
+        record.transport = "http".to_string();
+        record.url = "https://example.test/mcp".to_string();
+        record.command = String::new();
+        record.oauth = true;
+        record
+    }
+
+    #[test]
+    fn delete_cleanup_failure_is_reported_after_invalidation_and_retry_clears() {
+        let root = temp_root("delete-cleanup-retry");
+        let (host, server) = unique_delete_target("delete");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = vec!["API_KEY".to_string()];
+        record.header_names = vec!["Authorization".to_string()];
+        upsert_entry(&root, record).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+
+        let env_account = crate::secrets::mcp_secret_account(&host, &server, "env.API_KEY");
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::set_mcp_secret(&host, &server, "env.API_KEY", "env-secret-value").unwrap();
+        crate::secrets::set_mcp_secret(
+            &host,
+            &server,
+            "header.Authorization",
+            "header-secret-value",
+        )
+        .unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "token", "oauth-token-value").unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "refresh", "oauth-refresh-value").unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "expires_at", "100").unwrap();
+
+        crate::secrets::test_store::fail_clear(&env_account);
+        crate::secrets::test_store::fail_clear(&refresh_account);
+        let error = delete_registry_entry_with_cleanup(&root, &host, &server).unwrap_err();
+
+        // The entry and its grants are invalidated even though cleanup failed.
+        let (registry, grants) = load_snapshot(&root).unwrap();
+        assert!(registry.entries.is_empty());
+        assert!(grants.grants.is_empty());
+        assert!(error.contains("已删除"), "{error}");
+        assert!(error.contains("重试"), "{error}");
+        assert!(error.contains("API_KEY"), "{error}");
+        assert!(error.contains("refresh"), "{error}");
+        for secret in [
+            "env-secret-value",
+            "header-secret-value",
+            "oauth-token-value",
+            "oauth-refresh-value",
+        ] {
+            assert!(!error.contains(secret), "error leaked a secret: {error}");
+        }
+        // Cleanup items that could be cleared succeeded; failed ones remain.
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "header.Authorization"),
+            None
+        );
+        assert_eq!(crate::secrets::get_mcp_oauth(&host, &server, "token"), None);
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY").as_deref(),
+            Some("env-secret-value")
+        );
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh").as_deref(),
+            Some("oauth-refresh-value")
+        );
+
+        // Retrying the delete (entry already gone) finishes the cleanup.
+        crate::secrets::test_store::unfail(&env_account);
+        crate::secrets::test_store::unfail(&refresh_account);
+        let registry = delete_registry_entry_with_cleanup(&root, &host, &server).unwrap();
+        assert!(registry.entries.is_empty());
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY"),
+            None
+        );
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh"),
+            None
+        );
+        // A further retry is an idempotent no-op.
+        delete_registry_entry_with_cleanup(&root, &host, &server).unwrap();
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn grant_clear_surfaces_oauth_token_cleanup_failure_and_retry_is_idempotent() {
+        let root = temp_root("grant-clear-cleanup");
+        let (host, server) = unique_delete_target("grant");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = Vec::new();
+        upsert_entry(&root, record).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "token", "grant-token-value").unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "refresh", "grant-refresh-value").unwrap();
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::test_store::fail_clear(&refresh_account);
+
+        let error =
+            clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap_err();
+        assert!(error.contains("授权已撤销"), "{error}");
+        assert!(!error.contains("grant-token-value"), "{error}");
+        assert!(!error.contains("grant-refresh-value"), "{error}");
+        let (_, grants) = load_snapshot(&root).unwrap();
+        assert!(grants.grants.is_empty());
+        assert_eq!(crate::secrets::get_mcp_oauth(&host, &server, "token"), None);
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh").as_deref(),
+            Some("grant-refresh-value")
+        );
+
+        crate::secrets::test_store::unfail(&refresh_account);
+        clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap();
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh"),
+            None
+        );
+        // Retrying an already-clean state stays a no-op success.
+        clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap();
         fs::remove_dir_all(root).ok();
     }
 }

@@ -9,6 +9,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-007 版本校验）
+
+- `apps/desktop/src-tauri/src/native_schedules.rs::store_file_at`：在读取后显式校验 `HostScheduleFile.version`：0/缺失迁移为当前版本，当前版本正常，未知/更高版本返回可读错误且不写回。
+
 ### 2026-12-28 批次 5（FR-006 认领租约与执行确认）
 
 - `apps/desktop/src-tauri/src/native_schedules.rs`：`HostSchedule` 增加 `claimId`/`claimedAt`（serde 缺省、可选序列化）；`collect_due` 与 `run_now` 在同一事务内完成到期判定 + 认领（含 120s 租约过期重领）；新增 `host_schedule_confirm_run`/`host_schedule_release_run` 命令并注册到 `main.rs`/`build.rs`/`capabilities`；`run_now` 以事件派发认领结果。

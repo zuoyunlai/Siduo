@@ -5,6 +5,7 @@
 //! `~/.siduo/library/apps/`. The goose backend keeps its own RPC-managed cache;
 //! the UI merges both views. No goose source files or caches are touched here.
 
+use crate::fsutil::{ensure_dir_under, existing_dir_under, is_regular_file};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -13,6 +14,9 @@ use std::path::{Path, PathBuf};
 
 const LIBRARY_RELATIVE_DIR: &str = ".siduo/library/apps";
 const MAX_APP_BYTES: usize = 4 * 1024 * 1024;
+const MAX_STORED_APP_BYTES: usize = MAX_APP_BYTES * 6 + 1024 * 1024;
+const STORED_APP_VERSION: u32 = 1;
+const LIBRARY_LOCK_FILE: &str = ".siduo-app-library.lock";
 const MAX_NAME_CHARS: usize = 128;
 const METADATA_SCRIPT_TYPE: &str = "application/ld+json";
 const GOOSE_SCHEMA_CONTEXT: &str = "urn:goose.ai:schema";
@@ -82,31 +86,6 @@ struct StoredEntry {
     path: PathBuf,
 }
 
-#[cfg(windows)]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_type().is_symlink()
-        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
-
-fn is_link_like(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| is_reparse_metadata(&metadata))
-        .unwrap_or(false)
-}
-
-fn is_regular_file(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .map(|metadata| metadata.is_file() && !is_reparse_metadata(&metadata))
-        .unwrap_or(false)
-}
-
 fn validate_app_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() {
         return Err("应用名称不能为空".to_string());
@@ -126,59 +105,6 @@ fn validate_app_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn ensure_dir_under(base: &Path, relative: &str, label: &str) -> Result<PathBuf, String> {
-    let canonical_base = base
-        .canonicalize()
-        .map_err(|error| format!("无法定位{label}根目录：{error}"))?;
-    let mut current = canonical_base.clone();
-    for part in relative.split('/') {
-        if part.is_empty() {
-            continue;
-        }
-        let next = current.join(part);
-        if next.exists() {
-            if is_link_like(&next) {
-                return Err(format!("{label}目录位于符号链接或 junction 内，拒绝访问"));
-            }
-            if !next.is_dir() {
-                return Err(format!("{label}路径不是文件夹"));
-            }
-        } else {
-            fs::create_dir(&next).map_err(|error| format!("无法创建{label}目录：{error}"))?;
-        }
-        current = next.canonicalize().map_err(|error| error.to_string())?;
-        if !current.starts_with(&canonical_base) {
-            return Err(format!("{label}目录逃出了允许的根目录"));
-        }
-    }
-    Ok(current)
-}
-
-fn existing_dir_under(base: &Path, relative: &str) -> Result<Option<PathBuf>, String> {
-    let mut current = base.to_path_buf();
-    for part in relative.split('/') {
-        if part.is_empty() {
-            continue;
-        }
-        current = current.join(part);
-        if !current.exists() {
-            return Ok(None);
-        }
-        if is_link_like(&current) {
-            return Err("应用库目录位于符号链接或 junction 内，拒绝访问".to_string());
-        }
-        if !current.is_dir() {
-            return Ok(None);
-        }
-    }
-    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
-    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.starts_with(&canonical_base) {
-        return Err("应用库目录逃出了允许的根目录".to_string());
-    }
-    Ok(Some(canonical))
-}
-
 fn home_dir() -> Result<PathBuf, String> {
     dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())
 }
@@ -188,7 +114,17 @@ fn ensure_library_root(home: &Path) -> Result<PathBuf, String> {
 }
 
 fn existing_library_root(home: &Path) -> Result<Option<PathBuf>, String> {
-    existing_dir_under(home, LIBRARY_RELATIVE_DIR)
+    existing_dir_under(home, LIBRARY_RELATIVE_DIR, "应用库")
+}
+
+fn library_lock_key(home: &Path) -> PathBuf {
+    home.canonicalize()
+        .unwrap_or_else(|_| home.to_path_buf())
+        .join(LIBRARY_LOCK_FILE)
+}
+
+fn with_library_lock<R>(home: &Path, run: impl FnOnce() -> Result<R, String>) -> Result<R, String> {
+    crate::persist::with_path_lock(&library_lock_key(home), run)
 }
 
 fn slug(name: &str) -> String {
@@ -365,6 +301,8 @@ fn render_html(app: &StoredApp) -> String {
     format!("<html>\n<head>{script}</head>\n<body>\n{html}\n</body>\n</html>")
 }
 
+/// Scans the library. The caller must hold the library lock (see
+/// `with_library_lock`).
 fn scan_library(root: &Path) -> Result<Vec<StoredEntry>, String> {
     let mut entries = Vec::new();
     let listing = match fs::read_dir(root) {
@@ -383,14 +321,19 @@ fn scan_library(root: &Path) -> Result<Vec<StoredEntry>, String> {
         }
         // JSON escaping can expand HTML several times over (each byte may become
         // a `\u00XX` escape); the HTML length cap is enforced after parsing.
-        let bytes = match crate::fsutil::read_capped(&path, MAX_APP_BYTES * 6 + 1024 * 1024) {
+        let bytes = match crate::fsutil::read_capped(&path, MAX_STORED_APP_BYTES) {
             Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
             _ => continue,
         };
         let Ok(app) = serde_json::from_slice::<StoredApp>(&bytes) else {
             continue;
         };
-        if app.name.is_empty() || app.version != 1 || app.html.len() > MAX_APP_BYTES {
+        // Unknown/future versions stay untouched on disk and are not loaded;
+        // re-serializing them would drop fields this version does not know.
+        if app.name.is_empty()
+            || app.version != STORED_APP_VERSION
+            || app.html.len() > MAX_APP_BYTES
+        {
             continue;
         }
         if validate_app_name(&app.name).is_err() {
@@ -409,95 +352,106 @@ fn scan_library(root: &Path) -> Result<Vec<StoredEntry>, String> {
 
 fn import_at(home: &Path, html: &str) -> Result<ImportedApp, String> {
     let parsed = parse_app_html(html)?;
-    let root = ensure_library_root(home)?;
-    let existing = scan_library(&root)?;
-    let existing_names: HashSet<String> = existing
-        .iter()
-        .map(|entry| entry.app.name.to_ascii_lowercase())
-        .collect();
-    let mut name = parsed.name.clone();
-    let mut counter = 1u32;
-    while existing_names.contains(&name.to_ascii_lowercase()) {
-        name = format!("{}_{}", parsed.name, counter);
-        counter += 1;
-        if counter > 10_000 {
-            return Err("无法为应用生成唯一名称".to_string());
+    with_library_lock(home, || {
+        let root = ensure_library_root(home)?;
+        let existing = scan_library(&root)?;
+        let existing_names: HashSet<String> = existing
+            .iter()
+            .map(|entry| entry.app.name.to_ascii_lowercase())
+            .collect();
+        let mut name = parsed.name.clone();
+        let mut counter = 1u32;
+        while existing_names.contains(&name.to_ascii_lowercase()) {
+            name = format!("{}_{}", parsed.name, counter);
+            counter += 1;
+            if counter > 10_000 {
+                return Err("无法为应用生成唯一名称".to_string());
+            }
         }
-    }
-    validate_app_name(&name)?;
-    let app = StoredApp {
-        name: name.clone(),
-        description: parsed.description,
-        html: parsed.html,
-        window_props: parsed.window_props,
-        mcp_servers: parsed.mcp_servers,
-        version: 1,
-    };
-    let path = unique_file_path(&root, &name);
-    let serialized =
-        serde_json::to_vec(&app).map_err(|error| format!("无法序列化应用：{error}"))?;
-    crate::fsutil::atomic_write(&path, &serialized)
-        .map_err(|error| format!("无法保存应用：{error}"))?;
-    Ok(ImportedApp {
-        message: format!("应用 “{name}” 已导入"),
-        name,
+        validate_app_name(&name)?;
+        let app = StoredApp {
+            name: name.clone(),
+            description: parsed.description.clone(),
+            html: parsed.html.clone(),
+            window_props: parsed.window_props.clone(),
+            mcp_servers: parsed.mcp_servers.clone(),
+            version: STORED_APP_VERSION,
+        };
+        let path = unique_file_path(&root, &name);
+        let serialized =
+            serde_json::to_vec(&app).map_err(|error| format!("无法序列化应用：{error}"))?;
+        if serialized.len() > MAX_STORED_APP_BYTES {
+            return Err("应用超过 4 MB 上限".to_string());
+        }
+        crate::fsutil::atomic_write(&path, &serialized)
+            .map_err(|error| format!("无法保存应用：{error}"))?;
+        Ok(ImportedApp {
+            message: format!("应用 “{name}” 已导入"),
+            name,
+        })
     })
 }
 
 fn library_at(home: &Path) -> Result<Vec<NativeApp>, String> {
-    let Some(root) = existing_library_root(home)? else {
-        return Ok(Vec::new());
-    };
-    let entries = scan_library(&root)?;
-    Ok(entries
-        .into_iter()
-        .map(|entry| NativeApp {
-            uri: format!("ui://apps/{}", entry.app.name),
-            name: entry.app.name,
-            description: entry.app.description,
-            mime_type: APP_MIME_TYPE.to_string(),
-            text: entry.app.html,
-            mcp_servers: entry.app.mcp_servers,
-            window_props: entry.app.window_props,
-            deletable: true,
-            host_managed: true,
-        })
-        .collect())
+    with_library_lock(home, || {
+        let Some(root) = existing_library_root(home)? else {
+            return Ok(Vec::new());
+        };
+        let entries = scan_library(&root)?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| NativeApp {
+                uri: format!("ui://apps/{}", entry.app.name),
+                name: entry.app.name,
+                description: entry.app.description,
+                mime_type: APP_MIME_TYPE.to_string(),
+                text: entry.app.html,
+                mcp_servers: entry.app.mcp_servers,
+                window_props: entry.app.window_props,
+                deletable: true,
+                host_managed: true,
+            })
+            .collect())
+    })
 }
 
 fn export_at(home: &Path, name: &str) -> Result<Option<String>, String> {
     validate_app_name(name)?;
-    let Some(root) = existing_library_root(home)? else {
-        return Ok(None);
-    };
-    let entries = scan_library(&root)?;
-    Ok(entries
-        .into_iter()
-        .find(|entry| entry.app.name == name)
-        .map(|entry| render_html(&entry.app)))
+    with_library_lock(home, || {
+        let Some(root) = existing_library_root(home)? else {
+            return Ok(None);
+        };
+        let entries = scan_library(&root)?;
+        Ok(entries
+            .into_iter()
+            .find(|entry| entry.app.name == name)
+            .map(|entry| render_html(&entry.app)))
+    })
 }
 
 fn delete_at(home: &Path, name: &str) -> Result<bool, String> {
     validate_app_name(name)?;
-    let Some(root) = existing_library_root(home)? else {
-        return Ok(false);
-    };
-    let entries = scan_library(&root)?;
-    let Some(entry) = entries.into_iter().find(|entry| entry.app.name == name) else {
-        return Ok(false);
-    };
-    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
-    let canonical_parent = entry
-        .path
-        .parent()
-        .ok_or_else(|| "应用文件路径无效".to_string())?
-        .canonicalize()
-        .map_err(|error| error.to_string())?;
-    if canonical_parent != canonical_root || !is_regular_file(&entry.path) {
-        return Err("应用文件不在应用库根目录内".to_string());
-    }
-    fs::remove_file(&entry.path).map_err(|error| format!("无法删除应用：{error}"))?;
-    Ok(true)
+    with_library_lock(home, || {
+        let Some(root) = existing_library_root(home)? else {
+            return Ok(false);
+        };
+        let entries = scan_library(&root)?;
+        let Some(entry) = entries.into_iter().find(|entry| entry.app.name == name) else {
+            return Ok(false);
+        };
+        let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+        let canonical_parent = entry
+            .path
+            .parent()
+            .ok_or_else(|| "应用文件路径无效".to_string())?
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        if canonical_parent != canonical_root || !is_regular_file(&entry.path) {
+            return Err("应用文件不在应用库根目录内".to_string());
+        }
+        fs::remove_file(&entry.path).map_err(|error| format!("无法删除应用：{error}"))?;
+        Ok(true)
+    })
 }
 
 #[tauri::command]
@@ -681,6 +635,73 @@ mod tests {
         fs::write(home.join(".siduo"), "not a directory").unwrap();
         assert!(import_at(&home, &styled_html("Broken", "x")).is_err());
         assert!(library_at(&home).unwrap().is_empty());
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn concurrent_imports_of_the_same_name_get_distinct_names_and_are_both_complete() {
+        use std::sync::{Arc, Barrier};
+
+        let home = temp_home("concurrent");
+        let barrier = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        for index in 0..2 {
+            let barrier = Arc::clone(&barrier);
+            let home = home.clone();
+            handles.push(std::thread::spawn(move || {
+                let marker = format!("marker-{index}");
+                let html = styled_html("Notes", &marker);
+                barrier.wait();
+                let imported = import_at(&home, &html).unwrap();
+                (imported.name, marker)
+            }));
+        }
+        barrier.wait();
+        let results: Vec<(String, String)> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_ne!(results[0].0, results[1].0);
+        let listed = library_at(&home).unwrap();
+        assert_eq!(listed.len(), 2);
+        for (name, marker) in results {
+            let app = listed
+                .iter()
+                .find(|app| app.name == name)
+                .unwrap_or_else(|| panic!("missing imported app {name}"));
+            assert_eq!(app.description.as_deref(), Some(marker.as_str()));
+            assert!(!app.text.contains("application/ld+json"));
+        }
+        let root = existing_library_root(&home).unwrap().unwrap();
+        assert!(!fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn rejects_unknown_or_future_stored_app_versions_without_rewriting_them() {
+        let home = temp_home("version");
+        let root = ensure_library_root(&home).unwrap();
+        let future =
+            br#"{"name":"Future","html":"<p>hi</p>","version":99,"futureField":{"keep":true}}"#;
+        let legacy = br#"{"name":"Legacy","html":"<p>old</p>","version":0}"#;
+        fs::write(root.join("future.json"), future).unwrap();
+        fs::write(root.join("legacy.json"), legacy).unwrap();
+
+        assert!(library_at(&home).unwrap().is_empty());
+        assert_eq!(fs::read(root.join("future.json")).unwrap(), future);
+        assert_eq!(fs::read(root.join("legacy.json")).unwrap(), legacy);
+        assert!(!delete_at(&home, "Future").unwrap());
+        assert_eq!(fs::read(root.join("future.json")).unwrap(), future);
+
+        // A current-version entry still loads next to rejected future files.
+        import_at(&home, &styled_html("Current", "ok")).unwrap();
+        let listed = library_at(&home).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "Current");
+        assert_eq!(fs::read(root.join("future.json")).unwrap(), future);
         fs::remove_dir_all(home).ok();
     }
 }

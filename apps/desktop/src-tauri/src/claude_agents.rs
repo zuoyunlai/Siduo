@@ -1,9 +1,12 @@
+use crate::fsutil::{ensure_dir_under, existing_dir_under};
 use serde::{Deserialize, Serialize};
 use serde_yaml::Value;
 use std::path::{Path, PathBuf};
 
 const MAX_AGENT_BYTES: u64 = 256 * 1024;
 const MAX_AGENTS: usize = 500;
+const MAX_AGENT_WRITE_ATTEMPTS: usize = 3;
+const LOCK_FILE_NAME: &str = ".siduo.lock";
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -167,34 +170,38 @@ fn collect_from_dir(
     workspace_root: Option<&Path>,
     out: &mut Vec<ClaudeAgentInfo>,
 ) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
-            {
-                return None;
+    let _ = crate::persist::with_path_lock(&agent_lock_key(dir), || -> Result<(), String> {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(_) => return Ok(()),
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                {
+                    return None;
+                }
+                match workspace_root {
+                    Some(root) => crate::fsutil::regular_file_within(root, &path),
+                    None => path.is_file().then_some(path),
+                }
+            })
+            .collect();
+        paths.sort();
+        for path in paths {
+            if out.len() >= MAX_AGENTS {
+                break;
             }
-            match workspace_root {
-                Some(root) => crate::fsutil::regular_file_within(root, &path),
-                None => path.is_file().then_some(path),
+            if let Some(agent) = read_agent(&path, global) {
+                out.push(agent);
             }
-        })
-        .collect();
-    paths.sort();
-    for path in paths {
-        if out.len() >= MAX_AGENTS {
-            break;
         }
-        if let Some(agent) = read_agent(&path, global) {
-            out.push(agent);
-        }
-    }
+        Ok(())
+    });
 }
 
 fn collect_with(workspace: &str, home: Option<&Path>) -> Vec<ClaudeAgentInfo> {
@@ -245,76 +252,10 @@ pub fn list_claude_agents(
     Ok(collect_claude_agents(&workspace))
 }
 
-#[cfg(windows)]
-fn link_metadata_is_link(path: &Path) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    std::fs::symlink_metadata(path)
-        .map(|metadata| {
-            metadata.file_type().is_symlink()
-                || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        })
-        .unwrap_or(false)
-}
-
-#[cfg(not(windows))]
-fn link_metadata_is_link(path: &Path) -> bool {
-    std::fs::symlink_metadata(path)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-}
-
-fn ensure_dir_under(base: &Path, relative: &str, label: &str) -> Result<PathBuf, String> {
-    let canonical_base = base
-        .canonicalize()
-        .map_err(|error| format!("无法定位{label}根目录：{error}"))?;
-    let mut current = canonical_base.clone();
-    for part in relative.split('/') {
-        if part.is_empty() {
-            continue;
-        }
-        let next = current.join(part);
-        if next.exists() {
-            if link_metadata_is_link(&next) {
-                return Err(format!("{label}位于符号链接或 junction 内，拒绝访问"));
-            }
-            if !next.is_dir() {
-                return Err(format!("{label}路径不是文件夹"));
-            }
-        } else {
-            std::fs::create_dir(&next).map_err(|error| format!("无法创建{label}：{error}"))?;
-        }
-        current = next.canonicalize().map_err(|error| error.to_string())?;
-        if !current.starts_with(&canonical_base) {
-            return Err(format!("{label}逃出了允许的根目录"));
-        }
-    }
-    Ok(current)
-}
-
-fn existing_dir_under(base: &Path, relative: &str, label: &str) -> Result<Option<PathBuf>, String> {
-    let mut current = base.to_path_buf();
-    for part in relative.split('/') {
-        if part.is_empty() {
-            continue;
-        }
-        current = current.join(part);
-        if !current.exists() {
-            return Ok(None);
-        }
-        if link_metadata_is_link(&current) {
-            return Err(format!("{label}位于符号链接或 junction 内，拒绝访问"));
-        }
-        if !current.is_dir() {
-            return Ok(None);
-        }
-    }
-    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
-    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
-    if !canonical.starts_with(&canonical_base) {
-        return Err(format!("{label}逃出了允许的根目录"));
-    }
-    Ok(Some(canonical))
+fn agent_lock_key(root: &Path) -> PathBuf {
+    root.canonicalize()
+        .unwrap_or_else(|_| root.to_path_buf())
+        .join(LOCK_FILE_NAME)
 }
 
 #[derive(Debug, Deserialize)]
@@ -496,28 +437,30 @@ fn agent_file_in_dir(root: &Path, path: &Path) -> Result<PathBuf, String> {
 
 fn create_agent_at(root: &Path, input: &NativeAgentInput) -> Result<ClaudeAgentInfo, String> {
     validate_agent_input(input)?;
-    let name = input.name.trim();
-    if existing_agent_names(root)
-        .iter()
-        .any(|existing| existing.eq_ignore_ascii_case(name))
-    {
-        return Err(format!("同名代理定义已存在：{name}"));
-    }
-    let base = slug_name(name);
-    let mut candidate = base.clone();
-    let mut counter = 1u32;
-    while root.join(format!("{candidate}.md")).exists() {
-        counter += 1;
-        candidate = format!("{base}-{counter}");
-    }
-    let path = root.join(format!("{candidate}.md"));
-    let text = render_agent_text(input, None)?;
-    if text.len() > MAX_AGENT_BYTES as usize {
-        return Err("代理定义超过大小上限".to_string());
-    }
-    crate::fsutil::atomic_write(&path, text.as_bytes())
-        .map_err(|error| format!("无法保存代理定义：{error}"))?;
-    read_agent(&path, input.global).ok_or_else(|| "保存后无法读取代理定义".to_string())
+    crate::persist::with_path_lock(&agent_lock_key(root), || {
+        let name = input.name.trim();
+        if existing_agent_names(root)
+            .iter()
+            .any(|existing| existing.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("同名代理定义已存在：{name}"));
+        }
+        let base = slug_name(name);
+        let mut candidate = base.clone();
+        let mut counter = 1u32;
+        while root.join(format!("{candidate}.md")).exists() {
+            counter += 1;
+            candidate = format!("{base}-{counter}");
+        }
+        let path = root.join(format!("{candidate}.md"));
+        let text = render_agent_text(input, None)?;
+        if text.len() > MAX_AGENT_BYTES as usize {
+            return Err("代理定义超过大小上限".to_string());
+        }
+        crate::fsutil::atomic_write(&path, text.as_bytes())
+            .map_err(|error| format!("无法保存代理定义：{error}"))?;
+        read_agent(&path, input.global).ok_or_else(|| "保存后无法读取代理定义".to_string())
+    })
 }
 
 fn update_agent_at(
@@ -526,21 +469,48 @@ fn update_agent_at(
     input: &NativeAgentInput,
     global: bool,
 ) -> Result<ClaudeAgentInfo, String> {
+    update_agent_at_with(root, path, input, global, |_| {})
+}
+
+/// Update with a pre-commit hook point used by tests to simulate an external
+/// process (an editor or another CLI) modifying the definition file between our
+/// read and write. If the file changed, the edit is recomputed on the fresh
+/// content a bounded number of times; otherwise a readable error is returned
+/// and the external content stays untouched.
+fn update_agent_at_with(
+    root: &Path,
+    path: &Path,
+    input: &NativeAgentInput,
+    global: bool,
+    mut before_write: impl FnMut(&Path),
+) -> Result<ClaudeAgentInfo, String> {
     validate_agent_input(input)?;
-    let file = agent_file_in_dir(root, path)?;
-    let existing = read_agent_text(&file)?;
-    let text = render_agent_text(input, Some(&existing))?;
-    if text.len() > MAX_AGENT_BYTES as usize {
-        return Err("代理定义超过大小上限".to_string());
-    }
-    crate::fsutil::atomic_write(&file, text.as_bytes())
-        .map_err(|error| format!("无法保存代理定义：{error}"))?;
-    read_agent(&file, global).ok_or_else(|| "保存后无法读取代理定义".to_string())
+    crate::persist::with_path_lock(&agent_lock_key(root), || {
+        let file = agent_file_in_dir(root, path)?;
+        for _attempt in 0..MAX_AGENT_WRITE_ATTEMPTS {
+            let existing = read_agent_text(&file)?;
+            let text = render_agent_text(input, Some(&existing))?;
+            if text.len() > MAX_AGENT_BYTES as usize {
+                return Err("代理定义超过大小上限".to_string());
+            }
+            before_write(&file);
+            let current = read_agent_text(&file)?;
+            if current != existing {
+                continue;
+            }
+            crate::fsutil::atomic_write(&file, text.as_bytes())
+                .map_err(|error| format!("无法保存代理定义：{error}"))?;
+            return read_agent(&file, global).ok_or_else(|| "保存后无法读取代理定义".to_string());
+        }
+        Err("代理定义正被其他程序修改，重试后仍未写入，请稍后重试".to_string())
+    })
 }
 
 fn delete_agent_at(root: &Path, path: &Path) -> Result<(), String> {
-    let file = agent_file_in_dir(root, path)?;
-    std::fs::remove_file(&file).map_err(|error| format!("无法删除代理定义：{error}"))
+    crate::persist::with_path_lock(&agent_lock_key(root), || {
+        let file = agent_file_in_dir(root, path)?;
+        std::fs::remove_file(&file).map_err(|error| format!("无法删除代理定义：{error}"))
+    })
 }
 
 fn home_base() -> Result<PathBuf, String> {
@@ -556,10 +526,10 @@ pub fn native_agent_create(
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
     let root = if input.global {
-        ensure_dir_under(&home_base()?, ".claude/agents", "代理定义目录")?
+        ensure_dir_under(&home_base()?, ".claude/agents", "代理定义")?
     } else {
         crate::workspace_trust::require_trusted(&state.home, &workspace, "创建代理定义")?;
-        ensure_dir_under(Path::new(&workspace), ".claude/agents", "代理定义目录")?
+        ensure_dir_under(Path::new(&workspace), ".claude/agents", "代理定义")?
     };
     create_agent_at(&root, &input)
 }
@@ -575,11 +545,11 @@ pub fn native_agent_update(
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
     let root = if global {
-        existing_dir_under(&home_base()?, ".claude/agents", "代理定义目录")?
+        existing_dir_under(&home_base()?, ".claude/agents", "代理定义")?
             .ok_or_else(|| "代理定义目录不存在".to_string())?
     } else {
         crate::workspace_trust::require_trusted(&state.home, &workspace, "修改代理定义")?;
-        existing_dir_under(Path::new(&workspace), ".claude/agents", "代理定义目录")?
+        existing_dir_under(Path::new(&workspace), ".claude/agents", "代理定义")?
             .ok_or_else(|| "代理定义目录不存在".to_string())?
     };
     update_agent_at(&root, Path::new(&path), &input, global)
@@ -595,11 +565,11 @@ pub fn native_agent_delete(
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
     let root = if global {
-        existing_dir_under(&home_base()?, ".claude/agents", "代理定义目录")?
+        existing_dir_under(&home_base()?, ".claude/agents", "代理定义")?
             .ok_or_else(|| "代理定义目录不存在".to_string())?
     } else {
         crate::workspace_trust::require_trusted(&state.home, &workspace, "删除代理定义")?;
-        existing_dir_under(Path::new(&workspace), ".claude/agents", "代理定义目录")?
+        existing_dir_under(Path::new(&workspace), ".claude/agents", "代理定义")?
             .ok_or_else(|| "代理定义目录不存在".to_string())?
     };
     delete_agent_at(&root, Path::new(&path))
@@ -840,6 +810,134 @@ mod tests {
         fs::write(&outside, "x").unwrap();
         assert!(update_agent_at(&root, &outside, &agent_input("X", "Y"), false).is_err());
         assert!(delete_agent_at(&root, &outside).is_err());
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn concurrent_creates_sharing_a_slug_get_distinct_files_and_are_both_complete() {
+        use std::sync::{Arc, Barrier};
+
+        let workspace = temp_workspace();
+        let root = workspace.join(".claude/agents");
+        let barrier = Arc::new(Barrier::new(3));
+        let mut handles = Vec::new();
+        for name in ["Code Reviewer", "Code-Reviewer"] {
+            let barrier = Arc::clone(&barrier);
+            let root = root.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                create_agent_at(&root, &agent_input(name, "Reviews diffs")).unwrap()
+            }));
+        }
+        barrier.wait();
+        let created: Vec<ClaudeAgentInfo> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_ne!(created[0].path, created[1].path);
+        for agent in &created {
+            let text = fs::read_to_string(&agent.path).unwrap();
+            assert!(text.contains("You are a reviewer."), "{text}");
+        }
+        let listed = collect_with(workspace.to_str().unwrap(), None);
+        assert_eq!(listed.len(), 2);
+        let mut names: Vec<&str> = listed.iter().map(|agent| agent.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["Code Reviewer", "Code-Reviewer"]);
+        assert!(!fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn update_retries_and_merges_an_external_frontmatter_change() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let workspace = temp_workspace();
+        let root = workspace.join(".claude/agents");
+        let created = create_agent_at(&root, &agent_input("Helper", "Helps")).unwrap();
+        let path = PathBuf::from(&created.path);
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&attempts);
+        let updated = update_agent_at_with(
+            &root,
+            &path,
+            &agent_input("Helper", "Helps more"),
+            false,
+            |check_path| {
+                if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                    // Simulates an external editor adding fields between our
+                    // read and our write.
+                    let text = fs::read_to_string(check_path).unwrap();
+                    let patched =
+                        text.replacen("---\n", "---\ncustomField: keep-me\ncolor: green\n", 1);
+                    fs::write(check_path, patched).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(updated.description, "Helps more");
+        assert_eq!(updated.color.as_deref(), Some("green"));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("customField: keep-me"), "{text}");
+        assert!(text.contains("color: green"), "{text}");
+        assert!(text.contains("description: Helps more"), "{text}");
+        assert!(text.contains("You are a reviewer."), "{text}");
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn update_gives_up_without_overwriting_when_the_file_keeps_changing() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let workspace = temp_workspace();
+        let root = workspace.join(".claude/agents");
+        let created = create_agent_at(&root, &agent_input("Helper", "Helps")).unwrap();
+        let path = PathBuf::from(&created.path);
+        let counter = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&counter);
+        let error = update_agent_at_with(
+            &root,
+            &path,
+            &agent_input("Helper", "Helps more"),
+            false,
+            |check_path| {
+                let attempt = seen.fetch_add(1, Ordering::SeqCst) + 1;
+                let text = format!(
+                    "---\nname: Helper\ndescription: External {attempt}\n---\nexternal body {attempt}\n"
+                );
+                fs::write(check_path, text).unwrap();
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("其他程序修改"), "{error}");
+        assert_eq!(counter.load(Ordering::SeqCst), 3);
+        let stored = fs::read_to_string(&path).unwrap();
+        assert!(
+            stored.contains("description: External 3") && stored.contains("external body 3"),
+            "{stored}"
+        );
+        assert!(!stored.contains("Helps more"), "{stored}");
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn rejects_oversized_agent_content_without_touching_the_file() {
+        let workspace = temp_workspace();
+        let root = workspace.join(".claude/agents");
+        let created = create_agent_at(&root, &agent_input("Helper", "Helps")).unwrap();
+        let path = PathBuf::from(&created.path);
+        let before = fs::read_to_string(&path).unwrap();
+        let mut oversized = agent_input("Helper", "Helps more");
+        oversized.content = "x".repeat(MAX_AGENT_BYTES as usize + 1);
+        assert!(update_agent_at(&root, &path, &oversized, false).is_err());
+        assert!(create_agent_at(&root, &oversized).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
         fs::remove_dir_all(workspace).ok();
     }
 }

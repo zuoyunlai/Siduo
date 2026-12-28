@@ -10,6 +10,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-007 锁与版本校验）
+
+- `apps/desktop/src-tauri/src/native_recipes.rs`：保存/删除/扫描经 `persist` 锁与原子写，新建在锁内重新扫描生成 slug；版本头/格式校验拒绝未知版本；`recipe_sources.rs` 写入纳入同一锁 + 原子写 + reread-retry。
+
 ### 2026-12-28 批次 5（FR-006 单一 Host 库与一次性迁移）
 
 - `ui/src/state/storeCatalog.ts` 与 `ui/src/nativeRecipes.ts`：Host 可用时候选库只走 Host（list/save/delete/parse/toYaml）；新增版本化迁移标记与一次性迁移函数（goose 列表 → Host 保存，冲突保留 Host，失败不标记）；`ui/src/nativeRecipes.ts` 的合并函数保留为迁移辅助或移除，删除/回退路径删除。测试更新为单一来源与迁移/失败重试用例。

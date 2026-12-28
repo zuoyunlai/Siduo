@@ -1,6 +1,6 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub(crate) fn fnv_hex(value: &str) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
@@ -60,6 +60,116 @@ pub(crate) fn regular_file_within(root: &Path, path: &Path) -> Option<std::path:
     }
     let canonical = path.canonicalize().ok()?;
     canonical.starts_with(&root).then_some(canonical)
+}
+
+/// True for a symbolic link or a Windows reparse point (junction or directory
+/// symlink). Shared by every Host asset module so link rejection cannot drift.
+#[cfg(windows)]
+pub(crate) fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+pub(crate) fn is_link_like(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| is_reparse_metadata(&metadata))
+        .unwrap_or(false)
+}
+
+pub(crate) fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.is_file() && !is_reparse_metadata(&metadata))
+        .unwrap_or(false)
+}
+
+/// True for an ordinary directory or a directory reparse point (junction /
+/// directory symlink). `FileType::is_dir` is false for link metadata on
+/// Windows, so the directory attribute is checked explicitly before removing
+/// a link entry.
+#[cfg(windows)]
+pub(crate) fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.is_dir()
+}
+
+/// Resolves an existing directory below `base` without following links, and
+/// rejects any component that is a symlink/junction or escapes `base`.
+pub(crate) fn existing_dir_under(
+    base: &Path,
+    relative: &str,
+    label: &str,
+) -> Result<Option<PathBuf>, String> {
+    let mut current = base.to_path_buf();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() {
+            continue;
+        }
+        current = current.join(part);
+        if !current.exists() {
+            return Ok(None);
+        }
+        if is_link_like(&current) {
+            return Err(format!("{label}目录位于符号链接或 junction 内，拒绝访问"));
+        }
+        if !current.is_dir() {
+            return Ok(None);
+        }
+    }
+    let canonical_base = base
+        .canonicalize()
+        .map_err(|error| format!("无法定位{label}根目录：{error}"))?;
+    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_base) {
+        return Err(format!("{label}目录逃出了允许的根目录"));
+    }
+    Ok(Some(canonical))
+}
+
+/// Creates/resolves a directory below `base` one component at a time,
+/// rejecting symlinks/junctions and any component that escapes `base`.
+pub(crate) fn ensure_dir_under(
+    base: &Path,
+    relative: &str,
+    label: &str,
+) -> Result<PathBuf, String> {
+    let canonical_base = base
+        .canonicalize()
+        .map_err(|error| format!("无法定位{label}根目录：{error}"))?;
+    let mut current = canonical_base.clone();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() {
+            continue;
+        }
+        let next = current.join(part);
+        if next.exists() {
+            if is_link_like(&next) {
+                return Err(format!("{label}目录位于符号链接或 junction 内，拒绝访问"));
+            }
+            if !next.is_dir() {
+                return Err(format!("{label}路径不是文件夹"));
+            }
+        } else {
+            fs::create_dir(&next).map_err(|error| format!("无法创建{label}目录：{error}"))?;
+        }
+        current = next.canonicalize().map_err(|error| error.to_string())?;
+        if !current.starts_with(&canonical_base) {
+            return Err(format!("{label}目录逃出了允许的根目录"));
+        }
+    }
+    Ok(current)
 }
 
 pub(crate) fn backup_corrupt(path: &Path, backup: &Path) -> io::Result<()> {
@@ -397,5 +507,148 @@ mod tests {
         assert!(!source.exists());
         assert_eq!(fs::read(&destination).unwrap(), b"new contents");
         fs::remove_dir_all(dir).ok();
+    }
+
+    fn temp_fsutil_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "siduo-fsutil-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn shared_helpers_classify_regular_files_directories_and_missing_paths() {
+        let dir = temp_fsutil_dir("classify");
+        let file = dir.join("skill.md");
+        fs::write(&file, b"body").unwrap();
+        assert!(is_regular_file(&file));
+        assert!(!is_link_like(&file));
+        assert!(!is_regular_file(&dir));
+        assert!(!is_link_like(&dir));
+        assert!(!is_regular_file(&dir.join("missing.md")));
+        assert!(!is_link_like(&dir.join("missing")));
+        let metadata = fs::symlink_metadata(&dir).unwrap();
+        assert!(is_directory_metadata(&metadata));
+        assert!(!is_reparse_metadata(&metadata));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn shared_dir_helpers_create_and_resolve_within_the_root() {
+        let base = temp_fsutil_dir("root");
+        let root = ensure_dir_under(&base, ".siduo/library/apps", "测试库").unwrap();
+        assert!(root.starts_with(base.canonicalize().unwrap()));
+        assert_eq!(
+            existing_dir_under(&base, ".siduo/library/apps", "测试库")
+                .unwrap()
+                .unwrap(),
+            root
+        );
+        assert!(
+            existing_dir_under(&base, ".siduo/library/missing", "测试库")
+                .unwrap()
+                .is_none()
+        );
+        fs::remove_dir_all(base).ok();
+    }
+
+    #[test]
+    fn shared_dir_helpers_reject_escaping_relative_paths() {
+        let parent = temp_fsutil_dir("escape");
+        let base = parent.join("base");
+        let outside = parent.join("outside");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        assert!(ensure_dir_under(&base, "../outside", "测试库").is_err());
+        assert!(existing_dir_under(&base, "../outside", "测试库").is_err());
+        assert!(ensure_dir_under(&base, "..\\outside", "测试库").is_err());
+        fs::remove_dir_all(parent).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shared_dir_helpers_reject_windows_junctions() {
+        let parent = temp_fsutil_dir("junction");
+        let base = parent.join("base");
+        let outside = parent.join("outside");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let link = base.join("linked");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &outside.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        if !status.success() {
+            eprintln!("skipping junction test: could not create junction");
+            fs::remove_dir_all(parent).ok();
+            return;
+        }
+        assert!(is_link_like(&link));
+        assert!(existing_dir_under(&base, "linked", "测试库").is_err());
+        assert!(ensure_dir_under(&base, "linked", "测试库").is_err());
+        let _ = fs::remove_dir(&link);
+        fs::remove_dir_all(parent).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shared_helpers_reject_windows_symlinks_when_privilege_allows() {
+        let parent = temp_fsutil_dir("winsymlink");
+        let base = parent.join("base");
+        let outside = parent.join("outside");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let dir_link = base.join("dirlink");
+        if std::os::windows::fs::symlink_dir(&outside, &dir_link).is_err() {
+            eprintln!("skipping symlink test: symlink privilege unavailable");
+            fs::remove_dir_all(parent).ok();
+            return;
+        }
+        assert!(is_link_like(&dir_link));
+        assert!(existing_dir_under(&base, "dirlink", "测试库").is_err());
+        assert!(ensure_dir_under(&base, "dirlink", "测试库").is_err());
+
+        let target = base.join("target.txt");
+        fs::write(&target, b"data").unwrap();
+        let file_link = base.join("link.txt");
+        std::os::windows::fs::symlink_file(&target, &file_link).unwrap();
+        assert!(is_link_like(&file_link));
+        assert!(!is_regular_file(&file_link));
+        assert!(is_regular_file(&target));
+        let _ = fs::remove_file(&file_link);
+        let _ = fs::remove_dir(&dir_link);
+        fs::remove_dir_all(parent).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_helpers_reject_unix_symlinks() {
+        let parent = temp_fsutil_dir("symlink");
+        let base = parent.join("base");
+        let outside = parent.join("outside");
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let link = base.join("linked");
+        if std::os::unix::fs::symlink(&outside, &link).is_err() {
+            eprintln!("skipping symlink test: could not create symlink");
+            fs::remove_dir_all(parent).ok();
+            return;
+        }
+        assert!(is_link_like(&link));
+        assert!(existing_dir_under(&base, "linked", "测试库").is_err());
+        assert!(ensure_dir_under(&base, "linked", "测试库").is_err());
+        fs::remove_dir_all(parent).ok();
     }
 }

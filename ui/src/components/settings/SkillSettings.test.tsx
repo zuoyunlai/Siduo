@@ -61,6 +61,7 @@ vi.mock("../../skillProbe", () => ({
 
 import { SkillSettings } from "./SkillSettings";
 import { renderWithShortcuts as render } from "../../test-utils";
+import { setNativeSkillTargetsForTest } from "../../nativeSkills";
 import {
   configurePlatformCapabilities,
   resetPlatformCapabilities,
@@ -86,6 +87,29 @@ const projectSkill = {
   writable: false,
 };
 
+const nativeSkillTargets = [
+  {
+    preset: "claude-code",
+    displayName: "Claude Code",
+    projectDir: ".claude/skills",
+    globalDir: "~/.claude/skills",
+    projectable: true,
+    projectionDir: ".claude/skills",
+    bindingId: "claude-code",
+    nativeSwitch: true,
+  },
+  {
+    preset: "goose",
+    displayName: "goose",
+    projectDir: ".agents/skills",
+    globalDir: "~/.agents/skills",
+    projectable: true,
+    projectionDir: ".agents/skills",
+    bindingId: "shared",
+    nativeSwitch: false,
+  },
+];
+
 describe("SkillSettings", () => {
   beforeEach(() => {
     for (const fn of [
@@ -108,6 +132,7 @@ describe("SkillSettings", () => {
       fn.mockReset();
     }
     configurePlatformCapabilities({ desktop: true });
+    setNativeSkillTargetsForTest(null);
     localStorage.clear();
     storeState.listSkills.mockResolvedValue([reviewSkill, projectSkill]);
     storeState.listSkillLayers.mockResolvedValue([reviewSkill, projectSkill]);
@@ -154,10 +179,13 @@ describe("SkillSettings", () => {
       command === "native_skill_scope"
         ? {
             preset: "claude-code",
+            displayName: "Claude Code",
             projectDir: ".claude/skills",
             globalDir: "~/.claude/skills",
           }
-        : undefined,
+        : command === "native_skill_targets"
+          ? nativeSkillTargets
+          : undefined,
     );
     render(<SkillSettings />);
 
@@ -165,6 +193,9 @@ describe("SkillSettings", () => {
       expect(invokeMock).toHaveBeenCalledWith("native_skill_scope", {
         workspace: "G:\\work",
       }),
+    );
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("native_skill_targets"),
     );
     await waitFor(() =>
       expect(document.body.textContent).toContain("Claude Code 原生技能"),
@@ -185,10 +216,13 @@ describe("SkillSettings", () => {
       command === "native_skill_scope"
         ? {
             preset: "goose",
+            displayName: "goose",
             projectDir: ".agents/skills",
             globalDir: "~/.agents/skills",
           }
-        : undefined,
+        : command === "native_skill_targets"
+          ? nativeSkillTargets
+          : undefined,
     );
     render(<SkillSettings />);
 

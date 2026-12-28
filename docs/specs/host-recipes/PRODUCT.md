@@ -32,6 +32,8 @@ goose 配方是带版本、标题、描述与参数定义的 YAML 资产；列�
 
 - **FR-006**（2026-12-28 修订，取代 FR-005 中的合并/回退口径）：桌面 Tauri 下 Host 配方库是唯一规范库：Host 可用时 `listRecipes` 只返回 Host 条目（`hostManaged: true`），`saveRecipe`/`deleteRecipe`/`parseRecipe`/`recipeToYaml` 只读写 Host，不再合并 goose RPC 结果、不再在删除/查询未命中时回退 goose RPC；首次启用 Host 库前做一次性迁移：读取 goose 配方并写入 Host（同 id 已存在时保留 Host 条目；迁移失败不标记已迁移并保留 goose 条目可见/可重试），迁移完成后持久化标记；非 Tauri 或 Host 不可用时保持原 goose RPC 行为；`decodeRecipe`/`encodeRecipe` 与「启动」保持原 goose 门禁。
 
+- **FR-007**（2026-12-28 修订）：Host 配方库的保存/删除/扫描与 `recipe_sources` 写入统一走 `persist` 的进程内文件锁 + 原子写 + 大小上限：新建配方在锁内重新扫描并生成 slug（并发保存同名不互相覆盖，得到不同 id）；读取配方文件与来源记录时校验格式/版本头（配方文件头或结构版本不符/未来版本直接拒绝，不把它改写为当前版本；来源记录保持对象校验）；`recipe_sources` 的 `write_at` 为整份原子替换（锁保证调用不交错、读取永不看到半写；跨 IPC 的读-改-写不做自动合并，属已知边界）；对可能被外部并发修改的文件使用 reread-retry 或 OS 级锁，冲突时有限重试后返回可读错误且不覆盖。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试保存配方后 `host_recipe_list` 返回 id、title、filePath 与 YAML 内容；命令已注册。
@@ -41,6 +43,8 @@ goose 配方是带版本、标题、描述与参数定义的 YAML 资产；列�
 - **AC-005**（FR-005）：UI 单测中 Tauri 可用且 `recipes` 为 `off` 时配方页可用且不显示不支持提示；Host 配方与 goose RPC 配方合并展示；「启动」按钮在能力为 `off` 时不出现。
 
 - **AC-006**（FR-006）：Host 可用且已迁移时 `listRecipes` 只含 Host 条目（即使 goose 返回同名/额外条目）；`deleteRecipe` 只删除 Host 条目、不触发 goose 删除，goose 的同 id 条目不会在下一次列表复活；迁移前 goose 独有条目被导入 Host；迁移失败的下一次调用会重试迁移；`isTauri` 为假时仍走 goose RPC；Host 可用时页在 `recipes` 为 `off` 时可用且不显示不支持提示。
+
+- **AC-007**（FR-007）：并发保存两个同名新配方得到不同 id 且都完整可读；`recipe_sources` 并发读写在锁内串行、读取只看到完整合法对象且无半写残留；未来/未知格式的配方文件或来源记录被读取时拒绝且磁盘内容不变；超大写入被拒；原子写失败不留下半写文件。
 
 ## 成功标准
 

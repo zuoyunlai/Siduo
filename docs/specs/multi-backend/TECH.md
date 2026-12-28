@@ -21,6 +21,17 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 6（FR-034 OAuth 单飞与清理可重试）
+
+- `apps/desktop/src-tauri/src/mcp_oauth.rs`：per-`(hostId, serverId)` single-flight 刷新（异步与阻塞路径共享同一在途结果；记录刷新前的 refresh token，后写者不覆盖已更新的令牌；`store_tokens` 按 refresh → token → expires_at 顺序并处理失败回滚/清理半更新；提供 401 触发一次刷新重试的入口）；`clear_tokens` 返回失败项列表（`Result<(), String>` 或失败明细）。
+- `apps/desktop/src-tauri/src/mcp_registry.rs::mcp_registry_delete`：先失效条目/授权再清理秘密与令牌，汇总清理失败返回可读错误（重试幂等；待清理字段列表在进程内，跨重启重试需后续显式清理命令）。测试：清理失败重试、单飞并发刷新、令牌写入顺序/失败（401 反应式刷新未实现，见 FR-034）。
+
+### 2026-12-28 批次 6（FR-035 适配器事实表单真源）
+
+- 新增 Rust 单一适配器/预设事实表（`adapter_facts.rs` 或 `native_skills.rs` 顶层导出），包含预设展示名、项目/全局技能目录与 Library 投影目标；`native_skills.rs::host_skill_targets`、`library.rs::VERIFIED_TARGETS` 由该表派生/校验一致。
+- 新增/扩展 Tauri 命令导出 `host_skill_targets`（或等价 targets 列表）给 UI；`ui/src/nativeSkills.ts` 的 `nativeSkillBackendName`/目录表改为消费导出数据，缺失回退 raw preset。
+- 抽出共享路径助手（重解析点判定、普通文件、根/目录 containment 解析）到 `fsutil` 或新模块并在 `native_skills`/`native_apps`/`native_recipes`/`claude_agents` 复用；同步 ADR 0010、`docs/compatibility/acp-backends.md` 事实表与相关 TECH。
+
 ### 2026-12-28 批次 5（FR-033 技能目录投影）
 
 - `apps/desktop/src-tauri/src/library.rs`：技能目录枚举（`SKILL.md` + 普通附属文件/子目录，限制单文件/总大小/文件数/深度，跳过 symlink/junction/重解析点）；`plan_update_with_options`/`apply_plan_with_options`/`remove_skill` 按 manifest 逐文件哈希规划、写入、撤销与空目录清理；junction 不可用时回退复制完整目录。测试覆盖附属文件全量投影、撤销保留修改文件、链接与上限拒绝。
