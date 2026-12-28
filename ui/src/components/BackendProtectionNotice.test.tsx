@@ -36,10 +36,20 @@ describe("BackendProtectionNotice (backend-contract FR-001/FR-003)", () => {
     expect(notice.textContent).toContain("方法级审计");
     expect(notice.textContent).toContain("桥层部分：");
     expect(notice.textContent).toContain("工作区信任");
-    expect(notice.textContent).toContain("不可用：");
-    expect(notice.textContent).toContain("Claude hooks 兼容");
+    expect(notice.textContent).toContain("不继承（仅内置 goose 进程内提供）：");
+    expect(notice.textContent).toContain("Claude hooks 兼容（goose 进程内）");
     expect(notice.textContent).toContain(
-      "不保障：不继承司舵的 goose 深度能力",
+      "技能与代理语义（goose 进程内）",
+    );
+    expect(notice.textContent).toContain(
+      "外部后端是否加载 hooks、技能与代理由其后端自身决定",
+    );
+    expect(notice.textContent).toContain(
+      "司舵 Host 仅在工作区信任门禁下管理对应文件",
+    );
+    expect(notice.textContent).not.toContain("必需能力未激活：");
+    expect(notice.textContent).toContain(
+      "不保障：不继承司舵的 goose 深度能力（含工作区信任门禁）",
     );
     expect(notice.textContent).not.toContain("完整（内置 goose 进程内）");
   });

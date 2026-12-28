@@ -33,10 +33,14 @@ const BRIDGE_TEMPLATE = "桥基线（所有后端）：{items}";
 const FULL_TEMPLATE = "完整（内置 goose 进程内）：{items}";
 const PARTIAL_TEMPLATE = "桥层部分：{items}";
 const UNAVAILABLE_TEMPLATE = "不可用：{items}";
+const UNAVAILABLE_EXTERNAL_TEMPLATE =
+  "不继承（仅内置 goose 进程内提供）：{items}";
+const EXTERNAL_HOST_ASSETS =
+  "外部后端是否加载 hooks、技能与代理由其后端自身决定；司舵 Host 仅在工作区信任门禁下管理对应文件（Claude Code 为 .claude 目录），不继承内置 goose 的进程内语义。";
 const NOT_GUARANTEED_BUNDLED =
   "不保障：未标为完整的项不享有内置 goose 的进程内保证。";
 const NOT_GUARANTEED_EXTERNAL =
-  "不保障：不继承司舵的 goose 深度能力，上述保护需由你自行把关。";
+  "不保障：不继承司舵的 goose 深度能力（含工作区信任门禁），上述保护需由你自行把关。";
 const NO_DEEP_CONTRACT =
   "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。";
 const TERMINAL_DEGRADED =
@@ -56,6 +60,7 @@ export function protectionLines(
     states.filter((entry) => entry.state === state).map((entry) => entry.label);
 
   const lines: ProtectionLine[] = [];
+  const bundled = kind === "bundled";
   if (kind === "terminal") {
     lines.push({ key: TERMINAL_DEGRADED }, { key: TERMINAL_APPROVAL });
   }
@@ -67,10 +72,17 @@ export function protectionLines(
   if (full.length > 0) lines.push({ key: FULL_TEMPLATE, items: full });
   if (partial.length > 0) lines.push({ key: PARTIAL_TEMPLATE, items: partial });
   if (unavailable.length > 0) {
-    lines.push({ key: UNAVAILABLE_TEMPLATE, items: unavailable });
+    lines.push({
+      key: bundled ? UNAVAILABLE_TEMPLATE : UNAVAILABLE_EXTERNAL_TEMPLATE,
+      items: unavailable,
+    });
   }
   const negotiation = negotiateDeepContract(handshake);
-  if (negotiation.unsupportedRequired.length > 0) {
+  // A backend that does not implement the goose deep contract (external /
+  // terminal) cannot be "missing" a goose-required capability; saying so
+  // would read as a broken backend. Only bundled goose is expected to
+  // activate required capabilities.
+  if (bundled && negotiation.unsupportedRequired.length > 0) {
     lines.push({
       key: REQUIRED_MISSING_TEMPLATE,
       items: negotiation.unsupportedRequired
@@ -87,6 +99,7 @@ export function protectionLines(
       lines.push({ key: "不保障项：无。" });
     }
   } else {
+    lines.push({ key: EXTERNAL_HOST_ASSETS });
     lines.push({ key: NOT_GUARANTEED_EXTERNAL });
   }
   return lines;

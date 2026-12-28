@@ -2468,8 +2468,12 @@ const EN: Record<string, string> = {
   "桥层部分：{items}": "Bridge partial: {items}",
   "必需能力未激活：{items}": "Required capabilities inactive: {items}",
   "不可用：{items}": "Unavailable: {items}",
-  "不保障：不继承司舵的 goose 深度能力，上述保护需由你自行把关。":
-    "Not guaranteed: this backend does not inherit Siduo's deep goose capabilities; review the protections above yourself.",
+  "不继承（仅内置 goose 进程内提供）：{items}":
+    "Not inherited (bundled goose in-process only): {items}",
+  "外部后端是否加载 hooks、技能与代理由其后端自身决定；司舵 Host 仅在工作区信任门禁下管理对应文件（Claude Code 为 .claude 目录），不继承内置 goose 的进程内语义。":
+    "Whether hooks, skills and agents load on an external backend is decided by that backend itself; Siduo Host only manages the corresponding files (the .claude directory for Claude Code) behind the workspace trust gate and does not inherit the bundled goose in-process semantics.",
+  "不保障：不继承司舵的 goose 深度能力（含工作区信任门禁），上述保护需由你自行把关。":
+    "Not guaranteed: this backend does not inherit Siduo's deep goose capabilities (including the workspace trust gate); review the protections above yourself.",
   "不保障：未标为完整的项不享有内置 goose 的进程内保证。":
     "Not guaranteed: items not marked complete do not have the bundled goose in-process guarantee.",
   "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。":
@@ -2481,8 +2485,10 @@ const EN: Record<string, string> = {
   "司舵 MCP 授权": "Siduo MCP grants",
   "命令策略": "Command policy",
   "工具输出脱敏与密钥代理": "Tool-output redaction and secret broker",
-  "Claude hooks 兼容": "Claude hooks compatibility",
-  "技能与代理语义": "Skill and agent semantics",
+  "Claude hooks 兼容（goose 进程内）":
+    "Claude hooks compatibility (goose in-process)",
+  "技能与代理语义（goose 进程内）":
+    "Skill and agent semantics (goose in-process)",
   "ACP 会话与界面扩展": "ACP session and UI extensions",
   "模型与供应商可靠性": "Model and provider reliability",
   "桥基线（所有后端）：MCP 凭据在桥内解析且不写入日志、方法级审计、按后端隔离的审批路由与司舵 MCP 授权。":

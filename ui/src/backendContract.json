@@ -92,11 +92,11 @@
       "layer": "deep",
       "required": false,
       "sinceContract": "1.0.0",
-      "label": "Claude hooks 兼容",
+      "label": "Claude hooks 兼容（goose 进程内）",
       "source": "bundled-goose",
       "guarantees": {
         "full": "内置 goose 加载并执行 Claude Code settings/插件/技能/代理中的 hooks，支持 command、http、mcp_tool、prompt、agent 类型与完整生命周期事件。",
-        "unavailable": "当前后端不执行司舵兼容的 Claude hooks。"
+        "unavailable": "当前后端不执行内置 goose 的 Claude hooks 兼容实现；外部后端只执行自身的原生 hooks，司舵 Host 只管理工作区信任门禁下的 hook 定义。"
       }
     },
     {
@@ -104,11 +104,11 @@
       "layer": "deep",
       "required": false,
       "sinceContract": "1.0.0",
-      "label": "技能与代理语义",
+      "label": "技能与代理语义（goose 进程内）",
       "source": "bundled-goose",
       "guarantees": {
         "full": "内置 goose 执行技能与代理 frontmatter 的工具/模型/hooks/context fork/记忆/工作树隔离语义。",
-        "unavailable": "当前后端仅消费投影后的技能文件，不执行司舵的技能与代理语义。"
+        "unavailable": "当前后端不执行内置 goose 的技能与代理 frontmatter 语义；外部后端按自身规则加载其原生定义（由 Host 管理文件），不继承 goose 的语义。"
       }
     },
     {
