@@ -43,6 +43,11 @@ Step 'spec analysis' { & node scripts/analyze-specs.mjs --strict }
 Step 'spec analysis tests' { & node --test scripts/analyze-specs.test.mjs }
 Step 'model-visible surface' { & node scripts/check-model-surface.mjs --strict }
 Step 'model-visible surface tests' { & node --test scripts/check-model-surface.test.mjs }
+Step 'doc facts' { & node scripts/check-doc-facts.mjs }
+Step 'doc facts tests' { & node --test scripts/check-doc-facts.test.mjs }
+Step 'complexity tracking' { & node scripts/check-complexity-tracking.mjs }
+Step 'complexity tracking tests' { & node --test scripts/check-complexity-tracking.test.mjs }
+Step 'skill trigger eval tests' { & node --test scripts/skill-trigger-eval.test.mjs }
 Step 'capabilities tests' { & node --test scripts/check-capabilities.test.mjs }
 Step 'capabilities drift' { & node scripts/check-capabilities.mjs }
 Step 'cross-layer contracts' { & node scripts/check-cross-layer-contracts.mjs }
@@ -54,7 +59,8 @@ Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.
 Step 'siduoctl events tests' { & node --test scripts/siduoctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
 Step 'patch weight gate' {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression
+    & node --test scripts/check-patch-weight.test.mjs
+    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget
 }
 Step 'backend contract' { & node scripts/check-backend-contract.mjs }
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }

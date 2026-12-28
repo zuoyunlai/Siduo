@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Report goose patch footprint and internal-layer contacts without modifying files.
 
@@ -8,6 +8,12 @@
     By default the script only reports and exits 0. Use -FailOnRegression to gate
     growth against scripts/patch-weight-baseline.json, or -MaxPatches / -MaxAdded
     to enforce explicit ceilings.
+
+    The 2026-12-24 audit baseline is frozen in this script as a read-only constant
+    ($FrozenBudget); nothing in this script ever writes it back or modifies a
+    baseline file. Use -EnforceBudget (optionally with -BudgetPhase v06|v08) to
+    fail when private in-process patches or added lines have not dropped by the
+    phase target (30% for v0.6, 50% for v0.8) relative to that frozen baseline.
 
 .PARAMETER PatchDir
     Directory containing *.patch. Defaults to patches/goose.
@@ -24,6 +30,14 @@
 .PARAMETER FailOnRegression
     Exit 1 when totals exceed baseline or a new internal-layer patch appears.
 
+.PARAMETER EnforceBudget
+    Exit 1 when private in-process patch count or added lines miss the frozen
+    2026-12-24 baseline reduction target for the active phase. Also fail-closed
+    on capability-map attribution/evidence errors.
+
+.PARAMETER BudgetPhase
+    Budget phase: v06 (30% reduction, default) or v08 (50% reduction).
+
 .PARAMETER MaxPatches
     Optional maximum patch count; 0 disables the ceiling.
 
@@ -35,6 +49,9 @@
 
 .EXAMPLE
     powershell -File scripts/check-patch-weight.ps1 -FailOnRegression
+
+.EXAMPLE
+    powershell -File scripts/check-patch-weight.ps1 -EnforceBudget -BudgetPhase v06
 #>
 param(
     [string]$PatchDir = '',
@@ -42,11 +59,37 @@ param(
     [switch]$Json,
     [switch]$Markdown,
     [switch]$FailOnRegression,
+    [switch]$EnforceBudget,
+    [ValidateSet('v06', 'v08')]
+    [string]$BudgetPhase = 'v06',
     [int]$MaxPatches = 0,
     [int]$MaxAdded = 0
 )
 
 $ErrorActionPreference = 'Stop'
+
+# Frozen 2026-12-24 audit baseline. READ-ONLY: no code path assigns to or writes
+# this constant, and scripts/patch-weight-baseline.json is only read for the
+# -FailOnRegression comparison. Total counts come from
+# git 33d2434:scripts/patch-weight-baseline.json (date 2026-12-24, patches 77,
+# +15493/-1133, oiKit 11, stateMachine 25, both 4, internalUnion 32). The private
+# in-process counts were not stored in that file; the 2026-12-28 audit froze them
+# as 39 patches / +15332 / -1064 (confirmed not reduced since 2026-12-24).
+# Changing this baseline requires an explicit, reviewed spec/ADR change (FR-014).
+Set-Variable -Name FrozenBudget -Option Constant -Value ([pscustomobject]@{
+    date = '2026-12-24'
+    source = 'git 33d2434:scripts/patch-weight-baseline.json + 2026-12-28 audit private baseline'
+    patches = 77
+    added = 15493
+    removed = 1133
+    oiKitPatches = 11
+    stateMachinePatches = 25
+    bothPatches = 4
+    internalUnion = 32
+    privateInProcessPatches = 39
+    privateInProcessAdded = 15332
+    privateInProcessRemoved = 1064
+})
 
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $PatchDir) { $PatchDir = Join-Path $Root 'patches\goose' }
@@ -174,6 +217,33 @@ foreach ($row in $rows) {
     if ($upstreamStatus -and ($upstreamStatusValues -notcontains $upstreamStatus)) {
         $capabilityErrors.Add("patch $($row.file) has unknown upstreamStatus: $upstreamStatus")
     }
+    # Maintenance-category exemption evidence (FR-014): an exemption is only
+    # credible with a real upstream trail. upstream-candidate needs a non-empty
+    # upstreamIssue or evidence link (URL in upstreamUrl/evidence/upstreamNote)
+    # AND a status of submitted/accepted/merged. test-format and
+    # bridge-candidate must at least declare an allowed upstreamStatus.
+    $upstreamIssueText = if ($null -ne $entry.upstreamIssue) { ([string]$entry.upstreamIssue).Trim() } else { '' }
+    $upstreamUrlText = if ($null -ne $entry.upstreamUrl) { ([string]$entry.upstreamUrl).Trim() } else { '' }
+    $evidenceText = if ($null -ne $entry.evidence) { [string]$entry.evidence } else { '' }
+    $upstreamNoteText = if ($null -ne $entry.upstreamNote) { [string]$entry.upstreamNote } else { '' }
+    $hasEvidenceLink = (
+        $upstreamIssueText.Length -gt 0 -or
+        $upstreamUrlText -match '^https?://\S+$' -or
+        $evidenceText -match 'https?://\S+' -or
+        $upstreamNoteText -match 'https?://\S+'
+    )
+    if ($maintenance -eq 'upstream-candidate') {
+        if (-not $hasEvidenceLink) {
+            $capabilityErrors.Add("patch $($row.file) maintenance 'upstream-candidate' requires a non-empty upstreamIssue or evidence link")
+        }
+        if (-not $upstreamStatus) {
+            $capabilityErrors.Add("patch $($row.file) maintenance 'upstream-candidate' is missing upstreamStatus (must be submitted/accepted/merged)")
+        } elseif (@('submitted', 'accepted', 'merged') -notcontains $upstreamStatus) {
+            $capabilityErrors.Add("patch $($row.file) maintenance 'upstream-candidate' upstreamStatus '$upstreamStatus' must be submitted/accepted/merged")
+        }
+    } elseif (($maintenance -eq 'test-format' -or $maintenance -eq 'bridge-candidate') -and -not $upstreamStatus) {
+        $capabilityErrors.Add("patch $($row.file) maintenance '$maintenance' is missing upstreamStatus")
+    }
     $row | Add-Member -NotePropertyName capabilityId -NotePropertyValue $capabilityId -Force
     $row | Add-Member -NotePropertyName maintenance -NotePropertyValue $maintenance -Force
     $row | Add-Member -NotePropertyName upstreamStatus -NotePropertyValue $upstreamStatus -Force
@@ -230,12 +300,39 @@ if (Test-Path -LiteralPath $BaselinePath) {
     }
 }
 
+# Patch budget gate against the frozen 2026-12-24 baseline (FR-014/AC-018).
+# Thresholds use floor: patches <= floor(39*(1-target)) and
+# added <= floor(15332*(1-target)), so the achieved reduction is always >= target.
+$budgetTargetPercent = if ($BudgetPhase -eq 'v08') { 50 } else { 30 }
+$budgetPatchThreshold = [int][math]::Floor($FrozenBudget.privateInProcessPatches * (1 - $budgetTargetPercent / 100))
+$budgetAddedThreshold = [int][math]::Floor($FrozenBudget.privateInProcessAdded * (1 - $budgetTargetPercent / 100))
+$patchesReducedPercent = if ($FrozenBudget.privateInProcessPatches -gt 0) {
+    [math]::Round((($FrozenBudget.privateInProcessPatches - $privateRows.Count) / $FrozenBudget.privateInProcessPatches * 100), 2)
+} else { 0 }
+$addedReducedPercent = if ($FrozenBudget.privateInProcessAdded -gt 0) {
+    [math]::Round((($FrozenBudget.privateInProcessAdded - $privateAdded) / $FrozenBudget.privateInProcessAdded * 100), 2)
+} else { 0 }
+$budgetFailures = New-Object System.Collections.Generic.List[string]
+if ($privateRows.Count -gt $budgetPatchThreshold) {
+    $budgetFailures.Add(("privateInProcessPatches {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4})" -f
+        $privateRows.Count, $budgetPatchThreshold, $patchesReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessPatches))
+}
+if ($privateAdded -gt $budgetAddedThreshold) {
+    $budgetFailures.Add(("privateInProcessAdded {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4})" -f
+        $privateAdded, $budgetAddedThreshold, $addedReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessAdded))
+}
+$budgetPassed = ($budgetFailures.Count -eq 0)
+
 $exceedsMaxPatches = ($MaxPatches -gt 0 -and $rows.Count -gt $MaxPatches)
 $exceedsMaxAdded = ($MaxAdded -gt 0 -and $addedTotal -gt $MaxAdded)
 $failed = $false
 if ($FailOnRegression) {
     if (-not $comparison) { throw "baseline missing for -FailOnRegression: $BaselinePath" }
     if ($comparison.regression) { $failed = $true }
+    if ($capabilityErrors.Count -gt 0) { $failed = $true }
+}
+if ($EnforceBudget) {
+    if (-not $budgetPassed) { $failed = $true }
     if ($capabilityErrors.Count -gt 0) { $failed = $true }
 }
 if ($exceedsMaxPatches -or $exceedsMaxAdded) { $failed = $true }
@@ -263,6 +360,28 @@ $payload = [ordered]@{
     exceedsMaxPatches = $exceedsMaxPatches
     exceedsMaxAdded = $exceedsMaxAdded
     comparison = $comparison
+    budgetPhase = $BudgetPhase
+    budgetEnforced = [bool]$EnforceBudget
+    targetPercent = $budgetTargetPercent
+    privatePatches = $privateRows.Count
+    privateAdded = $privateAdded
+    privateAddedThreshold = $budgetAddedThreshold
+    privatePatchesThreshold = $budgetPatchThreshold
+    patchesReducedPercent = $patchesReducedPercent
+    addedReducedPercent = $addedReducedPercent
+    budgetPassed = $budgetPassed
+    budgetFailures = @($budgetFailures)
+    frozenBaseline = [ordered]@{
+        date = $FrozenBudget.date
+        source = $FrozenBudget.source
+        patches = $FrozenBudget.patches
+        added = $FrozenBudget.added
+        removed = $FrozenBudget.removed
+        internalUnion = $FrozenBudget.internalUnion
+        privateInProcessPatches = $FrozenBudget.privateInProcessPatches
+        privateInProcessAdded = $FrozenBudget.privateInProcessAdded
+        privateInProcessRemoved = $FrozenBudget.privateInProcessRemoved
+    }
     failed = $failed
     rows = $rows
 }
@@ -281,10 +400,10 @@ if ($Json) {
         }
         Write-Host ("| {0} | {1} | +{2} | -{3} |" -f $row.file, $markdownLayer, $row.added, $row.removed)
     }
-    [Console]::Error.WriteLine(
-        "patches={0} added={1} removed={2} oi_kit={3} state_machine={4} both={5} internal_union={6} ({7}%) top5_added={8} ({9}%) failed={10}" -f
-        $rows.Count, $addedTotal, $removedTotal, $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent, $top5Added, $top5Share, $failed
-    )
+    [Console]::Error.WriteLine((
+        "patches={0} added={1} removed={2} oi_kit={3} state_machine={4} both={5} internal_union={6} ({7}%) top5_added={8} ({9}%) budget_phase={10} target={11}% patches_reduced={12}% added_reduced={13}% budget_passed={14} failed={15}" -f
+        $rows.Count, $addedTotal, $removedTotal, $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent, $top5Added, $top5Share, $BudgetPhase, $budgetTargetPercent, $patchesReducedPercent, $addedReducedPercent, $budgetPassed, $failed
+    ))
 } else {
     Write-Output ("patches={0} added={1} removed={2}" -f $rows.Count, $addedTotal, $removedTotal)
     Write-Output ("private in-process: patches={0} added={1} removed={2}" -f $privateRows.Count, $privateAdded, $privateRemoved)
@@ -308,11 +427,17 @@ if ($Json) {
     } else {
         Write-Output ("baseline not found (compare skipped): {0}" -f $BaselinePath)
     }
+    Write-Output ("budget ({0}, target {1}%, enforced={2}): frozen {3} private_patches={4}/{5} reduced={6}% threshold<={7}; private_added={8}/{9} reduced={10}% threshold<={11}; passed={12}" -f
+        $BudgetPhase, $budgetTargetPercent, [bool]$EnforceBudget, $FrozenBudget.date, $privateRows.Count, $FrozenBudget.privateInProcessPatches, $patchesReducedPercent, $budgetPatchThreshold, $privateAdded, $FrozenBudget.privateInProcessAdded, $addedReducedPercent, $budgetAddedThreshold, $budgetPassed)
+    $budgetItemLabel = if ($EnforceBudget) { 'budget failure' } else { 'budget gap (report only)' }
+    foreach ($budgetFailure in $budgetFailures) {
+        Write-Output ("{0}: {1}" -f $budgetItemLabel, $budgetFailure)
+    }
     if ($exceedsMaxPatches) { Write-Output ("EXCEEDS max patches: {0} > {1}" -f $rows.Count, $MaxPatches) }
     if ($exceedsMaxAdded) { Write-Output ("EXCEEDS max added lines: {0} > {1}" -f $addedTotal, $MaxAdded) }
     if ($failed) {
         Write-Output 'result=FAIL'
-    } elseif ($FailOnRegression -or $MaxPatches -gt 0 -or $MaxAdded -gt 0) {
+    } elseif ($FailOnRegression -or $EnforceBudget -or $MaxPatches -gt 0 -or $MaxAdded -gt 0) {
         Write-Output 'result=PASS'
     } else {
         Write-Output 'result=REPORT_ONLY'

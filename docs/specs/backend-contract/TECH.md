@@ -17,6 +17,11 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 7（FR-014/FR-015 治理真门禁）
+
+- `scripts/check-patch-weight.ps1`：新增冻结 2026-12-24 基线常量（只读，不从现状回写）与阶段目标（v0.6 30% / v0.8 50%），计算私有进程内补丁数与新增行数下降并 fail-closed；加强 capability-map 的维护类证据校验（upstreamIssue/状态）。
+- `scripts/check-model-surface.mjs`：eval 证据需含新增的实质内容；`scripts/check-specs.mjs`：复杂度跟踪占位词检查；新增 `scripts/check-doc-facts.mjs` 校验 ADR 0009 数字、补丁 README 表、specs README 索引；`presubmit.ps1`/CI 加 skill-trigger-eval 测试与文档事实门。
+
 - 保障范围提示（`BackendProtectionNotice`）与顶栏/上方横幅之间保留 `mt-2` 顶间距，与底部 `mb-2` 对称；提示框不贴顶。
 - 内置后端冷启动在桥就绪后广播一次 `backend://changed`；`restart_backend` 的内置臂在重启成功后递增公开 generation 再广播（失败路径维持不递增，见既有测试）。界面 `applyBackendStatus` 在「当前连接状态为 error 而新状态为 ready」时无条件走一次重置重连，横幅随之清除。
 

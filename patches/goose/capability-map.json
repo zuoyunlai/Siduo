@@ -5,7 +5,7 @@
     "0001-windows-utf8-shell.patch": {
       "capabilityId": null,
       "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted",
+      "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14540"
     },
     "0002-acp-diff-output.patch": {
@@ -52,7 +52,7 @@
     "0011-schedule-unicode-names.patch": {
       "capabilityId": null,
       "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted",
+      "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14556",
       "upstreamNote": "2026-12-26 上游 issue #14556（feature request）；等 Ready 后再提 PR"
     },

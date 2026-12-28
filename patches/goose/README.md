@@ -65,15 +65,30 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0046 | logging 测试使用临时根 + `env_lock` |
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
 | 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 |
+| 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 |
+| 0050 | 未声明 thinking-effort 的 provider 自动思考强度返回全部档位 |
+| 0051 | 按需密钥代理：环境变量与 keyring 未命中时向 loopback `SIDUO_SECRET_BROKER_URL` 取密钥 |
 | 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
+| 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
+| 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
 | 0057 | `0057-skill-semantics.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） |
+| 0063 | Hook 事件面扩展：注册 Claude Code 其余事件名并触发 PostToolBatch/PostCompact/FileChanged 等新事件 |
 | 0065 | 全局技能隔离：`GOOSE_DISABLE_GLOBAL_SKILLS=1` |
+| 0066 | 全局生命周期 hook：安装进程级 HookManager，触发 Setup/ConfigChange/CwdChanged/TaskCreated/TaskCompleted |
+| 0067 | 子代理 worktree 隔离：`isolation: worktree` 创建临时 detached worktree，无改动自动删除 |
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
+| 0069 | `context: fork` 技能用 `agent: <name>` 选择代理定义并继承其指令、工具与生命周期 |
+| 0070 | 项目技能创建/导入路径 containment：拒绝符号链接或 junction 逃逸出项目根 |
+| 0071 | 技能分层查询：`sources/list` 支持 `includeShadowed` 返回全部来源层与 `shadowed` 标记 |
+| 0072 | Claude hook 退出码 0 但 stdout 非 UTF-8 视为允许；UserPromptSubmit/SessionStart 纯文本 stdout 注入上下文 |
 | 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 |
+| 0074 | hook 上下文与工具调用配对保护：恢复会话有未完成工具确认时跳过注入，OpenAI 兼容格式化重排消息 |
 | 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
 | 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
 | 0078 | `initialize` 握手在 `agentCapabilities._meta.siduo.deepContract` 声明深度契约版本与能力清单（与 `ui/src/backendContract.json` 同步） |
+| 0079 | v1.64.0 构建修复：`DeclarativeProviderConfig` 初始化字段与 `tool_response` 错误表示 |
+| 0080 | 重连待审批路由：桥 linger 期间旧 run 仍 active 时把待审批重发到最新连接并路由后续事件 |
 
 ## 使用
 
