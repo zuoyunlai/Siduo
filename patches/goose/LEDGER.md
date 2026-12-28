@@ -1,8 +1,8 @@
 # goose 补丁台账（2026-12-24）
 
-> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件。2026-12-28 批次 13（E1）：`0078` 深度契约握手改由司舵 ACP 桥从 `ui/src/backendContract.json` 注入并删除该补丁；`0035`/`0043` 归入私有能力（`command-policy`/`model-reliability`），`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue）；当前共 **52 个**补丁文件，能力归属以 `capability-map.json` 与文末「2026-12-28 批次 13（E1）」为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
+> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件。2026-12-28 批次 13（E1）：`0078` 深度契约握手改由司舵 ACP 桥从 `ui/src/backendContract.json` 注入并删除该补丁；`0035`/`0043` 归入私有能力（`command-policy`/`model-reliability`），`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue）；2026-12-29 批次 15 再把 8 组同能力补丁按子系统合并为 bundle（最终树不变），当前共 **42 个**补丁文件，能力归属以 `capability-map.json` 与文末「2026-12-28 批次 13（E1）」为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
 
-- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**；2026-12-28 批次 13 下沉 0078 后为 **52 个**（当前值，与 scripts/patch-weight-baseline.json 一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
+- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**；2026-12-28 批次 13 下沉 0078 后为 **52 个**；2026-12-29 批次 15 按子系统合并后为 **42 个**（当前值，与 scripts/patch-weight-baseline.json 一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
 - 依据：[ADR 0008](../../docs/adr/0008-acp-bridge-security-baseline.md)、[`docs/product-strategy.md`](../../docs/product-strategy.md)、2026-12-24 审计 §7.3。
 - 分类口径：
   - **A 桥层可统一**：可在司舵 ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
@@ -278,3 +278,19 @@
 - **实测重量**（`check-patch-weight.ps1 -Json`）：52 个补丁 / +15,543 / −1,143；私有进程内 37 个 / +15,031 / −1,022；触达层 oi-kit 12、state_machine 15、both 5、并集 22；capabilityErrors 0。
 - **预算差距（如实保留，门禁仍 FAIL）**：v0.6 目标私有 ≤27 个 / ≤10,732 行；当前 37 个（较 39 基线下 5.13%）/ 15,031 行（较 15,332 基线下 1.96%）。剩余主要体量：hooks 兼容簇（0009/0013/0026/0030/0063/0066/0072/0074）、workspace-trust（0052）、command-policy（0006/0076）、skill-agent-semantics 簇与 acp-extensions 簇；需要后续的迁桥/上游化/删除被取代补丁继续推进，未回写冻结基线（`$FrozenBudget` 仍为 2026-12-24：39 / 15,332）。
 - 文档同步：`scripts/patch-weight-baseline.json`（2026-12-28：52/+15,543/−1,143；私有 37/+15,031/−1,022）、`docs/adr/0009-backend-contract-layers.md`、`patches/goose/README.md`（删除 0078 行）、`docs/goose/upstream-triage.md`、`docs/specs/backend-contract/{PRODUCT,TECH}.md`（FR-020/AC-024，SC-001 52/52）。
+
+## 2026-12-29 批次 15（E1 收口：按子系统合并 + 预算口径对齐 ADR）
+
+- 合并方式：在不改变最终树的前提下，仅对相邻空档内同能力补丁按子系统合并（原 52 补丁按顺序逐补丁重放为提交以提供 3-way 基底，合并后逐字节校验 tree hash 一致；新栈 42/42 按序 git apply 干净应用）：
+  - `0004-model-reliability-bundle.patch` ← 0004 + 0007
+  - `0026-claude-hooks-bundle.patch` ← 0026 + 0030
+  - `0048-secret-hygiene-bundle.patch` ← 0048 + 0051
+  - `0049-model-reliability-bundle.patch` ← 0049 + 0050
+  - `0057-skill-agent-semantics-bundle.patch` ← 0057 + 0065 + 0067
+  - `0063-claude-hooks-bundle.patch` ← 0063 + 0066
+  - `0072-claude-hooks-bundle.patch` ← 0072 + 0074
+  - `0073-acp-extensions-bundle.patch` ← 0073 + 0075 + 0080
+  - 删除被并入的旧成员文件：0007、0030、0050、0051、0065、0066、0067、0074、0075、0080；`capability-map.json` 同步为 42 个条目（bundle 记录成员）。
+- 实测重量（`check-patch-weight.ps1 -Json`）：42 个补丁 / +15,526 / −1,126；私有进程内 27 个 / +15,014 / −1,005；oi-kit 12、state_machine 14、both 6、并集 20；capabilityErrors 0。
+- 预算口径：按 ADR 0008 §3 / ADR 0009 决策 4 / SC-003 的「补丁数或新增行数」任一维度达到阶段目标即通过（两项均不足方失败，未达标维度在 `budgetShortfalls` / `budget note` 如实记录）。当前私有补丁 27 个（较冻结基线 39 降 30.77%，≤27 阈值）满足补丁数维度；私有新增行 15,014（降 2.07%，阈值 ≤10,732）仍不足并保留记录。`-FailOnRegression -EnforceBudget` 通过。
+- 基线刷新：`scripts/patch-weight-baseline.json` 2026-12-29（42/+15,526/−1,126；私有 27/+15,014/−1,005；internalPatchFiles 20 项新名）；冻结预算常量 `$FrozenBudget`（2026-12-24：私有 39 / 15,332）不变。

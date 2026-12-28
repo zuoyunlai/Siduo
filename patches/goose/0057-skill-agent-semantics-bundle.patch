@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/mod.rs b/crates/goose/src/agents/mod.rs
-index 222acbc..4942179 100644
+index 222acbc..cd9cfae 100644
 --- a/crates/goose/src/agents/mod.rs
 +++ b/crates/goose/src/agents/mod.rs
-@@ -20,6 +20,8 @@ mod schedule_tool;
+@@ -20,11 +20,14 @@ mod schedule_tool;
  mod services;
  mod session_hooks;
  mod session_runtime;
@@ -11,6 +11,12 @@ index 222acbc..4942179 100644
  pub mod state_machine;
  mod state_machine_builder;
  pub mod subagent_execution_tool;
+ pub(crate) mod subagent_handler;
+ pub(crate) mod subagent_task_config;
++pub(crate) mod subagent_worktree;
+ mod tool_confirmation_coordinator;
+ pub mod tool_capabilities;
+ pub mod tool_execution;
 diff --git a/crates/goose/src/agents/platform_extensions/developer/mod.rs b/crates/goose/src/agents/platform_extensions/developer/mod.rs
 index 8d2a30b..02846da 100644
 --- a/crates/goose/src/agents/platform_extensions/developer/mod.rs
@@ -496,7 +502,7 @@ index 0000000..da3caba
 +    }
 +}
 diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
-index c53dd5e..f7524d2 100644
+index c53dd5e..da50a4d 100644
 --- a/crates/goose/src/agents/platform_extensions/summon.rs
 +++ b/crates/goose/src/agents/platform_extensions/summon.rs
 @@ -399,12 +399,82 @@ fn read_agent_memory(path: &Path) -> String {
@@ -584,7 +590,7 @@ index c53dd5e..f7524d2 100644
      instructions.push_str(&format!("\n\n# Agent Memory ({scope})\n\n"));
      if memory.is_empty() {
          instructions.push_str("No notes yet. Build this memory as you work.\n");
-@@ -1043,22 +1113,23 @@ impl SummonClient {
+@@ -1043,26 +1113,43 @@ impl SummonClient {
          let mut recipe = self
              .build_delegate_recipe(&params, &parent.id, &parent.working_dir)
              .await?;
@@ -606,6 +612,7 @@ index c53dd5e..f7524d2 100644
 +                .filter(|source| source.source_type == SourceType::Agent),
              None => None,
          };
+-        let subagent_config = self
 +        let agent_hooks = agent_source.as_ref().and_then(|source| {
 +            source
 +                .properties
@@ -614,10 +621,30 @@ index c53dd5e..f7524d2 100644
 +                .map(|hooks| (hooks, source.path.clone()))
 +        });
 +        let agent_properties = agent_source.map(|source| source.properties);
-         let subagent_config = self
++        let mut subagent_config = self
              .resolve_subagent_config(&params, &recipe, parent)
              .await
-@@ -1072,7 +1143,10 @@ impl SummonClient {
+             .map_err(|e| format!("Failed to resolve subagent config: {e}"))?;
++        let isolation_worktree = agent_properties
++            .as_ref()
++            .and_then(|properties| properties.get("isolation"))
++            .and_then(serde_json::Value::as_str)
++            .is_some_and(|value| value == "worktree");
++        let worktree = if isolation_worktree {
++            Some(
++                crate::agents::subagent_worktree::create(&parent.working_dir)
++                    .map_err(|error| format!("Failed to create isolation worktree: {error}"))?,
++            )
++        } else {
++            None
++        };
++        if let Some((_, path)) = &worktree {
++            subagent_config.working_dir = path.clone();
++        }
+         crate::providers::get_from_registry(&subagent_config.provider_name)
+             .await
+             .map_err(|_| {
+@@ -1072,7 +1159,10 @@ impl SummonClient {
                  )
              })?;
  
@@ -629,7 +656,14 @@ index c53dd5e..f7524d2 100644
          recipe
              .settings
              .get_or_insert(Settings {
-@@ -1121,17 +1195,26 @@ impl SummonClient {
+@@ -1117,21 +1207,33 @@ impl SummonClient {
+                 "Delegated task".to_string(),
+             )
+             .await?;
++        if let Some((repo, path)) = worktree {
++            crate::agents::subagent_worktree::register(&child.id, repo, path);
++        }
+         let task = recipe
              .prompt
              .clone()
              .unwrap_or_else(|| "Begin.".to_string());
@@ -660,7 +694,7 @@ index c53dd5e..f7524d2 100644
          self.context
              .session_manager
              .add_message(
-@@ -1350,7 +1433,7 @@ impl SummonClient {
+@@ -1350,7 +1452,7 @@ impl SummonClient {
              goose_model: Some(m),
              goose_provider: params.provider.clone(),
              temperature: params.temperature,
@@ -669,7 +703,7 @@ index c53dd5e..f7524d2 100644
          });
  
          let mut builder = Recipe::builder()
-@@ -3255,4 +3338,71 @@ Body";
+@@ -3255,4 +3357,71 @@ Body";
          assert!(instructions.contains("prefer tests"));
          assert!(instructions.contains("update"));
      }
@@ -742,15 +776,16 @@ index c53dd5e..f7524d2 100644
 +    }
  }
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 24c1c42..27cc064 100644
+index 24c1c42..08fe754 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -1093,6 +1093,8 @@ impl StateMachineServices {
+@@ -1093,6 +1093,9 @@ impl StateMachineServices {
      /// real session deletion and subagent end call this.
      pub(crate) fn clear_session_hook_rules(&self, session_id: &str) {
          self.hook_manager.clear_session_rules(session_id);
 +        crate::agents::skill_tool_policy::clear(session_id);
 +        crate::agents::skill_settings::clear(session_id);
++        crate::agents::subagent_worktree::cleanup(session_id);
      }
  
      async fn release(&self, session_id: &str) {
@@ -1351,6 +1386,144 @@ index 9dde040..490f162 100644
      );
      // Compaction precedes everything that reacts to an assistant reply, so it
      // harvests the in-band summary before tool execution, steering, or turn-end
+diff --git a/crates/goose/src/agents/subagent_worktree.rs b/crates/goose/src/agents/subagent_worktree.rs
+new file mode 100644
+index 0000000..d56ca83
+--- /dev/null
++++ b/crates/goose/src/agents/subagent_worktree.rs
+@@ -0,0 +1,132 @@
++//! Temporary git worktrees for subagents declared with `isolation: worktree`.
++
++use std::collections::HashMap;
++use std::path::{Path, PathBuf};
++use std::process::Command;
++use std::sync::{Mutex, OnceLock};
++
++#[derive(Clone)]
++struct Worktree {
++    repo: PathBuf,
++    path: PathBuf,
++}
++
++fn registry() -> &'static Mutex<HashMap<String, Worktree>> {
++    static REGISTRY: OnceLock<Mutex<HashMap<String, Worktree>>> = OnceLock::new();
++    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn output_error(output: &std::process::Output) -> String {
++    let stderr = String::from_utf8_lossy(&output.stderr);
++    let message = stderr.trim();
++    if message.is_empty() {
++        format!("git exited with {}", output.status)
++    } else {
++        message.to_string()
++    }
++}
++
++pub(crate) fn create(base: &Path) -> Result<(PathBuf, PathBuf), String> {
++    let root = Command::new("git")
++        .arg("-C")
++        .arg(base)
++        .args(["rev-parse", "--show-toplevel"])
++        .output()
++        .map_err(|error| format!("git is unavailable: {error}"))?;
++    if !root.status.success() {
++        return Err(output_error(&root));
++    }
++    let repo = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim());
++    let path = std::env::temp_dir().join(format!("siduo-worktree-{}", uuid::Uuid::now_v7()));
++    let created = Command::new("git")
++        .arg("-C")
++        .arg(&repo)
++        .args(["worktree", "add", "--detach"])
++        .arg(&path)
++        .arg("HEAD")
++        .output()
++        .map_err(|error| format!("git is unavailable: {error}"))?;
++    if !created.status.success() {
++        return Err(output_error(&created));
++    }
++    Ok((repo, path))
++}
++
++pub(crate) fn register(session_id: &str, repo: PathBuf, path: PathBuf) {
++    registry()
++        .lock()
++        .expect("worktree registry poisoned")
++        .insert(session_id.to_string(), Worktree { repo, path });
++}
++
++/// Removes a clean worktree; keeps one that has changes so nothing is lost.
++pub(crate) fn cleanup(session_id: &str) {
++    let Some(worktree) = registry()
++        .lock()
++        .expect("worktree registry poisoned")
++        .remove(session_id)
++    else {
++        return;
++    };
++    if !worktree.path.exists() {
++        return;
++    }
++    let dirty = Command::new("git")
++        .arg("-C")
++        .arg(&worktree.path)
++        .args(["status", "--porcelain"])
++        .output()
++        .map(|output| output.status.success() && !output.stdout.is_empty())
++        .unwrap_or(true);
++    if dirty {
++        tracing::warn!(
++            session.id = %session_id,
++            path = %worktree.path.display(),
++            "subagent worktree has changes; keeping it"
++        );
++        return;
++    }
++    let _ = Command::new("git")
++        .arg("-C")
++        .arg(&worktree.repo)
++        .args(["worktree", "remove", "--force"])
++        .arg(&worktree.path)
++        .output();
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::fs;
++    use std::process::Command;
++
++    fn git(args: &[&str], cwd: &Path) {
++        let status = Command::new("git")
++            .arg("-C")
++            .arg(cwd)
++            .args(args)
++            .status()
++            .expect("git");
++        assert!(status.success(), "git {args:?}");
++    }
++
++    #[test]
++    fn creates_and_removes_a_clean_worktree() {
++        if Command::new("git").arg("--version").output().is_err() {
++            return;
++        }
++        let tmp = tempfile::tempdir().unwrap();
++        git(&["init", "-q"], tmp.path());
++        git(&["config", "user.name", "siduo"], tmp.path());
++        git(&["config", "user.email", "siduo@local"], tmp.path());
++        fs::write(tmp.path().join("file.txt"), "hello").unwrap();
++        git(&["add", "file.txt"], tmp.path());
++        git(&["commit", "-q", "-m", "init"], tmp.path());
++
++        let (repo, path) = create(tmp.path()).unwrap();
++        assert!(path.join("file.txt").exists());
++        register("s1", repo, path.clone());
++        cleanup("s1");
++        assert!(!path.exists());
++    }
++}
 diff --git a/crates/goose/src/agents/tool_snapshot.rs b/crates/goose/src/agents/tool_snapshot.rs
 index c6b4bf0..5c1a9d0 100644
 --- a/crates/goose/src/agents/tool_snapshot.rs
@@ -1372,6 +1545,109 @@ index c6b4bf0..5c1a9d0 100644
          let catalog = self.platform_catalog().await;
          let item = catalog
              .iter()
+diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
+index 4c1b4bd..951f98b 100644
+--- a/crates/goose/src/skills/mod.rs
++++ b/crates/goose/src/skills/mod.rs
+@@ -405,6 +405,16 @@ fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Ve
+     all_skill_dirs_with_snapshot(working_dir, config, &unrestricted_snapshot())
+ }
+ 
++fn global_skills_disabled() -> bool {
++    std::env::var("GOOSE_DISABLE_GLOBAL_SKILLS")
++        .ok()
++        .map(|value| {
++            let value = value.trim().to_ascii_lowercase();
++            value == "1" || value == "true"
++        })
++        .unwrap_or(false)
++}
++
+ fn all_skill_dirs_with_snapshot(
+     working_dir: Option<&Path>,
+     config: &Config,
+@@ -442,46 +452,48 @@ fn all_skill_dirs_with_snapshot(
+         );
+     }
+ 
+-    let home = dirs::home_dir();
+-    if let Some(h) = home.as_ref() {
+-        dirs.push(SkillDirectory {
+-            path: h.join(".agents").join("skills"),
+-            is_global: true,
+-            writable: true,
+-            preserve_path: false,
+-        });
+-    }
+-    dirs.push(SkillDirectory {
+-        path: Paths::config_dir().join("skills"),
+-        is_global: true,
+-        writable: true,
+-        preserve_path: false,
+-    });
+-    if let Some(h) = home.as_ref() {
+-        for path in [
+-            h.join(".claude").join("skills"),
+-            h.join(".config").join("agents").join("skills"),
+-        ] {
++    if !global_skills_disabled() {
++        let home = dirs::home_dir();
++        if let Some(h) = home.as_ref() {
+             dirs.push(SkillDirectory {
+-                path,
++                path: h.join(".agents").join("skills"),
+                 is_global: true,
+                 writable: true,
+                 preserve_path: false,
+             });
+         }
+-    }
++        dirs.push(SkillDirectory {
++            path: Paths::config_dir().join("skills"),
++            is_global: true,
++            writable: true,
++            preserve_path: false,
++        });
++        if let Some(h) = home.as_ref() {
++            for path in [
++                h.join(".claude").join("skills"),
++                h.join(".config").join("agents").join("skills"),
++            ] {
++                dirs.push(SkillDirectory {
++                    path,
++                    is_global: true,
++                    writable: true,
++                    preserve_path: false,
++                });
++            }
++        }
+ 
+-    dirs.extend(
+-        plugin_dirs
+-            .into_iter()
+-            .filter(|(_, scope)| *scope == PluginScope::User)
+-            .map(|(path, _)| SkillDirectory {
+-                path,
+-                is_global: true,
+-                writable: true,
+-                preserve_path: true,
+-            }),
+-    );
++        dirs.extend(
++            plugin_dirs
++                .into_iter()
++                .filter(|(_, scope)| *scope == PluginScope::User)
++                .map(|(path, _)| SkillDirectory {
++                    path,
++                    is_global: true,
++                    writable: true,
++                    preserve_path: true,
++                }),
++        );
++    }
+ 
+     dirs
+ }
 diff --git a/crates/oi-kit-agent/src/skills/operation.rs b/crates/oi-kit-agent/src/skills/operation.rs
 index d178683..e4366e9 100644
 --- a/crates/oi-kit-agent/src/skills/operation.rs

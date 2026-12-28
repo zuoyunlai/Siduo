@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/platform_extensions/summon.rs b/crates/goose/src/agents/platform_extensions/summon.rs
-index 6e3d97f..535e58f 100644
+index 6c3e54c..c53dd5e 100644
 --- a/crates/goose/src/agents/platform_extensions/summon.rs
 +++ b/crates/goose/src/agents/platform_extensions/summon.rs
-@@ -95,6 +95,9 @@ struct AgentMetadata {
+@@ -96,6 +96,9 @@ struct AgentMetadata {
      /// Claude agent frontmatter hooks, in settings.json format.
      #[serde(default)]
      hooks: Option<serde_json::Value>,
@@ -12,7 +12,7 @@ index 6e3d97f..535e58f 100644
  }
  
  fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
-@@ -128,6 +131,7 @@ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
+@@ -129,6 +132,7 @@ fn parse_agent_content(content: &str, path: &Path) -> Option<SourceEntry> {
      if let Some(hooks) = metadata.hooks {
          properties.insert("hooks".to_string(), hooks);
      }
@@ -20,7 +20,7 @@ index 6e3d97f..535e58f 100644
  
      Some(SourceEntry {
          source_type: SourceType::Agent,
-@@ -338,6 +342,68 @@ fn delegated_result(text: String, subagent_id: &str) -> CallToolResult {
+@@ -353,6 +357,68 @@ fn delegated_result(text: String, subagent_id: &str) -> CallToolResult {
      CallToolResult::success(vec![ContentBlock::text(text)]).with_meta(Some(meta))
  }
  
@@ -89,7 +89,7 @@ index 6e3d97f..535e58f 100644
  fn build_instructions_with_context(context: &str, instructions: &str) -> String {
      let mut result = format!("# Reference Context\n\n{}", context);
      if !instructions.is_empty() {
-@@ -1139,7 +1205,7 @@ impl SummonClient {
+@@ -1177,7 +1243,7 @@ impl SummonClient {
                  self.build_recipe_from_source(&source, params, session_id)
                      .await?
              }
@@ -98,7 +98,7 @@ index 6e3d97f..535e58f 100644
              _ => {
                  return Err(format!(
                      "Source '{}' has kind '{}' which cannot be delegated from summon",
-@@ -1229,11 +1295,13 @@ impl SummonClient {
+@@ -1267,11 +1333,13 @@ impl SummonClient {
          &self,
          source: &SourceEntry,
          params: &DelegateParams,
@@ -112,7 +112,7 @@ index 6e3d97f..535e58f 100644
          let model = source
              .properties
              .get("model")
-@@ -1251,7 +1319,7 @@ impl SummonClient {
+@@ -1289,7 +1357,7 @@ impl SummonClient {
              .version("1.0.0")
              .title(format!("Agent: {}", source.name))
              .description(source.description.clone())
@@ -121,7 +121,7 @@ index 6e3d97f..535e58f 100644
  
          if let Some(settings) = settings {
              builder = builder.settings(settings);
-@@ -3015,4 +3083,69 @@ You review code."#;
+@@ -3122,4 +3190,69 @@ You review code."#;
              .to_string()
              .contains("No model configured for provider 'lmstudio'"));
      }
@@ -192,10 +192,10 @@ index 6e3d97f..535e58f 100644
 +    }
  }
 diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
-index 60f5dfe..2dc8e51 100644
+index 24364b7..4c1b4bd 100644
 --- a/crates/goose/src/skills/mod.rs
 +++ b/crates/goose/src/skills/mod.rs
-@@ -41,6 +41,11 @@ pub struct SkillFrontmatter {
+@@ -51,6 +51,11 @@ pub struct SkillFrontmatter {
      /// reserved frontmatter fields.
      #[serde(default)]
      pub metadata: HashMap<String, Value>,
@@ -207,7 +207,7 @@ index 60f5dfe..2dc8e51 100644
  }
  
  /// Canonical writable location for global user skills: `~/.agents/skills`.
-@@ -289,6 +294,23 @@ pub(crate) fn build_skill_md(
+@@ -292,6 +297,23 @@ pub(crate) fn build_skill_md(
      build_skill_md_with_hooks(name, description, content, metadata, None)
  }
  
@@ -231,7 +231,7 @@ index 60f5dfe..2dc8e51 100644
  pub(crate) fn build_skill_md_with_hooks(
      name: &str,
      description: &str,
-@@ -314,11 +336,23 @@ pub(crate) fn build_skill_md_with_hooks(
+@@ -317,11 +339,23 @@ pub(crate) fn build_skill_md_with_hooks(
              }
          }
      }
@@ -257,7 +257,7 @@ index 60f5dfe..2dc8e51 100644
          for line in yaml.lines() {
              if line.is_empty() {
                  continue;
-@@ -469,6 +503,9 @@ fn parse_skill_content(
+@@ -483,6 +517,9 @@ fn parse_skill_content(
          return None;
      }
  
@@ -267,7 +267,7 @@ index 60f5dfe..2dc8e51 100644
      Some(SourceEntry {
          source_type: SourceType::Skill,
          name,
-@@ -478,7 +515,7 @@ fn parse_skill_content(
+@@ -492,7 +529,7 @@ fn parse_skill_content(
          global,
          writable,
          supporting_files: Vec::new(),
@@ -276,7 +276,7 @@ index 60f5dfe..2dc8e51 100644
      })
  }
  
-@@ -1044,4 +1081,82 @@ mod tests {
+@@ -1164,4 +1201,82 @@ mod tests {
          crate::sources::delete_source(SourceType::Skill, &skill.path).unwrap();
          assert!(!skill_dir.exists());
      }
@@ -360,10 +360,10 @@ index 60f5dfe..2dc8e51 100644
 +    }
  }
 diff --git a/crates/goose/src/slash_commands/skill_slash_command.rs b/crates/goose/src/slash_commands/skill_slash_command.rs
-index 061a754..c051bb8 100644
+index c2b99d4..9032e58 100644
 --- a/crates/goose/src/slash_commands/skill_slash_command.rs
 +++ b/crates/goose/src/slash_commands/skill_slash_command.rs
-@@ -26,9 +26,22 @@ pub fn runnable_skills(working_dir: Option<&Path>) -> Vec<(String, SourceEntry)>
+@@ -44,9 +44,22 @@ pub fn runnable_skills(working_dir: Option<&Path>) -> Vec<(String, SourceEntry)>
          .collect()
  }
  
@@ -386,7 +386,7 @@ index 061a754..c051bb8 100644
          .filter_map(|source| {
              let name = normalize_command_name(&source.name);
              if name.is_empty() {
-@@ -114,6 +127,22 @@ mod tests {
+@@ -167,6 +180,22 @@ mod tests {
          assert_eq!(command.input_hint.as_deref(), Some("[task]"));
      }
  
@@ -410,10 +410,10 @@ index 061a754..c051bb8 100644
          SourceEntry {
              source_type,
 diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
-index 484bb27..2a9a799 100644
+index 5884bdb..2046d73 100644
 --- a/crates/goose/src/sources.rs
 +++ b/crates/goose/src/sources.rs
-@@ -160,7 +160,11 @@ fn read_existing_skill_properties(skill_dir: &Path) -> HashMap<String, serde_jso
+@@ -162,7 +162,11 @@ fn read_existing_skill_properties(skill_dir: &Path) -> HashMap<String, serde_jso
          Err(_) => return HashMap::new(),
      };
      match parse_frontmatter::<crate::skills::SkillFrontmatter>(&raw) {

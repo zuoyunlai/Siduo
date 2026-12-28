@@ -1,7 +1,8 @@
 diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
+index bb4135e..f4310c8 100644
 --- a/crates/goose/src/sources.rs
 +++ b/crates/goose/src/sources.rs
-@@ -745,6 +745,21 @@
+@@ -745,6 +745,21 @@ pub struct UpdateSourceOptions<'a> {
      pub additional_roots: &'a [SourceRoot],
  }
  
@@ -23,7 +24,7 @@ diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
  pub fn update_source_with_roots(
      source_type: SourceType,
      path: &str,
-@@ -796,9 +811,21 @@
+@@ -796,9 +811,21 @@ pub fn update_source_with_roots(
                          .data(format!("A source named \"{}\" already exists", name)));
                  }
  
@@ -49,9 +50,10 @@ diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
                  target_dir
              };
 diff --git a/crates/oi-kit-provider-types/src/canonical/registry.rs b/crates/oi-kit-provider-types/src/canonical/registry.rs
+index 576b435..c50e512 100644
 --- a/crates/oi-kit-provider-types/src/canonical/registry.rs
 +++ b/crates/oi-kit-provider-types/src/canonical/registry.rs
-@@ -202,9 +202,14 @@
+@@ -202,9 +202,14 @@ impl RemoteCatalog {
  fn atomic_write(destination: PathBuf, content: &[u8]) -> Result<()> {
      let temporary = destination.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
      std::fs::write(&temporary, content)?;

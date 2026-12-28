@@ -39,7 +39,7 @@ index bad8b2d..1435d24 100644
                  request.id,
                  Ok(result),
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index f49ae97..86e78ce 100644
+index 3b9f86d..c66c129 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};

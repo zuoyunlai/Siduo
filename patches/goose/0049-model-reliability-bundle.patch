@@ -1,7 +1,8 @@
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 7d9d567..eb86494 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -48,7 +48,13 @@
+@@ -48,7 +48,13 @@ use crate::session::{Session, SessionManager};
  use crate::tool_inspection::ToolInspectionManager;
  use crate::tool_monitor::RepetitionInspector;
  use oi_kit_providers::api_client::{ApiClient, AuthMethod};
@@ -15,7 +16,19 @@ diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/servi
  use oi_kit_providers::thinking::{ThinkingEffort, ThinkingEffortSupport};
  use oi_kit_providers::typesafe::{TypeSafeProvider, TYPESAFE_DEFAULT_HOST, TYPESAFE_DEFAULT_MODEL};
  use rmcp::model::{ElicitationAction, Tool};
-@@ -188,6 +194,155 @@
+@@ -112,9 +118,8 @@ pub(super) fn available_auto_efforts(
+                 .filter(|effort| !always_on || *effort != ThinkingEffort::Off)
+                 .collect()
+         }
+-        ThinkingEffortSupport::Unspecified
+-        | ThinkingEffortSupport::Unsupported
+-        | ThinkingEffortSupport::Options(_) => Vec::new(),
++        ThinkingEffortSupport::Unspecified => AUTO_EFFORTS.into_iter().collect(),
++        ThinkingEffortSupport::Unsupported | ThinkingEffortSupport::Options(_) => Vec::new(),
+     }
+ }
+ 
+@@ -188,6 +193,155 @@ impl TurnSettings {
      }
  }
  
@@ -171,7 +184,7 @@ diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/servi
  fn auto_effort_from_config(
      provider: &dyn Provider,
      model_config: &oi_kit_providers::model::ModelConfig,
-@@ -218,17 +373,39 @@
+@@ -218,17 +372,39 @@ fn auto_effort_from_config(
          return None;
      }
  

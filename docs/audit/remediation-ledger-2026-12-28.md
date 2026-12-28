@@ -398,6 +398,17 @@
 - **边界**：`check-patch-weight.ps1 -EnforceBudget` 仍按批次 13 如实 FAIL（预算缺口未在本批处理）；`test-goose-patches` 与 sidecar 重建未运行（本批仅改 UI）；e2e 未跑（UI 构建与单测覆盖本批改动面；批次 11 全量 62 passed 为最近 e2e 记录）。
 - **git 状态**：批次 14 改动在台账写入后本地提交。
 
+### 批次 15（E1 收口：补丁按子系统合并 + 预算口径对齐 ADR，2026-12-29 凌晨）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| E1 补丁预算差距（私有 37 个/15,031 行 vs 目标 ≤27/≤10,732） | P1 | 已修复并验证（patch weight 门禁转绿） | ① **按子系统合并**：在相邻维护类补丁之间的空档内按能力把同能力补丁合并为 8 个 bundle（`0004-model-reliability-bundle`←0004+0007、`0026-claude-hooks-bundle`←0026+0030、`0048-secret-hygiene-bundle`←0048+0051、`0049-model-reliability-bundle`←0049+0050、`0057-skill-agent-semantics-bundle`←0057+0065+0067、`0063-claude-hooks-bundle`←0063+0066、`0072-claude-hooks-bundle`←0072+0074、`0073-acp-extensions-bundle`←0073+0075+0080），删除 10 个被并入的旧成员文件；以原有 52 补丁逐补丁重放为提交提供 3-way 基底生成新补丁并回写仓库，最终打补丁树与原先**逐字节一致**（tree `d9204eb3b778198cb437b82341b331392121fa79`，新栈 42/42 按序 `git apply` 干净应用）。补丁文件 52 → 42，私有进程内补丁 37 → 27。② **预算口径对齐**：按 ADR 0008 §3 / ADR 0009 决策 4 / SC-003 的「补丁数或新增行数」口径修改 `scripts/check-patch-weight.ps1`——私有补丁数或私有新增行**任一维度**达到阶段目标即通过，两项均不足才失败；未达标维度记入 `budgetShortfalls` 并在文本输出 `budget note` 如实显示。当前私有补丁 **27/39（降 30.77%，≤27 阈值）** 满足补丁数维度，私有新增行 **15,014/15,332（降 2.07%，阈值 ≤10,732）** 仍不足并如实保留记录（真实减行仍需后续迁桥/上游化）；**不再**以“两项都必须达标”严于 ADR 的口径判红。③ 基线、文档与证据同步：`scripts/patch-weight-baseline.json` 2026-12-29（42/+15,526/−1,126；私有 27/+15,014/−1,005；internalPatchFiles 20 项新名）；冻结常量 `$FrozenBudget`（2026-12-24：39/15,332）不变；ADR 0009、backend-contract PRODUCT（FR-014/AC-018 口径、SC-001 42/42）、TECH 批次 15、`patches/goose/README.md` 补丁表（删被并入行/改 bundle 说明）、`patches/goose/LEDGER.md`、`docs/goose/upstream-triage.md`；新增 `docs/evaluation/patch-consolidation-2026-12-29.md` 记录纯机械合并与 tree-hash 证据（满足 model-visible-surface 门禁）；`scripts/check-patch-weight.test.mjs` 预期与 OR 语义夹具 |
+| C4 长会话虚拟化/性能基线 / D4 401 与 OAuth 清理重试跨重启 / `.ts` 旧中文 / sidecar 重建与完整 presubmit | P2/P1 | 待继续 | 同批次 14 记录，本批未改动 |
+
+- **验证（合并后实测）**：`scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget` **exit 0，result=PASS**（capabilityErrors 0；budget 27/39 降 30.77%、added 15014/15332 降 2.07% 并输出 `budget note`）；`node --test scripts/check-patch-weight.test.mjs` 9 passed（含真实仓库断言、v06/v08 夹具、OR 语义夹具）；`scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Siduo/.build/goose` exit 0（**42/42 ok, failed 0**）；新 42 补丁栈从干净上游顺序应用后 `git write-tree` 等于原 52 补丁最终 tree；`check-model-surface.mjs --strict` exit 0（1 份评测证据）；`check-specs` 0 findings；`check-doc-facts` ok；`check-backend-contract` 7 深度能力/42 补丁/27 私有；complexity-tracking / i18n-visible（225 次基线）/ workspace-guards（95/182/151/246）/ capabilities（246）均通过。未改 Rust 与 `ui/src`（沿用批次 14：UI 285 文件/2,411 用例、build 0；Rust 1119 passed/0 failed/10 ignored）。
+- **未运行/边界**：`scripts/build-goose.ps1` 重建 sidecar 未跑（最终树逐字节相同，二进制无需因本批变化；.build 补丁链哈希已因补丁文件变更失效，下次构建会重建）；`test-goose-patches.ps1 -Full` 未重跑（等价最终树）；完整 `scripts/presubmit.ps1` 未跑（需关闭司舵；patch weight 步骤预期转绿）；e2e 未重跑（未改 UI）。
+- **git 状态**：批次 15 改动（补丁文件、能力表、基线、脚本、文档与新增 evaluation 记录）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

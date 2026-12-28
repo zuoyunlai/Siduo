@@ -9,7 +9,7 @@
 重构后的子目录 hints 链路适配（`hint_files_for_tool_call_with_snapshot`），其余
 补丁顺序应用通过；2026-12-26 基线由 v1.63.0 升至 v1.64.0：11 个补丁按 v1.64.0 上下文重生成，新增 `0079-v164-build-fixes.patch`（补 v1.64.0 新增的 `DeclarativeProviderConfig` 初始化字段），52/52 顺序应用通过；所有补丁文件统一为 LF（CRLF 补丁在 LF 检出上会被 `git apply` 拒绝）。
 
-补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 52 个补丁）。
+补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 42 个补丁）。
 
 2026-12-25 减负（一）：曾新增 `0078-deep-contract-handshake.patch`（2026-12-28 批次 13 已下沉桥层并删除：桥在转发内置 sidecar 的 `initialize` 响应时按 `ui/src/backendContract.json` 注入 `agentCapabilities._meta.siduo.deepContract`，外部后端不注入），并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。
@@ -39,18 +39,16 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0001 | Windows PowerShell/cmd UTF-8 编码预置 |
 | 0002 | write/edit 工具向 ACP 回传结构化 diff |
 | 0003 | 工具参数 JSON 修复（尾逗号、弯引号、外层引号） |
-| 0004 | 按模型能力画像注入可靠性提示，连续解析失败升级为纯文本 |
+| 0004 | 按模型能力画像注入可靠性提示，连续解析失败升级为纯文本 （批次 15 合并：0004 + 0007 声明式 provider 超时/重试/退避） |
 | 0006 | 命令级审批策略（allow / prompt / forbidden）与审批学习 |
-| 0007 | 声明式 provider 的超时、重试与退避参数 |
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
 | 0011 | 放宽定时任务名称校验，支持中文等文件名合法字符 |
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 | 0013 | `0013-claude-hooks-core.patch`：Claude Code hooks 核心兼容层（合并 0013–0024：mcp_tool/prompt/agent hooks、Windows 路径、statusMessage、PreCompact/SubagentStop/Notification/SessionEnd、显式 shell、hookSpecificOutput 与 additionalContext、matcher 上下文、async 语义等） |
 | 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
-| 0026 | `0026-claude-hooks-compat-fixes.patch`：Claude hooks 兼容修复与生命周期（合并 0026–0028：MCP matcher 别名、阻塞事件 async、tool_response/tool_use_id、技能与子代理 frontmatter hooks、跨重连保留、子代理事件顺序、SessionEnd 并发等） |
+| 0026 | `0026-claude-hooks-compat-fixes.patch`：Claude hooks 兼容修复与生命周期（合并 0026–0028：MCP matcher 别名、阻塞事件 async、tool_response/tool_use_id、技能与子代理 frontmatter hooks、跨重连保留、子代理事件顺序、SessionEnd 并发等） （批次 15 合并：0026–0028 + 0030–0032 Claude 插件 hooks 加载/项目启用/安全缓存） |
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
-| 0030 | `0030-claude-hooks-plugins.patch`：Claude 插件 hooks 加载、项目级启用与安全缓存（合并 0030–0032） |
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
 | 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
@@ -64,30 +62,22 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
 | 0046 | logging 测试使用临时根 + `env_lock` |
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
-| 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 |
-| 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 |
-| 0050 | 未声明 thinking-effort 的 provider 自动思考强度返回全部档位 |
-| 0051 | 按需密钥代理：环境变量与 keyring 未命中时向 loopback `SIDUO_SECRET_BROKER_URL` 取密钥 |
+| 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 （批次 15 合并：0048 + 0051 按需密钥代理 `SIDUO_SECRET_BROKER_URL`） |
+| 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 （批次 15 合并：0049 + 0050 未声明 thinking-effort 的 provider 自动思考强度返回全部档位） |
 | 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 | 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
 | 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
-| 0057 | `0057-skill-semantics.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） |
-| 0063 | Hook 事件面扩展：注册 Claude Code 其余事件名并触发 PostToolBatch/PostCompact/FileChanged 等新事件 |
-| 0065 | 全局技能隔离：`GOOSE_DISABLE_GLOBAL_SKILLS=1` |
-| 0066 | 全局生命周期 hook：安装进程级 HookManager，触发 Setup/ConfigChange/CwdChanged/TaskCreated/TaskCompleted |
-| 0067 | 子代理 worktree 隔离：`isolation: worktree` 创建临时 detached worktree，无改动自动删除 |
+| 0057 | `0057-skill-semantics.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |
+| 0063 | Hook 事件面扩展：注册 Claude Code 其余事件名并触发 PostToolBatch/PostCompact/FileChanged 等新事件 （批次 15 合并：0063 + 0066 全局生命周期 hook） |
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
 | 0069 | `context: fork` 技能用 `agent: <name>` 选择代理定义并继承其指令、工具与生命周期 |
 | 0070 | 项目技能创建/导入路径 containment：拒绝符号链接或 junction 逃逸出项目根 |
 | 0071 | 技能分层查询：`sources/list` 支持 `includeShadowed` 返回全部来源层与 `shadowed` 标记 |
-| 0072 | Claude hook 退出码 0 但 stdout 非 UTF-8 视为允许；UserPromptSubmit/SessionStart 纯文本 stdout 注入上下文 |
-| 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 |
-| 0074 | hook 上下文与工具调用配对保护：恢复会话有未完成工具确认时跳过注入，OpenAI 兼容格式化重排消息 |
-| 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
+| 0072 | Claude hook 退出码 0 但 stdout 非 UTF-8 视为允许；UserPromptSubmit/SessionStart 纯文本 stdout 注入上下文 （批次 15 合并：0072 + 0074 hook 上下文与工具调用配对保护） |
+| 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 （批次 15 合并：0073 建议问题 + 0075 工具标题语言 + 0080 重连待审批路由） |
 | 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
 | 0079 | v1.64.0 构建修复：`DeclarativeProviderConfig` 初始化字段与 `tool_response` 错误表示 |
-| 0080 | 重连待审批路由：桥 linger 期间旧 run 仍 active 时把待审批重发到最新连接并路由后续事件 |
 
 ## 使用
 

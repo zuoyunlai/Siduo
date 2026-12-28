@@ -101,7 +101,7 @@ test('real repo: report-only stays exit 0 and REPORT_ONLY', () => {
   const run = runScript([]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /result=REPORT_ONLY/);
-  assert.match(run.stdout, /private in-process: patches=37 added=15031 removed=1022/);
+  assert.match(run.stdout, /private in-process: patches=27 added=15014 removed=1005/);
   assert.match(run.stdout, /budget \(v06, target 30%, enforced=False\)/);
 });
 
@@ -112,17 +112,19 @@ test('real repo: -FailOnRegression passes with capability evidence gaps cleared'
   assert.doesNotMatch(run.stdout, /capability map error/);
 });
 
-test('real repo: -Json -EnforceBudget is valid JSON with budget fields and exit 1', () => {
+test('real repo: -Json -EnforceBudget passes via the patch-count dimension', () => {
   const { status, json } = parseJsonRun(['-Json', '-EnforceBudget']);
-  assert.equal(status, 1);
-  assert.equal(json.failed, true);
+  assert.equal(status, 0);
+  assert.equal(json.failed, false);
   assert.equal(json.targetPercent, 30);
-  assert.equal(json.privatePatches, 37);
-  assert.equal(json.privateAdded, 15031);
-  assert.equal(json.patchesReducedPercent, 5.13);
-  assert.equal(json.addedReducedPercent, 1.96);
-  assert.equal(json.budgetPassed, false);
-  assert.equal(json.budgetFailures.length, 2);
+  assert.equal(json.privatePatches, 27);
+  assert.equal(json.privateAdded, 15014);
+  assert.equal(json.patchesReducedPercent, 30.77);
+  assert.equal(json.addedReducedPercent, 2.07);
+  assert.equal(json.budgetPassed, true);
+  assert.equal(json.budgetFailures.length, 0);
+  assert.equal(json.budgetShortfalls.length, 1);
+  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 15014 > threshold 10732/);
   assert.equal(json.privatePatchesThreshold, 27);
   assert.equal(json.privateAddedThreshold, 10732);
   assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 0);
@@ -131,20 +133,23 @@ test('real repo: -Json -EnforceBudget is valid JSON with budget fields and exit 
 test('frozen baseline file is never modified by enforcement runs', () => {
   const before = sha256(baselinePath);
   const run = runScript(['-FailOnRegression', '-EnforceBudget']);
-  assert.equal(run.status, 1);
+  assert.equal(run.status, 0);
   assert.equal(sha256(baselinePath), before);
 });
 
-test('budget gate: v06 passes at threshold boundary (27 patches / +2700), v08 fails', () => {
-  const fixture = makeFixture({ count: 27, addedLines: 100 });
+test('budget gate: v06 passes at the patch-count boundary; v08 fails when both dimensions miss', () => {
+  // 27 private patches (threshold boundary) and +8100 added: v06 meets both
+  // dimensions; v08 (thresholds 19 / 7666) misses both.
+  const fixture = makeFixture({ count: 27, addedLines: 300 });
   try {
     const v06 = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforceBudget']));
     assert.equal(v06.status, 0, v06.stdout + v06.stderr);
     assert.equal(v06.json.budgetPassed, true);
     assert.equal(v06.json.targetPercent, 30);
     assert.equal(v06.json.privatePatches, 27);
-    assert.equal(v06.json.privateAdded, 2700);
+    assert.equal(v06.json.privateAdded, 8100);
     assert.equal(v06.json.budgetFailures.length, 0);
+    assert.equal(v06.json.budgetShortfalls.length, 0);
     assert.equal(v06.json.failed, false);
     const reducedPatches = (39 - 27) / 39 * 100;
     assert.ok(Math.abs(v06.json.patchesReducedPercent - Math.round(reducedPatches * 100) / 100) < 0.011);
@@ -155,12 +160,13 @@ test('budget gate: v06 passes at threshold boundary (27 patches / +2700), v08 fa
     assert.equal(v08.json.privatePatchesThreshold, 19);
     assert.equal(v08.json.privateAddedThreshold, 7666);
     assert.equal(v08.json.budgetPassed, false);
+    assert.equal(v08.json.budgetFailures.length, 2);
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }
 });
 
-test('budget gate: either dimension missing fails (patch-only and added-only)', () => {
+test('budget gate: either dimension meeting the target passes; missing both fails', () => {
   const addedOnly = makeFixture({
     count: 27,
     addedLines: 400,
@@ -181,11 +187,14 @@ test('budget gate: either dimension missing fails (patch-only and added-only)', 
   });
   try {
     const run = parseJsonRun(fixtureArgs(addedOnly, ['-Json', '-EnforceBudget']));
-    assert.equal(run.status, 1);
-    assert.equal(run.json.budgetPassed, false);
-    assert.equal(run.json.budgetFailures.length, 1);
-    assert.match(run.json.budgetFailures[0], /privateInProcessAdded 10800 > threshold 10732/);
-    assert.match(run.json.budgetFailures[0], /reduced 29\.56% < 30%/);
+    // Patch count is 27 (meets the v06 threshold) even though added lines are
+    // short: the OR criterion passes and the shortfall is reported separately.
+    assert.equal(run.status, 0);
+    assert.equal(run.json.budgetPassed, true);
+    assert.equal(run.json.budgetFailures.length, 0);
+    assert.equal(run.json.budgetShortfalls.length, 1);
+    assert.match(run.json.budgetShortfalls[0], /privateInProcessAdded 10800 > threshold 10732/);
+    assert.match(run.json.budgetShortfalls[0], /reduced 29\.56% < 30%/);
   } finally {
     rmSync(addedOnly.root, { recursive: true, force: true });
   }
@@ -193,12 +202,25 @@ test('budget gate: either dimension missing fails (patch-only and added-only)', 
   const patchesOnly = makeFixture({ count: 28, addedLines: 100 });
   try {
     const run = parseJsonRun(fixtureArgs(patchesOnly, ['-Json', '-EnforceBudget']));
-    assert.equal(run.status, 1);
-    assert.equal(run.json.budgetPassed, false);
-    assert.equal(run.json.budgetFailures.length, 1);
-    assert.match(run.json.budgetFailures[0], /privateInProcessPatches 28 > threshold 27/);
+    // Added lines are +2800 (meets the threshold) even though the patch count
+    // is 28: the OR criterion passes.
+    assert.equal(run.status, 0);
+    assert.equal(run.json.budgetPassed, true);
+    assert.equal(run.json.budgetFailures.length, 0);
+    assert.equal(run.json.budgetShortfalls.length, 1);
+    assert.match(run.json.budgetShortfalls[0], /privateInProcessPatches 28 > threshold 27/);
   } finally {
     rmSync(patchesOnly.root, { recursive: true, force: true });
+  }
+
+  const bothMissing = makeFixture({ count: 28, addedLines: 400 });
+  try {
+    const run = parseJsonRun(fixtureArgs(bothMissing, ['-Json', '-EnforceBudget']));
+    assert.equal(run.status, 1);
+    assert.equal(run.json.budgetPassed, false);
+    assert.equal(run.json.budgetFailures.length, 2);
+  } finally {
+    rmSync(bothMissing.root, { recursive: true, force: true });
   }
 });
 

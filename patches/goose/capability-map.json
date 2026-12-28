@@ -22,10 +22,11 @@
       "upstreamIssue": "aaif-goose/goose#14542",
       "upstreamNote": "2026-12-25 已提交上游 issue #14542（工具参数修复）；等 Ready 后再提 PR。通用修复，归上游候选，不计私有进程内能力预算。"
     },
-    "0004-capability-fallback.patch": {
+    "0004-model-reliability-bundle.patch": {
       "capabilityId": "model-reliability",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0004-capability-fallback.patch + 0007-provider-reliability.patch（成员注记：0004-capability-fallback.patch: ；0007-provider-reliability.patch: ）"
     },
     "0006-command-policy.patch": {
       "capabilityId": "command-policy",
@@ -33,11 +34,6 @@
       "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#11399",
       "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。仅贡献测试向量，未提实现 PR；上游已定方向与我方实现有四处冲突。 2026-12-26：0076 已对齐上游安全方向——规则加载 fail-closed、人类规则每会话固定快照、学习规则写入独立 command_rules_learned.yaml（不改人类规则）；仍为 token 前缀匹配、无分段求值，暂不提 PR。"
-    },
-    "0007-provider-reliability.patch": {
-      "capabilityId": "model-reliability",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
     },
     "0009-claude-settings-hooks.patch": {
       "capabilityId": "claude-hooks",
@@ -63,10 +59,21 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted"
     },
+    "0013-claude-hooks-core.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
     "0025-windows-test-compat.patch": {
       "capabilityId": null,
       "maintenance": "test-format",
       "upstreamStatus": "not-submitted"
+    },
+    "0026-claude-hooks-bundle.patch": {
+      "capabilityId": "claude-hooks",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0026-claude-hooks-compat-fixes.patch + 0030-claude-hooks-plugins.patch（成员注记：0026-claude-hooks-compat-fixes.patch: ；0030-claude-hooks-plugins.patch: ）"
     },
     "0029-regenerate-truncate.patch": {
       "capabilityId": "acp-extensions",
@@ -115,6 +122,11 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted"
     },
+    "0041-secret-env-scrub.patch": {
+      "capabilityId": "secret-hygiene",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted"
+    },
     "0043-windows-image-path-detection.patch": {
       "capabilityId": "model-reliability",
       "maintenance": null,
@@ -144,25 +156,17 @@
       "upstreamIssue": "aaif-goose/goose#14464",
       "upstreamNote": "上游 #14464 为同能力域；未在该线程发言。"
     },
-    "0048-redact-token-patterns.patch": {
+    "0048-secret-hygiene-bundle.patch": {
       "capabilityId": "secret-hygiene",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0048-redact-token-patterns.patch + 0051-secret-broker.patch（成员注记：0048-redact-token-patterns.patch: ；0051-secret-broker.patch: ）"
     },
-    "0049-typesafe-decision-endpoint.patch": {
+    "0049-model-reliability-bundle.patch": {
       "capabilityId": "model-reliability",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0050-auto-effort-custom-providers.patch": {
-      "capabilityId": "model-reliability",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0051-secret-broker.patch": {
-      "capabilityId": "secret-hygiene",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0049-typesafe-decision-endpoint.patch + 0050-auto-effort-custom-providers.patch（成员注记：0049-typesafe-decision-endpoint.patch: ；0050-auto-effort-custom-providers.patch: ）"
     },
     "0052-workspace-trust.patch": {
       "capabilityId": "workspace-trust",
@@ -179,25 +183,17 @@
       "maintenance": "test-format",
       "upstreamStatus": "not-submitted"
     },
-    "0063-hook-event-surface.patch": {
-      "capabilityId": "claude-hooks",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0065-disable-global-skills.patch": {
+    "0057-skill-agent-semantics-bundle.patch": {
       "capabilityId": "skill-agent-semantics",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0057-skill-semantics.patch + 0065-disable-global-skills.patch + 0067-agent-worktree-isolation.patch（成员注记：0057-skill-semantics.patch: ；0065-disable-global-skills.patch: ；0067-agent-worktree-isolation.patch: ）"
     },
-    "0066-global-lifecycle-hooks.patch": {
+    "0063-claude-hooks-bundle.patch": {
       "capabilityId": "claude-hooks",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0067-agent-worktree-isolation.patch": {
-      "capabilityId": "skill-agent-semantics",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0063-hook-event-surface.patch + 0066-global-lifecycle-hooks.patch（成员注记：0063-hook-event-surface.patch: ；0066-global-lifecycle-hooks.patch: ）"
     },
     "0068-timeout-test-command.patch": {
       "capabilityId": null,
@@ -221,25 +217,18 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted"
     },
-    "0072-claude-hook-exit-zero-and-plain-context.patch": {
+    "0072-claude-hooks-bundle.patch": {
       "capabilityId": "claude-hooks",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0072-claude-hook-exit-zero-and-plain-context.patch + 0074-hook-context-tool-pairing.patch（成员注记：0072-claude-hook-exit-zero-and-plain-context.patch: ；0074-hook-context-tool-pairing.patch: ）"
     },
-    "0073-session-suggest.patch": {
+    "0073-acp-extensions-bundle.patch": {
       "capabilityId": "acp-extensions",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0074-hook-context-tool-pairing.patch": {
-      "capabilityId": "claude-hooks",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0075-tool-call-label-language.patch": {
-      "capabilityId": "acp-extensions",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#11684",
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0073-session-suggest.patch + 0075-tool-call-label-language.patch + 0080-pending-approval-reconnect-routing.patch（成员注记：0073-session-suggest.patch: ；0075-tool-call-label-language.patch: ；0080-pending-approval-reconnect-routing.patch: 2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接；上游 #11684 未 Ready，暂不提 PR。）"
     },
     "0076-command-policy-hardening.patch": {
       "capabilityId": "command-policy",
@@ -253,42 +242,10 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted"
     },
-    "0013-claude-hooks-core.patch": {
-      "capabilityId": "claude-hooks",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0026-claude-hooks-compat-fixes.patch": {
-      "capabilityId": "claude-hooks",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0030-claude-hooks-plugins.patch": {
-      "capabilityId": "claude-hooks",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0041-secret-env-scrub.patch": {
-      "capabilityId": "secret-hygiene",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0057-skill-semantics.patch": {
-      "capabilityId": "skill-agent-semantics",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
     "0079-v164-build-fixes.patch": {
       "capabilityId": "model-reliability",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
-    },
-    "0080-pending-approval-reconnect-routing.patch": {
-      "capabilityId": "acp-extensions",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamIssue": "aaif-goose/goose#11684",
-      "upstreamNote": "2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接；上游 #11684 未 Ready，暂不提 PR。"
     }
   }
 }

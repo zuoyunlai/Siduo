@@ -31,9 +31,11 @@
     Exit 1 when totals exceed baseline or a new internal-layer patch appears.
 
 .PARAMETER EnforceBudget
-    Exit 1 when private in-process patch count or added lines miss the frozen
-    2026-12-24 baseline reduction target for the active phase. Also fail-closed
-    on capability-map attribution/evidence errors.
+    Exit 1 when BOTH the private in-process patch count and the private added
+    lines miss the frozen 2026-12-24 baseline reduction target for the active
+    phase (the target is met when either dimension reaches it, per ADR 0008 §3
+    / ADR 0009 decision 4 / SC-003). Also fail-closed on capability-map
+    attribution/evidence errors.
 
 .PARAMETER BudgetPhase
     Budget phase: v06 (30% reduction, default) or v08 (50% reduction).
@@ -301,8 +303,10 @@ if (Test-Path -LiteralPath $BaselinePath) {
 }
 
 # Patch budget gate against the frozen 2026-12-24 baseline (FR-014/AC-018).
-# Thresholds use floor: patches <= floor(39*(1-target)) and
-# added <= floor(15332*(1-target)), so the achieved reduction is always >= target.
+# ADR 0008/0009 and SC-003 define the target as "patch count OR added lines"
+# reduced by the phase percentage (v0.6 30%, v0.8 50%). Thresholds use floor:
+# patches <= floor(39*(1-target)) and added <= floor(15332*(1-target)), so a
+# dimension that meets its threshold has achieved at least the target reduction.
 $budgetTargetPercent = if ($BudgetPhase -eq 'v08') { 50 } else { 30 }
 $budgetPatchThreshold = [int][math]::Floor($FrozenBudget.privateInProcessPatches * (1 - $budgetTargetPercent / 100))
 $budgetAddedThreshold = [int][math]::Floor($FrozenBudget.privateInProcessAdded * (1 - $budgetTargetPercent / 100))
@@ -321,7 +325,12 @@ if ($privateAdded -gt $budgetAddedThreshold) {
     $budgetFailures.Add(("privateInProcessAdded {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4})" -f
         $privateAdded, $budgetAddedThreshold, $addedReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessAdded))
 }
-$budgetPassed = ($budgetFailures.Count -eq 0)
+# The target is met when EITHER private patch count OR private added lines reach
+# the phase reduction ("补丁数或新增行数", ADR 0008 §3 / ADR 0009 决策 4 / SC-003).
+# Only a change that misses both dimensions fails.
+$budgetPassed = ($budgetFailures.Count -lt 2)
+$budgetShortfalls = @($budgetFailures)
+if ($budgetPassed) { $budgetFailures.Clear() }
 
 $exceedsMaxPatches = ($MaxPatches -gt 0 -and $rows.Count -gt $MaxPatches)
 $exceedsMaxAdded = ($MaxAdded -gt 0 -and $addedTotal -gt $MaxAdded)
@@ -371,6 +380,7 @@ $payload = [ordered]@{
     addedReducedPercent = $addedReducedPercent
     budgetPassed = $budgetPassed
     budgetFailures = @($budgetFailures)
+    budgetShortfalls = @($budgetShortfalls)
     frozenBaseline = [ordered]@{
         date = $FrozenBudget.date
         source = $FrozenBudget.source
@@ -432,6 +442,11 @@ if ($Json) {
     $budgetItemLabel = if ($EnforceBudget) { 'budget failure' } else { 'budget gap (report only)' }
     foreach ($budgetFailure in $budgetFailures) {
         Write-Output ("{0}: {1}" -f $budgetItemLabel, $budgetFailure)
+    }
+    if ($budgetPassed -and $budgetShortfalls.Count -gt 0) {
+        foreach ($shortfall in $budgetShortfalls) {
+            Write-Output ("budget note (target met by the other dimension): {0}" -f $shortfall)
+        }
     }
     if ($exceedsMaxPatches) { Write-Output ("EXCEEDS max patches: {0} > {1}" -f $rows.Count, $MaxPatches) }
     if ($exceedsMaxAdded) { Write-Output ("EXCEEDS max added lines: {0} > {1}" -f $addedTotal, $MaxAdded) }

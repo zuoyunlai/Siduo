@@ -1,5 +1,31 @@
+diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
+index 042b7e7..878659e 100644
+--- a/crates/goose-acp-types/src/custom_requests.rs
++++ b/crates/goose-acp-types/src/custom_requests.rs
+@@ -927,6 +927,21 @@ pub struct ExportSessionResponse {
+     pub data: String,
+ }
+ 
++/// Generate a suggested next user question from a bounded transcript excerpt.
++#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
++#[request(method = "_goose/unstable/session/suggest", response = SuggestSessionQuestionResponse)]
++#[serde(rename_all = "camelCase")]
++pub struct SuggestSessionQuestionRequest {
++    pub session_id: String,
++    pub context: String,
++}
++
++#[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcResponse)]
++#[serde(rename_all = "camelCase")]
++pub struct SuggestSessionQuestionResponse {
++    pub suggestion: Option<String>,
++}
++
+ /// Import a session from a serialized session JSON string.
+ #[derive(Debug, Default, Clone, Serialize, Deserialize, JsonSchema, JsonRpcRequest)]
+ #[request(method = "_goose/unstable/session/import", response = ImportSessionResponse)]
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index 7d979b7..a302211 100644
+index 04f52e2..82103a3 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
 @@ -325,6 +325,7 @@ pub struct AcpConnection {
@@ -33,7 +59,38 @@ index 7d979b7..a302211 100644
  fn extract_client_capabilities_meta(args: &InitializeRequest) -> Option<ClientCapabilitiesMeta> {
      args.client_capabilities
          .meta
-@@ -1020,6 +1030,13 @@ impl AcpConnection {
+@@ -884,6 +894,30 @@ pub(super) fn validate_absolute_cwd(cwd: &Path) -> Result<(), agent_client_proto
+     Ok(())
+ }
+ 
++static SESSION_CLIENT_SINKS: std::sync::OnceLock<
++    std::sync::Mutex<HashMap<String, ConnectionTo<Client>>>,
++> = std::sync::OnceLock::new();
++
++fn session_client_sinks() -> &'static std::sync::Mutex<HashMap<String, ConnectionTo<Client>>> {
++    SESSION_CLIENT_SINKS.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
++}
++
++/// Remember the most recent ACP connection that activated this session so an
++/// active run whose original transport went away (but whose sidecar tunnel is
++/// kept alive by a bridge) can deliver its continuation to the new connection.
++pub(super) fn remember_session_client(session_id: &str, cx: &ConnectionTo<Client>) {
++    if let Ok(mut sinks) = session_client_sinks().lock() {
++        sinks.insert(session_id.to_string(), cx.clone());
++    }
++}
++
++fn current_session_client(session_id: &str) -> Option<ConnectionTo<Client>> {
++    session_client_sinks()
++        .lock()
++        .ok()
++        .and_then(|sinks| sinks.get(session_id).cloned())
++}
++
+ impl AcpConnection {
+     fn runs(&self) -> &ActiveRunRegistry {
+         &self.services.runtime.runs
+@@ -1020,6 +1054,13 @@ impl AcpConnection {
              .unwrap_or(false)
      }
  
@@ -47,7 +104,7 @@ index 7d979b7..a302211 100644
      fn supports_acp_elicitation(&self) -> bool {
          self.client_supports_acp_elicitation
              .get()
-@@ -1045,6 +1062,7 @@ impl AcpConnection {
+@@ -1045,6 +1086,7 @@ impl AcpConnection {
              client_supports_goose_custom_notifications: OnceCell::new(),
              client_supports_recipe_param_requests: OnceCell::new(),
              client_requests_tool_call_label_enrichment: OnceCell::new(),
@@ -55,7 +112,15 @@ index 7d979b7..a302211 100644
              client_cx: OnceCell::new(),
              session_name_update_tx: std::sync::OnceLock::new(),
              thinking_effort_update_tx,
-@@ -1511,6 +1529,7 @@ impl AcpConnection {
+@@ -1136,6 +1178,7 @@ impl AcpConnection {
+         session: &Session,
+     ) -> Result<Vec<ExtensionLoadResult>, agent_client_protocol::Error> {
+         self.attach_session(cx, &session.id).await;
++        remember_session_client(&session.id, cx);
+         if session.provider_name.is_some() {
+             if let Err(error) = self.services.restore_provider_from_session(session).await {
+                 if crate::acp::is_auth_required(&error) {
+@@ -1511,6 +1554,7 @@ impl AcpConnection {
              session_id,
              tool_call_notifier,
              &self.services.session_manager,
@@ -63,7 +128,7 @@ index 7d979b7..a302211 100644
              chain,
          );
      }
-@@ -1541,6 +1560,7 @@ impl AcpConnection {
+@@ -1541,6 +1585,7 @@ impl AcpConnection {
                  tool_call_notifier,
                  &self.services.session_manager,
                  session_id.0.as_ref(),
@@ -71,7 +136,7 @@ index 7d979b7..a302211 100644
                  tool_request,
              );
          }
-@@ -1847,6 +1867,14 @@ impl AcpConnection {
+@@ -1832,6 +1877,14 @@ impl AcpConnection {
          let _ = self
              .client_requests_tool_call_label_enrichment
              .set(client_requests_tool_call_label_enrichment);
@@ -86,7 +151,39 @@ index 7d979b7..a302211 100644
          let _ = self
              .client_supports_acp_elicitation
              .set(elicitation::client_supports_form_elicitation(&args));
-@@ -3888,6 +3916,15 @@ print(\"hello, world\")
+@@ -2134,6 +2187,8 @@ impl AcpConnection {
+             if cancel_token.is_cancelled() {
+                 continue;
+             }
++            let latest_cx = current_session_client(session_id);
++            let cx = latest_cx.as_ref().unwrap_or(cx);
+ 
+             match event {
+                 Ok(crate::agents::AgentEvent::Message(mut message)) => {
+@@ -2276,6 +2331,8 @@ impl AcpConnection {
+                     return Err(error);
+                 }
+             }
++            let latest_cx = current_session_client(session_id);
++            let cx = latest_cx.as_ref().unwrap_or(cx);
+             if let Some(chain) = chain_tracker.close_current_chain() {
+                 self.spawn_ready_chain_summary(chain, acp_session_id, cx);
+             }
+@@ -2374,9 +2431,11 @@ impl AcpConnection {
+         let forward = opentelemetry::context::FutureExt::with_context(forward, trace_cx);
+         let stream_result = forward.await;
+         self.clear_active_run(&session_id, &run_id).await;
+-        Self::send_active_run_update(cx, &args.session_id, None)?;
++        let latest_cx = current_session_client(&session_id);
++        let reply_cx = latest_cx.as_ref().unwrap_or(cx);
++        Self::send_active_run_update(reply_cx, &args.session_id, None)?;
+         let usage_result = self
+-            .send_session_usage_updates(cx, &args.session_id, &session_id, &mut None)
++            .send_session_usage_updates(reply_cx, &args.session_id, &session_id, &mut None)
+             .await;
+         let outcome = stream_result?;
+         let session = usage_result?;
+@@ -3844,6 +3903,15 @@ print(\"hello, world\")
              .unwrap_or(false));
      }
  
@@ -102,6 +199,131 @@ index 7d979b7..a302211 100644
      #[test]
      fn thinking_effort_error_maps_a_rejected_value_to_invalid_params() {
          let error = thinking_effort_error(
+diff --git a/crates/goose/src/acp/server/custom_dispatch.rs b/crates/goose/src/acp/server/custom_dispatch.rs
+index 3b60eb9..6556081 100644
+--- a/crates/goose/src/acp/server/custom_dispatch.rs
++++ b/crates/goose/src/acp/server/custom_dispatch.rs
+@@ -494,6 +494,14 @@ impl AcpConnection {
+         self.on_export_session(req).await
+     }
+ 
++    #[custom_method(SuggestSessionQuestionRequest)]
++    async fn dispatch_suggest_session_question(
++        &self,
++        req: SuggestSessionQuestionRequest,
++    ) -> Result<SuggestSessionQuestionResponse, agent_client_protocol::Error> {
++        self.on_suggest_session_question(req).await
++    }
++
+     #[custom_method(ImportSessionRequest)]
+     async fn dispatch_import_session(
+         &self,
+diff --git a/crates/goose/src/acp/server/load_session.rs b/crates/goose/src/acp/server/load_session.rs
+index 2e37301..a827536 100644
+--- a/crates/goose/src/acp/server/load_session.rs
++++ b/crates/goose/src/acp/server/load_session.rs
+@@ -448,9 +448,26 @@ impl AcpConnection {
+ 
+         let is_subagent = session.session_type == SessionType::SubAgent;
+         let already_running = self.runs().agent_run_id(&session_id_str).is_some();
+-        if awaiting_confirmation && !is_subagent && !already_running {
+-            self.start_resumed_state_machine_turn(cx, &session_id_str, &pending_confirmations)
+-                .await?;
++        if awaiting_confirmation && !is_subagent {
++            if already_running {
++                // A previous connection's run is parked on this confirmation
++                // (for example the WebView reconnected after a transport drop
++                // while the bridge kept the old sidecar tunnel alive). The run
++                // stays alive, but its pending permission request is re-sent on
++                // this connection; the answer resolves the shared confirmation
++                // and forward_agent_stream now routes continuation events to
++                // this latest connection.
++                let cancel_token = self.runs().agent_cancel_token(&session_id_str);
++                self.resend_pending_tool_permissions(
++                    cx,
++                    &session_id_str,
++                    &pending_confirmations,
++                    cancel_token,
++                )?;
++            } else {
++                self.start_resumed_state_machine_turn(cx, &session_id_str, &pending_confirmations)
++                    .await?;
++            }
+         }
+ 
+         self.closed_session_ids.lock().await.remove(&session_id_str);
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index dda48bf..9909ff7 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -1,4 +1,12 @@
+ use super::*;
++use crate::utils::safe_truncate;
++
++const SUGGEST_SYSTEM_PROMPT: &str =
++    "Suggest the single most useful next question the user could ask about this coding session. \
++     Reply with the question only, in the user's language, at most 20 words, \
++     with no quotes or prefixes.";
++const SUGGEST_CONTEXT_MAX_CHARS: usize = 4000;
++const SUGGEST_OUTPUT_MAX_CHARS: usize = 200;
+ 
+ impl AcpConnection {
+     pub(super) async fn on_update_working_dir(
+@@ -132,6 +140,54 @@ impl AcpConnection {
+         Ok(ExportSessionResponse { data })
+     }
+ 
++    pub(super) async fn on_suggest_session_question(
++        &self,
++        req: SuggestSessionQuestionRequest,
++    ) -> Result<SuggestSessionQuestionResponse, agent_client_protocol::Error> {
++        let empty = SuggestSessionQuestionResponse { suggestion: None };
++        let context = req.context.trim();
++        if context.is_empty() {
++            return Ok(empty);
++        }
++        let Ok(provider) = self.services.provider(&req.session_id).await else {
++            return Ok(empty);
++        };
++        let Ok(model_config) = self.services.model_config_for_session(&req.session_id).await else {
++            return Ok(empty);
++        };
++        if provider.manages_own_context() {
++            return Ok(empty);
++        }
++        let bounded = safe_truncate(context, SUGGEST_CONTEXT_MAX_CHARS);
++        let message = Message::user().with_text(format!("Recent conversation:\n{bounded}"));
++        let Ok((response, _)) = crate::model_config::complete_one_shot(
++            provider.as_ref(),
++            &model_config,
++            &req.session_id,
++            SUGGEST_SYSTEM_PROMPT,
++            std::slice::from_ref(&message),
++            &[],
++        )
++        .await
++        else {
++            return Ok(empty);
++        };
++        let text = response
++            .content
++            .iter()
++            .filter_map(MessageContent::as_text)
++            .collect::<String>();
++        let suggestion = text.trim().lines().next().unwrap_or("").trim();
++        if suggestion.is_empty() {
++            return Ok(empty);
++        }
++        Ok(SuggestSessionQuestionResponse {
++            suggestion: Some(
++                safe_truncate(suggestion, SUGGEST_OUTPUT_MAX_CHARS).to_string(),
++            ),
++        })
++    }
++
+     pub(super) async fn on_import_session(
+         &self,
+         req: ImportSessionRequest,
 diff --git a/crates/goose/src/acp/server/tool_calls/enrichment.rs b/crates/goose/src/acp/server/tool_calls/enrichment.rs
 index 768f164..e9754d9 100644
 --- a/crates/goose/src/acp/server/tool_calls/enrichment.rs

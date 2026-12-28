@@ -1,5 +1,5 @@
 diff --git a/crates/oi-kit-agent/src/mcp/stdio.rs b/crates/oi-kit-agent/src/mcp/stdio.rs
-index 34add06..15079cc 100644
+index 02b1b99..7146a90 100644
 --- a/crates/oi-kit-agent/src/mcp/stdio.rs
 +++ b/crates/oi-kit-agent/src/mcp/stdio.rs
 @@ -40,7 +40,16 @@ pub(super) async fn connect<C: super::ExtensionSpec>(

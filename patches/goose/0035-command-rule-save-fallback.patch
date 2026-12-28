@@ -1,7 +1,8 @@
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
+index 7bd5fd3..c1fe46a 100644
 --- a/crates/goose/src/permission/command_policy_manager.rs
 +++ b/crates/goose/src/permission/command_policy_manager.rs
-@@ -146,9 +146,16 @@
+@@ -146,9 +146,16 @@ impl CommandPolicyManager {
          let temporary =
              tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
          std::fs::write(temporary.path(), yaml).map_err(|error| error.to_string())?;

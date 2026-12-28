@@ -32,10 +32,10 @@ index 665e35a..3f4ae9c 100644
      }
  
 diff --git a/crates/goose/src/acp/response_builder.rs b/crates/goose/src/acp/response_builder.rs
-index 806433e..6d6548d 100644
+index 849ed63..992a77c 100644
 --- a/crates/goose/src/acp/response_builder.rs
 +++ b/crates/goose/src/acp/response_builder.rs
-@@ -523,25 +523,30 @@ fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableComm
+@@ -515,25 +515,30 @@ fn slash_command_to_available_command(entry: SlashCommandEntry) -> AvailableComm
  
  pub(super) fn available_commands_for_working_dir(
      working_dir: &std::path::Path,
@@ -70,7 +70,7 @@ index 806433e..6d6548d 100644
  }
  
  pub(super) fn send_session_setup_notifications(
-@@ -562,7 +567,10 @@ pub(super) fn send_session_setup_notifications(
+@@ -554,7 +559,10 @@ pub(super) fn send_session_setup_notifications(
      ))?;
      cx.send_notification(SessionNotification::new(
          session_id,
@@ -83,7 +83,7 @@ index 806433e..6d6548d 100644
  }
  
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index ae8e122..7d979b7 100644
+index ad88bdb..04f52e2 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
 @@ -43,6 +43,7 @@ use crate::session::{
@@ -123,7 +123,7 @@ index ae8e122..7d979b7 100644
              mcp_servers,
              goose_extensions,
              recipe_extensions,
-@@ -2783,6 +2788,13 @@ mod tests {
+@@ -2770,6 +2775,13 @@ mod tests {
      use tempfile::NamedTempFile;
      use test_case::test_case;
  
@@ -137,7 +137,7 @@ index ae8e122..7d979b7 100644
      #[test]
      fn prompt_message_id_is_assigned_and_reported_in_meta() {
          let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
-@@ -2942,6 +2954,7 @@ extensions:
+@@ -2929,6 +2941,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::default(),
              project_root.path(),
@@ -145,7 +145,7 @@ index ae8e122..7d979b7 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -2975,6 +2988,7 @@ extensions:
+@@ -2962,6 +2975,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::from_requested(Vec::new()),
              project_root.path(),
@@ -153,7 +153,7 @@ index ae8e122..7d979b7 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3023,6 +3037,7 @@ extensions:
+@@ -3010,6 +3024,7 @@ extensions:
                  &config,
                  &selection,
                  project_root.path(),
@@ -161,7 +161,7 @@ index ae8e122..7d979b7 100644
                  vec![],
                  Some(vec![requested_builtin("memory")]),
                  None,
-@@ -3043,6 +3058,7 @@ extensions:
+@@ -3030,6 +3045,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -169,7 +169,7 @@ index ae8e122..7d979b7 100644
              vec![],
              Some(vec![]),
              None,
-@@ -3073,6 +3089,7 @@ extensions:
+@@ -3060,6 +3076,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -177,7 +177,7 @@ index ae8e122..7d979b7 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3096,6 +3113,7 @@ extensions:
+@@ -3083,6 +3100,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -579,7 +579,7 @@ index 2837eab..43e79e9 100644
      fn session_with_override(system_prompt_override: &str) -> Session {
          Session {
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index 427a3e2..874841e 100644
+index eb86494..24c1c42 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
 @@ -938,7 +938,10 @@ impl StateMachineServices {
@@ -780,7 +780,7 @@ index 9196de5..4c0b634 100644
                          files.push(file);
                      }
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
-index 86e78ce..5d87377 100644
+index c66c129..b127465 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs
 +++ b/crates/goose/src/agents/state_machine/tool_hooks.rs
 @@ -13,6 +13,7 @@ use crate::hooks::{
@@ -946,7 +946,7 @@ index 86e78ce..5d87377 100644
      let event = match result {
          Ok(result) if result.is_error != Some(true) => HookEvent::PostToolUse,
          _ => HookEvent::PostToolUseFailure,
-@@ -694,9 +718,10 @@ async fn emit_with_matcher(
+@@ -709,9 +733,10 @@ async fn emit_with_matcher(
      matcher: String,
      tool_name: &str,
      tool_input: Option<serde_json::Value>,
@@ -1168,7 +1168,7 @@ index cbc363f..349ce9e 100644
  
          // --- what the session has ---
 diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
-index c71a8d5..a31164d 100644
+index f7c7260..af2da60 100644
 --- a/crates/goose/src/hints/load_hints.rs
 +++ b/crates/goose/src/hints/load_hints.rs
 @@ -6,6 +6,7 @@ use std::{
@@ -1344,7 +1344,7 @@ index c71a8d5..a31164d 100644
      #[test]
      fn test_goosehints_when_present() {
          let dir = TempDir::new().unwrap();
-@@ -802,6 +926,56 @@ End of hints"#;
+@@ -801,6 +925,56 @@ End of hints"#;
  
          assert!(hint_files(serde_json::json!({ "path": "future/file.rs" }), &project).is_empty());
      }
@@ -1416,7 +1416,7 @@ index 47c7d5b..60b7efe 100644
 +    AGENTS_MD_FILENAME, GOOSE_HINTS_FILENAME,
  };
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 9e8b264..e161f4d 100644
+index 77ed572..0f6df43 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -40,6 +40,7 @@ use tracing::{debug, info, warn};
@@ -1427,7 +1427,7 @@ index 9e8b264..e161f4d 100644
  
  /// Default per-hook timeout when the plugin does not specify one.
  const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 30;
-@@ -838,6 +839,15 @@ pub(crate) struct HookDenial {
+@@ -847,6 +848,15 @@ pub(crate) struct HookDenial {
      pub error_type: &'static str,
  }
  
@@ -1443,7 +1443,7 @@ index 9e8b264..e161f4d 100644
  /// Loads and executes plugin hooks.
  #[derive(Debug, Default, Clone)]
  pub struct HookManager {
-@@ -871,11 +881,32 @@ impl HookManager {
+@@ -880,11 +890,32 @@ impl HookManager {
      }
  
      fn load_with_home(project_root: Option<&Path>, home: Option<&Path>) -> Self {
@@ -1477,7 +1477,7 @@ index 9e8b264..e161f4d 100644
          if !claude_rules.is_empty() {
              let mut rules = (*manager.rules).clone();
              for (event, loaded) in claude_rules {
-@@ -908,31 +939,52 @@ impl HookManager {
+@@ -917,31 +948,52 @@ impl HookManager {
      /// manager is built from the sidecar's start directory, which is not the
      /// working directory of every session.
      pub fn for_project(&self, project_dir: &Path) -> HookManager {
@@ -1553,7 +1553,7 @@ index 9e8b264..e161f4d 100644
          }
          // Global settings hooks were expanded against the sidecar's start
          // directory; rebind them to the project this session actually uses.
-@@ -989,7 +1041,21 @@ impl HookManager {
+@@ -998,7 +1050,21 @@ impl HookManager {
      /// Merges the rules registered for one session (for example by a loaded
      /// skill or an agent's frontmatter) with the project rules.
      pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
@@ -1576,7 +1576,7 @@ index 9e8b264..e161f4d 100644
      }
  
      /// Like [`Self::for_session`], for callers that do not know the session's
-@@ -2347,15 +2413,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+@@ -2356,15 +2422,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
      ]
  }
  
@@ -1604,7 +1604,7 @@ index 9e8b264..e161f4d 100644
      }
      if let Some(root) = project_root {
          paths.extend(
-@@ -2367,8 +2437,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
+@@ -2376,8 +2446,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
      paths
  }
  
@@ -1618,7 +1618,7 @@ index 9e8b264..e161f4d 100644
  }
  
  #[derive(Debug, Default, Deserialize)]
-@@ -5985,6 +6058,270 @@ mod tests {
+@@ -6018,6 +6091,270 @@ mod tests {
          assert_eq!(rules.len(), 1);
      }
  
@@ -3539,7 +3539,7 @@ index 7584566..5884bdb 100644
          let tmp = TempDir::new().unwrap();
 diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
 new file mode 100644
-index 0000000..c87592c
+index 0000000..f3ec9fb
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
 @@ -0,0 +1,352 @@

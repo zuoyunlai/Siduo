@@ -208,7 +208,7 @@ index 0a80572..e511efc 100644
 +
  }
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
-index c1fe46a..41e6161 100644
+index c1fe46a..83e3f4c 100644
 --- a/crates/goose/src/permission/command_policy_manager.rs
 +++ b/crates/goose/src/permission/command_policy_manager.rs
 @@ -1,6 +1,8 @@

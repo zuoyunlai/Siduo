@@ -1,3 +1,5 @@
+diff --git a/crates/goose/src/agents/retry.rs b/crates/goose/src/agents/retry.rs
+index 21c53e8..a58f93d 100644
 --- a/crates/goose/src/agents/retry.rs
 +++ b/crates/goose/src/agents/retry.rs
 @@ -223,7 +223,7 @@ mod tests {

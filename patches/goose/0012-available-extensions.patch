@@ -1,24 +1,21 @@
-Expose bundled but unconfigured extensions through the config extension list.
-
-The desktop UI needs the full catalog (default plus available extensions) to
-show the same two groups as goose; previously only configured entries were
-returned.
-
 diff --git a/crates/goose-acp-types/src/custom_requests.rs b/crates/goose-acp-types/src/custom_requests.rs
+index 19d2167..9c542fd 100644
 --- a/crates/goose-acp-types/src/custom_requests.rs
 +++ b/crates/goose-acp-types/src/custom_requests.rs
-@@ -578,5 +578,7 @@ pub struct GetConfigExtensionsResponse {
- pub struct GetConfigExtensionsResponse {
+@@ -579,6 +579,8 @@ pub struct GetConfigExtensionsResponse {
      pub extensions: Vec<GooseExtensionEntry>,
      #[serde(default)]
      pub warnings: Vec<String>,
 +    #[serde(default, skip_serializing_if = "Vec::is_empty")]
 +    pub available: Vec<GooseExtensionEntry>,
  }
+ 
+ pub type GetExtensionsRequest = GetConfigExtensionsRequest;
 diff --git a/crates/goose/src/acp/server/extensions.rs b/crates/goose/src/acp/server/extensions.rs
+index 050be5e..7739796 100644
 --- a/crates/goose/src/acp/server/extensions.rs
 +++ b/crates/goose/src/acp/server/extensions.rs
-@@ -41,22 +41,39 @@ impl AcpConnection {
+@@ -41,23 +41,40 @@ impl AcpConnection {
      pub(super) async fn on_get_config_extensions(
          &self,
      ) -> Result<GetConfigExtensionsResponse, agent_client_protocol::Error> {
@@ -60,3 +57,4 @@ diff --git a/crates/goose/src/acp/server/extensions.rs b/crates/goose/src/acp/se
 +            available,
          })
      }
+ 

@@ -1,8 +1,8 @@
 diff --git a/crates/goose/src/agents/extension_manager/tests.rs b/crates/goose/src/agents/extension_manager/tests.rs
-index b6eb71e..8582b48 100644
+index 4965631..578e306 100644
 --- a/crates/goose/src/agents/extension_manager/tests.rs
 +++ b/crates/goose/src/agents/extension_manager/tests.rs
-@@ -1496,7 +1496,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
+@@ -1538,7 +1538,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
  
      let successful = manager.apply_extension_mutation(
          ExtensionMutation::Enable {
@@ -11,7 +11,7 @@ index b6eb71e..8582b48 100644
          },
          &session.id,
      );
-@@ -1521,7 +1521,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
+@@ -1563,7 +1563,7 @@ async fn successful_mutation_is_persisted_when_another_mutation_fails() {
      assert!(stored_extensions
          .extensions
          .iter()
@@ -151,10 +151,10 @@ index 8e13ce4..8264eeb 100644
          );
      }
 diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
-index e597f41..89b99a6 100644
+index b00ffdd..cd9fdb4 100644
 --- a/crates/goose/src/sources.rs
 +++ b/crates/goose/src/sources.rs
-@@ -2011,7 +2011,7 @@ mod tests {
+@@ -1991,7 +1991,7 @@ mod tests {
              .iter()
              .find(|source| source.name == "test-skill" && !source.global)
              .unwrap();
@@ -163,7 +163,7 @@ index e597f41..89b99a6 100644
          assert_eq!(skill.description, "from agents");
      }
  
-@@ -2052,7 +2052,7 @@ mod tests {
+@@ -2032,7 +2032,7 @@ mod tests {
              .filter(|source| source.name == "shared-skill" && !source.global)
              .collect();
          assert_eq!(matching.len(), 1);

@@ -1,5 +1,5 @@
 diff --git a/crates/goose/src/acp/server/tool_calls/conversion.rs b/crates/goose/src/acp/server/tool_calls/conversion.rs
-index 658b599..c8ac687 100644
+index 05a7f95..f69e04f 100644
 --- a/crates/goose/src/acp/server/tool_calls/conversion.rs
 +++ b/crates/goose/src/acp/server/tool_calls/conversion.rs
 @@ -2,7 +2,7 @@ use crate::agents::extension_manager::TRUSTED_TOOL_UPDATE_META_KEY;
@@ -11,7 +11,7 @@ index 658b599..c8ac687 100644
      ImageContent, Meta, TextContent, TextResourceContents, ToolCall, ToolCallContent, ToolCallId,
      ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
  };
-@@ -240,52 +240,72 @@ pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
+@@ -266,52 +266,72 @@ pub(crate) fn tool_response_meta(tool_response: &ToolResponse) -> Option<Meta> {
  
  fn build_tool_call_content(tool_result: &ToolResult<CallToolResult>) -> Vec<ToolCallContent> {
      match tool_result {
@@ -124,7 +124,7 @@ index 658b599..c8ac687 100644
  fn extract_tool_raw_output(tool_result: &ToolResult<CallToolResult>) -> Option<serde_json::Value> {
      tool_result
          .as_ref()
-@@ -840,6 +860,35 @@ mod tests {
+@@ -912,6 +932,35 @@ mod tests {
              assert_eq!(locations[0].line, Some(1));
          }
  
