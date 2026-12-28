@@ -14,6 +14,11 @@ export interface NativeSkillProviderState {
   scope: NativeSkillScope | null;
 }
 
+export interface NativeSkillSupportingFile {
+  path: string;
+  content: string;
+}
+
 /** Human-readable backend name for the native skill-managed presets. */
 export function nativeSkillBackendName(preset: string): string {
   switch (preset) {
@@ -113,24 +118,48 @@ export async function deleteNativeSkill(
   });
 }
 
-export function exportNativeSkill(entry: SkillEntry): {
+export function exportNativeSkill(
+  entry: SkillEntry,
+  supportingFiles: NativeSkillSupportingFile[] = [],
+): {
   json: string;
   filename: string;
 } {
+  const payload: Record<string, unknown> = {
+    version: 1,
+    type: "skill",
+    name: entry.name,
+    description: entry.description,
+    content: entry.content,
+  };
+  if (supportingFiles.length > 0) {
+    payload.supportingFiles = supportingFiles;
+  }
   return {
-    json: JSON.stringify(
-      {
-        version: 1,
-        type: "skill",
-        name: entry.name,
-        description: entry.description,
-        content: entry.content,
-      },
-      null,
-      2,
-    ),
+    json: JSON.stringify(payload, null, 2),
     filename: `${entry.name}.skill.json`,
   };
+}
+
+/**
+ * Exports a Host-managed skill together with its supporting files. The list
+ * command returns paths only, so the file contents are read from the Host on
+ * demand through `native_skill_supporting_files`; skills without supporting
+ * files keep the original five-field version 1 shape.
+ */
+export async function exportNativeSkillWithFiles(
+  workspace: string,
+  entry: SkillEntry,
+): Promise<{ json: string; filename: string }> {
+  let supportingFiles: NativeSkillSupportingFile[] = [];
+  if (entry.supportingFiles && entry.supportingFiles.length > 0) {
+    const read = await invoke<NativeSkillSupportingFile[]>(
+      "native_skill_supporting_files",
+      { workspace, path: entry.path, global: entry.global },
+    );
+    if (Array.isArray(read)) supportingFiles = read;
+  }
+  return exportNativeSkill(entry, supportingFiles);
 }
 
 export async function importNativeSkills(

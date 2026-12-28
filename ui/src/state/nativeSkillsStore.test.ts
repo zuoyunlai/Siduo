@@ -161,6 +161,40 @@ describe("skill actions with a native host scope", () => {
     expect(connections).toBe(1);
   });
 
+  it("exports native supporting file contents through the host command", async () => {
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "native_skill_scope") {
+        return {
+          preset: "claude-code",
+          projectDir: ".claude/skills",
+          globalDir: "~/.claude/skills",
+        };
+      }
+      if (command === "native_skill_supporting_files") {
+        return [{ path: "references/a.md", content: "guide" }];
+      }
+      return undefined;
+    });
+    const store = storeWith(async () => {
+      throw new Error("connection must not be opened for native skills");
+    });
+    store.setState({ workspace: "G:\\work" });
+    const entry: SkillEntry = {
+      ...projectSkill,
+      supportingFiles: ["references/a.md"],
+    };
+
+    const exported = await store.getState().exportSkill(entry);
+    expect(JSON.parse(exported.json).supportingFiles).toEqual([
+      { path: "references/a.md", content: "guide" },
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith("native_skill_supporting_files", {
+      workspace: "G:\\work",
+      path: entry.path,
+      global: false,
+    });
+  });
+
   it("merges Host .agents skills with goose read-only layers for the goose preset", async () => {
     const hostShared = { ...projectSkill };
     const pluginShared: SkillEntry = {

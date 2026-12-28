@@ -14,16 +14,21 @@ import {
   appsPageDisabled,
   deleteNativeApp,
   exportNativeApp,
+  gooseAppToHtml,
+  hostAppsMigrated,
   hostAppsAvailable,
   importNativeApp,
   listNativeApps,
+  markHostAppsMigrated,
   mergeHostAndGooseApps,
+  resetHostAppsMigration,
 } from "./nativeApps";
 
 describe("native app host wrappers", () => {
   afterEach(() => {
     invokeMock.mockReset();
     tauriRef.current = true;
+    localStorage.clear();
   });
 
   it("reports Host availability from isTauri and gates the page honestly", () => {
@@ -65,10 +70,39 @@ describe("native app host wrappers", () => {
     expect(invokeMock).toHaveBeenCalledWith("native_app_delete", { name: "clock" });
   });
 
-  it("preserves null/false results so callers can fall back to goose", async () => {
+  it("preserves null/false results so callers can report the miss", async () => {
     invokeMock.mockResolvedValueOnce(null).mockResolvedValueOnce(false);
     await expect(exportNativeApp("clock")).resolves.toBeNull();
     await expect(deleteNativeApp("clock")).resolves.toBe(false);
+  });
+
+  it("rebuilds importable HTML with JSON-LD metadata from a goose list entry", () => {
+    const html = gooseAppToHtml({
+      uri: "ui://apps/Clock",
+      name: "Clock",
+      description: "clock",
+      mcpServers: ["apps"],
+      text: "<html><head><title>Clock</title></head><body>clock</body></html>",
+    });
+    expect(html).toContain('application/ld+json');
+    expect(html).toContain('"@context": "urn:goose.ai:schema"');
+    expect(html).toContain('"@type": "GooseApp"');
+    expect(html).toContain('"name": "Clock"');
+    expect(html).toContain('"mcpServers"');
+    expect(html).toContain("<body>clock</body>");
+    expect(
+      gooseAppToHtml({ uri: "ui://apps/NoText", name: "NoText", text: null }),
+    ).toBeNull();
+  });
+
+  it("persists, resets and reads the versioned app migration marker", () => {
+    resetHostAppsMigration();
+    expect(hostAppsMigrated()).toBe(false);
+    markHostAppsMigrated();
+    expect(localStorage.getItem("siduo.hostAppMigration")).toContain('"version":1');
+    expect(hostAppsMigrated()).toBe(true);
+    resetHostAppsMigration();
+    expect(hostAppsMigrated()).toBe(false);
   });
 
   it("merges Host entries first and lets them win over same-name RPC apps", () => {

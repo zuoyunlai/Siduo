@@ -94,6 +94,12 @@ pub struct ProjectionBinding {
 
 pub const MAX_BINDINGS: usize = 128;
 const MAX_SKILL_BYTES: usize = 512 * 1024;
+/// Directory projection limits (FR-033). A skill directory is the projection
+/// unit, so supporting files are bounded by count, per-file size, total size
+/// and recursion depth before anything is planned or written.
+const MAX_PROJECTION_FILES: usize = 256;
+const MAX_PROJECTION_TOTAL_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_PROJECTION_DEPTH: usize = 8;
 
 pub fn validate_binding(binding: &ProjectionBinding) -> Result<(), String> {
     if !valid_skill_name(&binding.host_id) || !valid_skill_name(&binding.backend_id) {
@@ -215,31 +221,26 @@ pub fn copy_skill_to_remote(
     if !valid_skill_name(name) {
         return Err("技能名称不合法".to_string());
     }
-    let source = canonical_skill_path(workspace, name);
-    if has_link_in_chain(
-        workspace,
-        Path::new(LIBRARY_SKILLS_DIR)
-            .join(name)
-            .join("SKILL.md")
-            .as_path(),
-    ) || is_symlink(&source)
-    {
-        return Err("规范技能路径包含链接，拒绝复制".to_string());
+    let files = collect_canonical_files(workspace, name)?;
+    for file in &files {
+        let lossy = String::from_utf8_lossy(&file.bytes);
+        if contains_secret_marker(&lossy) {
+            return Err("技能内容包含秘密或秘密引用，不能复制到远端".to_string());
+        }
     }
-    let bytes = read_canonical_skill(&source)?;
-    let text = String::from_utf8(bytes).map_err(|_| "规范技能不是有效的 UTF-8 文本".to_string())?;
-    if contains_secret_marker(&text) {
-        return Err("技能内容包含秘密或秘密引用，不能复制到远端".to_string());
+    let mut skill_target = destination.join(LIBRARY_SKILLS_DIR).join(name);
+    for file in &files {
+        let mut target = destination.join(LIBRARY_SKILLS_DIR).join(name);
+        for part in file.relative.split('/') {
+            target.push(part);
+        }
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        crate::fsutil::atomic_write(&target, &file.bytes).map_err(|error| error.to_string())?;
     }
-    let target = destination
-        .join(LIBRARY_SKILLS_DIR)
-        .join(name)
-        .join("SKILL.md");
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    crate::fsutil::atomic_write(&target, text.as_bytes()).map_err(|error| error.to_string())?;
-    Ok(target)
+    skill_target.push("SKILL.md");
+    Ok(skill_target)
 }
 
 pub const MANIFEST_VERSION: u32 = 1;
@@ -336,15 +337,6 @@ pub fn canonical_skill_path(workspace: &Path, name: &str) -> PathBuf {
         .join("SKILL.md")
 }
 
-fn read_canonical_skill(path: &Path) -> Result<Vec<u8>, String> {
-    match crate::fsutil::read_capped(path, MAX_SKILL_BYTES) {
-        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => Ok(bytes),
-        Ok(crate::fsutil::CappedRead::TooLarge) => Err("规范技能超过 512 KiB 上限".to_string()),
-        Ok(crate::fsutil::CappedRead::Missing) => Err("规范技能不存在".to_string()),
-        Err(error) => Err(format!("规范技能不存在：{error}")),
-    }
-}
-
 fn manifest_path(workspace: &Path, target: &str) -> PathBuf {
     workspace.join(target).join(MANIFEST_NAME)
 }
@@ -393,6 +385,21 @@ fn is_link_metadata(metadata: &fs::Metadata) -> bool {
         || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+/// True for an ordinary directory or a directory reparse point (junction /
+/// directory symlink); `FileType::is_dir` is false for link metadata on
+/// Windows.
+#[cfg(windows)]
+fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+}
+
+#[cfg(not(windows))]
+fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.is_dir()
+}
+
 /// True when any existing component below `workspace` on `relative` is a
 /// symlink or reparse point (Windows junction), which could escape the
 /// workspace or redirect a write somewhere the user never pointed at.
@@ -433,6 +440,178 @@ fn is_link_path(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| is_link_metadata(&metadata))
         .unwrap_or(false)
+}
+
+/// One regular file of the canonical skill directory (SKILL.md or a supporting
+/// file), with its `/`-separated relative path, raw bytes and SHA-256.
+#[derive(Clone, Debug)]
+struct CanonicalFile {
+    relative: String,
+    bytes: Vec<u8>,
+    hash: String,
+}
+
+/// Validates a relative skill file path: no absolute path, drive/ADS colon,
+/// `..`, empty segment, backslash or control character.
+fn validate_skill_relative(relative: &str) -> Result<(), String> {
+    if relative.is_empty()
+        || relative.starts_with('/')
+        || relative.starts_with('\\')
+        || relative.contains(':')
+        || Path::new(relative).is_absolute()
+    {
+        return Err(format!(
+            "技能文件路径必须是技能目录内的相对路径：{relative}"
+        ));
+    }
+    for part in relative.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("技能文件路径不能包含 .. 或空路径段：{relative}"));
+        }
+        if part.contains('\\') || part.chars().any(char::is_control) {
+            return Err(format!("技能文件路径不合法：{relative}"));
+        }
+    }
+    Ok(())
+}
+
+/// Enumerates the whole canonical skill directory (`SKILL.md` plus ordinary
+/// supporting files and subdirectories) without following links. Any
+/// symlink/junction/reparse point, escaping path, non-regular entry or cap
+/// overflow is rejected with a readable reason instead of being silently
+/// dropped (FR-033).
+fn collect_canonical_files(workspace: &Path, name: &str) -> Result<Vec<CanonicalFile>, String> {
+    let canonical_skill = canonical_skill_path(workspace, name);
+    let canonical_dir = canonical_skill
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "规范技能不存在".to_string())?;
+    let relative_dir = Path::new(LIBRARY_SKILLS_DIR).join(name);
+    if has_link_in_chain(workspace, &relative_dir) {
+        return Err("规范技能目录包含链接或 junction，拒绝投影".to_string());
+    }
+    let skill_meta = fs::symlink_metadata(canonical_dir.join("SKILL.md"))
+        .map_err(|_| "规范技能不存在".to_string())?;
+    if is_link_metadata(&skill_meta) || !skill_meta.is_file() {
+        return Err("规范技能路径包含链接，拒绝投影".to_string());
+    }
+    let workspace_canonical = fs::canonicalize(workspace).map_err(|error| error.to_string())?;
+    let root = canonical_dir
+        .canonicalize()
+        .map_err(|_| "规范技能不存在".to_string())?;
+    if !root.starts_with(&workspace_canonical) {
+        return Err("规范技能目录逃出了工作区".to_string());
+    }
+    let mut files = Vec::new();
+    let mut total = 0u64;
+    collect_canonical_walk(&root, &root, "", 0, &mut files, &mut total)?;
+    if !files.iter().any(|file| file.relative == "SKILL.md") {
+        return Err("规范技能不存在".to_string());
+    }
+    // SKILL.md always comes first so existing per-target lookups keep seeing
+    // the primary manifest before supporting files.
+    files.sort_by(|left, right| {
+        let left_skill = left.relative == "SKILL.md";
+        let right_skill = right.relative == "SKILL.md";
+        right_skill
+            .cmp(&left_skill)
+            .then_with(|| left.relative.cmp(&right.relative))
+    });
+    Ok(files)
+}
+
+fn collect_canonical_walk(
+    root: &Path,
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    files: &mut Vec<CanonicalFile>,
+    total: &mut u64,
+) -> Result<(), String> {
+    if depth > MAX_PROJECTION_DEPTH {
+        return Err(format!("技能目录深度超过上限（{MAX_PROJECTION_DEPTH} 层）"));
+    }
+    let read_dir = fs::read_dir(dir).map_err(|error| format!("无法读取规范技能目录：{error}"))?;
+    let mut entries: Vec<fs::DirEntry> = read_dir
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("无法读取规范技能目录：{error}"))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("无法读取规范技能文件：{error}"))?;
+        let Some(file_name) = entry.file_name().to_str().map(str::to_string) else {
+            return Err("规范技能目录包含非 UTF-8 文件名".to_string());
+        };
+        if file_name.is_empty()
+            || file_name == "."
+            || file_name == ".."
+            || file_name.contains(['/', '\\', ':'])
+            || file_name.chars().any(char::is_control)
+        {
+            return Err("规范技能目录包含不合法的文件名".to_string());
+        }
+        let relative = if prefix.is_empty() {
+            file_name
+        } else {
+            format!("{prefix}/{file_name}")
+        };
+        validate_skill_relative(&relative)?;
+        if is_link_metadata(&metadata) {
+            return Err(format!(
+                "规范技能目录包含符号链接或 junction（重解析点）：{relative}"
+            ));
+        }
+        let resolved = path
+            .canonicalize()
+            .map_err(|error| format!("无法解析规范技能文件：{error}"))?;
+        if !resolved.starts_with(root) {
+            return Err(format!("规范技能文件越出了技能目录：{relative}"));
+        }
+        if metadata.is_dir() {
+            if depth + 1 > MAX_PROJECTION_DEPTH {
+                return Err(format!("技能目录深度超过上限（{MAX_PROJECTION_DEPTH} 层）"));
+            }
+            collect_canonical_walk(root, &path, &relative, depth + 1, files, total)?;
+        } else if metadata.is_file() {
+            if files.len() >= MAX_PROJECTION_FILES {
+                return Err(format!(
+                    "技能目录文件数量超过上限（{MAX_PROJECTION_FILES} 个）"
+                ));
+            }
+            if metadata.len() > MAX_SKILL_BYTES as u64 {
+                return Err(format!("技能文件超过 512 KiB 上限：{relative}"));
+            }
+            *total = total
+                .checked_add(metadata.len())
+                .ok_or_else(|| "技能目录总大小超过上限".to_string())?;
+            if *total > MAX_PROJECTION_TOTAL_BYTES {
+                return Err(format!(
+                    "技能目录总大小超过上限（{} MiB）",
+                    MAX_PROJECTION_TOTAL_BYTES / (1024 * 1024)
+                ));
+            }
+            let bytes = match crate::fsutil::read_capped(&path, MAX_SKILL_BYTES) {
+                Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+                Ok(crate::fsutil::CappedRead::TooLarge) => {
+                    return Err(format!("技能文件超过 512 KiB 上限：{relative}"))
+                }
+                Ok(crate::fsutil::CappedRead::Missing) => {
+                    return Err(format!("无法读取规范技能文件：{relative}"))
+                }
+                Err(error) => return Err(format!("无法读取规范技能文件：{error}")),
+            };
+            let hash = sha256_hex(&bytes);
+            files.push(CanonicalFile {
+                relative,
+                bytes,
+                hash,
+            });
+        } else {
+            return Err(format!("规范技能目录包含非普通文件：{relative}"));
+        }
+    }
+    Ok(())
 }
 
 fn workspace_id_matches(binding: &ProjectionBinding, workspace: &Path) -> bool {
@@ -480,10 +659,21 @@ pub fn plan_update_with_options(
     if !trusted {
         return Err("工作区未受信任，不能投影技能".to_string());
     }
-    let canonical = canonical_skill_path(workspace, name);
-    let bytes = read_canonical_skill(&canonical)?;
-    let canonical_hash = sha256_hex(&bytes);
-    let relative_file = format!("{name}/SKILL.md");
+    let files = collect_canonical_files(workspace, name)?;
+    plan_from_files(workspace, name, link, &files)
+}
+
+fn plan_from_files(
+    workspace: &Path,
+    name: &str,
+    link: bool,
+    files: &[CanonicalFile],
+) -> Result<UpdatePlan, String> {
+    let canonical_hash = files
+        .iter()
+        .find(|file| file.relative == "SKILL.md")
+        .map(|file| file.hash.clone())
+        .ok_or_else(|| "规范技能不存在".to_string())?;
     let mut entries = Vec::new();
     let canonical_rel = format!("{LIBRARY_SKILLS_DIR}/{name}");
     let bindings = load_bindings(workspace)?;
@@ -539,47 +729,54 @@ pub fn plan_update_with_options(
             });
             continue;
         }
-        let target_file = workspace.join(target).join(&relative_file);
-        let relative_path = Path::new(target).join(&relative_file);
-        let (action, reason) =
-            if is_symlink(&target_file) || has_link_in_chain(workspace, &relative_path) {
-                (
-                    PlanAction::LeftAlone,
-                    Some("目标路径是符号链接".to_string()),
-                )
-            } else {
-                match crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES) {
-                    Ok(crate::fsutil::CappedRead::Missing) => (PlanAction::WillUpdate, None),
-                    Ok(crate::fsutil::CappedRead::TooLarge) => (
+        for file in files {
+            let relative_file = format!("{name}/{}", file.relative);
+            let target_file = workspace.join(target).join(&relative_file);
+            let relative_path = Path::new(target).join(&relative_file);
+            let (action, reason) =
+                if is_link_path(&target_file) || has_link_in_chain(workspace, &relative_path) {
+                    (
                         PlanAction::LeftAlone,
-                        Some("目标文件超过 512 KiB 上限".to_string()),
-                    ),
-                    Ok(crate::fsutil::CappedRead::Loaded(current)) => {
-                        let current_hash = sha256_hex(&current);
-                        if current_hash == canonical_hash {
-                            (PlanAction::NoChange, None)
-                        } else if manifest.files.get(&relative_file) == Some(&current_hash) {
-                            // The copy is still exactly what Siduo wrote last time:
-                            // untouched and safe to refresh.
-                            (PlanAction::WillUpdate, None)
-                        } else {
-                            (
-                                PlanAction::LeftAlone,
-                                Some("用户修改过该副本或该文件不是司舵写入的".to_string()),
-                            )
+                        Some("目标路径是符号链接".to_string()),
+                    )
+                } else {
+                    match crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES) {
+                        Ok(crate::fsutil::CappedRead::Missing) => (PlanAction::WillUpdate, None),
+                        Ok(crate::fsutil::CappedRead::TooLarge) => (
+                            PlanAction::LeftAlone,
+                            Some("目标文件超过 512 KiB 上限".to_string()),
+                        ),
+                        Ok(crate::fsutil::CappedRead::Loaded(current)) => {
+                            let current_hash = sha256_hex(&current);
+                            if current_hash == file.hash {
+                                (PlanAction::NoChange, None)
+                            } else if manifest.files.get(&relative_file) == Some(&current_hash) {
+                                // The copy is still exactly what Siduo wrote last time:
+                                // untouched and safe to refresh.
+                                (PlanAction::WillUpdate, None)
+                            } else {
+                                (
+                                    PlanAction::LeftAlone,
+                                    Some("用户修改过该副本或该文件不是司舵写入的".to_string()),
+                                )
+                            }
                         }
+                        Err(_) => (PlanAction::LeftAlone, Some("无法读取目标文件".to_string())),
                     }
-                    Err(_) => (PlanAction::LeftAlone, Some("无法读取目标文件".to_string())),
-                }
-            };
-        entries.push(PlanEntry {
-            target: target.to_string(),
-            relative_file: relative_file.clone(),
-            action,
-            reason,
-        });
+                };
+            entries.push(PlanEntry {
+                target: target.to_string(),
+                relative_file,
+                action,
+                reason,
+            });
+        }
     }
-    let material = serde_json::to_vec(&(name, &canonical_hash, &entries))
+    let file_hashes: Vec<(&str, &str)> = files
+        .iter()
+        .map(|file| (file.relative.as_str(), file.hash.as_str()))
+        .collect();
+    let material = serde_json::to_vec(&(name, &canonical_hash, &file_hashes, &entries))
         .map_err(|error| error.to_string())?;
     let digest = sha256_hex(&material);
     Ok(UpdatePlan {
@@ -732,21 +929,64 @@ pub fn apply_plan_with_options(
     trusted: bool,
     link: bool,
 ) -> Result<ApplyOutcome, String> {
+    apply_plan_with_link(
+        workspace,
+        name,
+        expected_digest,
+        trusted,
+        link,
+        |source, destination| create_dir_link(source, destination).is_ok(),
+    )
+}
+
+/// Applies a plan using `create_link` for directory links; tests pass a
+/// failing linker to exercise the copy fallback deterministically.
+fn apply_plan_with_link(
+    workspace: &Path,
+    name: &str,
+    expected_digest: &str,
+    trusted: bool,
+    link: bool,
+    create_link: fn(&Path, &Path) -> bool,
+) -> Result<ApplyOutcome, String> {
     let _guard = lock_library_writes();
-    let plan = plan_update_with_options(workspace, name, trusted, link)?;
+    if !valid_skill_name(name) {
+        return Err("技能名称不合法".to_string());
+    }
+    if !trusted {
+        return Err("工作区未受信任，不能投影技能".to_string());
+    }
+    // Enumerate once and plan from that snapshot so the digest the user
+    // reviewed covers every file that is about to be written.
+    let files = collect_canonical_files(workspace, name)?;
+    let plan = plan_from_files(workspace, name, link, &files)?;
     if plan.digest != expected_digest {
         return Err("Changed since you reviewed it".to_string());
     }
-    let canonical = read_canonical_skill(&canonical_skill_path(workspace, name))?;
+    let file_by_relative: BTreeMap<&str, &CanonicalFile> = files
+        .iter()
+        .map(|file| (file.relative.as_str(), file))
+        .collect();
     let mut updated = 0;
     let mut linked = 0;
     let mut fallback_copied = 0;
     let mut skipped = 0;
+    let name_prefix = format!("{name}/");
     let canonical_rel = format!("{LIBRARY_SKILLS_DIR}/{name}");
     let backup_batch = backup_root(workspace);
-    for entry in &plan.entries {
-        match entry.action {
-            PlanAction::WillLink => {
+    let mut index = 0;
+    while index < plan.entries.len() {
+        let target = plan.entries[index].target.clone();
+        let start = index;
+        while index < plan.entries.len() && plan.entries[index].target == target {
+            index += 1;
+        }
+        let group = &plan.entries[start..index];
+        if group
+            .iter()
+            .any(|entry| entry.action == PlanAction::WillLink)
+        {
+            for entry in group {
                 let target_dir = workspace.join(&entry.target).join(name);
                 let canonical_dir = workspace.join(LIBRARY_SKILLS_DIR).join(name);
                 let manifest_file = manifest_path(workspace, &entry.target);
@@ -755,7 +995,7 @@ pub fn apply_plan_with_options(
                     fs::create_dir_all(parent).is_ok()
                         && canonical_inside(workspace, &canonical_dir)
                         && canonical_inside(workspace, parent)
-                        && create_dir_link(&canonical_dir, &target_dir).is_ok()
+                        && create_link(&canonical_dir, &target_dir)
                         && link_points_to_canonical(workspace, &target_dir, name)
                 } else {
                     false
@@ -767,53 +1007,89 @@ pub fn apply_plan_with_options(
                         .insert(name.to_string(), canonical_rel.clone());
                     manifest
                         .files
-                        .retain(|key, _| !key.starts_with(&format!("{name}/")));
+                        .retain(|key, _| !key.starts_with(&name_prefix));
                     save_manifest(&manifest_file, &manifest)?;
                     linked += 1;
                     continue;
                 }
                 // Junction creation unavailable (e.g. missing privilege): fall
-                // back to the default copy projection.
-                let target_file = workspace
-                    .join(&entry.target)
-                    .join(format!("{name}/SKILL.md"));
-                if let Some(parent) = target_file.parent() {
-                    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                // back to the default copy projection and write every file.
+                for file in &files {
+                    let relative_file = format!("{name}/{}", file.relative);
+                    let target_file = workspace.join(&entry.target).join(&relative_file);
+                    backup_projected_file(
+                        &backup_batch,
+                        &entry.target,
+                        &relative_file,
+                        &target_file,
+                    )?;
+                    if let Some(parent) = target_file.parent() {
+                        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                    }
+                    crate::fsutil::atomic_write(&target_file, &file.bytes)
+                        .map_err(|error| format!("无法写入技能投影：{error}"))?;
                 }
-                crate::fsutil::atomic_write(&target_file, &canonical)
-                    .map_err(|error| format!("无法写入技能投影：{error}"))?;
                 manifest.links.remove(name);
                 manifest.version = MANIFEST_VERSION;
                 manifest
                     .files
-                    .insert(format!("{name}/SKILL.md"), plan.canonical_hash.clone());
+                    .retain(|key, _| !key.starts_with(&name_prefix));
+                for file in &files {
+                    manifest
+                        .files
+                        .insert(format!("{name}/{}", file.relative), file.hash.clone());
+                }
                 save_manifest(&manifest_file, &manifest)?;
                 fallback_copied += 1;
             }
-            PlanAction::WillUpdate => {
-                let target_file = workspace.join(&entry.target).join(&entry.relative_file);
-                let manifest_file = manifest_path(workspace, &entry.target);
-                let mut manifest = load_manifest(&manifest_file)?;
-                if target_file.exists() && !is_symlink(&target_file) {
-                    let backup = backup_batch.join(&entry.target).join(&entry.relative_file);
-                    if let Some(parent) = backup.parent() {
+            continue;
+        }
+        let mut changed = false;
+        for entry in group {
+            match entry.action {
+                PlanAction::WillUpdate => {
+                    let Some(relative_in_skill) = entry.relative_file.strip_prefix(&name_prefix)
+                    else {
+                        return Err(format!(
+                            "技能投影计划条目路径不合法：{}",
+                            entry.relative_file
+                        ));
+                    };
+                    let Some(file) = file_by_relative.get(relative_in_skill) else {
+                        return Err(format!(
+                            "技能投影计划引用了不存在的文件：{}",
+                            entry.relative_file
+                        ));
+                    };
+                    let target_file = workspace.join(&entry.target).join(&entry.relative_file);
+                    let manifest_file = manifest_path(workspace, &entry.target);
+                    let mut manifest = load_manifest(&manifest_file)?;
+                    backup_projected_file(
+                        &backup_batch,
+                        &entry.target,
+                        &entry.relative_file,
+                        &target_file,
+                    )?;
+                    if let Some(parent) = target_file.parent() {
                         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                     }
-                    fs::copy(&target_file, &backup).map_err(|error| error.to_string())?;
+                    crate::fsutil::atomic_write(&target_file, &file.bytes)
+                        .map_err(|error| format!("无法写入技能投影：{error}"))?;
+                    manifest.version = MANIFEST_VERSION;
+                    manifest
+                        .files
+                        .insert(entry.relative_file.clone(), file.hash.clone());
+                    save_manifest(&manifest_file, &manifest)?;
+                    changed = true;
                 }
-                if let Some(parent) = target_file.parent() {
-                    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-                }
-                crate::fsutil::atomic_write(&target_file, &canonical)
-                    .map_err(|error| format!("无法写入技能投影：{error}"))?;
-                manifest.version = MANIFEST_VERSION;
-                manifest
-                    .files
-                    .insert(entry.relative_file.clone(), plan.canonical_hash.clone());
-                save_manifest(&manifest_file, &manifest)?;
-                updated += 1;
+                PlanAction::NoChange | PlanAction::LeftAlone => {}
+                PlanAction::WillLink => unreachable!("link entries are handled above"),
             }
-            PlanAction::NoChange | PlanAction::LeftAlone => skipped += 1,
+        }
+        if changed {
+            updated += 1;
+        } else {
+            skipped += 1;
         }
     }
     prune_library_backups(workspace);
@@ -823,6 +1099,23 @@ pub fn apply_plan_with_options(
         fallback_copied,
         skipped,
     })
+}
+
+fn backup_projected_file(
+    backup_batch: &Path,
+    target: &str,
+    relative_file: &str,
+    target_file: &Path,
+) -> Result<(), String> {
+    let exists = fs::symlink_metadata(target_file).is_ok();
+    if exists && !is_link_path(target_file) {
+        let backup = backup_batch.join(target).join(relative_file);
+        if let Some(parent) = backup.parent() {
+            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        fs::copy(target_file, &backup).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 /// Audit A8-6: `.siduo/backups/library/` gained one timestamped batch per
@@ -864,7 +1157,7 @@ pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, Strin
     if !valid_skill_name(name) {
         return Err("技能名称不合法".to_string());
     }
-    let relative_file = format!("{name}/SKILL.md");
+    let name_prefix = format!("{name}/");
     let mut removed = 0;
     let mut retained_modified = 0;
     for target in TARGET_DIRS {
@@ -895,30 +1188,157 @@ pub fn remove_skill(workspace: &Path, name: &str) -> Result<RemoveOutcome, Strin
             }
             continue;
         }
-        let Some(recorded) = manifest.files.get(&relative_file).cloned() else {
+        let recorded_keys: Vec<String> = manifest
+            .files
+            .keys()
+            .filter(|key| key.starts_with(&name_prefix))
+            .cloned()
+            .collect();
+        if recorded_keys.is_empty() {
             continue;
-        };
-        let target_file = workspace.join(target).join(&relative_file);
-        let untouched = matches!(
-            crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES),
-            Ok(crate::fsutil::CappedRead::Loaded(bytes)) if sha256_hex(&bytes) == recorded
-        );
-        if untouched
-            && !is_symlink(&target_file)
-            && !has_link_in_chain(workspace, &Path::new(target).join(&relative_file))
-        {
-            fs::remove_file(&target_file).map_err(|error| error.to_string())?;
-            manifest.files.remove(&relative_file);
-            save_manifest(&manifest_file, &manifest)?;
-            removed += 1;
-        } else if target_file.exists() {
-            retained_modified += 1;
         }
+        // A copy projection whose folder was replaced by a link/junction is
+        // never traversed; keep it and the manifest records as retained.
+        if is_link_path(&target_dir) {
+            retained_modified += 1;
+            continue;
+        }
+        let mut manifest_dirty = false;
+        for key in &recorded_keys {
+            let Some(relative) = key.strip_prefix(&name_prefix) else {
+                continue;
+            };
+            if validate_skill_relative(relative).is_err() {
+                retained_modified += 1;
+                continue;
+            }
+            let Some(recorded) = manifest.files.get(key).cloned() else {
+                continue;
+            };
+            let target_file = workspace.join(target).join(key);
+            let relative_path = Path::new(target).join(key);
+            if is_link_path(&target_file) || has_link_in_chain(workspace, &relative_path) {
+                retained_modified += 1;
+                continue;
+            }
+            match crate::fsutil::read_capped(&target_file, MAX_SKILL_BYTES) {
+                Ok(crate::fsutil::CappedRead::Loaded(bytes)) if sha256_hex(&bytes) == recorded => {
+                    fs::remove_file(&target_file).map_err(|error| error.to_string())?;
+                    manifest.files.remove(key);
+                    manifest_dirty = true;
+                    removed += 1;
+                }
+                Ok(crate::fsutil::CappedRead::Missing) => {
+                    // Stale record for a file the user already removed.
+                    manifest.files.remove(key);
+                    manifest_dirty = true;
+                }
+                _ => {
+                    // Modified or oversized copy: keep it and its record.
+                    retained_modified += 1;
+                }
+            }
+        }
+        if manifest_dirty {
+            manifest.version = MANIFEST_VERSION;
+            save_manifest(&manifest_file, &manifest)?;
+        }
+        // Count files that are not recorded in the manifest (user-added) and
+        // clean up directories emptied by the deletions above.
+        prune_projected_tree(&target_dir, &name_prefix, &manifest, &mut retained_modified)?;
     }
     Ok(RemoveOutcome {
         removed,
         retained_modified,
     })
+}
+
+fn prune_projected_tree(
+    target_dir: &Path,
+    name_prefix: &str,
+    manifest: &ProjectionManifest,
+    retained_modified: &mut usize,
+) -> Result<(), String> {
+    let Ok(metadata) = fs::symlink_metadata(target_dir) else {
+        return Ok(());
+    };
+    if is_link_metadata(&metadata) || !metadata.is_dir() {
+        return Ok(());
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    collect_projection_tree(
+        target_dir,
+        "",
+        name_prefix,
+        manifest,
+        retained_modified,
+        &mut dirs,
+    )?;
+    for dir in dirs {
+        let _ = fs::remove_dir(&dir);
+    }
+    let _ = fs::remove_dir(target_dir);
+    Ok(())
+}
+
+fn collect_projection_tree(
+    dir: &Path,
+    prefix: &str,
+    name_prefix: &str,
+    manifest: &ProjectionManifest,
+    retained_modified: &mut usize,
+    dirs: &mut Vec<PathBuf>,
+) -> Result<(), String> {
+    let read_dir = match fs::read_dir(dir) {
+        Ok(read_dir) => read_dir,
+        Err(_) => return Ok(()),
+    };
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        let relative = if prefix.is_empty() {
+            file_name
+        } else {
+            format!("{prefix}/{file_name}")
+        };
+        let key = format!("{name_prefix}{relative}");
+        if is_link_metadata(&metadata) {
+            // Never follow user links/junctions; count them as retained unless
+            // they are a recorded entry already counted above.
+            if is_directory_metadata(&metadata) {
+                let dir_prefix = format!("{key}/");
+                let has_recorded = manifest
+                    .files
+                    .keys()
+                    .any(|record| record.starts_with(&dir_prefix));
+                if !has_recorded {
+                    *retained_modified += 1;
+                }
+            } else if !manifest.files.contains_key(&key) {
+                *retained_modified += 1;
+            }
+            continue;
+        }
+        if metadata.is_dir() {
+            collect_projection_tree(
+                &path,
+                &relative,
+                name_prefix,
+                manifest,
+                retained_modified,
+                dirs,
+            )?;
+            // Push after the children so the deepest directories are removed
+            // first and empty parents can then be removed too.
+            dirs.push(path);
+        } else if metadata.is_file() && !manifest.files.contains_key(&key) {
+            *retained_modified += 1;
+        }
+    }
+    Ok(())
 }
 
 pub fn list_skills(workspace: &Path) -> Vec<String> {
@@ -1914,5 +2334,351 @@ mod tests {
 
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(other).ok();
+    }
+
+    fn write_supporting(workspace: &Path, name: &str, relative: &str, content: &str) {
+        let path = workspace.join(LIBRARY_SKILLS_DIR).join(name).join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
+    }
+
+    #[test]
+    fn supporting_files_are_planned_projected_updated_and_removed() {
+        let root = temp_workspace("supporting");
+        write_supporting(&root, "demo", "references/a.md", "guide v1");
+        write_supporting(&root, "demo", "scripts/run.ps1", "Write-Host v1");
+
+        let plan = plan_update(&root, "demo", true).unwrap();
+        assert_eq!(plan.entries.len(), 6);
+        for target in TARGET_DIRS {
+            let relative: Vec<String> = plan
+                .entries
+                .iter()
+                .filter(|entry| entry.target == target)
+                .map(|entry| entry.relative_file.clone())
+                .collect();
+            assert_eq!(
+                relative,
+                vec![
+                    "demo/SKILL.md".to_string(),
+                    "demo/references/a.md".to_string(),
+                    "demo/scripts/run.ps1".to_string(),
+                ]
+            );
+        }
+        assert!(plan
+            .entries
+            .iter()
+            .all(|entry| entry.action == PlanAction::WillUpdate));
+        let outcome = apply_plan(&root, "demo", &plan.digest, true).unwrap();
+        assert_eq!(outcome.updated, 2);
+        for target in TARGET_DIRS {
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/SKILL.md")).unwrap(),
+                "first version"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/references/a.md")).unwrap(),
+                "guide v1"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/scripts/run.ps1")).unwrap(),
+                "Write-Host v1"
+            );
+            let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
+            assert_eq!(manifest.files.len(), 3);
+            assert_eq!(
+                manifest
+                    .files
+                    .get("demo/references/a.md")
+                    .map(String::as_str),
+                Some(sha256_hex(b"guide v1").as_str())
+            );
+            assert_eq!(
+                manifest
+                    .files
+                    .get("demo/scripts/run.ps1")
+                    .map(String::as_str),
+                Some(sha256_hex(b"Write-Host v1").as_str())
+            );
+        }
+        let again = plan_update(&root, "demo", true).unwrap();
+        assert!(again
+            .entries
+            .iter()
+            .all(|entry| entry.action == PlanAction::NoChange));
+
+        // Changing one supporting file refreshes only that file and backs up
+        // the previous copies of every touched target.
+        write_supporting(&root, "demo", "references/a.md", "guide v2");
+        let update = plan_update(&root, "demo", true).unwrap();
+        let changed = update
+            .entries
+            .iter()
+            .find(|entry| {
+                entry.target == ".agents/skills" && entry.relative_file == "demo/references/a.md"
+            })
+            .unwrap();
+        assert_eq!(changed.action, PlanAction::WillUpdate);
+        let unchanged = update
+            .entries
+            .iter()
+            .find(|entry| {
+                entry.target == ".agents/skills" && entry.relative_file == "demo/SKILL.md"
+            })
+            .unwrap();
+        assert_eq!(unchanged.action, PlanAction::NoChange);
+        let outcome = apply_plan(&root, "demo", &update.digest, true).unwrap();
+        assert_eq!(outcome.updated, 2);
+        let batch = fs::read_dir(root.join(".siduo/backups/library"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.path())
+            .next()
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(batch.join(".agents/skills/demo/references/a.md")).unwrap(),
+            "guide v1"
+        );
+        assert_eq!(
+            fs::read_to_string(batch.join(".claude/skills/demo/references/a.md")).unwrap(),
+            "guide v1"
+        );
+
+        // Remove deletes untouched supporting files and prunes emptied
+        // directories; a user-modified file and a user-added file stay and
+        // are both counted.
+        fs::write(
+            root.join(".claude/skills/demo/references/a.md"),
+            "user edit",
+        )
+        .unwrap();
+        fs::create_dir_all(root.join(".agents/skills/demo/extra")).unwrap();
+        fs::write(
+            root.join(".agents/skills/demo/extra/notes.txt"),
+            "user note",
+        )
+        .unwrap();
+        let removed = remove_skill(&root, "demo").unwrap();
+        assert_eq!(removed.removed, 5);
+        assert_eq!(removed.retained_modified, 2);
+        assert_eq!(
+            fs::read_to_string(root.join(".claude/skills/demo/references/a.md")).unwrap(),
+            "user edit"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join(".agents/skills/demo/extra/notes.txt")).unwrap(),
+            "user note"
+        );
+        assert!(!root.join(".claude/skills/demo/SKILL.md").exists());
+        assert!(!root.join(".claude/skills/demo/scripts").exists());
+        assert!(!root.join(".agents/skills/demo/SKILL.md").exists());
+        assert!(!root.join(".agents/skills/demo/references").exists());
+        assert!(!root.join(".agents/skills/demo/scripts").exists());
+        let claude_manifest = load_manifest(&manifest_path(&root, ".claude/skills")).unwrap();
+        assert_eq!(
+            claude_manifest.files.keys().cloned().collect::<Vec<_>>(),
+            vec!["demo/references/a.md".to_string()]
+        );
+        let agents_manifest = load_manifest(&manifest_path(&root, ".agents/skills")).unwrap();
+        assert!(agents_manifest.files.is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn link_projection_and_fallback_copy_include_all_supporting_files() {
+        let root = temp_workspace("link-supporting");
+        write_supporting(&root, "demo", "references/a.md", "guide");
+        write_supporting(&root, "demo", "scripts/run.ps1", "run");
+        let plan = plan_update_with_options(&root, "demo", true, true).unwrap();
+        assert_eq!(plan.entries.len(), 2);
+        assert!(plan
+            .entries
+            .iter()
+            .all(|entry| entry.action == PlanAction::WillLink));
+        let outcome = apply_plan_with_options(&root, "demo", &plan.digest, true, true).unwrap();
+        assert_eq!(outcome.linked + outcome.fallback_copied, 2);
+        for target in TARGET_DIRS {
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/references/a.md")).unwrap(),
+                "guide"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/scripts/run.ps1")).unwrap(),
+                "run"
+            );
+            let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
+            if outcome.linked == 2 {
+                assert!(manifest.links.contains_key("demo"));
+            } else {
+                assert_eq!(manifest.files.len(), 3);
+            }
+        }
+        if outcome.linked == 2 {
+            let removed = remove_skill(&root, "demo").unwrap();
+            assert_eq!(removed.removed, 2);
+            assert_eq!(
+                fs::read_to_string(root.join(LIBRARY_SKILLS_DIR).join("demo/references/a.md"))
+                    .unwrap(),
+                "guide"
+            );
+        }
+        fs::remove_dir_all(root).ok();
+
+        // Junction creation unavailable: the fallback still copies the whole
+        // skill directory and records every hash.
+        let root = temp_workspace("link-fallback");
+        write_supporting(&root, "demo", "references/a.md", "guide");
+        write_supporting(&root, "demo", "scripts/run.ps1", "run");
+        let plan = plan_update_with_options(&root, "demo", true, true).unwrap();
+        assert!(plan
+            .entries
+            .iter()
+            .all(|entry| entry.action == PlanAction::WillLink));
+        let outcome =
+            apply_plan_with_link(&root, "demo", &plan.digest, true, true, |_, _| false).unwrap();
+        assert_eq!(outcome.linked, 0);
+        assert_eq!(outcome.fallback_copied, 2);
+        for target in TARGET_DIRS {
+            let manifest = load_manifest(&manifest_path(&root, target)).unwrap();
+            assert!(manifest.links.is_empty());
+            assert_eq!(manifest.files.len(), 3);
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/references/a.md")).unwrap(),
+                "guide"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/scripts/run.ps1")).unwrap(),
+                "run"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join(target).join("demo/SKILL.md")).unwrap(),
+                "first version"
+            );
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn canonical_directory_links_and_limits_are_rejected() {
+        assert!(validate_skill_relative("../x").is_err());
+        assert!(validate_skill_relative("/abs/path").is_err());
+        assert!(validate_skill_relative("C:/abs/path").is_err());
+        assert!(validate_skill_relative("a/../../b").is_err());
+        assert!(validate_skill_relative("a\\b").is_err());
+        assert!(validate_skill_relative("ok/file.md").is_ok());
+
+        let root = temp_workspace("oversized-supporting");
+        write_supporting(
+            &root,
+            "demo",
+            "references/big.bin",
+            &"x".repeat(MAX_SKILL_BYTES + 1),
+        );
+        let error = plan_update(&root, "demo", true).unwrap_err();
+        assert!(error.contains("512 KiB"), "unexpected error: {error}");
+        fs::remove_dir_all(root).ok();
+
+        let root = temp_workspace("too-many");
+        for index in 0..MAX_PROJECTION_FILES {
+            write_supporting(&root, "demo", &format!("files/{index}.txt"), "x");
+        }
+        let error = plan_update(&root, "demo", true).unwrap_err();
+        assert!(error.contains("数量超过上限"), "unexpected error: {error}");
+        fs::remove_dir_all(root).ok();
+
+        let root = temp_workspace("too-deep");
+        let mut deep_dir = root.join(LIBRARY_SKILLS_DIR).join("demo");
+        for index in 0..=MAX_PROJECTION_DEPTH {
+            deep_dir.push(format!("d{index}"));
+        }
+        fs::create_dir_all(&deep_dir).unwrap();
+        fs::write(deep_dir.join("deep.txt"), "x").unwrap();
+        let error = plan_update(&root, "demo", true).unwrap_err();
+        assert!(error.contains("深度超过上限"), "unexpected error: {error}");
+        fs::remove_dir_all(root).ok();
+
+        let root = temp_workspace("too-large-total");
+        let chunk = "x".repeat(MAX_SKILL_BYTES);
+        for index in 0..10 {
+            write_supporting(&root, "demo", &format!("files/{index}.txt"), &chunk);
+        }
+        let error = plan_update(&root, "demo", true).unwrap_err();
+        assert!(
+            error.contains("总大小超过上限"),
+            "unexpected error: {error}"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn junction_inside_canonical_skill_dir_is_rejected_without_following() {
+        let root = temp_workspace("canonical-junction");
+        let outside = std::env::temp_dir().join(format!(
+            "siduo-library-canonical-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret.txt"), "outside").unwrap();
+        let link = root.join(LIBRARY_SKILLS_DIR).join("demo/references-link");
+        if create_dir_link(&outside, &link).is_err() {
+            fs::remove_dir_all(&root).ok();
+            fs::remove_dir_all(&outside).ok();
+            return;
+        }
+        let error = plan_update(&root, "demo", true).unwrap_err();
+        assert!(
+            error.contains("符号链接或 junction") || error.contains("重解析点"),
+            "unexpected error: {error}"
+        );
+        assert!(!root.join(".agents/skills/demo").exists());
+        assert_eq!(
+            fs::read_to_string(outside.join("secret.txt")).unwrap(),
+            "outside"
+        );
+        fs::remove_dir(&link).ok();
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
+    fn remote_copy_copies_supporting_files_and_refuses_secrets_in_any_file() {
+        let root = temp_workspace("remote-support");
+        write_supporting(&root, "demo", "references/a.md", "guide");
+        let destination = std::env::temp_dir().join(format!(
+            "siduo-library-remote-support-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let copied = copy_skill_to_remote(&root, "demo", &destination).unwrap();
+        assert_eq!(fs::read_to_string(copied).unwrap(), "first version");
+        assert_eq!(
+            fs::read_to_string(
+                destination
+                    .join(LIBRARY_SKILLS_DIR)
+                    .join("demo/references/a.md")
+            )
+            .unwrap(),
+            "guide"
+        );
+        write_supporting(
+            &root,
+            "demo",
+            "references/secret.md",
+            "token=${secret:API_KEY}",
+        );
+        assert!(copy_skill_to_remote(&root, "demo", &destination).is_err());
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(destination).ok();
     }
 }

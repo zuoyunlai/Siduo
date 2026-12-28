@@ -1,15 +1,20 @@
-//! Host-owned schedules: storage, due computation and the trigger loop.
+//! Host-owned schedules: storage, due computation, claim leases and the trigger
+//! loop.
 //!
-//! Schedules live in `host-schedules.json` under the app data dir and are
-//! claimed atomically (collect-due writes `lastRun*` inside the same locked
-//! read-modify-write). Execution happens in the UI: the 30s loop emits
-//! `host-schedule-due` with the claimed plans and the frontend opens a session
-//! on the target backend. goose keeps its own RPC schedules; this module never
-//! touches them.
+//! Schedules live in `host-schedules.json` under the app data dir. Due detection
+//! and claiming happen inside one locked read-modify-write: a claimed plan gets
+//! a unique `claimId` plus `claimedAt` (a [`CLAIM_LEASE_SECS`] lease) while its
+//! `lastRunAt`/`lastRunDay` stay untouched until the UI reports success through
+//! `host_schedule_confirm_run`. A failed run calls `host_schedule_release_run`
+//! so the next tick can retry; an expired lease can be re-claimed and stale
+//! claim ids are rejected. Execution happens in the UI: the 30s loop (and
+//! `run_now`) emits `host-schedule-due` with the claimed plans and the frontend
+//! opens a session on the target backend. goose keeps its own RPC schedules;
+//! this module never touches them.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::Emitter;
 
@@ -20,8 +25,11 @@ const MAX_NAME_CHARS: usize = 128;
 const MAX_PROMPT_CHARS: usize = 8000;
 pub const SCHEDULE_DUE_EVENT: &str = "host-schedule-due";
 const TICK_SECS: u64 = 30;
+/// How long a claim blocks other collectors before it may be re-claimed.
+pub const CLAIM_LEASE_SECS: u64 = 120;
 
 static SCHEDULER_SPAWNED: AtomicBool = AtomicBool::new(false);
+static CLAIM_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -53,6 +61,12 @@ pub struct HostSchedule {
     last_run_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_run_day: Option<String>,
+    /// Unique id of the in-flight execution, absent when nobody holds the plan.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claim_id: Option<String>,
+    /// Epoch seconds when the in-flight claim was taken (lease start).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    claimed_at: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -75,6 +89,15 @@ fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+fn new_claim_id() -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let seq = CLAIM_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{nanos:x}-{seq:x}")
 }
 
 /// Local wall-clock snapshot: (epoch secs, "YYYY-MM-DD", minutes since midnight).
@@ -228,9 +251,30 @@ fn is_due(schedule: &HostSchedule, now: u64, today: &str, minutes_of_day: u32) -
     }
 }
 
-fn store_file<R>(edit: impl FnOnce(&mut HostScheduleFile) -> R) -> Result<R, String> {
+/// A claim is active while it is held and its lease has not elapsed.
+fn claim_active(schedule: &HostSchedule, now: u64) -> bool {
+    schedule.claim_id.is_some()
+        && matches!(
+            schedule.claimed_at,
+            Some(claimed_at) if now.saturating_sub(claimed_at) < CLAIM_LEASE_SECS
+        )
+}
+
+/// A confirm/release is accepted only for the current, non-expired holder.
+fn claim_current(schedule: &HostSchedule, claim_id: &str, now: u64) -> bool {
+    schedule.claim_id.as_deref() == Some(claim_id)
+        && matches!(
+            schedule.claimed_at,
+            Some(claimed_at) if now.saturating_sub(claimed_at) < CLAIM_LEASE_SECS
+        )
+}
+
+fn store_file_at<R>(
+    path: &std::path::Path,
+    edit: impl FnOnce(&mut HostScheduleFile) -> R,
+) -> Result<R, String> {
     crate::persist::with_locked_file::<HostScheduleFile, R>(
-        &store_path()?,
+        path,
         STORE_MAX_BYTES,
         "host-schedules-corrupt-",
         |file| {
@@ -242,23 +286,94 @@ fn store_file<R>(edit: impl FnOnce(&mut HostScheduleFile) -> R) -> Result<R, Str
     )
 }
 
-/// Atomically claims the given schedule ids: writes `lastRunAt`/`lastRunDay`
-/// and returns the claimed plans so one due tick triggers exactly once.
-fn claim_at(ids: &[String]) -> Result<Vec<HostSchedule>, String> {
-    let (now, today, _minutes_of_day) = local_now();
-    store_file(|file| {
+fn store_file<R>(edit: impl FnOnce(&mut HostScheduleFile) -> R) -> Result<R, String> {
+    store_file_at(&store_path()?, edit)
+}
+
+/// One locked transaction: find due plans without a live claim and write a
+/// fresh `claimId`/`claimedAt`. `lastRunAt`/`lastRunDay` advance only on
+/// confirm, so a crash between claim and execution retries after the lease.
+fn collect_due_at(
+    path: &std::path::Path,
+    now: u64,
+    today: &str,
+    minutes_of_day: u32,
+) -> Result<Vec<HostSchedule>, String> {
+    store_file_at(path, |file| {
         let mut claimed = Vec::new();
         for schedule in &mut file.schedules {
-            if !ids.iter().any(|id| id == &schedule.id) {
+            if !is_due(schedule, now, today, minutes_of_day) || claim_active(schedule, now) {
                 continue;
             }
-            schedule.last_run_at = Some(now);
-            if matches!(schedule.kind, ScheduleKind::Daily { .. }) {
-                schedule.last_run_day = Some(today.clone());
-            }
+            schedule.claim_id = Some(new_claim_id());
+            schedule.claimed_at = Some(now);
             claimed.push(schedule.clone());
         }
         claimed
+    })
+}
+
+/// Claims one plan for immediate execution. Unlike collect-due this ignores
+/// the cadence (and `paused`, so a paused plan can still be run manually), but
+/// it never steals a live claim.
+fn claim_run_now_at(path: &std::path::Path, id: &str, now: u64) -> Result<HostSchedule, String> {
+    store_file_at(path, |file| -> Result<HostSchedule, String> {
+        let Some(schedule) = file.schedules.iter_mut().find(|schedule| schedule.id == id) else {
+            return Err(format!("计划 “{id}” 不存在"));
+        };
+        if claim_active(schedule, now) {
+            return Err(format!("计划 “{id}” 正在执行中，请稍后再试"));
+        }
+        schedule.claim_id = Some(new_claim_id());
+        schedule.claimed_at = Some(now);
+        Ok(schedule.clone())
+    })?
+}
+
+/// Commits a successful run: only the matching, unexpired claim may advance
+/// `lastRunAt` (and `lastRunDay` for daily plans) and clear the claim.
+fn confirm_run_at(
+    path: &std::path::Path,
+    id: &str,
+    claim_id: &str,
+    now: u64,
+    today: &str,
+) -> Result<bool, String> {
+    store_file_at(path, |file| {
+        let Some(schedule) = file.schedules.iter_mut().find(|schedule| schedule.id == id) else {
+            return false;
+        };
+        if !claim_current(schedule, claim_id, now) {
+            return false;
+        }
+        schedule.last_run_at = Some(now);
+        if matches!(schedule.kind, ScheduleKind::Daily { .. }) {
+            schedule.last_run_day = Some(today.to_string());
+        }
+        schedule.claim_id = None;
+        schedule.claimed_at = None;
+        true
+    })
+}
+
+/// Drops the matching claim without advancing any run marker, so the next
+/// tick retries the same period.
+fn release_run_at(
+    path: &std::path::Path,
+    id: &str,
+    claim_id: &str,
+    now: u64,
+) -> Result<bool, String> {
+    store_file_at(path, |file| {
+        let Some(schedule) = file.schedules.iter_mut().find(|schedule| schedule.id == id) else {
+            return false;
+        };
+        if !claim_current(schedule, claim_id, now) {
+            return false;
+        }
+        schedule.claim_id = None;
+        schedule.claimed_at = None;
+        true
     })
 }
 
@@ -284,20 +399,51 @@ pub fn host_schedule_save(
     if let Some(backend_id) = backend_id.as_deref() {
         validate_text("后端 id", backend_id, 128)?;
     }
-    let now = now_secs();
-    let saved = store_file(|file| -> Result<SavedSchedule, String> {
-        match id.as_deref() {
+    save_at(
+        &store_path()?,
+        SaveScheduleInput {
+            id,
+            name,
+            prompt,
+            workspace,
+            backend_id,
+            kind,
+        },
+        now_secs(),
+    )
+}
+
+struct SaveScheduleInput {
+    id: Option<String>,
+    name: String,
+    prompt: String,
+    workspace: String,
+    backend_id: Option<String>,
+    kind: ScheduleKind,
+}
+
+fn save_at(
+    path: &std::path::Path,
+    input: SaveScheduleInput,
+    now: u64,
+) -> Result<SavedSchedule, String> {
+    store_file_at(path, |file| -> Result<SavedSchedule, String> {
+        match input.id.as_deref() {
             Some(existing_id) => {
                 let schedule = file
                     .schedules
                     .iter_mut()
                     .find(|schedule| schedule.id == existing_id)
                     .ok_or_else(|| format!("计划 “{existing_id}” 不存在，无法更新"))?;
-                schedule.name = name.clone();
-                schedule.prompt = prompt.clone();
-                schedule.workspace = workspace.clone();
-                schedule.backend_id = backend_id.clone();
-                schedule.kind = kind.clone();
+                schedule.name = input.name.clone();
+                schedule.prompt = input.prompt.clone();
+                schedule.workspace = input.workspace.clone();
+                schedule.backend_id = input.backend_id.clone();
+                schedule.kind = input.kind.clone();
+                // An edit invalidates any in-flight claim: the old holder ran
+                // the previous configuration and must not confirm this one.
+                schedule.claim_id = None;
+                schedule.claimed_at = None;
                 Ok(SavedSchedule {
                     id: existing_id.to_string(),
                     message: format!("计划 “{}” 已保存", schedule.name),
@@ -305,7 +451,7 @@ pub fn host_schedule_save(
             }
             None => {
                 let existing: Vec<String> = file.schedules.iter().map(|s| s.id.clone()).collect();
-                let base = slug(&name);
+                let base = slug(&input.name);
                 let mut candidate = base.clone();
                 let mut counter = 1u32;
                 while existing.iter().any(|existing_id| existing_id == &candidate) {
@@ -315,24 +461,25 @@ pub fn host_schedule_save(
                 let id = candidate;
                 file.schedules.push(HostSchedule {
                     id: id.clone(),
-                    name: name.clone(),
-                    prompt: prompt.clone(),
-                    workspace: workspace.clone(),
-                    backend_id: backend_id.clone(),
-                    kind: kind.clone(),
+                    name: input.name.clone(),
+                    prompt: input.prompt.clone(),
+                    workspace: input.workspace.clone(),
+                    backend_id: input.backend_id.clone(),
+                    kind: input.kind.clone(),
                     paused: false,
                     created_at: now,
                     last_run_at: None,
                     last_run_day: None,
+                    claim_id: None,
+                    claimed_at: None,
                 });
                 Ok(SavedSchedule {
-                    message: format!("计划 “{name}” 已保存"),
+                    message: format!("计划 “{}” 已保存", input.name),
                     id,
                 })
             }
         }
-    })?;
-    saved
+    })?
 }
 
 #[tauri::command]
@@ -358,30 +505,45 @@ pub fn host_schedule_set_paused(id: String, paused: bool) -> Result<(), String> 
     Ok(())
 }
 
-/// Claims due schedules (advancing their run markers) and returns them.
+/// Claims due schedules (placeholders only, no run markers) and returns them.
 #[tauri::command]
 pub fn host_schedule_collect_due() -> Result<Vec<HostSchedule>, String> {
     let (now, today, minutes_of_day) = local_now();
-    let ids = store_file(|file| {
-        file.schedules
-            .iter()
-            .filter(|schedule| is_due(schedule, now, &today, minutes_of_day))
-            .map(|schedule| schedule.id.clone())
-            .collect::<Vec<_>>()
-    })?;
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    claim_at(&ids)
+    collect_due_at(&store_path()?, now, &today, minutes_of_day)
 }
 
+/// Claims one plan for immediate execution and dispatches it to the UI through
+/// the same `host-schedule-due` event the 30s loop uses. A live claim held by
+/// another run is reported as a conflict; a missing plan is an error.
 #[tauri::command]
-pub fn host_schedule_run_now(id: String) -> Result<HostSchedule, String> {
-    let claimed = claim_at(&[id])?;
-    claimed
-        .into_iter()
-        .next()
-        .ok_or_else(|| "计划不存在".to_string())
+pub fn host_schedule_run_now(app: tauri::AppHandle, id: String) -> Result<HostSchedule, String> {
+    let (now, _today, _minutes_of_day) = local_now();
+    let plan = claim_run_now_at(&store_path()?, &id, now)?;
+    if let Err(error) = app.emit(SCHEDULE_DUE_EVENT, std::slice::from_ref(&plan)) {
+        // Dispatch failed: hand the claim back so the next tick can retry
+        // instead of waiting out the whole lease.
+        if let Some(claim_id) = plan.claim_id.as_deref() {
+            let _ = release_run_at(&store_path()?, &id, claim_id, now);
+        }
+        return Err(format!("无法派发计划 “{id}”：{error}"));
+    }
+    Ok(plan)
+}
+
+/// Commits a successful execution reported by the UI: advances the run markers
+/// and clears the claim. A stale/unknown claim id returns `false` untouched.
+#[tauri::command]
+pub fn host_schedule_confirm_run(id: String, claim_id: String) -> Result<bool, String> {
+    let (now, today, _minutes_of_day) = local_now();
+    confirm_run_at(&store_path()?, &id, &claim_id, now, &today)
+}
+
+/// Releases a failed execution's claim without advancing run markers so the
+/// next tick retries. A stale/unknown claim id returns `false` untouched.
+#[tauri::command]
+pub fn host_schedule_release_run(id: String, claim_id: String) -> Result<bool, String> {
+    let (now, _today, _minutes_of_day) = local_now();
+    release_run_at(&store_path()?, &id, &claim_id, now)
 }
 
 /// Background trigger loop: collects due schedules every 30s and emits them to
@@ -432,11 +594,48 @@ mod tests {
             created_at: 1_000,
             last_run_at: None,
             last_run_day: None,
+            claim_id: None,
+            claimed_at: None,
+        }
+    }
+
+    fn temp_store(tag: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "siduo-host-schedules-test-{tag}-{}-{}-{}.json",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos(),
+            CLAIM_SEQ.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn seed(path: &std::path::Path, plans: Vec<HostSchedule>) {
+        store_file_at(path, |file| {
+            file.version = STORE_VERSION;
+            file.schedules = plans;
+        })
+        .unwrap();
+    }
+
+    fn stored(path: &std::path::Path) -> Vec<HostSchedule> {
+        store_file_at(path, |file| file.schedules.clone()).unwrap()
+    }
+
+    fn save_input(id: Option<&str>, name: &str) -> SaveScheduleInput {
+        SaveScheduleInput {
+            id: id.map(str::to_string),
+            name: name.to_string(),
+            prompt: "回复 ok".to_string(),
+            workspace: "G:\\work".to_string(),
+            backend_id: None,
+            kind: ScheduleKind::Interval { minutes: 5 },
         }
     }
 
     #[test]
-    fn interval_is_due_from_creation_then_claimed_once() {
+    fn interval_is_due_from_creation_then_marker_advances() {
         let mut plan = schedule("tick", ScheduleKind::Interval { minutes: 5 });
         assert!(!is_due(&plan, 1_000 + 299, "2026-12-28", 0));
         assert!(is_due(&plan, 1_000 + 300, "2026-12-28", 0));
@@ -544,14 +743,7 @@ mod tests {
 
     #[test]
     fn store_roundtrip_via_persist_layer() {
-        let path = std::env::temp_dir().join(format!(
-            "siduo-host-schedules-test-{}-{}.json",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = temp_store("roundtrip");
         let plan = schedule("roundtrip", ScheduleKind::Interval { minutes: 30 });
         crate::persist::with_locked_file::<HostScheduleFile, ()>(
             &path,
@@ -571,6 +763,353 @@ mod tests {
         )
         .unwrap();
         assert_eq!(loaded, vec![plan]);
-        std::fs::remove_file(path).ok();
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn claim_fields_are_camel_case_optional_and_backward_compatible() {
+        let mut plan = schedule("compat", ScheduleKind::Interval { minutes: 5 });
+        let legacy = serde_json::to_string(&plan).unwrap();
+        assert!(!legacy.contains("claimId"), "{legacy}");
+        assert!(!legacy.contains("claimedAt"), "{legacy}");
+        let parsed: HostSchedule = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(parsed, plan);
+
+        plan.claim_id = Some("claim-1".to_string());
+        plan.claimed_at = Some(1_300);
+        let json = serde_json::to_string(&plan).unwrap();
+        assert!(json.contains("\"claimId\":\"claim-1\""), "{json}");
+        assert!(json.contains("\"claimedAt\":1300"), "{json}");
+        let parsed: HostSchedule = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, plan);
+    }
+
+    #[test]
+    fn claim_holds_place_without_advancing_markers_and_confirm_commits_interval() {
+        let path = temp_store("confirm-interval");
+        seed(
+            &path,
+            vec![schedule("tick", ScheduleKind::Interval { minutes: 5 })],
+        );
+        assert!(collect_due_at(&path, 1_299, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+
+        let claimed = collect_due_at(&path, 1_300, "2026-12-28", 0).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let claim_id = claimed[0].claim_id.clone().expect("claim id");
+        assert_eq!(claimed[0].claimed_at, Some(1_300));
+        assert_eq!(claimed[0].last_run_at, None);
+        // Active claim blocks a second collect in the same period.
+        assert!(collect_due_at(&path, 1_300, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        // Markers stay untouched until confirm.
+        assert_eq!(stored(&path)[0].last_run_at, None);
+        assert_eq!(stored(&path)[0].last_run_day, None);
+
+        assert!(!confirm_run_at(&path, "tick", "wrong", 1_301, "2026-12-28").unwrap());
+        assert_eq!(stored(&path)[0].last_run_at, None);
+        assert!(confirm_run_at(&path, "tick", &claim_id, 1_301, "2026-12-28").unwrap());
+        let after = stored(&path);
+        assert_eq!(after[0].last_run_at, Some(1_301));
+        assert_eq!(after[0].last_run_day, None);
+        assert_eq!(after[0].claim_id, None);
+        assert_eq!(after[0].claimed_at, None);
+
+        // The confirmed period is no longer due; the next period is.
+        assert!(collect_due_at(&path, 1_301 + 299, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            collect_due_at(&path, 1_301 + 300, "2026-12-28", 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn confirm_commits_daily_marker_and_same_day_is_not_due() {
+        let path = temp_store("confirm-daily");
+        seed(
+            &path,
+            vec![schedule(
+                "morning",
+                ScheduleKind::Daily {
+                    time: "08:30".to_string(),
+                },
+            )],
+        );
+        let morning = 86_400;
+        let today = "2026-12-28";
+        let claimed = collect_due_at(&path, morning, today, 8 * 60 + 30).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let claim_id = claimed[0].claim_id.clone().expect("claim id");
+        assert_eq!(claimed[0].last_run_day, None);
+
+        assert!(confirm_run_at(&path, "morning", &claim_id, morning, today).unwrap());
+        let after = stored(&path);
+        assert_eq!(after[0].last_run_day.as_deref(), Some(today));
+        assert_eq!(after[0].last_run_at, Some(morning));
+        assert_eq!(after[0].claim_id, None);
+
+        assert!(collect_due_at(&path, morning + 3_600, today, 23 * 60)
+            .unwrap()
+            .is_empty());
+        let tomorrow = morning + 86_400;
+        assert!(collect_due_at(&path, tomorrow, "2026-12-29", 8 * 60 + 29)
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            collect_due_at(&path, tomorrow, "2026-12-29", 8 * 60 + 30)
+                .unwrap()
+                .len(),
+            1
+        );
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn release_keeps_markers_and_allows_next_tick_to_reclaim() {
+        let path = temp_store("release");
+        seed(
+            &path,
+            vec![schedule("tick", ScheduleKind::Interval { minutes: 5 })],
+        );
+        let first = collect_due_at(&path, 1_300, "2026-12-28", 0).unwrap();
+        let first_id = first[0].claim_id.clone().expect("claim id");
+
+        assert!(release_run_at(&path, "tick", &first_id, 1_301).unwrap());
+        let after = stored(&path);
+        assert_eq!(after[0].last_run_at, None);
+        assert_eq!(after[0].last_run_day, None);
+        assert_eq!(after[0].claim_id, None);
+        assert_eq!(after[0].claimed_at, None);
+        // A released claim can neither confirm nor release again.
+        assert!(!release_run_at(&path, "tick", &first_id, 1_302).unwrap());
+        assert!(!confirm_run_at(&path, "tick", &first_id, 1_302, "2026-12-28").unwrap());
+
+        let second = collect_due_at(&path, 1_302, "2026-12-28", 0).unwrap();
+        assert_eq!(second.len(), 1);
+        assert_ne!(second[0].claim_id.as_deref(), Some(first_id.as_str()));
+        assert_eq!(second[0].last_run_at, None);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn expired_lease_can_be_reclaimed_and_stale_claims_are_rejected() {
+        let path = temp_store("lease");
+        seed(
+            &path,
+            vec![schedule("tick", ScheduleKind::Interval { minutes: 5 })],
+        );
+        let t0 = 1_300;
+        let first = collect_due_at(&path, t0, "2026-12-28", 0).unwrap();
+        let first_id = first[0].claim_id.clone().expect("claim id");
+
+        assert!(
+            collect_due_at(&path, t0 + CLAIM_LEASE_SECS - 1, "2026-12-28", 0)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Once the lease elapsed, even before a new collector arrives, the
+        // stale holder can no longer confirm or release.
+        let expired_at = t0 + CLAIM_LEASE_SECS;
+        assert!(!confirm_run_at(&path, "tick", &first_id, expired_at, "2026-12-28").unwrap());
+        assert!(!release_run_at(&path, "tick", &first_id, expired_at).unwrap());
+        assert_eq!(stored(&path)[0].last_run_at, None);
+        assert_eq!(
+            stored(&path)[0].claim_id.as_deref(),
+            Some(first_id.as_str())
+        );
+
+        let second = collect_due_at(&path, expired_at, "2026-12-28", 0).unwrap();
+        assert_eq!(second.len(), 1);
+        let second_id = second[0].claim_id.clone().expect("claim id");
+        assert_ne!(second_id, first_id);
+        assert_eq!(second[0].claimed_at, Some(expired_at));
+        assert_eq!(second[0].last_run_at, None);
+
+        // The superseded id stays rejected; the new holder can confirm.
+        assert!(!confirm_run_at(&path, "tick", &first_id, expired_at + 1, "2026-12-28").unwrap());
+        assert!(!release_run_at(&path, "tick", &first_id, expired_at + 1).unwrap());
+        assert!(confirm_run_at(&path, "tick", &second_id, expired_at + 1, "2026-12-28").unwrap());
+        let after = stored(&path);
+        assert_eq!(after[0].last_run_at, Some(expired_at + 1));
+        assert_eq!(after[0].claim_id, None);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn concurrent_collect_claims_each_plan_exactly_once() {
+        use std::sync::{Arc, Barrier};
+
+        let path = temp_store("concurrent-collect");
+        seed(
+            &path,
+            vec![
+                schedule("a", ScheduleKind::Interval { minutes: 5 }),
+                schedule(
+                    "b",
+                    ScheduleKind::Daily {
+                        time: "08:30".to_string(),
+                    },
+                ),
+            ],
+        );
+        let workers = 8usize;
+        let barrier = Arc::new(Barrier::new(workers));
+        let mut handles = Vec::new();
+        for _ in 0..workers {
+            let path = path.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                collect_due_at(&path, 86_400, "2026-12-28", 8 * 60 + 30).unwrap()
+            }));
+        }
+        let mut claimed_ids = Vec::new();
+        for handle in handles {
+            let claimed = handle.join().unwrap();
+            for plan in claimed {
+                claimed_ids.push((plan.id, plan.claim_id.expect("claim id")));
+            }
+        }
+        claimed_ids.sort();
+        assert_eq!(claimed_ids.len(), 2, "{claimed_ids:?}");
+        assert_eq!(claimed_ids[0].0, "a");
+        assert_eq!(claimed_ids[1].0, "b");
+        assert_ne!(claimed_ids[0].1, claimed_ids[1].1);
+        let stored = stored(&path);
+        assert_eq!(stored.len(), 2);
+        for plan in &stored {
+            assert_eq!(plan.claimed_at, Some(86_400));
+            assert_eq!(plan.last_run_at, None);
+            assert_eq!(plan.last_run_day, None);
+        }
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn run_now_and_collect_do_not_double_claim() {
+        let path = temp_store("run-now");
+        seed(
+            &path,
+            vec![schedule("tick", ScheduleKind::Interval { minutes: 5 })],
+        );
+        let run = claim_run_now_at(&path, "tick", 1_300).unwrap();
+        let run_id = run.claim_id.clone().expect("claim id");
+        assert_eq!(run.claimed_at, Some(1_300));
+        assert_eq!(stored(&path)[0].last_run_at, None);
+        assert!(collect_due_at(&path, 1_300, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        let conflict = claim_run_now_at(&path, "tick", 1_300).unwrap_err();
+        assert!(conflict.contains("正在执行中"), "{conflict}");
+        assert!(conflict.contains("tick"), "{conflict}");
+
+        assert!(confirm_run_at(&path, "tick", &run_id, 1_301, "2026-12-28").unwrap());
+        assert_eq!(stored(&path)[0].last_run_at, Some(1_301));
+
+        // Collect first blocks run_now on the same live claim.
+        let next_due = 1_301 + 300;
+        assert_eq!(
+            collect_due_at(&path, next_due, "2026-12-28", 0)
+                .unwrap()
+                .len(),
+            1
+        );
+        let conflict = claim_run_now_at(&path, "tick", next_due).unwrap_err();
+        assert!(conflict.contains("正在执行中"), "{conflict}");
+
+        let missing = claim_run_now_at(&path, "missing", next_due).unwrap_err();
+        assert!(missing.contains("不存在"), "{missing}");
+
+        // A plan that is not due yet can still be run manually.
+        let manual_path = temp_store("run-now-manual");
+        seed(
+            &manual_path,
+            vec![schedule("tick", ScheduleKind::Interval { minutes: 5 })],
+        );
+        assert!(collect_due_at(&manual_path, 1_100, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        let manual = claim_run_now_at(&manual_path, "tick", 1_100).unwrap();
+        assert!(manual.claim_id.is_some());
+        assert_eq!(manual.claimed_at, Some(1_100));
+        assert_eq!(manual.last_run_at, None);
+        assert!(collect_due_at(&manual_path, 1_100, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_file(&path).ok();
+        std::fs::remove_file(&manual_path).ok();
+    }
+
+    #[test]
+    fn paused_plan_is_skipped_by_collect_but_run_now_is_manual_and_claim_settles() {
+        let path = temp_store("paused");
+        let mut plan = schedule("paused", ScheduleKind::Interval { minutes: 5 });
+        plan.paused = true;
+        seed(&path, vec![plan]);
+        assert!(collect_due_at(&path, 1_300, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+
+        let manual = claim_run_now_at(&path, "paused", 1_300).unwrap();
+        assert!(manual.paused);
+        let claim_id = manual.claim_id.clone().expect("claim id");
+        assert_eq!(manual.claimed_at, Some(1_300));
+
+        // Toggling paused never clears an in-flight claim.
+        store_file_at(&path, |file| {
+            let schedule = &mut file.schedules[0];
+            assert_eq!(schedule.claim_id.as_deref(), Some(claim_id.as_str()));
+            schedule.paused = false;
+            schedule.paused = true;
+        })
+        .unwrap();
+        assert!(confirm_run_at(&path, "paused", &claim_id, 1_301, "2026-12-28").unwrap());
+        let after = stored(&path);
+        assert!(after[0].paused);
+        assert_eq!(after[0].last_run_at, Some(1_301));
+        assert_eq!(after[0].claim_id, None);
+        assert!(collect_due_at(&path, 10_000, "2026-12-28", 0)
+            .unwrap()
+            .is_empty());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn saving_a_plan_clears_its_claim() {
+        let path = temp_store("save-claim");
+        let created = save_at(&path, save_input(None, "tick"), 1_000).unwrap();
+        assert_eq!(created.id, "tick");
+        assert_eq!(stored(&path)[0].claim_id, None);
+        assert_eq!(stored(&path)[0].claimed_at, None);
+
+        let claimed = collect_due_at(&path, 1_300, "2026-12-28", 0).unwrap();
+        assert_eq!(claimed.len(), 1);
+        let claim_id = claimed[0].claim_id.clone().expect("claim id");
+
+        let updated = save_at(&path, save_input(Some("tick"), "renamed"), 1_400).unwrap();
+        assert_eq!(updated.id, "tick");
+        let after = stored(&path);
+        assert_eq!(after[0].name, "renamed");
+        assert_eq!(after[0].claim_id, None);
+        assert_eq!(after[0].claimed_at, None);
+        assert_eq!(after[0].last_run_at, None);
+        assert!(!confirm_run_at(&path, "tick", &claim_id, 1_401, "2026-12-28").unwrap());
+        assert!(!release_run_at(&path, "tick", &claim_id, 1_401).unwrap());
+        // The edited plan is still due and can be claimed by the next tick.
+        assert_eq!(
+            collect_due_at(&path, 1_401, "2026-12-28", 0).unwrap().len(),
+            1
+        );
+        let missing = save_at(&path, save_input(Some("ghost"), "ghost"), 1_500).unwrap_err();
+        assert!(missing.contains("不存在"), "{missing}");
+        std::fs::remove_file(&path).ok();
     }
 }

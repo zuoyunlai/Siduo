@@ -31,6 +31,8 @@ goose 的「应用」是带 JSON-LD 元数据的 HTML 资产；设置页的预�
 - **FR-004**：删除只接受应用库内已存在的应用名；拒绝路径穿越、绝对路径、控制字符或超长名称；不存在时返回 `false`；不得删除应用库目录或库外文件。
 - **FR-005**：桌面 Tauri 下应用页在 `apps` 能力为 `off` 时仍可用（Host 应用库）；`listApps` 合并 Host 与 goose RPC 应用（同名 Host 优先、不重复）；`importApp` 走 Host；`exportApp`/`deleteApp` 先查 Host，未命中时回退 goose RPC；非 Tauri 环境保持原 goose RPC 行为。
 
+- **FR-006**（2026-12-28 修订，取代 FR-005 中的合并/回退口径）：桌面 Tauri 下 Host 应用库是唯一规范库：Host 可用时 `listApps` 只返回 Host 条目（`hostManaged: true`），`importApp`/`exportApp`/`deleteApp` 只读写 Host，不合并 goose RPC，也不在导出/删除未命中时回退 goose RPC；首次启用 Host 库前做一次性迁移：读取 goose 应用并导入 Host（同名大小写不敏感时保留 Host 条目；迁移失败不标记已迁移并可重试），完成后持久化标记；非 Tauri 或 Host 不可用时保持原 goose RPC 行为。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试中导入应用后 `native_app_list` 返回名称、描述、Uri、HTML 与 `deletable: true`；命令在 `main.rs` 注册并写入 `build.rs` 权限清单。
@@ -38,6 +40,8 @@ goose 的「应用」是带 JSON-LD 元数据的 HTML 资产；设置页的预�
 - **AC-003**（FR-003）：Rust 测试中对导入应用执行导出，得到含 `application/ld+json` 的 HTML，再次导入后名称、描述与 HTML 主体不变；导出不存在应用返回 `None`。
 - **AC-004**（FR-004）：Rust 测试中删除 Host 应用返回 `true` 且列表移除；删除不存在应用返回 `false`；带路径分隔符或绝对路径的名称被拒绝。
 - **AC-005**（FR-005）：UI 单测中 `isTauri` 为真时 `listApps` 合并 goose RPC 与 Host 条目（同名 Host 胜出），`exportApp` 在 Host 未命中时回退 RPC；`isTauri` 为假时保持原 RPC 路径；`AppSettings` 在 `apps` 为 off 且 Host 可用时显示应用页而非不支持提示。
+
+- **AC-006**（FR-006）：Host 可用且已迁移时 `listApps` 只含 Host 条目（goose 返回同名/额外条目时不出现也不复活）；`deleteApp` 只删 Host 条目且不触发 goose 删除；`exportApp` 未命中 Host 时返回错误而非回退 goose RPC；首次迁移把 goose 独有应用导入 Host；迁移失败可重试；`isTauri` 为假时保持原 RPC 路径；`AppSettings` 在 `apps` 为 off 且 Host 可用时显示应用页。
 
 ## 成功标准
 

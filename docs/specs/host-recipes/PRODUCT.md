@@ -30,6 +30,8 @@ goose 配方是带版本、标题、描述与参数定义的 YAML 资产；列�
 - **FR-004**：删除只接受库内已存在的 id（文件名 slug）；拒绝 `.`、`..`、路径分隔符、控制字符；不存在返回 `false`；不得删除库目录或库外文件。
 - **FR-005**：桌面 Tauri 下配方页在 `recipes` 能力为 `off` 且 Host 可用时可用：`listRecipes` 合并（goose RPC 失败按空处理）、`saveRecipe`/`parseRecipe`/`recipeToYaml` 走 Host（goose 后端保存优先 RPC 以保持可启动）、`deleteRecipe` Host 未命中回退 RPC；`decodeRecipe`/`encodeRecipe` 与「启动」保持原 goose 门禁；非 Tauri 环境行为不变。
 
+- **FR-006**（2026-12-28 修订，取代 FR-005 中的合并/回退口径）：桌面 Tauri 下 Host 配方库是唯一规范库：Host 可用时 `listRecipes` 只返回 Host 条目（`hostManaged: true`），`saveRecipe`/`deleteRecipe`/`parseRecipe`/`recipeToYaml` 只读写 Host，不再合并 goose RPC 结果、不再在删除/查询未命中时回退 goose RPC；首次启用 Host 库前做一次性迁移：读取 goose 配方并写入 Host（同 id 已存在时保留 Host 条目；迁移失败不标记已迁移并保留 goose 条目可见/可重试），迁移完成后持久化标记；非 Tauri 或 Host 不可用时保持原 goose RPC 行为；`decodeRecipe`/`encodeRecipe` 与「启动」保持原 goose 门禁。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试保存配方后 `host_recipe_list` 返回 id、title、filePath 与 YAML 内容；命令已注册。
@@ -37,6 +39,8 @@ goose 配方是带版本、标题、描述与参数定义的 YAML 资产；列�
 - **AC-003**（FR-003）：Rust 测试 `to_yaml` 后 `parse` 往返字段一致；非法 YAML 或缺必填字段的 YAML 被拒绝。
 - **AC-004**（FR-004）：Rust 测试删除存在的配方返回 `true` 并从列表移除；不存在返回 `false`；`../x` 等非法 id 被拒绝。
 - **AC-005**（FR-005）：UI 单测中 Tauri 可用且 `recipes` 为 `off` 时配方页可用且不显示不支持提示；Host 配方与 goose RPC 配方合并展示；「启动」按钮在能力为 `off` 时不出现。
+
+- **AC-006**（FR-006）：Host 可用且已迁移时 `listRecipes` 只含 Host 条目（即使 goose 返回同名/额外条目）；`deleteRecipe` 只删除 Host 条目、不触发 goose 删除，goose 的同 id 条目不会在下一次列表复活；迁移前 goose 独有条目被导入 Host；迁移失败的下一次调用会重试迁移；`isTauri` 为假时仍走 goose RPC；Host 可用时页在 `recipes` 为 `off` 时可用且不显示不支持提示。
 
 ## 成功标准
 

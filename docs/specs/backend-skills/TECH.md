@@ -12,6 +12,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 5（FR-010 技能附属文件）
+
+- `apps/desktop/src-tauri/src/native_skills.rs`：`read_entry` 枚举并返回 `supporting_files`（普通文件相对路径、排序、有界、不跟随链接）；`NativeSkillExport`/导入支持 `supportingFiles`（相对路径 + 文本内容），缺省为空保持 version 1 兼容；导入时规范化并限制路径/数量/单文件与总大小，拒绝穿越、控制字符与链接；`ui/src/nativeSkills.ts::exportNativeSkill` 同步输出 `supportingFiles`。测试覆盖列表/导出/导入/拒绝路径与旧格式兼容。
+
 - 新增 Rust 模块 `apps/desktop/src-tauri/src/native_skills.rs`，在 `main.rs` 注册命令：
 - `native_skill_scope(workspace)`：本地作用域 + 活动工作区校验；按 `state.active_backend()` 对应 profile 的 `effective_preset`（内置后端按 `goose`）返回 `{ preset, projectDir, globalDir }`：`claude-code` → `.claude/skills` / `~/.claude/skills`；`codex` → `.agents/skills` / `~/.codex/skills`；`gemini` → `.gemini/skills` / `~/.gemini/skills`（官方文档另声明 `.agents/skills` 别名）；`qwen-code` → `.qwen/skills` / `~/.qwen/skills`；`kimi` → `.kimi/skills` / `~/.kimi/skills`（官方源码：品牌目录优先，`merge_all_available` 时同时加载 `.claude`/`.codex` 与通用 `.agents`）；`qoder` → `.qoder/skills` / `~/.qoder/skills`（官方 Docs：用户级同名覆盖项目级）；`codebuddy` → `.codebuddy/skills` / `~/.codebuddy/skills`；`goose` → `.agents/skills` / `.agents/skills`；其它未核实预设返回空。
   - `native_skill_list(workspace)`：项目根由预设映射决定（仅在工作区已信任时读取），全局根为用户目录下对应预设目录；每个直接子目录读取常规文件 `SKILL.md`（上限 1 MiB），解析 frontmatter（`serde_yaml` 已在依赖中），未知字段原样放入 `properties`；同名时项目优先，全局条目加 `properties.shadowed = true`；跳过符号链接与 Windows reparse point/junction。

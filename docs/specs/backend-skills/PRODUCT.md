@@ -37,6 +37,8 @@
 - **NFR-001**：不得新增 goose 补丁、第三方依赖、后台服务或新的持久化存储键；不得改变 goose 后端既有行为。
 - **NFR-002**：新增命令必须经过 `require_local_scope`、活动工作区校验，并在项目级操作前执行工作区信任门禁；写入必须原子替换，读取必须带上限；所有新增用户可见文案走 `t()` 且中英文成对。
 
+- **FR-010**（2026-12-28 修订）：技能以目录为单位保留附属文件：`native_skill_list` 的 `supportingFiles` 返回技能目录内除 `SKILL.md` 外的普通文件相对路径（不跟随符号链接/junction，按名称排序，超量时截断并保持有界）；导出 JSON（version 1）在既有字段外包含 `supportingFiles: [{ path, content }]`（可选，缺省视为空）；导入时缺省兼容旧导出，提供时在技能目录内逐个重建普通文件，拒绝绝对路径、`..`、控制字符、符号链接/重解析点、超单文件/总量/数量上限的内容并给出原因；`native_skill_delete` 只删除通过 containment 校验的技能子目录（`SKILL.md` + 普通附属文件），遇到目录内符号链接/junction 不跟随。对含附属文件但未登记/超限的目录拒绝导出或导入后在错误中说明。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：给定当前后端预设 `claude-code`、`codex`、`gemini`、`qwen-code`、`kimi`、`qoder` 或 `codebuddy`（无 `_meta.goose`、能力门禁为关），打开技能页显示对应原生目录的技能列表与说明，不出现「当前后端不支持该功能」。
@@ -50,6 +52,8 @@
 - **AC-009**（NFR-001）：代码审查与 grep 确认未新增 goose 补丁、第三方依赖、后台服务或持久化存储键；现有 goose 技能相关测试保持通过。
 - **AC-010**（NFR-002）：Rust 单测与代码审查确认每个新命令先经过本地作用域与活动工作区校验，项目级读写前校验工作区信任，写入使用原子替换、读取上限 1 MiB；新增文案在中英文 i18n 字典都有关键字且源码无硬编码中文界面文案。
 - **AC-011**（FR-009）：goose 预设下 `native_skill_scope` 返回 goose 的 `.agents/skills` / `~/.agents/skills`；列表合并 Host 条目与 goose RPC 层时，同一路径只出现一次、Host 条目带 `hostManaged`，同名按 goose 顺序标记 `shadowed`；goose 下技能锁与测试触发仍可见，发送到 Host 的编辑仅针对 `hostManaged` 条目，其余条目仍调用原 goose 接口。
+
+- **AC-012**（FR-010）：创建含 `references/a.md` 与 `scripts/run.ps1` 的原生技能 → `native_skill_list` 的 `supportingFiles` 含这两个相对路径；导出 JSON 含 `supportingFiles` 两项，导入到另一根后两文件内容一致且重名按 `-imported` 处理；导入含 `../x`、绝对路径或符号链接条目被拒且不写盘；删除技能目录后两附属文件随目录移除，根与外部文件不受影响；旧版无 `supportingFiles` 的 JSON 仍可导入。
 
 ## 成功标准
 

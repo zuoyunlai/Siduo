@@ -12,6 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   exportNativeSkill,
+  exportNativeSkillWithFiles,
   listNativeSkills,
   nativeSkillBackendName,
   nativeSkillScope,
@@ -106,5 +107,70 @@ describe("native skill IPC", () => {
       content: "body",
     });
     expect(exported.filename).toBe("review.skill.json");
+  });
+
+  it("includes supporting files in the export only when they exist", () => {
+    const entry = {
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+      path: "C:\\work\\.claude\\skills\\review",
+      global: false,
+      writable: true,
+      supportingFiles: ["references/a.md"],
+    };
+    const exported = exportNativeSkill(entry, [
+      { path: "references/a.md", content: "guide" },
+    ]);
+    expect(JSON.parse(exported.json)).toEqual({
+      version: 1,
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+      supportingFiles: [{ path: "references/a.md", content: "guide" }],
+    });
+  });
+
+  it("reads supporting file contents through the host command on export", async () => {
+    invokeMock.mockResolvedValue([
+      { path: "references/a.md", content: "guide" },
+      { path: "scripts/run.ps1", content: "run" },
+    ]);
+    const entry = {
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+      path: "C:\\work\\.claude\\skills\\review",
+      global: false,
+      writable: true,
+      supportingFiles: ["references/a.md", "scripts/run.ps1"],
+    };
+    const exported = await exportNativeSkillWithFiles("G:\\work", entry);
+    expect(invokeMock).toHaveBeenCalledWith("native_skill_supporting_files", {
+      workspace: "G:\\work",
+      path: entry.path,
+      global: false,
+    });
+    expect(JSON.parse(exported.json).supportingFiles).toEqual([
+      { path: "references/a.md", content: "guide" },
+      { path: "scripts/run.ps1", content: "run" },
+    ]);
+
+    invokeMock.mockReset();
+    const plain = await exportNativeSkillWithFiles("G:\\work", {
+      ...entry,
+      supportingFiles: [],
+    });
+    expect(invokeMock).not.toHaveBeenCalled();
+    expect(JSON.parse(plain.json)).toEqual({
+      version: 1,
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+    });
   });
 });

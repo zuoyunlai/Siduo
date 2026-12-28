@@ -11,6 +11,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 5（FR-006 单一 Host 库与一次性迁移）
+
+- `ui/src/state/storeCatalog.ts` 与 `ui/src/nativeApps.ts`：Host 可用时 list/import/export/delete 只走 Host；一次性迁移把 goose 应用导入 Host（名称冲突保留 Host，失败不标记）；未命中不再回退 RPC。测试更新为单一来源、迁移与不回退用例。
+
 - 新增 `apps/desktop/src-tauri/src/native_apps.rs`：库根 `home/.siduo/library/apps`，存 `<slug>.json`（`name`、`description`、`html`、`windowProps`、`mcpServers`、`version`）。
   - `parse_app_html` 提取 JSON-LD 元数据、校验 `name`、移除元数据 `<script>` 得到干净 HTML；其他内容原样保留。
   - `native_app_import` 校验大小/名称，冲突时名称加 `_1` 后缀并重算 `uri = ui://apps/<name>`；`native_app_export` 复现 goose `to_html` 的元数据注入规则（`</head>` / `<head>` / 包裹）；`native_app_delete` 按名称定位文件后删除。

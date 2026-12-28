@@ -46,6 +46,7 @@
 - **FR-030**（2026-12-28 修订）：投递 claim 必须带租约：`claim_wake` 与 `claim_dispatch` 把 claim 记录在编排状态的内部租约簿记（id → claim 时间戳，不进入读模型载荷）；租约 `CLAIM_LEASE_SECS`（120 秒）内并发 claim 返回空，过期（或无时间戳的旧 claimed）且未超过最大尝试次数的 claim 可被重新认领并递增 attempts，超过上限则置 failed（dispatch 按既有逻辑同时标 outcome 并使任务失败）；`ack_wake`/`ack_dispatch` 只允许从 `claimed` 状态转移，进入 `delivered`/`queued`/`failed`/`query_only` 后任何 ack（含 `pending`）不得回退；UI 对 `orchestration_ack_dispatch("delivered")` 必须在 `conn.prompt` 被接受之后调用，prompt 失败不得标 delivered；`task_cancel` 成功后必须为 worker 线程持久化一条 `thread_interrupt` 消息（UI 以 `session/cancel` 中断其回合）。
 - **FR-031**（2026-12-28 修订）：委派调度 UI 不得无条件写 store：`DelegationDispatcher` 每次读取编排与线程后，仅当 `delegatedSessions`（子线程标题映射）、`delegationAsks`、`delegationGates` 的值与当前状态不同才调用 setter（值比较，非引用比较）；`orchestration://changed` 事件驱动刷新，轮询间隔降频为兜底（≥10 秒）；`mapDelegationAsks` 必须用 `dispatchId` 的 Map 索引避免 O(m×n)，输出顺序与语义保持不变。
 - **FR-032**（2026-12-28 修订）：`backend_runtime_ensure` 与 `backend_runtime_stop` 不得阻塞 Tauri 主线程：两者必须是异步命令，把启动/退避/停止等待等阻塞工作放到 `spawn_blocking`，保持现有的重启中单飞锁、退出检查、活动后端拒绝停止与 `backend://runtime` 事件语义，错误文案不变。
+- **FR-033**（2026-12-28 修订，补充 FR-012）：技能以整个目录为投影单位：`.siduo/library/skills/<name>/` 下的 `SKILL.md`、普通附属文件与子目录都进入计划与 manifest（按 `<name>/<相对路径>` 逐文件记录哈希），复制投影逐文件写入/更新/撤销；计划摘要包含全部文件；复制时遇到符号链接、junction、重解析点或超数量/超大小/越出技能目录的条目时跳过该技能/文件并给出原因，不跟随链接写入根外；撤销只删除 manifest 中哈希仍匹配的文件并清理因此变空的目录，用户新增或修改的附属文件保留并计数；junction 创建失败回退复制时同样复制完整目录。
 - **FR-003**：只配置内置后端、或 `MultiBackend` 关闭时，系统启动路径、sidecar 参数、进程列表、会话/工作区列表与现有行为一致；`backend_select` 的现有清空语义在单后端模式下保持。
 - **FR-004**：所有待审批请求、结构化提问、错误、用量与注意力项必须携带 `backendId` 与线程标识；审批只能回传给发起请求的连接；停止线程只取消该会话，停止父线程默认级联停止其委派子线程。
 - **FR-005**：能力判定、探针与 generation 必须按 `(backendId, generation)` 隔离；每个运行时实例必须有单调 `incarnation`/epoch，重连、重启后旧连接、旧探针与旧回执必须被 fencing 拒绝；功能门禁必须按后端握手声明与实际能力探测决定，不得按 `agentInfo.name` 硬编码；任何后端声明或探测到与 goose 扩展相同的方法时，对应入口必须可用。
@@ -87,6 +88,7 @@
 - **AC-039**（FR-030）：claim 后租约内重复 claim 返回空；租约过期后可重领且 attempts+1，超过最大尝试失败；终态后 ack(`pending`) 返回空且状态不回退；dispatch 的 delivered ack 位于 `conn.prompt` 接受之后（UI 测试断言顺序，prompt 失败不 delivered）；`task_cancel` 生成指向 worker 线程的 pending `thread_interrupt`，重复取消仍报错。
 - **AC-040**（FR-031）：两次读取得到相同的提示/门禁/子线程标题时第二次不触发 store 写入（值门控测试断言 setter 调用次数或状态引用不变）；内容变化时才写入；`mapDelegationAsks` 用含多个 message 与 dispatch 的夹具验证结果与线性查找一致；调度器轮询间隔 ≥10 秒且事件监听保留。
 - **AC-041**（FR-032）：`backend_runtime_ensure`/`backend_runtime_stop` 为 async command（`#[tauri::command(async)]` 或 async fn）并通过 `spawn_blocking` 执行阻塞部分；现有后端运行时测试全绿，活动后端停止拒绝与重启中拒绝的错误不变。
+- **AC-042**（FR-033）：技能目录含 `SKILL.md`、`references/a.md`、`scripts/run.ps1` 时，复制投影将三个文件全部写入且 manifest 记录三项哈希；修改 `references/a.md` 后撤销保留该文件并计入 retained_modified，其余未改动文件被删除且空目录被清理；目录内出现符号链接/junction 或超限文件时被跳过或拒绝且不向根外写入；junction 不可用回退复制同样写入全部文件。
 - **AC-001**（FR-001）：两个后端各开一个线程并行流式生成，输出与审批互不干扰；停止其中一个运行时或线程后，另一个继续正常完成；每运行时端口与票据不同。
 - **AC-002**（FR-002）：新建线程可选择任一已确认后端；通过独立“设为默认后端”操作改为外部后端后新建线程默认使用它且当前线程状态不被清空；重启后线程索引恢复 `threadId → (backendId, acpSessionId, workspaceScope, hostId)` 且不串号。
 - **AC-028**（FR-020）：在输入框下拉选择另一个后端后，`backend_select` 被调用、当前连接切到目标后端、其他后端线程的运行时保留；选择与当前相同的后端时不产生任何 `backend_select` / `backend_set_default` 调用；设置页“设为默认后端”只写盘、不产生 `backend_select`。

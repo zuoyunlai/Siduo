@@ -16,6 +16,8 @@ export interface HostSchedule {
   createdAt: number;
   lastRunAt?: number | null;
   lastRunDay?: string | null;
+  claimId?: string | null;
+  claimedAt?: number | null;
 }
 
 export interface SavedHostSchedule {
@@ -70,6 +72,28 @@ export async function setHostSchedulePaused(
 
 export async function runHostScheduleNow(id: string): Promise<HostSchedule> {
   return invoke<HostSchedule>("host_schedule_run_now", { id });
+}
+
+/**
+ * Commits a successful run for the claim that triggered it, advancing the run
+ * markers. Returns false when the claim was already superseded or expired.
+ */
+export async function confirmHostScheduleRun(
+  id: string,
+  claimId: string,
+): Promise<boolean> {
+  return invoke<boolean>("host_schedule_confirm_run", { id, claimId });
+}
+
+/**
+ * Drops a failed run's claim without advancing run markers so the next tick
+ * retries. Returns false when the claim was already superseded or expired.
+ */
+export async function releaseHostScheduleRun(
+  id: string,
+  claimId: string,
+): Promise<boolean> {
+  return invoke<boolean>("host_schedule_release_run", { id, claimId });
 }
 
 export function describeHostScheduleKind(

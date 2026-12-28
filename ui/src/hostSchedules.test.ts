@@ -11,10 +11,12 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import {
+  confirmHostScheduleRun,
   deleteHostSchedule,
   describeHostScheduleKind,
   hostSchedulesAvailable,
   listHostSchedules,
+  releaseHostScheduleRun,
   runDueHostSchedule,
   runHostScheduleNow,
   saveHostSchedule,
@@ -34,6 +36,8 @@ const plan: HostSchedule = {
   createdAt: 1_000,
   lastRunAt: null,
   lastRunDay: null,
+  claimId: null,
+  claimedAt: null,
 };
 
 describe("host schedule wrappers", () => {
@@ -56,7 +60,9 @@ describe("host schedule wrappers", () => {
       if (command === "host_schedule_list") return [plan];
       if (command === "host_schedule_save") return { id: "daily-check", message: "ok" };
       if (command === "host_schedule_delete") return true;
-      if (command === "host_schedule_run_now") return plan;
+      if (command === "host_schedule_run_now") return { ...plan, claimId: "claim-1", claimedAt: 1_300 };
+      if (command === "host_schedule_confirm_run") return true;
+      if (command === "host_schedule_release_run") return true;
       return undefined;
     });
 
@@ -83,7 +89,28 @@ describe("host schedule wrappers", () => {
       id: "daily-check",
       paused: true,
     });
-    await expect(runHostScheduleNow("daily-check")).resolves.toEqual(plan);
+    await expect(runHostScheduleNow("daily-check")).resolves.toEqual({
+      ...plan,
+      claimId: "claim-1",
+      claimedAt: 1_300,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("host_schedule_run_now", {
+      id: "daily-check",
+    });
+    await expect(
+      confirmHostScheduleRun("daily-check", "claim-1"),
+    ).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("host_schedule_confirm_run", {
+      id: "daily-check",
+      claimId: "claim-1",
+    });
+    await expect(
+      releaseHostScheduleRun("daily-check", "claim-1"),
+    ).resolves.toBe(true);
+    expect(invokeMock).toHaveBeenCalledWith("host_schedule_release_run", {
+      id: "daily-check",
+      claimId: "claim-1",
+    });
   });
 
   it("describes both cadence kinds", () => {

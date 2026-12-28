@@ -10,7 +10,7 @@ import { errorMessage } from "../errors";
 import {
   createNativeSkill,
   deleteNativeSkill,
-  exportNativeSkill,
+  exportNativeSkillWithFiles,
   importNativeSkills,
   listNativeSkills,
   nativeSkillScope,
@@ -18,18 +18,24 @@ import {
 } from "../nativeSkills";
 import { listGooseSkillLayers } from "../gooseSkills";
 import type { GooseApp } from "../apps";
+import type { RecipeEntry } from "../recipes";
 import {
   deleteNativeApp,
   exportNativeApp,
+  gooseAppToHtml,
+  hostAppsMigrated,
   hostAppsAvailable,
   importNativeApp,
   listNativeApps,
+  markHostAppsMigrated,
   mergeHostAndGooseApps,
 } from "../nativeApps";
 import {
   deleteHostRecipe,
+  hostRecipesMigrated,
   hostRecipesAvailable,
   listHostRecipes,
+  markHostRecipesMigrated,
   mergeHostAndGooseRecipes,
   parseRecipeHost,
   recipeToYamlHost,
@@ -94,6 +100,81 @@ interface CatalogDeps {
 
 export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogKey> {
   const { ensureConnection, gooseAction, gooseOptional, get, set } = deps;
+
+  // The Host library is the single canonical catalog once available. The
+  // first catalog call copies legacy goose entries into Host; on failure the
+  // call falls back to the merged view and the marker stays unset so the next
+  // call retries. A single in-flight attempt avoids duplicate imports.
+  let recipeMigration: Promise<boolean> | null = null;
+  let appMigration: Promise<boolean> | null = null;
+
+  async function readGooseRecipes(): Promise<RecipeEntry[]> {
+    const conn = await ensureConnection();
+    if (!conn.listRecipes) return [];
+    return gooseOptional<RecipeEntry[]>("recipes", [], () => conn.listRecipes!());
+  }
+
+  async function migrateRecipesToHost(): Promise<boolean> {
+    try {
+      const gooseRecipes = await readGooseRecipes();
+      const known = new Set((await listHostRecipes()).map((entry) => entry.id));
+      for (const entry of gooseRecipes) {
+        if (known.has(entry.id)) continue;
+        // host_recipe_save only accepts an explicit id for an existing file,
+        // so goose-only recipes are created without one (id from the title).
+        const saved = await saveHostRecipe(entry.recipe);
+        known.add(saved?.id ?? entry.id);
+      }
+      markHostRecipesMigrated();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function ensureRecipesMigration(): Promise<boolean> {
+    if (hostRecipesMigrated()) return true;
+    recipeMigration ??= migrateRecipesToHost().finally(() => {
+      recipeMigration = null;
+    });
+    return recipeMigration;
+  }
+
+  async function readGooseApps(): Promise<GooseApp[]> {
+    const conn = await ensureConnection();
+    if (!conn.listApps) return [];
+    return gooseOptional<GooseApp[]>("apps", [], () => conn.listApps!());
+  }
+
+  async function migrateAppsToHost(): Promise<boolean> {
+    try {
+      const gooseApps = await readGooseApps();
+      const known = new Set(
+        (await listNativeApps()).map((app) => app.name.toLowerCase()),
+      );
+      for (const app of gooseApps) {
+        const key = app.name.toLowerCase();
+        if (known.has(key)) continue;
+        const html = gooseAppToHtml(app);
+        if (html === null) continue;
+        const imported = await importNativeApp(html);
+        known.add(imported.name.toLowerCase());
+      }
+      markHostAppsMigrated();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function ensureAppsMigration(): Promise<boolean> {
+    if (hostAppsMigrated()) return true;
+    appMigration ??= migrateAppsToHost().finally(() => {
+      appMigration = null;
+    });
+    return appMigration;
+  }
+
   return {
     async listSchedules() {
       const conn = await ensureConnection();
@@ -177,13 +258,16 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async listRecipes() {
       if (hostRecipesAvailable()) {
+        const migrated = await ensureRecipesMigration();
         const hostRecipes = await listHostRecipes();
+        if (migrated) {
+          return hostRecipes.map((entry) => ({ ...entry, hostManaged: true }));
+        }
+        // Migration failed: keep goose entries visible for this call and
+        // retry on the next one.
         const collectGoose = async () => {
           try {
-            const conn = await ensureConnection();
-            return conn.listRecipes
-              ? await gooseOptional("recipes", [], () => conn.listRecipes!())
-              : [];
+            return await readGooseRecipes();
           } catch {
             // The Host library stays usable without a live backend connection.
             return [];
@@ -200,13 +284,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async saveRecipe(recipe, id) {
       if (hostRecipesAvailable()) {
-        const conn = await ensureConnection();
-        if (conn.saveRecipe) {
-          const saved = await gooseAction("recipes", "配方", () =>
-            conn.saveRecipe!(recipe, id),
-          );
-          return saved.id;
-        }
+        await ensureRecipesMigration();
         const saved = await saveHostRecipe(recipe, id);
         return saved.id;
       }
@@ -262,8 +340,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async deleteRecipe(id) {
       if (hostRecipesAvailable()) {
+        await ensureRecipesMigration();
         const deleted = await deleteHostRecipe(id);
         if (deleted) return;
+        throw new Error(`配方 “${id}” 不存在`);
       }
       const conn = await ensureConnection();
       if (!conn.deleteRecipe) {
@@ -398,8 +478,9 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async exportSkill(entry) {
-      if (await nativeSkillScope(get().workspace)) {
-        return exportNativeSkill(entry);
+      const workspace = get().workspace;
+      if (await nativeSkillScope(workspace)) {
+        return exportNativeSkillWithFiles(workspace, entry);
       }
       const conn = await ensureConnection();
       if (!conn.exportSkill) {
@@ -425,13 +506,16 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async listApps() {
       if (hostAppsAvailable()) {
+        const migrated = await ensureAppsMigration();
         const hostApps = await listNativeApps();
+        if (migrated) {
+          return hostApps.map((app) => ({ ...app, hostManaged: true }));
+        }
+        // Migration failed: keep goose entries visible for this call and
+        // retry on the next one.
         const collectGoose = async (): Promise<GooseApp[]> => {
           try {
-            const conn = await ensureConnection();
-            return conn.listApps
-              ? await gooseOptional("apps", [], () => conn.listApps!())
-              : [];
+            return await readGooseApps();
           } catch {
             // The Host library stays usable without a live backend connection.
             return [];
@@ -448,6 +532,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async importApp(html) {
       if (hostAppsAvailable()) {
+        await ensureAppsMigration();
         const result = await importNativeApp(html);
         return result.name;
       }
@@ -463,8 +548,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async exportApp(name) {
       if (hostAppsAvailable()) {
+        await ensureAppsMigration();
         const html = await exportNativeApp(name);
         if (html !== null) return html;
+        throw new Error(`应用 “${name}” 不存在`);
       }
       const conn = await ensureConnection();
       if (!conn.exportApp) {
@@ -475,8 +562,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async deleteApp(name) {
       if (hostAppsAvailable()) {
+        await ensureAppsMigration();
         const deleted = await deleteNativeApp(name);
         if (deleted) return;
+        throw new Error(`应用 “${name}” 不存在`);
       }
       const conn = await ensureConnection();
       if (!conn.deleteApp) {

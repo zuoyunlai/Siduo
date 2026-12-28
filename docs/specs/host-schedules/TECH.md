@@ -9,6 +9,11 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 5（FR-006 认领租约与执行确认）
+
+- `apps/desktop/src-tauri/src/native_schedules.rs`：`HostSchedule` 增加 `claimId`/`claimedAt`（serde 缺省、可选序列化）；`collect_due` 与 `run_now` 在同一事务内完成到期判定 + 认领（含 120s 租约过期重领）；新增 `host_schedule_confirm_run`/`host_schedule_release_run` 命令并注册到 `main.rs`/`build.rs`/`capabilities`；`run_now` 以事件派发认领结果。
+- `ui/src/app/useHostScheduleListener.ts`/`ui/src/hostSchedules.ts`：执行成功调 `confirm_run`，失败调 `release_run` 并显示错误；`run_now` 返回的计划经 `host-schedule-due` 事件进入同一执行路径。
+
 - 新增 `apps/desktop/src-tauri/src/native_schedules.rs`：
   - 存储 `data_root()/host-schedules.json`，`HostScheduleFile { version: 1, schedules: Vec<HostSchedule> }`，经 `persist::with_locked_file`（上限 1 MiB，损坏前缀 `host-schedules`）。
   - 校验：名称/提示词非空且无控制字符；interval 分钟数 5–10080；daily `HH:MM` 正则与数值双校验。

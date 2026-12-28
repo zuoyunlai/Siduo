@@ -21,6 +21,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 5（FR-033 技能目录投影）
+
+- `apps/desktop/src-tauri/src/library.rs`：技能目录枚举（`SKILL.md` + 普通附属文件/子目录，限制单文件/总大小/文件数/深度，跳过 symlink/junction/重解析点）；`plan_update_with_options`/`apply_plan_with_options`/`remove_skill` 按 manifest 逐文件哈希规划、写入、撤销与空目录清理；junction 不可用时回退复制完整目录。测试覆盖附属文件全量投影、撤销保留修改文件、链接与上限拒绝。
+
 ### 2026-12-28 批次 4（FR-031、FR-032）
 
 - `ui/src/components/DelegationDispatcher.tsx`：轮询间隔降为 10s，保留 `orchestration://changed` 事件刷新；每次读取后用值比较（`delegatedSessions` 键值、`delegationAsks`/`delegationGates` 结构相等）决定是否调用 setter；`mapDelegationAsks` 改用 `Map<dispatchId, dispatch>` 索引（`ui/src/delegationRuntime.ts`）。

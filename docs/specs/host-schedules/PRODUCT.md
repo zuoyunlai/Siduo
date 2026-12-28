@@ -31,6 +31,8 @@ goose 定时计划绑定 goose 私有 RPC 且只能由内置 goose 调度执行�
 - **FR-004**：Rust 在应用启动时拉起 30 秒间隔的后台线程，调用 collect-due 并把到期计划经 `host-schedule-due` 事件发给前端；线程错误只记日志不打断循环；命令注册进 `main.rs`/`build.rs`/`capabilities/default.json`。
 - **FR-005**：前端监听 `host-schedule-due`，对每条计划按 `backendId`（缺省为当前活动后端）新建会话并把 `prompt` 作为用户消息发送；执行失败记录到页面可见的错误状态，不静默吞掉；ScheduleSettings 在桌面版合并展示 goose 与 Host 计划，Host 条目带「Host」标记，能力 `off` 时「开始执行」等 goose 专属入口隐藏而 Host 管理入口可用。
 
+- **FR-006**（2026-12-28 修订，取代 FR-003/FR-004/FR-005 的 claim 语义）：到期判定与认领必须在同一持久化锁事务内完成：`host_schedule_collect_due` 在一次读取中筛出到期且未被认领（或认领租约 `CLAIM_LEASE_SECS = 120` 秒已过期）的计划，写入 `claimId`/`claimedAt` 并返回；同一到期周期内并发调用的 `collect_due`/`run_now` 不得重复认领；认领只占位、不推进 `lastRunAt`/`lastRunDay`。执行成功后 UI 调 `host_schedule_confirm_run(id, claimId)` 在同一事务中提交 `lastRunAt`（及 daily 的 `lastRunDay`）并清除认领；执行失败调 `host_schedule_release_run(id, claimId)` 清除认领且不推进标记，使下一个 tick 可重试；claimId 不匹配/已被取代的确认或释放返回 `false` 且不改状态。`host_schedule_run_now` 同样以 claim 占位并立即经 `host-schedule-due` 事件派发（claim 不匹配/不存在报错）；暂停计划不改已有认领的结算。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：Rust 测试保存/读取往返字段一致；名称/提示词为空、含控制字符、interval 越界（4 或 10081）、daily 时间非法（24:00）被拒绝；损坏 JSON 走 persist 备份路径。
@@ -38,6 +40,8 @@ goose 定时计划绑定 goose 私有 RPC 且只能由内置 goose 调度执行�
 - **AC-003**（FR-003）：Rust 测试——interval 计划在 `now ≥ createdAt + minutes` 到期、claim 后不再到期；daily 计划跨天到期、同天二次收集不到；paused 不到期；run_now 立即 claim。
 - **AC-004**（FR-004）：代码审查确认 setup 拉起线程且循环内错误被日志吞掉；命令已注册（capabilities 同步检查作为门禁）。
 - **AC-005**（FR-005）：UI 单测——监听到事件后按 backendId 调 newSession 并发送 prompt；执行失败在页面显示错误；能力 `off` 时 Host 计划管理可用、goose 条目隐藏专属操作；合并列表 Host 条目带标记。
+
+- **AC-006**（FR-006）：并发两次 `collect_due` 只有一次拿到同一计划；`run_now` 与 `collect_due` 并发不重复认领；claim 后未确认前 `lastRunAt`/`lastRunDay` 不变，确认后推进且同周期不再 due；`release_run` 后不推进标记且下一 tick 可重认领；claim 租约过期后可重领且旧 claimId 的 confirm/release 返回 `false`；UI 单测：监听器执行成功后调用 `confirm_run`，失败（含跨工作区错误）调用 `release_run` 并把错误写入可见状态；`run_now` 返回的计划经事件由同一监听器执行。
 
 ## 成功标准
 

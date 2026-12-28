@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-skill-supporting-files"
+description = "Enables the native_skill_supporting_files command without any pre-configured scope."
+commands.allow = ["native_skill_supporting_files"]
+
+[[permission]]
+identifier = "deny-native-skill-supporting-files"
+description = "Denies the native_skill_supporting_files command without any pre-configured scope."
+commands.deny = ["native_skill_supporting_files"]

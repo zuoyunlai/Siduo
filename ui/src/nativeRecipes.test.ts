@@ -12,12 +12,15 @@ vi.mock("@tauri-apps/api/core", () => ({
 
 import {
   deleteHostRecipe,
+  hostRecipesMigrated,
   hostRecipesAvailable,
   listHostRecipes,
+  markHostRecipesMigrated,
   mergeHostAndGooseRecipes,
   parseRecipeHost,
   recipeToYamlHost,
   recipesPageDisabled,
+  resetHostRecipesMigration,
   saveHostRecipe,
 } from "./nativeRecipes";
 import type { RecipeEntry } from "./recipes";
@@ -37,6 +40,7 @@ describe("host recipe wrappers", () => {
   afterEach(() => {
     invokeMock.mockReset();
     tauriRef.current = true;
+    localStorage.clear();
   });
 
   it("reports Host availability and gates the page honestly", () => {
@@ -70,7 +74,7 @@ describe("host recipe wrappers", () => {
     await expect(parseRecipeHost("title: Code Review\n")).resolves.toBe(hostEntry.recipe);
   });
 
-  it("preserves false results so callers can fall back to goose", async () => {
+  it("preserves false results so callers can report the miss", async () => {
     invokeMock.mockResolvedValueOnce(false);
     await expect(deleteHostRecipe("ghost")).resolves.toBe(false);
   });
@@ -86,5 +90,17 @@ describe("host recipe wrappers", () => {
     expect(merged.map((entry) => entry.id)).toEqual(["code-review", "goose-only"]);
     expect(merged[0].hostManaged).toBe(true);
     expect(merged[1].hostManaged).toBeUndefined();
+  });
+
+  it("persists, resets and reads the versioned recipe migration marker", () => {
+    resetHostRecipesMigration();
+    expect(hostRecipesMigrated()).toBe(false);
+    markHostRecipesMigrated();
+    expect(localStorage.getItem("siduo.hostRecipeMigration")).toContain(
+      '"version":1',
+    );
+    expect(hostRecipesMigrated()).toBe(true);
+    resetHostRecipesMigration();
+    expect(hostRecipesMigrated()).toBe(false);
   });
 });

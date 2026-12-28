@@ -14,6 +14,12 @@ use std::path::{Path, PathBuf};
 const MAX_SKILL_BYTES: usize = 1024 * 1024;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_DESCRIPTION_CHARS: usize = 2048;
+/// Supporting-file caps (FR-010): bounded listing/export/import so a skill
+/// directory cannot be used to read or write unbounded data.
+const MAX_SUPPORTING_FILES: usize = 200;
+const MAX_SUPPORTING_FILE_BYTES: usize = 1024 * 1024;
+const MAX_SUPPORTING_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SUPPORTING_DEPTH: usize = 8;
 const SKILL_FILE: &str = "SKILL.md";
 const CLAUDE_CODE_PRESET: &str = "claude-code";
 const CODEX_PRESET: &str = "codex";
@@ -105,6 +111,25 @@ struct NativeSkillExport {
     content: String,
     #[serde(default)]
     properties: Option<Map<String, Value>>,
+    #[serde(default, rename = "supportingFiles")]
+    supporting_files: Vec<NativeSkillSupportingFile>,
+}
+
+/// One supporting file carried by the version 1 export/import JSON and by the
+/// `native_skill_supporting_files` read command.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSkillSupportingFile {
+    pub path: String,
+    #[serde(default)]
+    pub content: String,
+}
+
+#[derive(Clone, Debug)]
+struct SupportingFileRef {
+    relative: String,
+    path: PathBuf,
+    size: u64,
 }
 
 fn default_export_type() -> String {
@@ -134,6 +159,22 @@ fn is_regular_file(path: &Path) -> bool {
     fs::symlink_metadata(path)
         .map(|metadata| metadata.is_file() && !is_reparse_metadata(&metadata))
         .unwrap_or(false)
+}
+
+/// True for an ordinary directory or a directory reparse point (junction /
+/// directory symlink). `FileType::is_dir` is false for link metadata on
+/// Windows, so the directory attribute is checked explicitly before removing
+/// a link entry.
+#[cfg(windows)]
+fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+    metadata.is_dir() || metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0
+}
+
+#[cfg(not(windows))]
+fn is_directory_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.is_dir()
 }
 
 fn existing_root(base: &Path, relative: &str) -> Result<Option<PathBuf>, String> {
@@ -266,6 +307,127 @@ fn parse_frontmatter(raw: &str, dir_name: &str) -> (String, String, String, Map<
     )
 }
 
+/// Walks the supporting files of a skill directory recursively without
+/// following symlinks/junctions/reparse points. `strict` (used by export)
+/// turns unsupported entries, overflow and depth overruns into readable
+/// errors; the bounded listing mode skips links and truncates at the cap.
+fn walk_supporting_files(
+    dir: &Path,
+    prefix: &str,
+    depth: usize,
+    strict: bool,
+    out: &mut Vec<SupportingFileRef>,
+) -> Result<(), String> {
+    let read_dir = match fs::read_dir(dir) {
+        Ok(read_dir) => read_dir,
+        Err(error) if !strict && error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("无法读取技能目录：{error}")),
+    };
+    let mut entries: Vec<fs::DirEntry> = read_dir
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| format!("无法读取技能目录：{error}"))?;
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let relative = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        if is_reparse_metadata(&metadata) {
+            if strict {
+                return Err(format!("技能目录包含符号链接或 junction：{relative}"));
+            }
+            continue;
+        }
+        if metadata.is_dir() {
+            if depth + 1 > MAX_SUPPORTING_DEPTH {
+                if strict {
+                    return Err(format!("技能目录深度超过上限（{MAX_SUPPORTING_DEPTH} 层）"));
+                }
+                continue;
+            }
+            walk_supporting_files(&path, &relative, depth + 1, strict, out)?;
+            continue;
+        }
+        if !metadata.is_file() {
+            continue;
+        }
+        if relative.eq_ignore_ascii_case(SKILL_FILE) {
+            continue;
+        }
+        if out.len() >= MAX_SUPPORTING_FILES {
+            if strict {
+                return Err(format!(
+                    "技能附属文件数量超过上限（{MAX_SUPPORTING_FILES} 个）"
+                ));
+            }
+            break;
+        }
+        out.push(SupportingFileRef {
+            relative,
+            path,
+            size: metadata.len(),
+        });
+    }
+    Ok(())
+}
+
+/// Bounded, sorted relative paths of a skill's supporting files (listing).
+fn collect_supporting_paths(dir: &Path) -> Vec<String> {
+    let mut refs = Vec::new();
+    let _ = walk_supporting_files(dir, "", 0, false, &mut refs);
+    let mut paths: Vec<String> = refs.into_iter().map(|file| file.relative).collect();
+    paths.sort();
+    paths
+}
+
+/// Reads every supporting file as UTF-8 text for export. Rejects links,
+/// non-UTF-8 files and anything over the count/size caps with a readable
+/// reason so a partial export can never silently drop files (FR-010).
+fn read_supporting_contents(dir: &Path) -> Result<Vec<NativeSkillSupportingFile>, String> {
+    let mut refs = Vec::new();
+    walk_supporting_files(dir, "", 0, true, &mut refs)?;
+    refs.sort_by(|left, right| left.relative.cmp(&right.relative));
+    let mut total = 0usize;
+    let mut out = Vec::with_capacity(refs.len());
+    for file in refs {
+        if file.size > MAX_SUPPORTING_FILE_BYTES as u64 {
+            return Err(format!("技能附属文件超过 1 MB 上限：{}", file.relative));
+        }
+        total = total
+            .checked_add(file.size as usize)
+            .ok_or_else(|| "技能附属文件总大小超过上限".to_string())?;
+        if total > MAX_SUPPORTING_TOTAL_BYTES {
+            return Err(format!(
+                "技能附属文件总大小超过 {} MB 上限",
+                MAX_SUPPORTING_TOTAL_BYTES / (1024 * 1024)
+            ));
+        }
+        let bytes = match crate::fsutil::read_capped(&file.path, MAX_SUPPORTING_FILE_BYTES) {
+            Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+            Ok(crate::fsutil::CappedRead::TooLarge) => {
+                return Err(format!("技能附属文件超过 1 MB 上限：{}", file.relative))
+            }
+            Ok(crate::fsutil::CappedRead::Missing) => {
+                return Err(format!("技能附属文件不存在：{}", file.relative))
+            }
+            Err(error) => return Err(format!("无法读取技能附属文件：{error}")),
+        };
+        let content = String::from_utf8(bytes)
+            .map_err(|_| format!("技能附属文件不是有效的 UTF-8 文本：{}", file.relative))?;
+        out.push(NativeSkillSupportingFile {
+            path: file.relative,
+            content,
+        });
+    }
+    Ok(out)
+}
+
 fn read_entry(dir: &Path, global: bool) -> Option<NativeSkillEntry> {
     let dir_name = dir.file_name()?.to_string_lossy().into_owned();
     let skill_md = dir.join(SKILL_FILE);
@@ -283,6 +445,7 @@ fn read_entry(dir: &Path, global: bool) -> Option<NativeSkillEntry> {
     let raw = String::from_utf8(bytes).ok()?;
     let (name, description, content, properties) = parse_frontmatter(&raw, &dir_name);
     let canonical_dir = dir.canonicalize().ok()?;
+    let supporting_files = collect_supporting_paths(&canonical_dir);
     Some(NativeSkillEntry {
         kind: "skill".to_string(),
         name,
@@ -291,7 +454,7 @@ fn read_entry(dir: &Path, global: bool) -> Option<NativeSkillEntry> {
         path: canonical_dir.to_string_lossy().into_owned(),
         global,
         writable: true,
-        supporting_files: Vec::new(),
+        supporting_files,
         properties,
     })
 }
@@ -468,9 +631,33 @@ fn create_at(
     properties: Option<Map<String, Value>>,
     allow_suffix: bool,
 ) -> Result<NativeSkillEntry, String> {
+    create_at_with_supporting(
+        root,
+        global,
+        raw_name,
+        raw_description,
+        raw_content,
+        properties,
+        Vec::new(),
+        allow_suffix,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_at_with_supporting(
+    root: &Path,
+    global: bool,
+    raw_name: &str,
+    raw_description: &str,
+    raw_content: &str,
+    properties: Option<Map<String, Value>>,
+    supporting_files: Vec<NativeSkillSupportingFile>,
+    allow_suffix: bool,
+) -> Result<NativeSkillEntry, String> {
     let name = validate_text("名称", raw_name, MAX_NAME_CHARS)?;
     let description = validate_text("描述", raw_description, MAX_DESCRIPTION_CHARS)?;
     let content = validate_content(raw_content)?;
+    let supporting_files = validate_export_supporting_files(&supporting_files)?;
     let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
     let empty = Map::new();
     let mut final_name = name.clone();
@@ -483,14 +670,21 @@ fn create_at(
                 return Err("技能目录是符号链接或 junction".to_string());
             }
             fs::create_dir(&dir).map_err(|error| format!("无法创建技能目录：{error}"))?;
-            let result = write_skill(
-                &dir,
-                global,
-                &final_name,
-                &description,
-                &content,
-                properties.as_ref().unwrap_or(&empty),
-            );
+            let result = (|| -> Result<NativeSkillEntry, String> {
+                let text = render_markdown(
+                    &final_name,
+                    &description,
+                    &content,
+                    properties.as_ref().unwrap_or(&empty),
+                )?;
+                crate::fsutil::atomic_write(&dir.join(SKILL_FILE), text.as_bytes())
+                    .map_err(|error| format!("无法写入技能：{error}"))?;
+                write_supporting_files(&dir, &supporting_files)?;
+                let mut entry =
+                    read_entry(&dir, global).ok_or_else(|| "写入后无法读取技能".to_string())?;
+                entry.writable = true;
+                Ok(entry)
+            })();
             if result.is_err() {
                 let _ = fs::remove_dir_all(&dir);
             }
@@ -506,6 +700,152 @@ fn create_at(
             format!("{name}-imported-{suffix}")
         };
     }
+}
+
+/// Validates and normalizes a supporting-file relative path from an import
+/// JSON: `/`-separated, relative, no `..`, `.`, empty segments, control
+/// characters, absolute paths/drive prefixes, Windows-unsafe names or
+/// reserved device names.
+fn validate_supporting_path(raw: &str) -> Result<String, String> {
+    if raw.is_empty() {
+        return Err("技能附属文件路径不能为空".to_string());
+    }
+    if raw.chars().any(char::is_control) {
+        return Err("技能附属文件路径不能包含控制字符".to_string());
+    }
+    if raw.len() > 512 {
+        return Err("技能附属文件路径过长".to_string());
+    }
+    let normalized = raw.replace('\\', "/");
+    if normalized.starts_with('/') || normalized.contains(':') || Path::new(raw).is_absolute() {
+        return Err(format!("技能附属文件路径不能是绝对路径：{raw}"));
+    }
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("技能附属文件路径不能包含 . 或 ..：{raw}"));
+        }
+        if part
+            .chars()
+            .any(|ch| matches!(ch, '<' | '>' | '"' | '|' | '?' | '*' | ':') || ch.is_control())
+            || part.ends_with('.')
+            || part.ends_with(' ')
+        {
+            return Err(format!("技能附属文件路径不合法：{raw}"));
+        }
+        let stem = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+        let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+            || (stem.len() == 4
+                && (stem.starts_with("COM") || stem.starts_with("LPT"))
+                && stem.as_bytes()[3].is_ascii_digit());
+        if reserved {
+            return Err(format!("技能附属文件路径是 Windows 保留名：{raw}"));
+        }
+        parts.push(part.to_string());
+    }
+    let path = parts.join("/");
+    if path.eq_ignore_ascii_case(SKILL_FILE) {
+        return Err("技能附属文件路径不能覆盖 SKILL.md".to_string());
+    }
+    Ok(path)
+}
+
+fn validate_export_supporting_files(
+    files: &[NativeSkillSupportingFile],
+) -> Result<Vec<NativeSkillSupportingFile>, String> {
+    if files.len() > MAX_SUPPORTING_FILES {
+        return Err(format!(
+            "技能附属文件数量超过上限（{MAX_SUPPORTING_FILES} 个）"
+        ));
+    }
+    let mut total = 0usize;
+    let mut seen = std::collections::HashSet::new();
+    let mut validated = Vec::with_capacity(files.len());
+    for file in files {
+        let path = validate_supporting_path(&file.path)?;
+        if !seen.insert(path.to_lowercase()) {
+            return Err(format!("技能附属文件路径重复：{path}"));
+        }
+        if file.content.len() > MAX_SUPPORTING_FILE_BYTES {
+            return Err(format!("技能附属文件超过 1 MB 上限：{path}"));
+        }
+        total = total
+            .checked_add(file.content.len())
+            .ok_or_else(|| "技能附属文件总大小超过上限".to_string())?;
+        if total > MAX_SUPPORTING_TOTAL_BYTES {
+            return Err(format!(
+                "技能附属文件总大小超过 {} MB 上限",
+                MAX_SUPPORTING_TOTAL_BYTES / (1024 * 1024)
+            ));
+        }
+        validated.push(NativeSkillSupportingFile {
+            path,
+            content: file.content.clone(),
+        });
+    }
+    Ok(validated)
+}
+
+/// Rebuilds supporting files inside an already validated, freshly created
+/// skill directory. Each intermediate component is checked for links before
+/// writing, and the final parent must stay canonicalized inside `dir`.
+fn write_supporting_files(dir: &Path, files: &[NativeSkillSupportingFile]) -> Result<(), String> {
+    if files.is_empty() {
+        return Ok(());
+    }
+    let canonical_root = dir.canonicalize().map_err(|error| error.to_string())?;
+    for file in files {
+        let parts: Vec<&str> = file.path.split('/').collect();
+        let mut current = canonical_root.clone();
+        for (index, part) in parts.iter().enumerate() {
+            let next = current.join(part);
+            if index == parts.len() - 1 {
+                if let Ok(metadata) = fs::symlink_metadata(&next) {
+                    if is_reparse_metadata(&metadata) {
+                        return Err(format!(
+                            "技能附属文件路径包含符号链接或 junction：{}",
+                            file.path
+                        ));
+                    }
+                    if metadata.is_dir() {
+                        return Err(format!("技能附属文件路径指向文件夹：{}", file.path));
+                    }
+                }
+                let canonical_parent = current
+                    .canonicalize()
+                    .map_err(|error| format!("无法写入技能附属文件：{error}"))?;
+                if !canonical_parent.starts_with(&canonical_root) {
+                    return Err("技能附属文件逃出了技能目录".to_string());
+                }
+                crate::fsutil::atomic_write(&next, file.content.as_bytes())
+                    .map_err(|error| format!("无法写入技能附属文件：{error}"))?;
+            } else {
+                match fs::symlink_metadata(&next) {
+                    Ok(metadata) => {
+                        if is_reparse_metadata(&metadata) {
+                            return Err(format!(
+                                "技能附属文件路径包含符号链接或 junction：{}",
+                                file.path
+                            ));
+                        }
+                        if !metadata.is_dir() {
+                            return Err(format!("技能附属文件路径冲突：{}", file.path));
+                        }
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        fs::create_dir(&next)
+                            .map_err(|error| format!("无法创建技能附属目录：{error}"))?;
+                    }
+                    Err(error) => return Err(format!("无法读取技能附属目录：{error}")),
+                }
+                current = next.canonicalize().map_err(|error| error.to_string())?;
+                if !current.starts_with(&canonical_root) {
+                    return Err("技能附属文件逃出了技能目录".to_string());
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn resolve_skill_dir(root: &Path, path: &Path) -> Result<PathBuf, String> {
@@ -549,7 +889,32 @@ fn update_at(
 
 fn delete_at(root: &Path, path: &Path) -> Result<(), String> {
     let dir = resolve_skill_dir(root, path)?;
-    fs::remove_dir_all(&dir).map_err(|error| format!("无法删除技能目录：{error}"))
+    remove_skill_tree_no_follow(&dir)
+}
+
+/// Deletes a skill directory tree without ever following symlinks, junctions
+/// or reparse points: link entries are removed themselves (the link target is
+/// left untouched) and ordinary children are removed bottom-up.
+fn remove_skill_tree_no_follow(dir: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|error| format!("无法删除技能目录：{error}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("无法删除技能目录：{error}"))?;
+        let path = entry.path();
+        let metadata =
+            fs::symlink_metadata(&path).map_err(|error| format!("无法删除技能目录：{error}"))?;
+        if is_reparse_metadata(&metadata) {
+            if is_directory_metadata(&metadata) {
+                fs::remove_dir(&path).map_err(|error| format!("无法删除技能目录：{error}"))?;
+            } else {
+                fs::remove_file(&path).map_err(|error| format!("无法删除技能目录：{error}"))?;
+            }
+        } else if metadata.is_dir() {
+            remove_skill_tree_no_follow(&path)?;
+        } else {
+            fs::remove_file(&path).map_err(|error| format!("无法删除技能目录：{error}"))?;
+        }
+    }
+    fs::remove_dir(dir).map_err(|error| format!("无法删除技能目录：{error}"))
 }
 
 #[tauri::command]
@@ -666,6 +1031,28 @@ pub fn native_skill_delete(
 }
 
 #[tauri::command]
+pub fn native_skill_supporting_files(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+    path: String,
+    global: bool,
+) -> Result<Vec<NativeSkillSupportingFile>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let root = if global {
+        existing_global_root(preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    } else {
+        crate::workspace_trust::require_trusted(&state.home, &workspace, "导出 Claude 技能")?;
+        existing_project_root(&workspace, preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    };
+    let dir = resolve_skill_dir(&root, Path::new(&path))?;
+    read_supporting_contents(&dir)
+}
+
+#[tauri::command]
 pub fn native_skill_import(
     state: tauri::State<'_, BackendState>,
     workspace: String,
@@ -677,27 +1064,33 @@ pub fn native_skill_import(
     let Some(preset) = active_host_preset(&state)? else {
         return Err("当前后端没有原生技能目录".to_string());
     };
-    let parsed: NativeSkillExport =
-        serde_json::from_str(&data).map_err(|error| format!("无效的技能 JSON：{error}"))?;
-    if parsed.version != Some(1) {
-        return Err("不支持的技能导出格式版本".to_string());
-    }
-    if parsed.kind != "skill" {
-        return Err("只支持导入技能类型的 JSON".to_string());
-    }
     let root = if global {
         global_root(preset)?
     } else {
         crate::workspace_trust::require_trusted(&state.home, &workspace, "导入 Claude 技能")?;
         project_root(&workspace, preset)?
     };
-    let entry = create_at(
-        &root,
+    import_at(&root, &data, global)
+}
+
+fn import_at(root: &Path, data: &str, global: bool) -> Result<Vec<NativeSkillEntry>, String> {
+    let parsed: NativeSkillExport =
+        serde_json::from_str(data).map_err(|error| format!("无效的技能 JSON：{error}"))?;
+    if parsed.version != Some(1) {
+        return Err("不支持的技能导出格式版本".to_string());
+    }
+    if parsed.kind != "skill" {
+        return Err("只支持导入技能类型的 JSON".to_string());
+    }
+    let supporting_files = validate_export_supporting_files(&parsed.supporting_files)?;
+    let entry = create_at_with_supporting(
+        root,
         global,
         &parsed.name,
         &parsed.description,
         &parsed.content,
         parsed.properties,
+        supporting_files,
         true,
     )?;
     Ok(vec![entry])
@@ -921,6 +1314,322 @@ mod tests {
         }
         assert!(resolve_skill_dir(&root, &link).is_err());
         let _ = fs::remove_dir(&link);
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[cfg(windows)]
+    fn make_junction(link: &Path, target: &Path) -> bool {
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &target.to_string_lossy(),
+            ])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        status
+    }
+
+    #[test]
+    fn listed_supporting_files_are_sorted_recursive_and_bounded() {
+        let root = temp_dir("supporting-list");
+        let skill = write_skill(&root, "demo", "demo", "");
+        fs::create_dir_all(skill.join("references/nested")).unwrap();
+        fs::create_dir_all(skill.join("scripts")).unwrap();
+        fs::write(skill.join("references/a.md"), "a").unwrap();
+        fs::write(skill.join("references/nested/b.txt"), "b").unwrap();
+        fs::write(skill.join("scripts/run.ps1"), "run").unwrap();
+
+        let entry = read_entry(&skill, false).unwrap();
+        assert_eq!(
+            entry.supporting_files,
+            vec![
+                "references/a.md".to_string(),
+                "references/nested/b.txt".to_string(),
+                "scripts/run.ps1".to_string(),
+            ]
+        );
+
+        // The listing is bounded: files beyond the cap are not all returned.
+        for index in 0..(MAX_SUPPORTING_FILES + 5) {
+            fs::write(skill.join(format!("many-{index}.txt")), "x").unwrap();
+        }
+        let entry = read_entry(&skill, false).unwrap();
+        assert_eq!(entry.supporting_files.len(), MAX_SUPPORTING_FILES);
+        assert!(entry
+            .supporting_files
+            .windows(2)
+            .all(|pair| pair[0] <= pair[1]));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn export_reads_sorted_text_and_rejects_invalid_supporting_files() {
+        let root = temp_dir("supporting-export");
+        let skill = write_skill(&root, "demo", "demo", "");
+        fs::create_dir_all(skill.join("references")).unwrap();
+        fs::create_dir_all(skill.join("scripts")).unwrap();
+        fs::write(skill.join("references/a.md"), "guide").unwrap();
+        fs::write(skill.join("scripts/run.ps1"), "run").unwrap();
+
+        let files = read_supporting_contents(&skill).unwrap();
+        assert_eq!(
+            files,
+            vec![
+                NativeSkillSupportingFile {
+                    path: "references/a.md".to_string(),
+                    content: "guide".to_string(),
+                },
+                NativeSkillSupportingFile {
+                    path: "scripts/run.ps1".to_string(),
+                    content: "run".to_string(),
+                },
+            ]
+        );
+
+        fs::write(skill.join("binary.bin"), [0xff_u8, 0xfe, 0x00]).unwrap();
+        let error = read_supporting_contents(&skill).unwrap_err();
+        assert!(error.contains("UTF-8"), "unexpected error: {error}");
+        fs::remove_file(skill.join("binary.bin")).unwrap();
+
+        fs::write(
+            skill.join("big.txt"),
+            "x".repeat(MAX_SUPPORTING_FILE_BYTES + 1),
+        )
+        .unwrap();
+        let error = read_supporting_contents(&skill).unwrap_err();
+        assert!(error.contains("1 MB"), "unexpected error: {error}");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_rebuilds_supporting_files_and_keeps_suffix_on_conflict() {
+        let root = temp_dir("import-support");
+        let data = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "review",
+            "description": "review changes",
+            "content": "body",
+            "supportingFiles": [
+                { "path": "references/a.md", "content": "guide" },
+                { "path": "scripts/run.ps1", "content": "run" }
+            ]
+        })
+        .to_string();
+        let imported = import_at(&root, &data, false).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert_eq!(imported[0].name, "review");
+        assert_eq!(
+            imported[0].supporting_files,
+            vec!["references/a.md".to_string(), "scripts/run.ps1".to_string(),]
+        );
+        let dir = root.join("review");
+        assert_eq!(
+            fs::read_to_string(dir.join("references/a.md")).unwrap(),
+            "guide"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("scripts/run.ps1")).unwrap(),
+            "run"
+        );
+
+        let again = import_at(&root, &data, false).unwrap();
+        assert_eq!(again[0].name, "review-imported");
+        assert_eq!(
+            fs::read_to_string(root.join("review-imported/references/a.md")).unwrap(),
+            "guide"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("review-imported/scripts/run.ps1")).unwrap(),
+            "run"
+        );
+
+        // Backslashes in imported paths are normalized to `/`.
+        let normalized = import_at(
+            &root,
+            &serde_json::json!({
+                "version": 1,
+                "type": "skill",
+                "name": "normalized",
+                "description": "d",
+                "content": "body",
+                "supportingFiles": [
+                    { "path": "scripts\\run.ps1", "content": "run" }
+                ]
+            })
+            .to_string(),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            normalized[0].supporting_files,
+            vec!["scripts/run.ps1".to_string()]
+        );
+        assert!(root.join("normalized/scripts/run.ps1").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_export_without_supporting_files_still_imports() {
+        let root = temp_dir("import-legacy");
+        let data = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "legacy",
+            "description": "old export",
+            "content": "body"
+        })
+        .to_string();
+        let imported = import_at(&root, &data, false).unwrap();
+        assert_eq!(imported.len(), 1);
+        assert!(imported[0].supporting_files.is_empty());
+        assert!(root.join("legacy/SKILL.md").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_rejects_unsafe_supporting_paths_and_oversized_entries() {
+        let root = temp_dir("import-reject");
+        for path in ["../x", "a/../../x", "/abs.txt", "C:\\abs.txt", "a\u{1}b"] {
+            let data = serde_json::json!({
+                "version": 1,
+                "type": "skill",
+                "name": "bad",
+                "description": "d",
+                "content": "body",
+                "supportingFiles": [{ "path": path, "content": "evil" }]
+            })
+            .to_string();
+            assert!(import_at(&root, &data, false).is_err(), "path {path:?}");
+        }
+        let skill_md = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "bad",
+            "description": "d",
+            "content": "body",
+            "supportingFiles": [{ "path": "SKILL.md", "content": "evil" }]
+        })
+        .to_string();
+        assert!(import_at(&root, &skill_md, false).is_err());
+
+        let duplicate = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "bad",
+            "description": "d",
+            "content": "body",
+            "supportingFiles": [
+                { "path": "a/b.txt", "content": "1" },
+                { "path": "A/B.TXT", "content": "2" }
+            ]
+        })
+        .to_string();
+        assert!(import_at(&root, &duplicate, false).is_err());
+
+        let too_many: Vec<serde_json::Value> = (0..=MAX_SUPPORTING_FILES)
+            .map(
+                |index| serde_json::json!({ "path": format!("files/{index}.txt"), "content": "x" }),
+            )
+            .collect();
+        let too_many = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "bad",
+            "description": "d",
+            "content": "body",
+            "supportingFiles": too_many
+        })
+        .to_string();
+        let error = import_at(&root, &too_many, false).unwrap_err();
+        assert!(error.contains("数量超过上限"), "unexpected error: {error}");
+
+        let oversized = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "bad",
+            "description": "d",
+            "content": "body",
+            "supportingFiles": [
+                { "path": "big.txt", "content": "x".repeat(MAX_SUPPORTING_FILE_BYTES + 1) }
+            ]
+        })
+        .to_string();
+        let error = import_at(&root, &oversized, false).unwrap_err();
+        assert!(error.contains("1 MB"), "unexpected error: {error}");
+
+        let chunk = "x".repeat(MAX_SUPPORTING_FILE_BYTES);
+        let too_large: Vec<serde_json::Value> = (0..10)
+            .map(|index| {
+                serde_json::json!({ "path": format!("files/{index}.txt"), "content": chunk })
+            })
+            .collect();
+        let too_large = serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "bad",
+            "description": "d",
+            "content": "body",
+            "supportingFiles": too_large
+        })
+        .to_string();
+        let error = import_at(&root, &too_large, false).unwrap_err();
+        assert!(error.contains("总大小超过"), "unexpected error: {error}");
+
+        // Nothing was written for any of the rejected imports.
+        assert!(list_in_root(&root, false).unwrap().is_empty());
+        assert_eq!(
+            validate_supporting_path("scripts\\run.ps1").unwrap(),
+            "scripts/run.ps1"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn import_write_refuses_a_link_component_and_delete_does_not_follow_junctions() {
+        let root = temp_dir("link-components");
+        let skill = write_skill(&root, "demo", "demo", "");
+        let outside = temp_dir("link-components-outside");
+        fs::write(outside.join("keep.txt"), "keep").unwrap();
+        if !make_junction(&skill.join("linked"), &outside) {
+            fs::remove_dir_all(root).ok();
+            fs::remove_dir_all(outside).ok();
+            return;
+        }
+
+        // Listing skips the junction instead of following it.
+        let entry = read_entry(&skill, false).unwrap();
+        assert!(entry.supporting_files.is_empty());
+        // Export refuses the directory containing a junction.
+        let error = read_supporting_contents(&skill).unwrap_err();
+        assert!(error.contains("junction"), "unexpected error: {error}");
+        // Writing through a junction component is refused and never touches
+        // the external target.
+        let error = write_supporting_files(
+            &skill,
+            &[NativeSkillSupportingFile {
+                path: "linked/evil.txt".to_string(),
+                content: "evil".to_string(),
+            }],
+        )
+        .unwrap_err();
+        assert!(error.contains("junction"), "unexpected error: {error}");
+        assert!(!outside.join("evil.txt").exists());
+
+        // Delete removes the skill directory (including the junction entry)
+        // without deleting files on the other side of the link.
+        delete_at(&root, &skill).unwrap();
+        assert!(!root.join("demo").exists());
+        assert_eq!(
+            fs::read_to_string(outside.join("keep.txt")).unwrap(),
+            "keep"
+        );
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(outside).ok();
     }

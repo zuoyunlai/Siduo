@@ -32,6 +32,7 @@
     "native_skill_update": {"file":"native_skills.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]},
     "native_skill_delete": {"file":"native_skills.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]},
     "native_skill_import": {"file":"native_skills.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]},
+    "native_skill_supporting_files": {"file":"native_skills.rs","requires":["require_local_scope","require_active_workspace","require_trusted"]},
     "list_workspace_dir": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "list_workspace_trust": {"file":"workspace_trust.rs","requires":["require_local_scope"]},
     "lsp_diagnostics": {"file":"lsp.rs","requires":["require_local_scope","is_trusted"]},

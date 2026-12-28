@@ -10,6 +10,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 5（FR-006 单一 Host 库与一次性迁移）
+
+- `ui/src/state/storeCatalog.ts` 与 `ui/src/nativeRecipes.ts`：Host 可用时候选库只走 Host（list/save/delete/parse/toYaml）；新增版本化迁移标记与一次性迁移函数（goose 列表 → Host 保存，冲突保留 Host，失败不标记）；`ui/src/nativeRecipes.ts` 的合并函数保留为迁移辅助或移除，删除/回退路径删除。测试更新为单一来源与迁移/失败重试用例。
+
 - 新增 `apps/desktop/src-tauri/src/native_recipes.rs`：库根 `home/.siduo/library/recipes`，每配方一个 `<slug>.yaml`。
   - 最小校验：`version`/`title`/`description` 非空字符串；其余字段（parameters、extensions、settings 等）透传不解释。
   - `host_recipe_save(recipe: Value, id: Option<String>)`：显式 id 更新已存在文件，否则 slug 新建；`host_recipe_to_yaml` / `host_recipe_parse` 做对象↔YAML 互转（serde_yaml，JSON Value 桥接）；`host_recipe_delete(id)` 精确 slug 删除；`host_recipe_list` 返回 id/recipe/filePath/lastModified。
