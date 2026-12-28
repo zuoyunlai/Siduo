@@ -2010,8 +2010,16 @@ pub fn backend_select(
 /// tearing down the runtime the current view holds: only `activeId` in
 /// `backends.json` changes, so no stream is interrupted and no generation bump
 /// happens. An unknown id changes nothing.
+///
+/// FR-022: still emits `backend://changed` after the write so the composer
+/// re-reads the profile list (default ordering / dropdown value). The runtime
+/// snapshot is unchanged, so `applyBackendStatus` performs no reset.
 #[tauri::command]
-pub fn backend_set_default(id: String) -> Result<BackendListView, String> {
+pub fn backend_set_default(
+    id: String,
+    app: tauri::AppHandle,
+    state: State<'_, BackendState>,
+) -> Result<BackendListView, String> {
     let root = crate::data_root()?;
     if id != backend::BUNDLED_ID {
         let file = load_backends()?;
@@ -2031,6 +2039,7 @@ pub fn backend_set_default(id: String) -> Result<BackendListView, String> {
         file.active_id = id.clone();
         Ok(())
     })?;
+    emit_backend_changed(&app, &state);
     Ok(list_view(file))
 }
 
@@ -2801,6 +2810,39 @@ mod tests {
     /// preview page could dial the still-live agent and skip the ticket and the audit.
     /// Pinned structurally because `tauri::State` cannot be built in a unit test; the
     /// ORDER is the finding, so each check is "the condition precedes the teardown".
+    /// FR-022: `backend_set_default` leaves the runtime alone, but the composer
+    /// still has to re-read the profile list (default value and ordering), so it
+    /// must emit `backend://changed` after writing the file. Pinned structurally
+    /// because the command needs a live `AppHandle`.
+    #[test]
+    fn backend_set_default_notifies_the_ui_after_writing_the_default() {
+        let source = production_source(concat!(
+            include_str!("bootstrap/remote.rs"),
+            include_str!("bootstrap.rs")
+        ));
+        let body = strip_line_comments(&body_of(&source, "pub fn backend_set_default("));
+
+        let write = body
+            .find("mutate_backends(")
+            .expect("backend_set_default no longer writes through mutate_backends");
+        let emit = body
+            .find("emit_backend_changed(&app, &state)")
+            .expect("backend_set_default no longer notifies the UI, so composer lists stay stale");
+        assert!(
+            write < emit,
+            "the event is emitted before the default is written: {body}"
+        );
+        assert_eq!(
+            body.matches("emit_backend_changed(&app, &state)").count(),
+            1,
+            "backend_set_default should emit backend://changed exactly once: {body}"
+        );
+        assert!(
+            !body.contains("bump_generation"),
+            "backend_set_default must not bump the generation (it does not replace the runtime): {body}"
+        );
+    }
+
     #[test]
     fn backend_delete_retires_the_runtime_of_the_profile_it_removes() {
         let source = production_source(concat!(

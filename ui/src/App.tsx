@@ -20,12 +20,11 @@ import type {
   ComposerMenuAction,
   MentionEntry,
 } from "./components/Composer";
-import { discoverBackends, listBackends, selectBackend } from "./backendAdmin";
+import { discoverBackends, selectBackend } from "./backendAdmin";
 import {
   backendLabel,
   isAcpBackendProfile,
   isTrustedBackend,
-  type BackendListView,
 } from "./backendProfiles";
 import { BranchChip } from "./components/BranchChip";
 import { SessionBranchChip } from "./components/SessionBranchChip";
@@ -160,6 +159,7 @@ import { effectiveBindings } from "./shortcuts/conflicts";
 import { DEFAULT_SHORTCUT_COMMANDS } from "./shortcuts/defaults";
 import { ariaBinding, labeledBindingHint } from "./shortcuts/format";
 import { useBackendBootstrap } from "./app/useBackendBootstrap";
+import { useBackendList } from "./app/useBackendList";
 import { useWorkspaceWatcher } from "./app/useWorkspaceWatcher";
 import { useUpdateChecker } from "./app/useUpdateChecker";
 import { useDictation } from "./app/useDictation";
@@ -222,7 +222,7 @@ export default function App() {
   const markDiscoveryWizardSeen = useAppStore(
     (state) => state.markDiscoveryWizardSeen,
   );
-  const [backendList, setBackendList] = useState<BackendListView | null>(null);
+  const [backendList, setBackendList] = useBackendList(multiBackendEnabled);
   const [collaborationOpen, setCollaborationOpen] = useState(false);
   const queued = useAppStore((state) => state.queued);
   const running = useAppStore((state) => state.running);
@@ -267,21 +267,6 @@ export default function App() {
   const guardrailsEnabled = useGuardrailsEnabled();
   const sessionBudgetUsd = useSessionBudgetUsd();
   const turnBudgetUsd = useTurnBudgetUsd();
-  // P1 T012: per-thread backend picker options; selecting one only changes the
-  // default backend (new threads), never tears down the current runtime.
-  useEffect(() => {
-    if (!multiBackendEnabled || !isTauri()) return;
-    let cancelled = false;
-    void listBackends()
-      .then((list) => {
-        if (!cancelled) setBackendList(list);
-      })
-      .catch((error) => logError("backend-list", error));
-    return () => {
-      cancelled = true;
-    };
-  }, [multiBackendEnabled, backendStatus?.activeId, backendStatus?.generation]);
-
   const composerBackend: ComposerBackend | undefined = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
     const options = backendList.profiles
