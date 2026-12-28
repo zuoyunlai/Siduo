@@ -26,6 +26,10 @@
 - `ui/src/components/MarkdownMessage.tsx`：新增 `splitMarkdownBlocks(text)`（识别围栏代码块/列表/表格/引用/标题，空白处分块但不拆连续块）；`MarkdownMessage` 按块渲染 `memo(MarkdownBlock)`（每块 `<ReactMarkdown>` 独立 memo，key 用块索引+文本或稳定 key），尾部传入的 `text` 同样按块渲染；`MessageBubble` 的 `split.stable`/`tail` 用法保持。
 - 测试：`ui/src/components/MarkdownMessage.test.tsx` 增加块切分稳定性、围栏代码块/列表/表格/引用等价性与 DOM 节点复用断言。
 
+### 2026-12-28 批次 14（FR-011 运行时服务抽取）
+
+- `ui/src/state/runtime/`：新增 `connectionPool.ts`（`ConnectionPool`：`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/丢弃与 flusher、`ensureActive`/`ensureFor`/`discard`/`connectWithRetry`）、`turnRuntime.ts`（`TurnRuntime`：回合代际/活跃运行/运行集合/排队 steer/失败集合与 `syncRunning`）、`sessionLoader.ts`（`SessionLoader`：会话列表加载、打开中登记、重放捕获与恢复加载集合）、`reconnect.ts`（`ReconnectController`：重连定时与尝试、后端重启与中断标记、重连作用域读取）；`store.ts` 的 `createState` 创建并委托这四个服务，保持对外状态与动作不变。
+- 测试：各服务单测（连接池/回合/会话加载/重连），既有 store 行为测试不改断言。
 ### 2026-12-28 批次 4（FR-009）
 
 - `ui/src/App.tsx`：移除 `useAppStore((state) => state.items)` 订阅；续接/接力预览在命令回调执行时读取 `useAppStore.getState().items`；传给 `SessionList` 的回调通过 ref 保持引用稳定（或等效的稳定回调包装）。
@@ -75,4 +79,4 @@
 
 ## 复杂度跟踪
 
-无。
+为把 5,000+ 行 store.ts 中的运行时状态从 UI 动作闭包里分离，新增 ui/src/state/runtime/ 下四个服务类（ConnectionPool、TurnRuntime、SessionLoader、ReconnectController），让连接生命周期、回合代际、会话加载与重连调度可独立单测、状态归属清晰。更简单的做法（继续留在 createState 闭包里 / 引入事件总线 / 注入几十个逐项回调）已验证不可取：闭包导致测试只能整店启动且改动易回归，事件总线会改变现有消息时序，逐项回调把耦合原样搬到接口上。因此采用服务类各持自有状态、以较小 host 接口接收外部动作。

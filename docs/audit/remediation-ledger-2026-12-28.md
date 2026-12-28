@@ -386,6 +386,18 @@
 - **未运行**：`scripts/build-goose.ps1` 重建 sidecar（删补丁后正式发布前需重建；旧二进制即使仍带 0078 也因桥按清单注入同值而不冲突）；`test-goose-patches.ps1 -Full`（本批未改补丁内容，只删 0078；Rust 桥测试已覆盖注入行为）；完整 `presubmit.ps1`（预算门仍红）；e2e（未改 ui/src；沿用批次 11 的 62 passed）。
 - **git 状态**：批次 13 改动（14 个文件含删除 0078）在台账写入后本地提交。
 
+### 批次 14（C4 剩余：运行时服务抽取，2026-12-29 凌晨）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| C4 核心运行时仍在 store.ts 闭包（连接池/回合运行/会话加载/重连） | P2 | 已修复并验证 | `ui/src/state/store.ts` 由 5,318 行降到 4,690 行（−628）：运行时闭包状态迁到 `ui/src/state/runtime/` 四个服务类——`connectionPool.ts` 的 `ConnectionPool`（`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/`discarded`/`flushers`，`ensureActive`/`ensureFor`/`evictScope`/`discard`/`connectWithRetry`，含有界重试 60s 与 epoch 围栏）、`turnRuntime.ts` 的 `TurnRuntime`（`activeRunBySession`/`promptGenerations`/`runningSessions`/`pendingSteerMessages`/`failedSessions` 与 `beginTurn`/`isStale`/`finishGeneration`/`bumpGeneration`/`syncRunning`/`isIdleSession`/`clearBackendRunning`）、`sessionLoader.ts` 的 `SessionLoader`（`loadList` 列表加载与 epoch 失效、`begin`/`inFlight` 打开登记、重放捕获 `captureReplay`/`beginCapture` 与 resumed 标记、`restoreMethod`/`cwdFor`）、`reconnect.ts` 的 `ReconnectController`（重连定时/尝试/重启/中断标记/`actionEpoch`、`reconnectScope` 作用域回退、`schedule`/`cancel`/`softReconnectAfterRestart`）；`createState` 仅保留编排与对外动作，不引入事件总线。`handleTransportClosed` 保留在 store 做断线 UI 投影并委托 `reconnect.markInterrupted()`/`schedule()`。规格：m1-coding-experience FR-011/AC-015、TECH 批次 14 与复杂度跟踪（新增源码目录触发） |
+| 新增服务单测 | — | 已完成 | `ui/src/state/runtime/{turnRuntime,sessionLoader,connectionPool,reconnect}.test.ts` 共 27 项：代际过期/运行投影、列表 epoch 失效与打开登记/重放捕获/resume 选择、连接池复用/代际丢弃/丢弃清理/断线转发/惰性后端/重试；重连成功/恢复视图/resume 保留视图/失败快照恢复/中断提示/重启策略/cancel/作用域回退/softReconnect |
+| 基线/门禁同步 | — | 已完成 | `scripts/i18n-visible-baseline.json` 仅因 4 条既有中文 Error 文案从 `store.ts` 迁到 `runtime/{connectionPool,reconnect}.ts` 重写指纹（185 条/225 次 → 186 条/225 次，总次数不变；`.tsx` 0 命中）；`check-complexity-tracking` 因新目录 `ui/src/state/runtime/` 触发并要求 m1-coding-experience TECH 复杂度跟踪（已写实质内容，门禁通过） |
+
+- **验证（合并后实测）**：`npm --prefix ui test -- --run` **285 文件 / 2,411 用例通过**（exit 0；原 281 文件/2,384 + 新增 4 文件/27）；`npm --prefix ui run build`（tsc -b + vite）exit 0；`node scripts/check-specs.mjs` 0 findings；`check-complexity-tracking.mjs` ok（substantive 含 m1-coding-experience）；`check-model-surface.mjs --strict` 无变化；`check-i18n-visible.mjs` OK（.tsx 0 / .ts 225 在基线，15 tests passed）；`check-doc-facts.mjs` ok；`check-workspace-guards.mjs` 95/182/151/246；`check-capabilities.mjs` 246 同步；`check-backend-contract.mjs` 7 深度能力/52 补丁/37 私有均通过。
+- **边界**：`check-patch-weight.ps1 -EnforceBudget` 仍按批次 13 如实 FAIL（预算缺口未在本批处理）；`test-goose-patches` 与 sidecar 重建未运行（本批仅改 UI）；e2e 未跑（UI 构建与单测覆盖本批改动面；批次 11 全量 62 passed 为最近 e2e 记录）。
+- **git 状态**：批次 14 改动在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

@@ -410,6 +410,18 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/state/runtime/connectionPool.ts|ts-sink|后端已切换，连接已取消",
+      "count": 2
+    },
+    {
+      "fingerprint": "ui/src/state/runtime/reconnect.ts|ts-sink|上一轮回复因连接中断而停止",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/state/runtime/reconnect.ts|ts-sink|连接已断开，请重连",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/state/sideChat.ts|ts-sink|当前后端不支持分叉会话",
       "count": 1
     },
@@ -420,10 +432,6 @@
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|answer_conflict：已有不同回答",
       "count": 2
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-sink|上一轮回复因连接中断而停止",
-      "count": 1
     },
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|不能通过连接池停止活动后端",
@@ -448,10 +456,6 @@
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|只读连接无法启动协作模板",
       "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-sink|后端已切换，连接已取消",
-      "count": 2
     },
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|后端超过 10 分钟没有响应，已请求停止",
@@ -603,7 +607,7 @@
     },
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|连接已断开，请重连",
-      "count": 2
+      "count": 1
     },
     {
       "fingerprint": "ui/src/state/store.ts|ts-sink|配置已更新；将在下次使用 goose（内置）时生效",

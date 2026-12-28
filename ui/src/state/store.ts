@@ -153,7 +153,6 @@ import {
   BUNDLED_BACKEND_ID,
   forgetLastSession,
   loadLastSession,
-  loadWorkspace,
   normalizeWorkspacePath,
   saveLastSession,
   setActiveWorkspace,
@@ -203,6 +202,10 @@ import { createBackendStatusActions } from "./backendStatus";
 import { createWorkspaceSwitchActions } from "./workspaceSwitch";
 import { createBackendResetActions } from "./backendReset";
 import { registerConnectionNotifications } from "./connectionNotifications";
+import { ConnectionPool } from "./runtime/connectionPool";
+import { TurnRuntime } from "./runtime/turnRuntime";
+import { SessionLoader } from "./runtime/sessionLoader";
+import { ReconnectController } from "./runtime/reconnect";
 
 export type ConnectionStatus = "connecting" | "ready" | "streaming" | "error";
 
@@ -615,15 +618,15 @@ function createState(
   connectionFactory: (boot?: Bootstrap) => Promise<AcpConnection>,
   bootstrapProvider: () => Promise<Bootstrap>,
 ): AppState {
-  // Per-backend connection pool (P0 T007). One active backend right now; the
-  // map is keyed by backend id so P1 can keep several runtimes open at once.
-  const connections = new Map<string, AcpConnection>();
-  const connectingByBackend = new Map<string, Promise<AcpConnection>>();
   /** Last known transport kind per backend, used to resolve host-local vs
    * remote-host MCP grants for non-active or newly ensured runtimes. */
   const backendKinds = new Map<string, string>();
-  let bootstrap: Bootstrap | null = null;
-  let connecting: Promise<AcpConnection> | null = null;
+  // Runtime services (audit C4) own the connection pool, turn state, session
+  // loading bookkeeping and reconnect scheduling; they are created below once
+  // the closures they depend on are in scope.
+  let pool!: ConnectionPool;
+  let sessions!: SessionLoader;
+  let reconnect!: ReconnectController;
   /** Maps `(backendId, acpSessionId)` to the persisted SiduoThread id. */
   const threadIdBySession = new Map<string, string>();
   /** Sessions known to belong to each backend, for scoped failure cleanup. */
@@ -641,7 +644,6 @@ function createState(
   let nextNewSessionThreadId: string | null = null;
   let collaborationAbort = false;
   let collaborationRunning = false;
-  let closedSignal: Promise<never> | null = null;
   let pendingPermissions: Array<{
     attentionId: string;
     sessionId: string;
@@ -659,20 +661,9 @@ function createState(
     resolve: (response: CreateElicitationResponse) => void;
   }> = [];
   let attentionItems: AttentionItem[] = loadAttentionItems();
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let reconnectAttempt = 0;
-  let backendRestartAttempted = false;
   let providerReconnectInFlight = false;
   let providerReloadRunning = false;
   let providerReloadTimer: ReturnType<typeof setTimeout> | null = null;
-  let actionEpoch = 0;
-  // Bumped by resetBackend: attempts started before a backend switch must not
-  // publish their connection, bootstrap, sessions or status afterwards.
-  let connectEpoch = 0;
-  let reconnectInterrupted = false;
-  const discardedConnections = new WeakSet<AcpConnection>();
-  const connectionFlushers = new WeakMap<AcpConnection, () => void>();
-  let initRetryActive = false;
   // Last backend runtime the UI has seen, as `activeId:kind:generation`. A
   // different value on a non-error status means the runtime was replaced and
   // the cached UI state belongs to the old one (FR-009).
@@ -682,7 +673,7 @@ function createState(
   // without a copy, returning from a remote session would have nothing to restore
   // and the remote directory would remain as the local record (FR-011, AC-011).
   // The *scope* is captured alongside the path because the pre-dial scope is not
-  // always "local" — `bootstrap()` derives `workspace_scope` from the active backend's
+  // always "local" — `pool.bootstrap()` derives `workspace_scope` from the active backend's
   // kind, so an SSH backend rests in "remote" on its own — and handing that back as
   // "local" would unlock the write panels against a backend still serving a remote
   // directory.
@@ -702,11 +693,6 @@ function createState(
   // it standing — nothing clears it on the success path. That is harmless only because
   // the next dial resets before anything reads it, not because the marker expires.
   let dialCancelRequested = false;
-  const activeRunBySession = new Map<string, string>();
-  // Per-session prompt generation (audit B5): `cancel()` and a new prompt both
-  // bump it, so a late return from an abandoned turn cannot clear the state of
-  // the turn that replaced it.
-  const promptGenerations = new Map<string, number>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "siduo.sideChat.session";
   let sideChatEpoch = 0;
@@ -728,7 +714,12 @@ function createState(
     }
   }
 
-  const pendingSteerMessages = new Set<string>();
+  const turns = new TurnRuntime({
+    get,
+    set,
+    backendScope: () => backendScope(),
+    scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
+  });
   const {
     queuedBySession,
     syncQueued,
@@ -741,17 +732,63 @@ function createState(
     set,
     backendScope,
     scopedKey,
-    activeRunBySession,
+    activeRunBySession: turns.activeRunBySession,
     promptNow: (text, attachments) => promptNow(text, attachments),
   });
 
   const sessionSnapshots = new Map<string, SessionSnapshot>();
-  /**
-   * Replays captured while `openSession` reloads a session whose view was
-   * restored from a snapshot: the restored items and the replayed history
-   * describe the same turns, so only the replay is kept once it lands.
-   */
-  const openReplayCaptures = new Map<string, TranscriptItem[]>();
+  sessions = new SessionLoader({
+    get,
+    set,
+    currentEpoch: () => pool.epoch,
+    scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
+    hiddenSessionIds,
+    syncThreadIndex: () => syncThreadIndex(),
+  });
+  pool = new ConnectionPool({
+    get,
+    set,
+    backendScope: () => backendScope(),
+    bootstrapProvider,
+    connectionFactory,
+    rememberBackendScope,
+    rememberBackendKind,
+    storedSideSession,
+    scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
+    hiddenSessionIds,
+    remoteWorkspacePath: () => remoteWorkspacePath,
+    bindConnectionHandlers,
+    cleanupStaleSideSession,
+    handleClosedConnection,
+    handleTransportClosed,
+  });
+  reconnect = new ReconnectController({
+    get,
+    set,
+    backendScope: () => backendScope(),
+    connectEpoch: () => pool.epoch,
+    bootstrapProvider,
+    ensureConnection: () => pool.ensureActive(),
+    evictScope: (scope) => pool.evictScope(scope),
+    flushConnection: (conn) => pool.flush(conn),
+    loadSessions: (conn, epoch) => sessions.loadList(conn, epoch),
+    scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
+    sessionRestoreMethod: () => sessions.restoreMethod(),
+    cwdForSession: (sessionId) => sessions.cwdFor(sessionId),
+    resolveMcpServers: () => resolveMcpServers(),
+    snapshotFor: (sessionId) =>
+      takeSnapshot(sessionSnapshots, threadIdFor(sessionId)),
+    drainQueue: (sessionId) => drainQueue(sessionId),
+    isLoadingSession: (key) => sessions.inFlight(key) !== undefined,
+  });
+  const ensureConnection = (): Promise<AcpConnection> => pool.ensureActive();
+  const ensureConnectionFor = (backendId: string): Promise<AcpConnection> =>
+    pool.ensureFor(backendId);
+  const connectWithRetry = () => pool.connectWithRetry();
+  const discardConnection = (conn: AcpConnection): void => pool.discard(conn);
+  const loadSessions = (conn: AcpConnection, epoch: number) =>
+    sessions.loadList(conn, epoch);
+  const cancelReconnect = () => reconnect.cancel();
 
   /** Keeps the view being left so switching back can restore it at once. */
   function saveLeavingSnapshot(targetId: string) {
@@ -783,11 +820,6 @@ function createState(
   }
 
   const idleWaiters = new Map<string, Set<() => void>>();
-  const loadingSessions = new Map<string, Promise<void>>();
-  const replayCaptures = new Map<string, TranscriptItem[]>();
-  const resumedLoads = new Set<string>();
-  const runningSessions = new Set<string>();
-  const failedSessions = new Set<string>();
   const pendingCheckpoints = new Set<string>();
   const pendingCheckpointPromises = new Map<string, Promise<string | null>>();
   const racedCheckpoints = new Set<string>();
@@ -820,12 +852,12 @@ function createState(
     }, PROMPT_WATCHDOG_INTERVAL_MS);
     try {
       // Capture the close signal *before* starting the prompt: a connection
-      // that closes while the prompt starts clears `closedSignal`, and reading
+      // that closes while the prompt starts clears `pool.closedSignal`, and reading
       // it afterwards would miss the close and leave the turn waiting forever.
       // Only race a signal that exists -- the old `?? Promise.resolve()`
       // fallback resolved the race immediately and treated the turn as
       // finished when no connection had been established.
-      const closed = closedSignal;
+      const closed = pool.closedSignal;
       const prompt = conn.prompt(sessionId, content);
       const racers: Promise<unknown>[] = [prompt, inactivity];
       if (closed) racers.push(closed);
@@ -836,17 +868,7 @@ function createState(
   }
 
   function syncRunning() {
-    const prefix = `${backendScope()}:`;
-    const running = [...runningSessions]
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => key.slice(prefix.length))
-      .sort();
-    if (
-      running.length !== get().running.length ||
-      running.some((id, index) => id !== get().running[index])
-    ) {
-      set({ running });
-    }
+    turns.syncRunning();
   }
 
   // Writes transcript view state only while `sessionId` is the active
@@ -866,15 +888,7 @@ function createState(
     sessionId: string,
     backendId: string = backendScope(),
   ): boolean {
-    if (activeRunBySession.has(scopedKey(sessionId, backendId))) return false;
-    if (
-      backendId === backendScope() &&
-      get().currentId === sessionId &&
-      get().status === "streaming"
-    ) {
-      return false;
-    }
-    return true;
+    return turns.isIdleSession(sessionId, backendId);
   }
 
   function notifyIdle(
@@ -924,7 +938,7 @@ function createState(
       saveQueued(queuedBySession);
     }
     const running =
-      activeRunBySession.get(key) ||
+      turns.activeRunBySession.get(key) ||
       (get().currentId === sessionId && get().status === "streaming");
     if (!running) return;
     if (get().currentId === sessionId) {
@@ -935,8 +949,8 @@ function createState(
       } catch {
         // The run may already have ended; waiting below is still safe.
       }
-      activeRunBySession.delete(key);
-      runningSessions.delete(key);
+      turns.activeRunBySession.delete(key);
+      turns.runningSessions.delete(key);
       syncRunning();
       notifyIdle(sessionId);
     }
@@ -1010,30 +1024,6 @@ function createState(
     }
   }
 
-  const RECONNECT_DELAYS_MS = [1000, 3000, 6000, 12000, 20000];
-
-  function cancelReconnect() {
-    if (reconnectTimer !== null) {
-      clearTimeout(reconnectTimer);
-      reconnectTimer = null;
-    }
-    reconnectAttempt = 0;
-    backendRestartAttempted = false;
-    actionEpoch += 1;
-    reconnectInterrupted = false;
-  }
-
-  async function tryRestartBackend(): Promise<boolean> {
-    try {
-      const core = await import("@tauri-apps/api/core");
-      if (!core.isTauri()) return false;
-      await core.invoke("restart_backend");
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   function providerReloadBusy(): boolean {
     const state = get();
     return (
@@ -1041,42 +1031,6 @@ function createState(
       state.permission !== null ||
       state.elicitation !== null
     );
-  }
-
-  async function softReconnectAfterRestart(): Promise<void> {
-    cancelReconnect();
-    const scope = backendScope();
-    const stale = connections.get(scope);
-    if (stale) {
-      connectionFlushers.get(stale)?.();
-      discardedConnections.add(stale);
-      connections.delete(scope);
-      connectingByBackend.delete(scope);
-      try {
-        stale.close();
-      } catch {
-        // The socket may already be closed by the sidecar restart.
-      }
-    }
-    connecting = null;
-    closedSignal = null;
-    const epoch = connectEpoch;
-    set({ status: "connecting", error: null });
-    try {
-      const conn = await ensureConnection();
-      const info = await conn.initialize();
-      if (epoch !== connectEpoch) return;
-      set({ status: "ready", error: null, backendInfo: info });
-      await loadSessions(conn, epoch);
-      if (epoch !== connectEpoch) return;
-      const currentId = get().currentId;
-      if (currentId) await get().openSession(currentId);
-    } catch (error) {
-      if (epoch !== connectEpoch) return;
-      const message = errorMessage(error);
-      set({ status: "error", error: message });
-      throw error;
-    }
   }
 
   async function applyProviderReload(): Promise<{
@@ -1089,8 +1043,8 @@ function createState(
     try {
       const core = await import("@tauri-apps/api/core");
       await core.invoke("restart_backend");
-      await softReconnectAfterRestart();
-      const boot = bootstrap;
+      await reconnect.softReconnectAfterRestart();
+      const boot = pool.bootstrap;
       if (boot) {
         runtimeKey = `${boot.backendId || BUNDLED_BACKEND_ID}:${boot.backendKind || "bundled"}:${boot.generation ?? 0}:${boot.incarnation ?? "legacy"}`;
       }
@@ -1133,177 +1087,9 @@ function createState(
     return applyProviderReload();
   }
 
-  function externalBackendKind(kind?: string): boolean {
-    return kind === "stdio" || kind === "websocket" || kind === "ssh";
-  }
-
-  /**
-   * The last scope that was actually read. A failed `bootstrapProvider()` call
-   * must not make an external backend look bundled, so the reconnect path reuses
-   * this instead of falling back to "unknown" (FR-015).
-   */
-  let lastReconnectScope: { kind?: string; generation?: number } | null = null;
-
-  /**
-   * Records a successful bootstrap read for the reconnect path. Every reader
-   * feeds it, so one failing read never discards what another one just learned.
-   */
+  /** Records the last backend scope actually read, for reconnect checks. */
   function rememberBackendScope(resolved: Bootstrap) {
-    lastReconnectScope = {
-      kind: resolved.backendKind,
-      generation: resolved.generation,
-    };
-  }
-
-  /**
-   * The backend a reconnect attempt is talking to. `undefined` fields mean the
-   * source cannot tell (web pairing, legacy payloads, a failed read before any
-   * successful one) and every kind/generation check below then behaves exactly
-   * as before.
-   */
-  async function reconnectScope(): Promise<{
-    kind?: string;
-    generation?: number;
-  }> {
-    try {
-      const boot = await bootstrapProvider();
-      rememberBackendScope(boot);
-      return { kind: boot.backendKind, generation: boot.generation };
-    } catch {
-      // Fail closed: keep the last known scope, so a read failure can never turn
-      // an external backend into a bundled one and restart it behind the user.
-      return lastReconnectScope ?? {};
-    }
-  }
-
-  function cwdForSession(id: string): string {
-    const info = get().sessions.find((session) => session.sessionId === id);
-    return info?.cwd || get().workspace;
-  }
-
-  function scheduleReconnect() {
-    if (reconnectTimer !== null) return;
-    if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
-      set({ status: "error", error: "连接已断开，请重连" });
-      return;
-    }
-    const delay =
-      RECONNECT_DELAYS_MS[Math.min(reconnectAttempt, RECONNECT_DELAYS_MS.length - 1)];
-    set({ status: "connecting", error: null });
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      const epoch = actionEpoch;
-      const sessionEpoch = connectEpoch;
-      void (async () => {
-        // Captured before dialing: the failure path must know whether the
-        // backend this attempt targets is the bundled one.
-        const attemptScope = await reconnectScope();
-        let conn: AcpConnection;
-        let info: InitializeResponse;
-        try {
-          conn = await ensureConnection();
-          info = await conn.initialize();
-        } catch {
-          if (epoch !== actionEpoch) return;
-          // Only connection-level failures restart the shared backend. A
-          // failing session reload below must not, or a deleted workspace or
-          // stale session would kill and respawn the sidecar forever.
-          reconnectAttempt += 1;
-          // An external backend is never restarted behind the user's back
-          // (FR-015): it keeps redialing its own upstream and surfaces `error`
-          // once the delays are exhausted.
-          if (
-            !backendRestartAttempted &&
-            !externalBackendKind(attemptScope.kind)
-          ) {
-            backendRestartAttempted = true;
-            await tryRestartBackend();
-          }
-          scheduleReconnect();
-          return;
-        }
-
-        // A send or session switch happened while connecting; it owns the
-        // connection now, so do not reload over it or reset its status.
-        if (epoch !== actionEpoch) return;
-
-        // TECH.md:107: a reconnect that landed after the backend was replaced
-        // belongs to the old one. Additive to the epoch guards above; without a
-        // generation on either side the check is a no-op.
-        const currentScope = await reconnectScope();
-        if (
-          typeof attemptScope.generation === "number" &&
-          typeof currentScope.generation === "number" &&
-          attemptScope.generation !== currentScope.generation
-        ) {
-          return;
-        }
-
-        reconnectAttempt = 0;
-        backendRestartAttempted = false;
-        set({ status: "ready", error: null, backendInfo: info });
-
-        await loadSessions(conn, sessionEpoch);
-        if (epoch !== actionEpoch) return;
-        const currentId = get().currentId;
-        if (!currentId) return;
-        if (!loadingSessions.has(scopedKey(currentId))) {
-          try {
-            const useResume =
-              sessionRestoreMethod() === "resume" &&
-              typeof conn.resumeSession === "function";
-            // A resumed session has no history replay; keep the live view
-            // instead of clearing it (acp-session-resume FR-003/FR-006).
-            if (!useResume) set({ items: [] });
-            if (useResume) {
-              await conn.resumeSession!(
-                currentId,
-                cwdForSession(currentId),
-                await resolveMcpServers(),
-              );
-            } else {
-              await conn.loadSession(
-                currentId,
-                cwdForSession(currentId),
-                await resolveMcpServers(),
-              );
-            }
-            // Replay chunks may still be inside a batching window; flush
-            // before the interrupted check below reads `items`.
-            connectionFlushers.get(conn)?.();
-          } catch (error) {
-            set({ error: errorMessage(error) });
-            // Audit C3: `items` was cleared before the load; a failed reload
-            // must not leave an empty chat with only a banner. Restore the
-            // snapshot the user left behind.
-            const snapshot = takeSnapshot(sessionSnapshots, threadIdFor(currentId));
-            if (
-              get().currentId === currentId &&
-              get().items.length === 0 &&
-              snapshot &&
-              snapshot.items.length > 0
-            ) {
-              set({ items: [...snapshot.items] });
-            }
-          }
-          if (get().currentId === currentId && get().status !== "streaming") {
-            const marker = interruptedMarker(get().items);
-            if (marker) {
-              set((state) => ({ items: [...state.items, marker] }));
-            }
-          }
-        }
-        if (reconnectInterrupted) {
-          reconnectInterrupted = false;
-          set({ notice: "上一轮回复因连接中断而停止" });
-        }
-        if (get().currentId === currentId) {
-          setTimeout(() => {
-            void drainQueue(currentId);
-          }, 0);
-        }
-      })();
-    }, delay);
+    reconnect.rememberScope(resolved);
   }
 
   function syncPermissionState() {
@@ -1597,7 +1383,7 @@ function createState(
   }
 
   function backendScope(): string {
-    return bootstrap?.backendId || BUNDLED_BACKEND_ID;
+    return pool.bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
 
   /** Scopes runtime-only session maps so equal ACP session ids on different
@@ -1631,7 +1417,7 @@ function createState(
   function backendKindFor(backendId: string): string | undefined {
     if (!backendId || backendId === BUNDLED_BACKEND_ID) return "bundled";
     if (backendId === backendScope()) {
-      const activeKind = normalizeBackendKind(bootstrap?.backendKind);
+      const activeKind = normalizeBackendKind(pool.bootstrap?.backendKind);
       if (activeKind) return activeKind;
     }
     return backendKinds.get(backendId);
@@ -1810,14 +1596,14 @@ function createState(
 
   function clearBackendRunningSessions(scope: string) {
     const prefix = `${scope}:`;
-    const runningIds = [...runningSessions]
+    const runningIds = [...turns.runningSessions]
       .filter((key) => key.startsWith(prefix))
       .map((key) => key.slice(prefix.length));
     for (const sessionId of runningIds) {
       const key = scopedKey(sessionId, scope);
       void settleDelegationTurn(sessionId, "disconnected", scope);
-      activeRunBySession.delete(key);
-      runningSessions.delete(key);
+      turns.activeRunBySession.delete(key);
+      turns.runningSessions.delete(key);
       notifyIdle(sessionId, scope);
     }
     if (runningIds.length > 0) syncRunning();
@@ -1825,18 +1611,57 @@ function createState(
 
   /** Drops one backend's connection and cancels only that backend's work. */
   function handleClosedConnection(scope: string, conn: AcpConnection) {
-    connectionFlushers.get(conn)?.();
+    pool.flush(conn);
     clearBackendProtocolCaches(scope);
-    if (connections.get(scope) === conn) {
-      connections.delete(scope);
-      connectingByBackend.delete(scope);
+    if (pool.connections.get(scope) === conn) {
+      pool.connections.delete(scope);
+      pool.connectingByBackend.delete(scope);
       if (backendScope() === scope) {
-        connecting = null;
-        closedSignal = null;
+        pool.connecting = null;
+        pool.closedSignal = null;
       }
     }
     clearBackendRunningSessions(scope);
     cancelBackendRequests(scope);
+  }
+
+  /**
+   * Transport close handler for the active connection (the pool has already
+   * checked that the connection is neither discarded nor a stale retry). Drops
+   * the dead connection, surfaces a streaming interruption, rejects the close
+   * signal and schedules a reconnect when the active backend lost its link.
+   */
+  function handleTransportClosed(
+    scope: string,
+    conn: AcpConnection,
+    rejectClosed: (error: Error) => void,
+  ) {
+    handleClosedConnection(scope, conn);
+    const activeDisconnected =
+      backendScope() === scope && !pool.connections.has(scope);
+    const wasStreaming =
+      activeDisconnected && get().status === "streaming";
+    if (wasStreaming) {
+      publishLocalEvent("error", null, {
+        message: "连接已断开",
+        reconnecting: true,
+      });
+      set((state) => ({
+        items: [
+          ...state.items,
+          {
+            kind: "error",
+            id: uniqueId("error"),
+            text: "连接已断开，正在重连…",
+          },
+        ],
+      }));
+    }
+    rejectClosed(new Error("连接已断开，请重连"));
+    if (activeDisconnected) {
+      if (wasStreaming) reconnect.markInterrupted();
+      reconnect.schedule();
+    }
   }
 
   /** Drops per-backend diagnostic caches whose keys belong to a dead runtime. */
@@ -1847,17 +1672,11 @@ function createState(
 
   /** The connection for the backend the UI is bound to (single active in P0). */
   function activeConnection(): AcpConnection | null {
-    return connections.get(backendScope()) ?? null;
-  }
-
-  function forgetConnection(conn: AcpConnection) {
-    for (const [scope, existing] of connections) {
-      if (existing === conn) connections.delete(scope);
-    }
+    return pool.activeConnection();
   }
 
   /**
-   * MCP entries for `session/new`/`session/load`. `bootstrap` is authoritative
+   * MCP entries for `session/new`/`session/load`. `pool.bootstrap` is authoritative
    * once connected, so the current scope decides it; only the bundled backend
    * inherits the local set (FR-017/AC-018).
    */
@@ -1897,15 +1716,15 @@ function createState(
       get,
       set,
       uniqueId,
-      openReplayCaptures,
-      replayCaptures,
+      openReplayCaptures: sessions.openReplayCaptures,
+      replayCaptures: sessions.replayCaptures,
       lastActivityBySession,
       pendingCheckpoints,
       racedCheckpoints,
-      pendingSteerMessages,
-      activeRunBySession,
-      failedSessions,
-      runningSessions,
+      pendingSteerMessages: turns.pendingSteerMessages,
+      activeRunBySession: turns.activeRunBySession,
+      failedSessions: turns.failedSessions,
+      runningSessions: turns.runningSessions,
       sessionSnapshots,
       threadIdFor: (sessionId) => threadIdFor(sessionId, scope),
       syncRunning,
@@ -1924,13 +1743,13 @@ function createState(
       backendId: scope,
       runtimeKey: (sessionId) => scopedKey(sessionId, scope),
       isActiveBackend: () => backendScope() === scope,
-      isCurrentConnection: () => connections.get(scope) === conn,
+      isCurrentConnection: () => pool.connections.get(scope) === conn,
     });
-    connectionFlushers.set(conn, notifications.flush);
+    pool.setFlusher(conn, notifications.flush);
     conn.onPermissionRequest((request) => {
       const candidate = request;
       const target = candidate?.sessionId;
-      if (connections.get(scope) !== conn) {
+      if (pool.connections.get(scope) !== conn) {
         return Promise.resolve({
           outcome: { outcome: "cancelled" },
         } as RequestPermissionResponse);
@@ -1984,7 +1803,7 @@ function createState(
       });
     });
     conn.onElicitationRequest?.((request) => {
-      if (connections.get(scope) !== conn) {
+      if (pool.connections.get(scope) !== conn) {
         return Promise.resolve({ action: "cancel" } as CreateElicitationResponse);
       }
       return new Promise<CreateElicitationResponse>((resolve) => {
@@ -2022,168 +1841,6 @@ function createState(
     });
   }
 
-  async function ensureConnection(): Promise<AcpConnection> {
-    if (activeConnection()) return activeConnection()!;
-    if (!connecting) {
-      const epoch = connectEpoch;
-      connecting = (async () => {
-        const resolved = await bootstrapProvider();
-        if (epoch !== connectEpoch) throw new Error("后端已切换，连接已取消");
-        bootstrap = resolved;
-        rememberBackendScope(resolved);
-        const scope = resolved.backendId || BUNDLED_BACKEND_ID;
-        rememberBackendKind(scope, resolved.backendKind);
-        const staleSide = storedSideSession();
-        if (staleSide) hiddenSessionIds.add(scopedKey(staleSide, scope));
-        const pooled = connections.get(scope);
-        if (pooled) return pooled;
-        if (resolved.readOnly) set({ readOnly: true });
-        const effectiveScope = resolved.workspaceScope || "local";
-        // `workspaceScope` is derived on the Rust side by the single predicate
-        // `workspace_scope::remote_scope_declared`, so it is authoritative (F-9) —
-        // but it must never be applied on its own. Leaving the remote session's path
-        // in `workspace` under a `local` scope is exactly the "local scope + remote
-        // workspace" combination that lets the write panels target the wrong
-        // filesystem. The remote path is runtime state (`remoteWorkspacePath`); it is
-        // never inferred from the shape of a path string.
-        const staleRemotePath =
-          effectiveScope === "local" &&
-          !!remoteWorkspacePath &&
-          get().workspace === remoteWorkspacePath;
-        set({ workspaceScope: effectiveScope });
-        if (staleRemotePath || !get().workspace) {
-          const workspace = loadWorkspace(
-            resolved.cwd,
-            resolved.backendId || BUNDLED_BACKEND_ID,
-            effectiveScope,
-          );
-          set({ workspace });
-          if (isTauri()) {
-            await setActiveWorkspace(effectiveScope === "local" ? workspace : null);
-          }
-          void warmSnapshots(workspace);
-          if (isTauri()) void get().refreshWorkspaceTrust();
-        }
-        const conn = await connectionFactory();
-        if (epoch !== connectEpoch) {
-          // The reset owns this epoch's connection; close ours without touching
-          // the newer `connecting` promise, and fail the abandoned attempt.
-          discardedConnections.add(conn);
-          try {
-            conn.close();
-          } catch {
-            // The socket may already be closed.
-          }
-          throw new Error("后端已切换，连接已取消");
-        }
-        let rejectClosed: ((error: Error) => void) | null = null;
-        const closed = new Promise<never>((_, reject) => {
-          rejectClosed = reject;
-        });
-        closed.catch(() => {});
-        closedSignal = closed;
-
-        bindConnectionHandlers(conn, scope);
-        conn.onClosed(() => {
-          if (discardedConnections.has(conn) || initRetryActive) {
-            return;
-          }
-          if (connections.get(scope) !== conn) return;
-          handleClosedConnection(scope, conn);
-          const activeDisconnected =
-            backendScope() === scope && !connections.has(scope);
-          const wasStreaming =
-            activeDisconnected && get().status === "streaming";
-          if (wasStreaming) {
-            publishLocalEvent("error", null, {
-              message: "连接已断开",
-              reconnecting: true,
-            });
-            set((state) => ({
-              items: [
-                ...state.items,
-                {
-                  kind: "error",
-                  id: uniqueId("error"),
-                  text: "连接已断开，正在重连…",
-                },
-              ],
-            }));
-          }
-          rejectClosed?.(new Error("连接已断开，请重连"));
-          if (activeDisconnected) {
-            if (wasStreaming) reconnectInterrupted = true;
-            scheduleReconnect();
-          }
-        });
-        connections.set(scope, conn);
-        void cleanupStaleSideSession(conn, scope);
-        return conn;
-      })().catch((error) => {
-        if (epoch === connectEpoch) connecting = null;
-        throw error;
-      });
-    }
-    return connecting;
-  }
-
-  /**
-   * Returns a connection for any backend in the pool. The active backend keeps
-   * using `ensureConnection`; other backends lazily start their own runtime via
-   * `backend_runtime_ensure` and dial its distinct loopback bridge/ticket.
-   */
-  async function ensureConnectionFor(
-    backendId: string,
-  ): Promise<AcpConnection> {
-    if (!backendId || backendId === backendScope()) {
-      return ensureConnection();
-    }
-    const existing = connections.get(backendId);
-    if (existing) return existing;
-    const inflight = connectingByBackend.get(backendId);
-    if (inflight) return inflight;
-    if (!isTauri()) {
-      throw new Error(
-        translate("当前环境缺少桌面端进程启动能力，无法启动该后端"),
-      );
-    }
-    let task: Promise<AcpConnection>;
-    task = (async () => {
-      const core = await import("@tauri-apps/api/core");
-      const boot = await core.invoke<Bootstrap | null>("backend_runtime_ensure", {
-        profileId: backendId,
-      });
-      if (!boot || typeof boot !== "object" || !boot.acpUrl) {
-        throw new Error(
-          translate(
-            "后端运行时未就绪：无法启动该后端或缺少 ACP 桥地址，请检查后端命令与安装状态",
-          ),
-        );
-      }
-      rememberBackendKind(backendId, boot.backendKind);
-      const conn = await connectionFactory(boot);
-      try {
-        await conn.initialize();
-      } catch (error) {
-        conn.close();
-        throw error;
-      }
-      bindConnectionHandlers(conn, backendId);
-      conn.onClosed(() => {
-        if (connections.get(backendId) !== conn) return;
-        handleClosedConnection(backendId, conn);
-      });
-      connections.set(backendId, conn);
-      return conn;
-    })().finally(() => {
-      if (connectingByBackend.get(backendId) === task) {
-        connectingByBackend.delete(backendId);
-      }
-    });
-    connectingByBackend.set(backendId, task);
-    return task;
-  }
-
   /**
    * Effective capability of the tracked handshake plus the probe the last call
    * recorded (TECH.md §5, compat §3/§6). `unknown` still attempts: only a
@@ -2196,20 +1853,6 @@ function createState(
       info?.agentInfo ?? null,
       info?.agentCapabilities ?? null,
     );
-  }
-
-  /**
-   * How an existing session is restored for the active backend
-   * (acp-session-resume FR-001): `session/load` when the handshake advertises
-   * it (its replay rebuilds the view); otherwise `session/resume` when
-   * advertised (no replay). Anything else keeps the legacy load call so the
-   * existing error path is unchanged.
-   */
-  function sessionRestoreMethod(): "load" | "resume" {
-    const caps = get().backendInfo?.agentCapabilities;
-    if (!caps) return "load";
-    if (caps.loadSession) return "load";
-    return caps.sessionCapabilities?.resume != null ? "resume" : "load";
   }
 
   /**
@@ -2255,92 +1898,6 @@ function createState(
     return result.result;
   }
 
-  function discardConnection(conn: AcpConnection) {
-    connectionFlushers.get(conn)?.();
-    discardedConnections.add(conn);
-    forgetConnection(conn);
-    connecting = null;
-    closedSignal = null;
-    try {
-      conn.close();
-    } catch {
-      // The socket may already be closed.
-    }
-  }
-
-  const CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 3000, 5000];
-  // FR-004: the retry loop has one overall budget; each round dials once
-  // (the connection factory passes connectAttempts: 1), so the old
-  // 20-dials × 7-rounds multiplication no longer exists.
-  const CONNECT_RETRY_BUDGET_MS = 60_000;
-
-  async function connectWithRetry(): Promise<{
-    conn: AcpConnection;
-    info: InitializeResponse;
-  }> {
-    initRetryActive = true;
-    const epoch = connectEpoch;
-    const startedAt = Date.now();
-    try {
-      let lastError: unknown = null;
-      for (
-        let attempt = 0;
-        attempt <= CONNECT_RETRY_DELAYS_MS.length;
-        attempt += 1
-      ) {
-        let conn: AcpConnection | null = null;
-        try {
-          conn = await ensureConnection();
-          const info = await conn.initialize();
-          return { conn, info };
-        } catch (error) {
-          lastError = error;
-          // A reset owns the retry now; do not redial the abandoned backend.
-          if (epoch !== connectEpoch) break;
-          if (conn) discardConnection(conn);
-          if (attempt === CONNECT_RETRY_DELAYS_MS.length) break;
-          const delay = CONNECT_RETRY_DELAYS_MS[attempt];
-          if (Date.now() + delay - startedAt > CONNECT_RETRY_BUDGET_MS) break;
-          await new Promise((resolve) =>
-            setTimeout(resolve, delay),
-          );
-        }
-      }
-      throw lastError instanceof Error
-        ? lastError
-        : new Error("websocket error");
-    } finally {
-      initRetryActive = false;
-    }
-  }
-
-  async function loadSessions(conn: AcpConnection, epoch: number) {
-    const stale = () => epoch !== connectEpoch;
-    try {
-      if (conn.listAllSessions) {
-        const result = await conn.listAllSessions();
-        if (stale()) return;
-        set({
-          sessions: (result.sessions ?? []).filter(
-            (session) => !hiddenSessionIds.has(scopedKey(session.sessionId)),
-          ),
-        });
-      } else {
-        const result = await conn.listSessions(get().workspace);
-        if (stale()) return;
-        set({
-          sessions: (result.sessions ?? []).filter(
-            (session) => !hiddenSessionIds.has(scopedKey(session.sessionId)),
-          ),
-        });
-      }
-    } catch (error) {
-      if (stale()) return;
-      set({ error: errorMessage(error) });
-    }
-    if (!stale()) void syncThreadIndex();
-  }
-
   /** Records one finished turn into the local metrics snapshot (FR-008). */
   function recordTurnMetrics(
     backendId: string,
@@ -2365,7 +1922,7 @@ function createState(
     attachments: PromptAttachment[] = [],
   ) {
     cancelReconnect();
-    const sessionEpoch = connectEpoch;
+    const sessionEpoch = pool.epoch;
     // Audit C1: every runtime map touch below must stay in the backend that
     // owned the turn when it started. `scopedKey(sessionId)` and
     // `backendScope()` re-read the live scope, so a backend switch mid-turn
@@ -2375,9 +1932,7 @@ function createState(
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
     let turnGeneration: { key: string; value: number } | null = null;
-    const staleTurn = () =>
-      turnGeneration !== null &&
-      promptGenerations.get(turnGeneration.key) !== turnGeneration.value;
+    const staleTurn = () => turns.isStale(turnGeneration);
     try {
       let conn = await ensureConnection();
       if (!sessionId) {
@@ -2396,9 +1951,7 @@ function createState(
       }
 
       const activeKey = scopedKey(sessionId, turnBackendId);
-      const generation = (promptGenerations.get(activeKey) ?? 0) + 1;
-      promptGenerations.set(activeKey, generation);
-      turnGeneration = { key: activeKey, value: generation };
+      turnGeneration = turns.beginTurn(activeKey);
       checkpoint = checkpointTurn(startWorkspace, sessionId);
       pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
@@ -2436,7 +1989,7 @@ function createState(
           },
         ],
       }));
-      runningSessions.add(activeKey);
+      turns.runningSessions.add(activeKey);
       syncRunning();
       set((state) => ({
         usageBySession: {
@@ -2478,7 +2031,7 @@ function createState(
         }));
       }
       await loadSessions(conn, sessionEpoch);
-      activeRunBySession.delete(activeKey);
+      turns.activeRunBySession.delete(activeKey);
       if (get().currentId === sessionId) {
         if (get().status === "streaming") {
           set({ status: "ready" });
@@ -2494,8 +2047,8 @@ function createState(
       recordTurnFailed();
       if (sessionId) {
         void settleDelegationTurn(sessionId, "error");
-        activeRunBySession.delete(scopedKey(sessionId, turnBackendId));
-        failedSessions.add(scopedKey(sessionId, turnBackendId));
+        turns.activeRunBySession.delete(scopedKey(sessionId, turnBackendId));
+        turns.failedSessions.add(scopedKey(sessionId, turnBackendId));
       }
       if (get().currentId === sessionId) {
         patchActiveSession(sessionId, {
@@ -2531,7 +2084,7 @@ function createState(
       const stale = staleTurn();
       if (sessionId && !stale) {
         const key = scopedKey(sessionId, turnBackendId);
-        runningSessions.delete(key);
+        turns.runningSessions.delete(key);
         syncRunning();
         notifyIdle(sessionId);
       }
@@ -2560,11 +2113,7 @@ function createState(
           racedCheckpoints.delete(key);
         }
       }
-      if (turnGeneration && !stale) {
-        if (promptGenerations.get(turnGeneration.key) === turnGeneration.value) {
-          promptGenerations.delete(turnGeneration.key);
-        }
-      }
+      if (turnGeneration && !stale) turns.finishGeneration(turnGeneration);
     }
   }
 
@@ -2579,7 +2128,7 @@ function createState(
     const before = scopeBeforeRemote;
     scopeBeforeRemote = null;
     if (!before) {
-      // None of our sessions ever claimed the scope. `bootstrap()` derives
+      // None of our sessions ever claimed the scope. `pool.bootstrap()` derives
       // `workspace_scope` from the active backend's kind, so an SSH backend rests in
       // "remote" of its own accord, and rewriting that to "local" would free the write
       // panels against a directory the backend is still serving.
@@ -3086,16 +2635,16 @@ function createState(
 
     async init() {
       cancelReconnect();
-      const epoch = connectEpoch;
+      const epoch = pool.epoch;
       set({ status: "connecting", error: null });
       try {
         const { conn, info } = await connectWithRetry();
-        if (epoch !== connectEpoch) return;
+        if (epoch !== pool.epoch) return;
         // Only the winning attempt may write: a superseded handshake belongs
         // to a backend that is already being torn down.
         set({ backendInfo: info });
         await loadSessions(conn, epoch);
-        if (epoch !== connectEpoch) return;
+        if (epoch !== pool.epoch) return;
         let currentId = get().currentId;
         if (!currentId) {
           const saved = loadLastSession(get().workspace, backendScope(), get().workspaceScope);
@@ -3109,13 +2658,13 @@ function createState(
         if (currentId) {
           await get().openSession(currentId);
         }
-        if (epoch !== connectEpoch) return;
+        if (epoch !== pool.epoch) return;
         if (get().status !== "error") {
           set({ status: "ready" });
           void get().checkSkillsLock();
         }
       } catch (error) {
-        if (epoch !== connectEpoch) return;
+        if (epoch !== pool.epoch) return;
         set({ status: "error", error: errorMessage(error) });
       }
     },
@@ -3124,12 +2673,12 @@ function createState(
       if (backendId === backendScope()) {
         throw new Error("不能通过连接池停止活动后端");
       }
-      const conn = connections.get(backendId);
+      const conn = pool.connections.get(backendId);
       if (conn) {
-        connectionFlushers.get(conn)?.();
-        discardedConnections.add(conn);
-        connections.delete(backendId);
-        connectingByBackend.delete(backendId);
+        pool.flush(conn);
+        pool.markDiscarded(conn);
+        pool.connections.delete(backendId);
+        pool.connectingByBackend.delete(backendId);
         try {
           conn.close();
         } catch {
@@ -3169,24 +2718,24 @@ function createState(
       setSideChatEpoch: (value) => {
         sideChatEpoch = value;
       },
-      getConnectEpoch: () => connectEpoch,
+      getConnectEpoch: () => pool.epoch,
       setConnectEpoch: (value) => {
-        connectEpoch = value;
+        pool.epoch = value;
       },
       setBootstrap: (value) => {
-        bootstrap = value;
+        pool.bootstrap = value;
       },
       setConnecting: (value) => {
-        connecting = value;
+        pool.connecting = value;
       },
       setClosedSignal: (value) => {
-        closedSignal = value;
+        pool.closedSignal = value;
       },
-      connections,
-      connectingByBackend,
-      activeRunBySession,
-      runningSessions,
-      pendingSteerMessages,
+      connections: pool.connections,
+      connectingByBackend: pool.connectingByBackend,
+      activeRunBySession: turns.activeRunBySession,
+      runningSessions: turns.runningSessions,
+      pendingSteerMessages: turns.pendingSteerMessages,
       hiddenSessionIds,
       queuedBySession,
     }),
@@ -3269,11 +2818,11 @@ function createState(
       get,
       set,
       ensureConnection,
-      cwdForSession,
+      cwdForSession: (id: string) => sessions.cwdFor(id),
       hiddenSessionIds,
       rememberSideSession,
       loadSessions,
-      getConnectEpoch: () => connectEpoch,
+      getConnectEpoch: () => pool.epoch,
       getSideChatEpoch: () => sideChatEpoch,
       setSideChatEpoch: (value) => {
         sideChatEpoch = value;
@@ -3326,7 +2875,7 @@ function createState(
       }
       if (get().sideChat) void get().closeSideChat();
       cancelReconnect();
-      let sessionEpoch = connectEpoch;
+      let sessionEpoch = pool.epoch;
       let requestWorkspace: string | null = null;
       try {
         if (isTauri() && isFeatureEnabled("MultiBackend")) {
@@ -3344,11 +2893,11 @@ function createState(
             await core.invoke("backend_select", { id: target });
             await get().resetBackend();
             if (get().status === "error" || get().error) return;
-            sessionEpoch = connectEpoch;
+            sessionEpoch = pool.epoch;
           }
         }
         const conn = await ensureConnection();
-        if (sessionEpoch !== connectEpoch) return;
+        if (sessionEpoch !== pool.epoch) return;
         requestWorkspace = get().workspace;
         const pendingThreadId = nextNewSessionThreadId ?? newThreadId();
         nextNewSessionThreadId = null;
@@ -3358,7 +2907,7 @@ function createState(
           requestWorkspace,
         );
         if (
-          sessionEpoch !== connectEpoch ||
+          sessionEpoch !== pool.epoch ||
           get().workspace !== requestWorkspace
         ) {
           return;
@@ -3370,7 +2919,7 @@ function createState(
           pendingThreadId,
         );
         if (
-          sessionEpoch !== connectEpoch ||
+          sessionEpoch !== pool.epoch ||
           get().workspace !== requestWorkspace
         ) {
           void conn.deleteSession?.(created.sessionId).catch(() => {});
@@ -3410,7 +2959,7 @@ function createState(
             : undefined,
         );
         if (
-          sessionEpoch !== connectEpoch ||
+          sessionEpoch !== pool.epoch ||
           get().workspace !== requestWorkspace
         ) {
           void conn.deleteSession?.(created.sessionId).catch(() => {});
@@ -3425,7 +2974,7 @@ function createState(
           }
         }
         if (
-          sessionEpoch !== connectEpoch ||
+          sessionEpoch !== pool.epoch ||
           get().workspace !== requestWorkspace
         ) {
           void conn.deleteSession?.(created.sessionId).catch(() => {});
@@ -3451,14 +3000,14 @@ function createState(
         });
         recordSessionCreated();
         syncPermissionState();
-        activeRunBySession.delete(scopedKey(created.sessionId));
-        runningSessions.delete(scopedKey(created.sessionId));
+        turns.activeRunBySession.delete(scopedKey(created.sessionId));
+        turns.runningSessions.delete(scopedKey(created.sessionId));
         syncRunning();
 
         const preferredMode = getDefaultMode();
         const availableModes = created.modes?.availableModes ?? [];
-        const builtInBackend = bootstrap?.backendKind
-          ? bootstrap.backendKind === "bundled"
+        const builtInBackend = pool.bootstrap?.backendKind
+          ? pool.bootstrap.backendKind === "bundled"
           : backendScope() === BUNDLED_BACKEND_ID;
         if (
           builtInBackend &&
@@ -3469,7 +3018,7 @@ function createState(
           try {
             await conn.setMode(created.sessionId, preferredMode);
             if (
-              sessionEpoch !== connectEpoch ||
+              sessionEpoch !== pool.epoch ||
               get().workspace !== requestWorkspace ||
               get().currentId !== created.sessionId
             ) {
@@ -3484,7 +3033,7 @@ function createState(
         }
 
         if (
-          sessionEpoch !== connectEpoch ||
+          sessionEpoch !== pool.epoch ||
           get().workspace !== requestWorkspace ||
           get().currentId !== created.sessionId
         ) {
@@ -3500,7 +3049,7 @@ function createState(
         if (savedProvider && savedProvider !== currentProvider) {
           await get().setProvider(savedProvider);
           if (
-            sessionEpoch !== connectEpoch ||
+            sessionEpoch !== pool.epoch ||
             get().workspace !== requestWorkspace ||
             get().currentId !== created.sessionId
           ) {
@@ -3517,7 +3066,7 @@ function createState(
         ) {
           await get().setModel(savedModel);
           if (
-            sessionEpoch !== connectEpoch ||
+            sessionEpoch !== pool.epoch ||
             get().workspace !== requestWorkspace ||
             get().currentId !== created.sessionId
           ) {
@@ -3525,7 +3074,7 @@ function createState(
           }
         }
       } catch (error) {
-        if (sessionEpoch !== connectEpoch) return;
+        if (sessionEpoch !== pool.epoch) return;
         if (requestWorkspace !== null && get().workspace !== requestWorkspace) {
           return;
         }
@@ -3922,7 +3471,7 @@ function createState(
         void settleDelegationTurn(sessionId, "cancelled", backendId);
         const cancelTargets: AcpConnection[] = [];
         if (backendId) {
-          const pooled = connections.get(backendId);
+          const pooled = pool.connections.get(backendId);
           if (pooled) {
             cancelTargets.push(pooled);
           } else {
@@ -3933,7 +3482,7 @@ function createState(
             }
           }
         } else {
-          cancelTargets.push(...connections.values());
+          cancelTargets.push(...pool.connections.values());
         }
         for (const conn of cancelTargets) {
           try {
@@ -4067,7 +3616,7 @@ function createState(
       } catch {
         return;
       }
-      const activeBackendId = bootstrap?.backendId || BUNDLED_BACKEND_ID;
+      const activeBackendId = pool.bootstrap?.backendId || BUNDLED_BACKEND_ID;
       for (const message of pending) {
         if (wakeInFlight.has(message.messageId)) continue;
         const parent = threads.find(
@@ -4244,7 +3793,7 @@ function createState(
     },
 
     async renameSession(id, title) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       try {
         const conn = await ensureConnection();
         if (!conn.renameSession) {
@@ -4261,7 +3810,7 @@ function createState(
     },
 
     async forkFromMessage(itemId) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       const item = get().items.find((entry) => entry.id === itemId);
       if (
         !item ||
@@ -4274,14 +3823,14 @@ function createState(
       if (
         !currentId ||
         get().status === "streaming" ||
-        activeRunBySession.has(scopedKey(currentId))
+        turns.activeRunBySession.has(scopedKey(currentId))
       ) {
         return;
       }
       try {
         const conn = await ensureConnection();
         if (!conn.forkSession) return;
-        const cwd = cwdForSession(currentId);
+        const cwd = sessions.cwdFor(currentId);
         const seedCount =
           get().items.findIndex((entry) => entry.id === itemId) + 1;
         const forked = await conn.forkSession(currentId, cwd, item.messageId);
@@ -4312,7 +3861,7 @@ function createState(
     },
 
     async moveSession(id, workingDir) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       try {
         const conn = await ensureConnection();
         if (!conn.updateSessionWorkingDir) {
@@ -4330,7 +3879,7 @@ function createState(
     },
 
     async deleteSession(id) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       try {
         const conn = await ensureConnection();
         if (!conn.deleteSession) {
@@ -4357,8 +3906,8 @@ function createState(
         await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {
           queuedBySession.delete(queuedKey(id));
-          activeRunBySession.delete(scopedKey(id));
-          runningSessions.delete(scopedKey(id));
+          turns.activeRunBySession.delete(scopedKey(id));
+          turns.runningSessions.delete(scopedKey(id));
           syncRunning();
           saveQueued(queuedBySession);
           set({
@@ -4379,7 +3928,7 @@ function createState(
     },
 
     async archiveSession(id) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       try {
         const conn = await ensureConnection();
         if (!conn.archiveSession) {
@@ -4406,8 +3955,8 @@ function createState(
         await loadSessions(conn, sessionEpoch);
         if (archivingCurrent) {
           queuedBySession.delete(queuedKey(id));
-          activeRunBySession.delete(scopedKey(id));
-          runningSessions.delete(scopedKey(id));
+          turns.activeRunBySession.delete(scopedKey(id));
+          turns.runningSessions.delete(scopedKey(id));
           syncRunning();
           saveQueued(queuedBySession);
           set({
@@ -4428,7 +3977,7 @@ function createState(
     },
 
     async unarchiveSession(id) {
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       try {
         const conn = await ensureConnection();
         if (!conn.unarchiveSession) {
@@ -4489,40 +4038,39 @@ function createState(
       if (get().currentId === id) return get().items;
       const conn = await ensureConnection();
       if (
-        sessionRestoreMethod() === "resume" &&
+        sessions.restoreMethod() === "resume" &&
         typeof conn.resumeSession === "function"
       ) {
         // A resumed session has no replay to collect; resume it so callers
         // (HTML export) keep working without pretending history exists.
         await conn.resumeSession!(
           id,
-          cwdForSession(id),
+          sessions.cwdFor(id),
           await resolveMcpServers(),
         );
         return [];
       }
-      const items: TranscriptItem[] = [];
       const key = scopedKey(id);
-      replayCaptures.set(key, items);
+      const items = sessions.captureReplay(key);
       try {
         await conn.loadSession(
           id,
-          cwdForSession(id),
+          sessions.cwdFor(id),
           await resolveMcpServers(),
         );
-        return replayCaptures.get(key) ?? items;
+        return sessions.takeReplay(key, items);
       } finally {
-        replayCaptures.delete(key);
+        sessions.endReplay(key);
       }
     },
 
     async openSession(id: string) {
       const active = activeConnection();
-      if (active) connectionFlushers.get(active)?.();
+      if (active) pool.flush(active);
       if (get().currentId === id && get().status === "streaming") return;
       if (get().sideChat && get().currentId !== id) void get().closeSideChat();
       const key = scopedKey(id);
-      const inFlight = loadingSessions.get(key);
+      const inFlight = sessions.inFlight(key);
       if (inFlight) {
         if (get().currentId !== id) {
           // Its own load is replaying right now, so the view stays empty and
@@ -4539,7 +4087,7 @@ function createState(
             currentId: id,
           currentThreadId: inFlightThreadId,
             items:
-              sessionRestoreMethod() === "resume" && inFlightSnapshot
+              sessions.restoreMethod() === "resume" && inFlightSnapshot
                 ? [...inFlightSnapshot.items]
                 : [],
             usage: null,
@@ -4548,20 +4096,16 @@ function createState(
             error: null,
             notice: null,
             suggestion: null,
-            status: activeRunBySession.has(key) ? "streaming" : "ready",
+            status: turns.activeRunBySession.has(key) ? "streaming" : "ready",
           });
           syncQueued();
           syncPermissionState();
           markSessionAttentionRead(id);
-          resumedLoads.add(key);
+          sessions.markResumed(key);
         }
         return inFlight;
       }
-      let release!: () => void;
-      const done = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      loadingSessions.set(key, done);
+      const { release } = sessions.begin(key);
       cancelReconnect();
       set((state) => {
         const usageBySession = { ...state.usageBySession };
@@ -4573,11 +4117,10 @@ function createState(
       // during it resets the scope. Writing the old backend's session id into
       // the new scope would mislabel `currentId` and load against the wrong
       // connection, so bail out and release the in-flight guard.
-      const openEpoch = connectEpoch;
+      const openEpoch = pool.epoch;
       const openBackendId = backendScope();
       const openThreadId = isTauri() ? await ensureThreadBinding(id) : threadIdFor(id);
-      if (openEpoch !== connectEpoch || openBackendId !== backendScope()) {
-        loadingSessions.delete(key);
+      if (openEpoch !== pool.epoch || openBackendId !== backendScope()) {
         release();
         return;
       }
@@ -4592,7 +4135,7 @@ function createState(
         error: null,
         notice: snapshot?.notice ?? null,
         suggestion: snapshot?.suggestion ?? null,
-        status: activeRunBySession.has(key) ? "streaming" : "ready",
+        status: turns.activeRunBySession.has(key) ? "streaming" : "ready",
       });
       syncQueued();
       syncPermissionState();
@@ -4604,21 +4147,20 @@ function createState(
         const capabilityTarget = capabilityIdentity();
         const conn = await ensureConnection();
         const useResume =
-          sessionRestoreMethod() === "resume" &&
+          sessions.restoreMethod() === "resume" &&
           typeof conn.resumeSession === "function";
         // `session/load` replays the persisted transcript; `session/resume`
         // has no replay and keeps the snapshot view set above.
         if (snapshot && !useResume) {
-          openCapture = [];
-          openReplayCaptures.set(key, openCapture);
+          openCapture = sessions.beginCapture(key);
         }
-        const cwd = cwdForSession(id);
+        const cwd = sessions.cwdFor(id);
         const loaded = useResume
           ? await conn.resumeSession!(id, cwd, await resolveMcpServers())
           : await conn.loadSession(id, cwd, await resolveMcpServers());
         // Replay updates stream before the load response; apply any text still
         // waiting in a batching window before inspecting items below.
-        connectionFlushers.get(conn)?.();
+        pool.flush(conn);
         if (loaded.modes) {
           recordCapabilityProbeFor("modes", true, capabilityTarget);
         }
@@ -4626,8 +4168,8 @@ function createState(
           recordCapabilityProbeFor("configOptions", true, capabilityTarget);
         }
         if (openCapture) {
-          const capturedReplay = openReplayCaptures.get(key) ?? openCapture;
-          openReplayCaptures.delete(key);
+          const capturedReplay = sessions.takeOpenCapture(key, openCapture);
+          sessions.dropOpenCapture(key);
           openCapture = null;
           // Server-authoritative: the replay replaces the preview wholesale
           // rather than being merged, because applyUpdate/appendText does not
@@ -4669,7 +4211,7 @@ function createState(
           }
         }
         if (get().currentId !== id) return;
-        const resumed = resumedLoads.has(key);
+        const resumed = sessions.isResumed(key);
         saveBackendModels(backendScope(), configOptions);
         set({
           modes: loaded.modes ?? get().modes,
@@ -4680,7 +4222,7 @@ function createState(
           !resumed &&
           get().currentId === id &&
           get().status !== "streaming" &&
-          !activeRunBySession.has(key)
+          !turns.activeRunBySession.has(key)
         ) {
           const marker = interruptedMarker(get().items);
           if (marker) {
@@ -4699,11 +4241,10 @@ function createState(
           set({ status: "error", error: errorMessage(error) });
         }
       } finally {
-        if (openCapture) openReplayCaptures.delete(key);
+        if (openCapture) sessions.dropOpenCapture(key);
         const needsRefresh =
-          resumedLoads.delete(key) && get().currentId === id;
+          sessions.clearResumed(key) && get().currentId === id;
         release();
-        if (loadingSessions.get(key) === done) loadingSessions.delete(key);
         if (needsRefresh) {
           setTimeout(() => {
             void get().openSession(id);
@@ -4735,20 +4276,20 @@ function createState(
       setSideChatEpoch: (value) => {
         sideChatEpoch = value;
       },
-      getConnectEpoch: () => connectEpoch,
+      getConnectEpoch: () => pool.epoch,
       setConnectEpoch: (value) => {
-        connectEpoch = value;
+        pool.epoch = value;
       },
       setConnecting: (value) => {
-        connecting = value;
+        pool.connecting = value;
       },
       setClosedSignal: (value) => {
-        closedSignal = value;
+        pool.closedSignal = value;
       },
-      connections,
-      activeRunBySession,
-      runningSessions,
-      pendingSteerMessages,
+      connections: pool.connections,
+      activeRunBySession: turns.activeRunBySession,
+      runningSessions: turns.runningSessions,
+      pendingSteerMessages: turns.pendingSteerMessages,
       hiddenSessionIds,
       queuedBySession,
     }),
@@ -4803,7 +4344,7 @@ function createState(
       }
       const sessionId = get().currentId;
       const runId = sessionId
-        ? activeRunBySession.get(scopedKey(sessionId))
+        ? turns.activeRunBySession.get(scopedKey(sessionId))
         : undefined;
       if (sessionId && (get().status === "streaming" || runId)) {
         enqueueMessage(sessionId, text, attachments);
@@ -4832,7 +4373,7 @@ function createState(
       }
       const sessionId = get().currentId;
       const runId = sessionId
-        ? activeRunBySession.get(scopedKey(sessionId))
+        ? turns.activeRunBySession.get(scopedKey(sessionId))
         : undefined;
       if (
         !sessionId ||
@@ -4862,7 +4403,7 @@ function createState(
       } catch {
         // The run may have finished between the update and this request.
         // Queue it as a normal follow-up instead of losing the message.
-        activeRunBySession.delete(scopedKey(sessionId));
+        turns.activeRunBySession.delete(scopedKey(sessionId));
         enqueueMessage(sessionId, text, attachments);
         void drainQueue(sessionId);
       }
@@ -4871,7 +4412,7 @@ function createState(
     async regenerate() {
       if (get().status === "streaming") return;
       cancelReconnect();
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       const items = get().items;
       let lastUser = -1;
       for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -4918,7 +4459,7 @@ function createState(
             await loadSessions(conn, sessionEpoch);
             set({ status: "ready" });
           }
-          activeRunBySession.delete(scopedKey(sessionId));
+          turns.activeRunBySession.delete(scopedKey(sessionId));
           const notice = turnNotice(response, userItem.id);
           if (notice) set({ notice });
           await drainQueue(sessionId);
@@ -4938,10 +4479,10 @@ function createState(
       const sessionId = get().currentId;
       if (sessionId) {
         const key = scopedKey(sessionId);
-        promptGenerations.set(key, (promptGenerations.get(key) ?? 0) + 1);
-        activeRunBySession.delete(key);
+        turns.bumpGeneration(key);
+        turns.activeRunBySession.delete(key);
         queuedBySession.delete(queuedKey(sessionId));
-        runningSessions.delete(key);
+        turns.runningSessions.delete(key);
         syncQueued();
         syncRunning();
       }
@@ -5137,10 +4678,10 @@ function createState(
       const sessionId = get().currentId;
       const conn = activeConnection();
       if (!sessionId || !conn) return;
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       const backendId = backendScope();
       const stillCurrent = () =>
-        sessionEpoch === connectEpoch &&
+        sessionEpoch === pool.epoch &&
         backendId === backendScope() &&
         get().currentId === sessionId;
       try {
@@ -5193,10 +4734,10 @@ function createState(
       const sessionId = get().currentId;
       const conn = activeConnection();
       if (!sessionId || !conn) return;
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       const backendId = backendScope();
       const stillCurrent = () =>
-        sessionEpoch === connectEpoch &&
+        sessionEpoch === pool.epoch &&
         backendId === backendScope() &&
         get().currentId === sessionId;
       try {
@@ -5225,10 +4766,10 @@ function createState(
       const sessionId = get().currentId;
       const conn = activeConnection();
       if (!sessionId || !conn) return;
-      const sessionEpoch = connectEpoch;
+      const sessionEpoch = pool.epoch;
       const backendId = backendScope();
       const stillCurrent = () =>
-        sessionEpoch === connectEpoch &&
+        sessionEpoch === pool.epoch &&
         backendId === backendScope() &&
         get().currentId === sessionId;
       try {

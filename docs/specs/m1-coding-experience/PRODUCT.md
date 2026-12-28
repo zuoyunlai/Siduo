@@ -42,6 +42,7 @@
 - **FR-009**（2026-12-28 修订）：流式文本写入（`state.items` 高频变化）不得驱动 `App` 顶层重渲染：`App` 不订阅 `items`，需要在用户触发动作时读取最新 items（如聊天接力/续接预览的 `chatItems`）必须在动作执行时通过 store `getState()` 取快照；`SessionList` 必须用 `React.memo` 隔离，且 `App` 传入的 props 在数据未变时保持引用稳定（会话/项目数据与回调引用不因无关状态变化而重建），使无关状态变化不导致会话列表重渲染；`ChatPane` 继续通过自身订阅边界渲染流式内容。
 - **FR-010**（2026-12-28 修订）：长会话 Markdown 必须按块缓存：`MarkdownMessage` 将稳定文本按顶层 Markdown 块切分（空白分隔，但不切进围栏代码块，不拆开连续列表/表格/引用块；`splitStableMarkdown` 的 `stable` 已保证完整块），每个块用 `React.memo` 独立渲染/解析；流式追加导致稳定文本变长时，已存在且文本未变的块不得重新渲染/重新解析（DOM 节点保持复用），仅新块或尾部 `tail` 重新解析；块切分与整体 `ReactMarkdown` 渲染结果在语义/DOM 结构上等价（段落、标题、列表、表格、引用、围栏代码块含空行）。
 
+- **FR-011**（2026-12-28 修订）：核心运行时必须从 `store.ts` 闭包抽成可独立测试的服务类：`ui/src/state/runtime/` 提供 `ConnectionPool`（按后端连接池与拨号/初始化重试，`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/丢弃与 flusher）、`TurnRuntime`（`activeRunBySession`/`promptGenerations`/`runningSessions`/`pendingSteerMessages`/`failedSessions` 与回合代际、运行投影）、`SessionLoader`（会话列表加载、打开中登记、重放捕获集合）与 `ReconnectController`（重连定时/尝试/重启/中断标记与作用域）；`store.ts` 的 `createState` 通过这四个服务实例化并持有运行时状态，不再自行定义对应 Map/定时器/epoch 变量；行为与对外 store API 不变（不引入事件总线，不改变现有消息时序/状态投影）。
 ## 验收标准
 
 - **AC-001**（FR-001）：在工作区 A 创建会话后切换到工作区 B，当前会话清空且列表按 B 重新拉取；生成中切换无效。
@@ -59,6 +60,7 @@
 - **AC-013**（NFR-004）：`useFocusTrap` 单测：对话框内 Tab 在最后元素回绕到第一个、Shift+Tab 在第一个回绕到最后、焦点在外部时 Tab 落到第一个、无可聚焦元素焦点留在容器；对代表性模态框（SettingsDialog/ConfirmDialog/PermissionDialog 等）的测试断言 Tab 不会逃出对话框，既有焦点/Escape 测试保持通过。
 - **AC-014**（FR-010）：块切分单测：追加新块后既有块字符串不变（前缀稳定）；围栏代码块内空行不切分、连续列表/表格/引用不拆散；对含标题/段落/列表/表格/引用/围栏代码块的夹具，块级渲染与整体渲染 HTML 等价（或语义结构断言一致）；重渲染追加一个块时既有块的 DOM 节点引用保持不变（未被重新渲染），新块出现。
 
+- **AC-015**（FR-011）：四个运行时服务各有单测覆盖关键状态转移（连接池复用与代际丢弃、重试预算、回合代际过期/运行集合同步、会话加载 epoch 失效与会话打开登记、重连取消/中断标记/作用域代际）；`store.ts` 不再声明 `connections`/`connectingByBackend`/`reconnectTimer`/`promptGenerations` 等运行时闭包状态；UI 全量单测与 build 通过，既有 store 行为测试不改断言。
 ## 成功标准
 
 - **SC-001**：M1 端到端用例至少 2 条（diff 可见、工作区栏显示目录名）通过。
