@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { renderWithShortcuts as render } from "../../test-utils";
 
-const { storeState } = vi.hoisted(() => ({
+const { storeState, tauriRef, invokeMock, capState } = vi.hoisted(() => ({
   storeState: {
     listSchedules: vi.fn(),
     createSchedule: vi.fn(),
@@ -18,12 +18,27 @@ const { storeState } = vi.hoisted(() => ({
     unpauseSchedule: vi.fn(),
     runScheduleNow: vi.fn(),
     listScheduleSessions: vi.fn(),
+    workspace: "G:\\work",
   },
+  tauriRef: { current: false },
+  invokeMock: vi.fn(),
+  capState: { schedules: "unknown" as "off" | "on" | "unknown" },
 }));
 
-vi.mock("../../state/store", () => ({
-  useAppStore: (selector: (state: typeof storeState) => unknown) =>
-    selector(storeState),
+vi.mock("../../state/store", () => {
+  const useAppStore = (selector: (state: typeof storeState) => unknown) =>
+    selector(storeState);
+  useAppStore.getState = () => storeState;
+  return { useAppStore };
+});
+
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => tauriRef.current,
+}));
+
+vi.mock("../../backendCapabilities", () => ({
+  useCapability: () => capState.schedules,
 }));
 
 import { ScheduleSettings } from "./ScheduleSettings";
@@ -39,8 +54,14 @@ const job = {
 
 describe("ScheduleSettings", () => {
   beforeEach(() => {
+    tauriRef.current = false;
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue([]);
+    capState.schedules = "unknown";
     for (const fn of Object.values(storeState)) {
-      fn.mockReset();
+      if (typeof (fn as { mockReset?: unknown }).mockReset === "function") {
+        (fn as ReturnType<typeof vi.fn>).mockReset();
+      }
     }
     storeState.listSchedules.mockResolvedValue([job]);
     storeState.createSchedule.mockResolvedValue(undefined);
@@ -53,6 +74,54 @@ describe("ScheduleSettings", () => {
   });
 
   afterEach(cleanup);
+
+  it("manages Host schedules when goose scheduling is unsupported", async () => {
+    tauriRef.current = true;
+    capState.schedules = "off";
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "host_schedule_list") {
+        return [
+          {
+            id: "daily-check",
+            name: "每日检查",
+            prompt: "检查改动",
+            workspace: "G:\\work",
+            kind: { type: "daily", time: "08:30" },
+            paused: false,
+            createdAt: 1_000,
+          },
+        ];
+      }
+      if (command === "host_schedule_save") {
+        return { id: "new-plan", message: "已保存" };
+      }
+      return undefined;
+    });
+    render(<ScheduleSettings />);
+
+    expect(await screen.findByText("每日检查")).toBeInTheDocument();
+    expect(screen.queryByText("当前后端不支持该功能")).not.toBeInTheDocument();
+    expect(storeState.listSchedules).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("计划名称"), {
+      target: { value: "新计划" },
+    });
+    fireEvent.change(screen.getByLabelText("提示词"), {
+      target: { value: "做点事" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存 Host 计划" }));
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("host_schedule_save", {
+        name: "新计划",
+        prompt: "做点事",
+        workspace: "G:\\work",
+        backendId: null,
+        kind: { type: "interval", minutes: 30 },
+        id: null,
+      }),
+    );
+  });
 
   it("lists scheduled jobs with their cron and status", async () => {
     render(<ScheduleSettings />);

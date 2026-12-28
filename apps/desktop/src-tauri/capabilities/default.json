@@ -236,6 +236,12 @@
     "allow-host-recipe-save",
     "allow-host-recipe-delete",
     "allow-host-recipe-to-yaml",
-    "allow-host-recipe-parse"
+    "allow-host-recipe-parse",
+    "allow-host-schedule-list",
+    "allow-host-schedule-save",
+    "allow-host-schedule-delete",
+    "allow-host-schedule-set-paused",
+    "allow-host-schedule-run-now",
+    "allow-host-schedule-collect-due"
   ]
 }

@@ -175,6 +175,7 @@ import {
   useTurnDoneNotification,
   useWindowTitle,
 } from "./app/useAppEffects";
+import { useHostScheduleListener } from "./app/useHostScheduleListener";
 import {
   EFFORT_LABELS,
   LEFT_WIDTH_KEY,
@@ -1021,7 +1022,8 @@ export default function App() {
 
   const { symbolIndexing } = useWorkspaceWatcher(workspace, symbolIndexEnabled);
 
-  useLocalControlListener();
+useLocalControlListener();
+useHostScheduleListener();
 
   useEffect(() => {
     if (status !== "ready") return;

@@ -7,6 +7,17 @@ import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
 import { errorMessage } from "../../errors";
 import { describeCron, scheduleNameError, type ScheduledJob } from "../../schedules";
+import {
+  deleteHostSchedule,
+  describeHostScheduleKind,
+  hostSchedulesAvailable,
+  listHostSchedules,
+  runHostScheduleNow,
+  saveHostSchedule,
+  schedulesPageDisabled,
+  setHostSchedulePaused,
+  type HostSchedule,
+} from "../../hostSchedules";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 
 const CRON_PRESETS = [
@@ -53,7 +64,9 @@ export function ScheduleSettings({
   const listScheduleSessions = useAppStore(
     (state) => state.listScheduleSessions,
   );
-  const disabled = useCapability("schedules") === "off";
+  const capability = useCapability("schedules");
+  const hostAvailable = hostSchedulesAvailable();
+  const disabled = schedulesPageDisabled(capability, hostAvailable);
 
   const [jobs, setJobs] = useState<ScheduledJob[]>([]);
   const [runSessions, setRunSessions] = useState<
@@ -71,11 +84,23 @@ export function ScheduleSettings({
   );
   const [savingCron, setSavingCron] = useState(false);
   const [query, setQuery] = useState("");
+  const [hostJobs, setHostJobs] = useState<HostSchedule[]>([]);
+  const [hostName, setHostName] = useState("");
+  const [hostPrompt, setHostPrompt] = useState("");
+  const [hostKind, setHostKind] = useState<"interval" | "daily">("interval");
+  const [hostMinutes, setHostMinutes] = useState("30");
+  const [hostTime, setHostTime] = useState("08:30");
+  const [hostSaving, setHostSaving] = useState(false);
 
   async function refresh() {
     setLoading(true);
     try {
-      setJobs(await listSchedules());
+      if (capability !== "off") {
+        setJobs(await listSchedules());
+      }
+      if (hostAvailable) {
+        setHostJobs(await listHostSchedules());
+      }
       setError(null);
     } catch (loadError) {
       setError(errorMessage(loadError));
@@ -87,7 +112,83 @@ export function ScheduleSettings({
   useEffect(() => {
     if (disabled) return;
     void refresh();
-  }, [disabled]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [disabled, capability, hostAvailable]);
+
+  async function saveHost() {
+    const name = hostName.trim();
+    const prompt = hostPrompt.trim();
+    if (!name || !prompt) {
+      setError(t("计划名称和提示词不能为空"));
+      return;
+    }
+    const kind =
+      hostKind === "interval"
+        ? { type: "interval" as const, minutes: Number(hostMinutes) }
+        : { type: "daily" as const, time: hostTime.trim() };
+    setHostSaving(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const workspace = useAppStore.getState().workspace ?? "";
+      const saved = await saveHostSchedule({
+        name,
+        prompt,
+        workspace,
+        kind,
+      });
+      setMessage(saved.message);
+      setHostName("");
+      setHostPrompt("");
+      await refresh();
+    } catch (saveError) {
+      setError(errorMessage(saveError));
+    } finally {
+      setHostSaving(false);
+    }
+  }
+
+  async function toggleHost(job: HostSchedule) {
+    setError(null);
+    try {
+      await setHostSchedulePaused(job.id, !job.paused);
+      await refresh();
+    } catch (toggleError) {
+      setError(errorMessage(toggleError));
+    }
+  }
+
+  async function runHostNow(job: HostSchedule) {
+    setError(null);
+    setMessage(null);
+    try {
+      await runHostScheduleNow(job.id);
+      setMessage(t("已请求立即执行：当前后端将新建会话发送该计划的提示词"));
+      await refresh();
+    } catch (runError) {
+      setError(errorMessage(runError));
+    }
+  }
+
+  async function removeHost(job: HostSchedule) {
+    if (
+      !(await confirmDialog({
+        title: t("删除计划“{name}”？", { name: job.name }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    setError(null);
+    try {
+      await deleteHostSchedule(job.id);
+      setMessage(t("已删除计划“{name}”", { name: job.name }));
+      await refresh();
+    } catch (deleteError) {
+      setError(errorMessage(deleteError));
+    }
+  }
 
   async function create() {
     const id = draft.id.trim();
@@ -232,13 +333,15 @@ export function ScheduleSettings({
         </div>
         <UnsupportedNotice
           capability="schedules"
-          hint={t("定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。")}
+          hint={t(
+            "定时计划由内置 goose 调度执行；Host 计划需要在桌面版司舵中创建。",
+          )}
         />
       </div>
     );
   }
 
-  return (
+  const gooseUi = capability !== "off" ? (
     <div className="space-y-5">
       <div>
         <h3 className="flex items-center gap-2 text-sm font-medium">
@@ -537,6 +640,157 @@ export function ScheduleSettings({
       {message ? (
         <p className="text-sm text-muted-foreground">{message}</p>
       ) : null}
+    </div>
+  ) : null;
+
+  const hostUi = hostAvailable ? (
+    <div className="space-y-4">
+      <div>
+        <h3 className="flex items-center gap-2 text-sm font-medium">
+          <CalendarClock className="h-4 w-4 text-muted-foreground" />
+          {t("Host 计划（跨后端）")}
+        </h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          {t(
+            "由司舵保存并在应用运行期间执行；到期时代表当前后端新建会话发送提示词，应用未运行期间错过即跳过。",
+          )}
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-lg border border-border bg-background/60 p-3">
+        <input
+          value={hostName}
+          onChange={(event) => setHostName(event.target.value)}
+          placeholder={t("计划名称")}
+          aria-label={t("计划名称")}
+          className="w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+        />
+        <textarea
+          value={hostPrompt}
+          onChange={(event) => setHostPrompt(event.target.value)}
+          placeholder={t("提示词")}
+          aria-label={t("提示词")}
+          rows={3}
+          className="w-full resize-y rounded-md border border-input bg-background p-2 text-sm"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label={t("节奏")}
+            value={hostKind}
+            onChange={(event) =>
+              setHostKind(event.target.value as "interval" | "daily")
+            }
+            className="rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+          >
+            <option value="interval">{t("每 N 分钟")}</option>
+            <option value="daily">{t("每天")}</option>
+          </select>
+          {hostKind === "interval" ? (
+            <input
+              value={hostMinutes}
+              onChange={(event) => setHostMinutes(event.target.value)}
+              placeholder={t("间隔分钟（5–10080）")}
+              aria-label={t("间隔分钟（5–10080）")}
+              className="w-44 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+            />
+          ) : (
+            <input
+              value={hostTime}
+              onChange={(event) => setHostTime(event.target.value)}
+              placeholder={t("每日时间（HH:MM）")}
+              aria-label={t("每日时间（HH:MM）")}
+              className="w-40 rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => void saveHost()}
+            disabled={hostSaving}
+            className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
+          >
+            {hostSaving ? t("保存中…") : t("保存 Host 计划")}
+          </button>
+        </div>
+      </div>
+
+      {hostJobs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("还没有 Host 计划。")}</p>
+      ) : (
+        <ul className="space-y-2">
+          {hostJobs
+            .filter(
+              (job) =>
+                !query.trim() || job.id.toLowerCase().includes(query.trim().toLowerCase()),
+            )
+            .map((job) => (
+              <li
+                key={job.id}
+                className="rounded-lg border border-border bg-background/60 px-3 py-2.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm font-medium">{job.name}</span>
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      Host
+                    </span>
+                    {job.paused ? (
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {t("已暂停")}
+                      </span>
+                    ) : null}
+                    <span className="text-xs text-muted-foreground">
+                      {describeHostScheduleKind(job.kind, t)}
+                    </span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      aria-label={t("立即执行 {name}", { name: job.name })}
+                      onClick={() => void runHostNow(job)}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      {t("立即执行")}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={
+                        job.paused
+                          ? t("恢复 {name}", { name: job.name })
+                          : t("暂停 {name}", { name: job.name })
+                      }
+                      onClick={() => void toggleHost(job)}
+                      className="rounded-md border border-border px-2 py-1 text-xs"
+                    >
+                      {job.paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={t("删除 {name}", { name: job.name })}
+                      onClick={() => void removeHost(job)}
+                      className="rounded-md border border-border px-2 py-1 text-xs text-destructive"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {job.lastRunAt
+                    ? t("上次执行：{time}", {
+                        time: new Date(job.lastRunAt * 1000).toLocaleString(),
+                      })
+                    : t("尚未执行")}
+                </p>
+              </li>
+            ))}
+        </ul>
+      )}
+    </div>
+  ) : null;
+
+  return (
+    <div className="space-y-5">
+      {hostUi}
+      {gooseUi}
     </div>
   );
 }

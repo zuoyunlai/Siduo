@@ -512,6 +512,31 @@ const EN: Record<string, string> = {
     "Extensions are managed by the built-in goose; configure cross-backend MCP servers on the MCP settings page.",
   "定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。":
     "Scheduled prompts are dispatched by the built-in goose; external backends have no equivalent scheduling yet.",
+  "Host 计划（跨后端）": "Host schedules (cross-backend)",
+  "上次执行：{time}": "Last run: {time}",
+  "保存 Host 计划": "Save Host schedule",
+  "删除计划“{name}”？": "Delete schedule “{name}”?",
+  "定时计划由内置 goose 调度执行；Host 计划需要在桌面版司舵中创建。":
+    "Schedules are dispatched by the built-in goose; Host schedules are created in the desktop app.",
+  "尚未执行": "Never run yet",
+  "已删除计划“{name}”": "Deleted schedule “{name}”",
+  "已请求立即执行：当前后端将新建会话发送该计划的提示词":
+    "Immediate run requested: the current backend will open a session and send this schedule's prompt",
+  "恢复 {name}": "Resume {name}",
+  "暂停 {name}": "Pause {name}",
+  "每 N 分钟": "Every N minutes",
+  "每 {minutes} 分钟": "Every {minutes} minutes",
+  "每天": "Every day",
+  "每日时间（HH:MM）": "Daily time (HH:MM)",
+  "由司舵保存并在应用运行期间执行；到期时代表当前后端新建会话发送提示词，应用未运行期间错过即跳过。":
+    "Stored by Siduo and run while the app is open; when due, the current backend opens a session and sends the prompt. Missed runs while the app is closed are skipped.",
+  "立即执行": "Run now",
+  "立即执行 {name}": "Run {name} now",
+  "节奏": "Cadence",
+  "计划名称": "Schedule name",
+  "计划名称和提示词不能为空": "Schedule name and prompt are required",
+  "还没有 Host 计划。": "No Host schedules yet.",
+  "间隔分钟（5–10080）": "Interval minutes (5–10080)",
   "被覆盖的技能（{count}）": "Shadowed skills ({count})",
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":

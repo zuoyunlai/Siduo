@@ -85,6 +85,7 @@
 | `backend-settings/` | 已实现 | 外部后端的子代理/工具权限/集合包降级与 NO_PROXY 本机直连 |
 | `host-apps/` | 已实现 | Host 拥有用户级应用库（`~/.siduo/library/apps`），外部后端也可导入/预览/导出/删除应用 |
 | `host-recipes/` | 已实现 | Host 拥有用户级配方库（`~/.siduo/library/recipes`），外部后端也可管理配方资产；goose 仍是唯一执行者 |
+| `host-schedules/` | 已实现 | Host 拥有跨后端定时计划（interval/daily 子集），应用运行期间由前端代表当前后端执行；goose 计划合并展示 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-schedule-delete"
+description = "Enables the host_schedule_delete command without any pre-configured scope."
+commands.allow = ["host_schedule_delete"]
+
+[[permission]]
+identifier = "deny-host-schedule-delete"
+description = "Denies the host_schedule_delete command without any pre-configured scope."
+commands.deny = ["host_schedule_delete"]

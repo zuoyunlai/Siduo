@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-host-schedule-save"
+description = "Enables the host_schedule_save command without any pre-configured scope."
+commands.allow = ["host_schedule_save"]
+
+[[permission]]
+identifier = "deny-host-schedule-save"
+description = "Denies the host_schedule_save command without any pre-configured scope."
+commands.deny = ["host_schedule_save"]

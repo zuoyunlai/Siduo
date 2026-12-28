@@ -38,6 +38,7 @@ mod mcp_secrets;
 mod media;
 mod native_apps;
 mod native_recipes;
+mod native_schedules;
 mod native_skills;
 mod notify;
 mod orchestration;
@@ -319,6 +320,7 @@ fn main() {
         .manage(image_cache::ImageCacheState::default())
         .manage(html_preview::HtmlState::default())
         .setup(|app| {
+            crate::native_schedules::spawn_scheduler(app.handle().clone());
             crate::orchestration::register_app_handle(app.handle().clone());
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("司舵启动失败", &message);
@@ -548,6 +550,12 @@ fn main() {
             native_recipes::host_recipe_delete,
             native_recipes::host_recipe_to_yaml,
             native_recipes::host_recipe_parse,
+            native_schedules::host_schedule_list,
+            native_schedules::host_schedule_save,
+            native_schedules::host_schedule_delete,
+            native_schedules::host_schedule_set_paused,
+            native_schedules::host_schedule_run_now,
+            native_schedules::host_schedule_collect_due,
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,
