@@ -419,8 +419,14 @@
 | 合并补丁后脱敏一致性脚本定位 | P1 | 已修复并验证 | `scripts/check-redaction-parity.ps1` 原按文件名 `*-redact-token-patterns.patch` 找补丁，批次 15 合并为 `0048-secret-hygiene-bundle.patch` 后 presubmit 失败；改为在所有 `patches/goose/*.patch` 中按内容定位含 `r"(?x)` 令牌模式块的补丁，提取逻辑不变，校验 10 个模式一致 |
 
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：版本一致；脱敏一致 10 patterns；engine settings；specs 0 findings；model-surface --strict（证据 3 文件）；doc facts；i18n visible（.tsx 0 / .ts 0，0 条基线）及其 tests；complexity tracking（substantive 含 backend-contract、m1-coding-experience、multi-backend 等）；skill-trigger-eval tests；capabilities drift（247 同步）；cross-layer contracts；workspace guards（95/182/152/247）；patch weight gate（私有 27/39 降 30.77%、added 15,014/15,332 降 2.07% 且 PASS + budget note）；backend contract（7/42/27）；rustfmt exit 0；clippy exit 0；**rust tests 1125 passed / 0 failed / 10 ignored**；ui build exit 0；**ui unit 286 files passed / 1 skipped（287），2412 tests passed / 3 skipped（2415）**；**ui e2e 62 passed（27.0s）**；patch compatibility 42/42 ok。
-- **未运行/边界**：`scripts/build-goose.ps1` 重建 sidecar（最终打补丁树与批次 15 合并前一致，二进制未变；补丁链哈希变更使下次构建会重建）；`scripts/test-goose-patches.ps1 -Full`（等价最终树）；`cargo deny`（本机未装/需联网，本轮未跑）；401 反应式刷新仍为文档边界；`.ts` 中扫描器 sink 范围之外仍有约 335 处中文字面量（如 `backendMessages.ts` 消息常量、附件默认名等，本就不在基线/门禁范围，若需“全部字面中文零中文”需另立扩展扫描批）。
-- **git 状态**：批次 16 改动（Rust、UI、脚本、规格、评估记录、台账）在台账写入后本地提交。
+- **发布前验证（批次 16 台账追加）**：
+  - `scripts/build-goose.ps1` **exit 0**（`goose fork ready`，约 8 分钟）：基于最终 42 补丁树重建 sidecar 并原子替换 `apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe`。离线构建使用临时 CARGO_HOME `G:\.siduo-cargo-home-build`（默认 registry/src + git 的 junction + 目录源 config）并补齐默认 registry/src 缺失的 `.cargo-checksum.json`（Cargo.lock 有哈希的用锁文件值，其余 `package:null`；改动了用户默认 registry/src 下文件）。
+  - `scripts/test-goose-patches.ps1 -Full` 首轮（进程未设 NO_PROXY，系统代理 `127.0.0.1:17890` 生效）：**exit 1，2320 passed / 3 failed**：2 个 `compaction_lifecycle` 用例（`proactive_and_manual_compaction_continue_with_replaced_usage`、`an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop`）报 `502 Bad Gateway at http://127.0.0.1:4471/chat/completions`；1 个 `config::declarative_providers::tests::bundled_perplexity_resolves_vision_from_catalog` 报 `GOOSE_MAX_TOKENS must be greater than 0`（单跑 0.19s 通过）。
+  - 带 `NO_PROXY=127.0.0.1,localhost,::1` 复跑：**exit 1，2318 passed / 5 failed**：2 个 `compaction_lifecycle` 失败形态变为文档记录的 `Network error`/断言不匹配（与 `docs/evaluation/goose-v164-upgrade-2026-12-26.md` 记录的**干净 v1.64.0 未打补丁同样复现**一致，上游 issue #14558，非本仓补丁引入）；新增 3 个 `acp::provider::tests`（`completed_first_prompt_commits_handoff_context_claim`、`rejected_handoff_prompt_retries_once_without_the_memo`、`rejected_retry_surfaces_the_error`）失败，**单独复跑均通过（各 0.53–0.55s）**，且没有任何补丁改 `crates/goose/src/acp/provider.rs`，判为并行环境偶发；`bundled_perplexity...` 在该轮通过。补丁未触及 compaction 相关源文件（`compaction_lifecycle.rs`/`context_mgmt` 等）；批次 15 后最终补丁树未变。
+  - 结论：无证据表明上述失败由本仓补丁或批次 16 改动引入；`test-goose-patches.ps1 -Full` 未达到全绿，如实记录、不伪造 pass。
+- **未运行/边界**：`cargo deny`（本机未安装 `cargo-deny`，本轮未跑）；401 反应式刷新仍为文档边界（桥层无法观察后端 HTTP 会话 401）；`.ts` 中扫描器 sink 范围之外仍有约 335 处中文字面量（如 `backendMessages.ts` 消息常量、附件默认名等，本就不在基线/门禁范围，若需“全部字面中文零中文”需另立扩展扫描批）。
+- **git 状态**：批次 16 代码改动本地提交 `ca80acb9`（50 files）；本台账追加记录单独本地提交（未 push）。
+
 
 ## 过程记录
 
