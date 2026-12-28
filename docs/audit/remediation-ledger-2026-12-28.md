@@ -282,6 +282,39 @@
 - **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e、cargo deny、补丁重建；本批未改 Rust。
 - **git 状态**：批次 9 改动（30 个已跟踪文件 + 新文件 `ui/src/useFocusTrap.ts`、`ui/src/useFocusTrap.test.ts`）在台账写入后本地提交。
 
+### 批次 10（E2 剩余 i18n 扫描 / 复杂度新目录触发 / team_assets 助手收敛，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| E2 i18n 查不出未走 `t()` 的可见中文 | P1 | 已修复并验证 | 新增 `scripts/check-i18n-visible.mjs` + 测试（15 passed）+ 白名单 `scripts/i18n-visible-baseline.json`：扫描 `ui/src` 非测试 `.tsx` 的 JSX 文本/可见属性（title/aria-label/placeholder/label/alt/description/confirmLabel/cancelLabel/ariaLabel/tooltip）与 `.ts` 可见落点（error/notice/suggestion/message/description/title/label/summary/detail/text/confirmLabel/cancelLabel 字面量赋值、`new Error("中文")`，模板变量归一化）；`t()`/`translate()` 及注释豁免；仅 `GeneralSettings` 语言切换目标语言文案显式豁免；`.tsx` 命中直接失败（当前 281 文件 0 命中），`.ts` 旧条目按指纹 multiset 白名单放行（185 指纹 / 225 次，只减不增，新增/计数超出失败）；`--write-baseline` 仅人工评审且存在 `.tsx` 命中时拒绝。清偿：`HooksSettings.tsx` 16 处、`WorkflowSettings.tsx` textarea 示例 placeholder、`exportHtml.tsx` 8 组（`<html lang>` 随界面语言、`translate()`）均改走翻译并补 `i18n.ts` 32 行 EN 条目；`exportHtml.test.ts` 增英文导出断言。`presubmit.ps1` 接入该脚本与测试。规格：backend-contract FR-017/AC-021 |
+| E2 复杂度跟踪门禁（新目录触发补齐） | P1 | 已修复并验证 | `scripts/check-complexity-tracking.mjs` 新增 `SOURCE_ROOTS`/`detectNewSourceDirs`（按 base ref 的 git 目录集合或未跟踪文件判定 `apps/desktop/src-tauri/src/`、`ui/src/` 下新增目录，`options.newSourceDirs` 可注入）；触发条件扩为依赖清单/锁、新 spec、新源码目录；测试 9 passed（含临时 git 仓库夹具验证目录检测）；当前仓库 exit 0 |
+| D6 遗留：`team_assets.rs` 私有 `is_reparse_metadata` | P2 | 已修复并验证 | 删除 `team_assets.rs` 本地 Windows/非 Windows 两份实现，改为 `use crate::fsutil::is_reparse_metadata`（行为不变）；`cargo test team_assets` 6 passed |
+| E2 e2e 覆盖补齐 / C4 剩余 / E1 收口 | P1/P2 | 待开始 | e2e 对 host-apps/recipes/schedules/agents/hooks/extensions/session-resume 覆盖；store 抽运行时服务、长会话虚拟化/AST 缓存、AcpConnection 类型；补丁减负与 0035/0043 证据 |
+
+#### 批次 10 过程记录（2026-12-28）
+- **i18n 清偿范围**：子代理按全量扫描实际发现 `.tsx` 命中比预估多（HooksSettings 16 处、exportHtml 8 组、WorkflowSettings placeholder），全部改 `t()`/`translate()` 并补 EN；`.ts` 225 条历史文案按要求只入基线、未逐个清偿，后续清理需同步删减基线计数。扫描器为词法级（无 AST 新依赖），注释剥离与撇号处理已覆盖常见情形。
+- **复杂度门禁**：此前实现只认依赖清单与新 spec 目录，未覆盖 FR-015 的「新目录」；本批补 `detectNewSourceDirs` 并按 base ref 对比，测试用临时 git 仓库验证。
+- **规格修正**：批次 7 曾因 apply_patch 把 backend-contract PRODUCT 的 `## 成功标准` 标题误删，导致 `check-specs` 报 "no SC-### definitions in 成功标准"；本批已恢复该标题，`specs ok (0 findings)`。
+- **未清偿/边界**：`.ts` 旧中文 225 次仍在白名单；`exportHtml.tsx` 导出 HTML 语言随界面语言（新增英文断言）。
+
+#### 批次 10 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` | **1112 passed; 0 failed; 10 ignored**，exit 0 |
+| `cargo clippy ... --all-targets -- -D warnings` | exit 0，零诊断 |
+| `cargo fmt ... -- --check` | exit 0 |
+| `npm --prefix ui test -- --run`（全量） | **281 files / 2375 tests passed**，exit 0（43.02s） |
+| `npm --prefix ui run build` | exit 0 |
+| `node scripts/check-i18n-visible.mjs` | `OK — .tsx hits 0 (281 files scanned); .ts 225 occurrences within baseline (185 entries, 225 matched)`，exit 0 |
+| `node --test scripts/check-i18n-visible.test.mjs` | 15 passed / 0 failed |
+| `node --test scripts/check-complexity-tracking.test.mjs` / `node scripts/check-complexity-tracking.mjs` | 9 passed；exit 0 |
+| `node scripts/check-specs.mjs` / `check-doc-facts.mjs` / `check-model-surface.mjs --strict` | 0 findings；doc facts ok；no model-visible surfaces changed |
+| `node scripts/check-workspace-guards.mjs` / `check-capabilities.mjs` / `check-backend-contract.mjs` | 95/182/151/246；246 同步；7 深度能力/53 补丁/39 私有 |
+
+- **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e、cargo deny、补丁重建。
+- **git 状态**：批次 10 改动（11 个已跟踪文件 + 3 个新脚本/基线文件）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

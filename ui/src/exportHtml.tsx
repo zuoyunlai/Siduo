@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TranscriptItem } from "./acp/transcript";
+import { getLanguage, translate } from "./i18n";
 import { redactText } from "./redaction";
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
@@ -66,9 +67,11 @@ function attachmentsHtml(
       if (attachment.kind === "image" && attachment.dataUrl) {
         hasImages = true;
         if (omitImages) {
-          return `<p class="omitted">图片已省略：${escapeHtml(
-            attachment.name,
-          )}（导出体积限制）</p>`;
+          return `<p class="omitted">${escapeHtml(
+            translate("图片已省略：{name}（导出体积限制）", {
+              name: attachment.name,
+            }),
+          )}</p>`;
         }
         return `<figure class="attachment"><img src="${escapeAttribute(
           attachment.dataUrl,
@@ -137,7 +140,7 @@ function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
       };
     case "thought":
       return {
-        html: `<details class="thought"><summary>思考过程</summary><div class="md">${markdownHtml(
+        html: `<details class="thought"><summary>${escapeHtml(translate("思考过程"))}</summary><div class="md">${markdownHtml(
           redact(item.text ?? ""),
         )}</div></details>`,
         redacted,
@@ -149,7 +152,7 @@ function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
       return {
         html: `<details class="tool"><summary>${escapeHtml(
           redact(item.title),
-        )} · ${escapeHtml(STATUS_LABEL[item.status] ?? item.status)}</summary>${
+        )} · ${escapeHtml(translate(STATUS_LABEL[item.status] ?? item.status))}</summary>${
           item.output ? `<pre>${escapeHtml(redact(item.output))}</pre>` : ""
         }${diffs.html}</details>`,
         redacted,
@@ -170,7 +173,7 @@ function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
       };
     case "plan":
       return {
-        html: `<section class="plan"><details><summary>执行计划</summary>${
+        html: `<section class="plan"><details><summary>${escapeHtml(translate("执行计划"))}</summary>${
           item.markdown && item.markdown.trim()
             ? `<div class="md">${markdownHtml(redact(item.markdown))}</div>`
             : `<ul>${item.entries
@@ -234,12 +237,15 @@ export function sessionToHtml(
   input: ExportSessionInput,
   maxBytes = DEFAULT_MAX_BYTES,
 ): ExportSessionResult {
-  const header = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(
+  const htmlLang = getLanguage() === "en" ? "en" : "zh-CN";
+  const header = `<!doctype html><html lang="${htmlLang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(
     input.title,
   )}</title><style>${STYLE}</style></head><body><main><header><h1>${escapeHtml(
     input.title,
-  )}</h1><p>导出于 ${escapeHtml(
-    new Date(input.exportedAt).toISOString(),
+  )}</h1><p>${escapeHtml(
+    translate("导出于 {date}", {
+      date: new Date(input.exportedAt).toISOString(),
+    }),
   )}</p></header>`;
 
   const sections: string[] = [];
@@ -268,13 +274,13 @@ export function sessionToHtml(
 
   const notices = [
     redacted
-      ? '<p class="redacted">已按常见密钥模式脱敏。</p>'
+      ? `<p class="redacted">${escapeHtml(translate("已按常见密钥模式脱敏。"))}</p>`
       : "",
     omittedImages
-      ? '<p class="omitted-note">部分图片因导出体积限制已省略。</p>'
+      ? `<p class="omitted-note">${escapeHtml(translate("部分图片因导出体积限制已省略。"))}</p>`
       : "",
     truncated
-      ? '<p class="truncated">会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。</p>'
+      ? `<p class="truncated">${escapeHtml(translate("会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。"))}</p>`
       : "",
   ].join("");
   return {

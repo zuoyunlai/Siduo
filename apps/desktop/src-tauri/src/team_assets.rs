@@ -351,18 +351,7 @@ fn parse_bundle(bundle: &str) -> Result<TeamAssetsBundle, String> {
     Ok(parsed)
 }
 
-#[cfg(windows)]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    metadata.file_type().is_symlink()
-        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-}
-
-#[cfg(not(windows))]
-fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
-    metadata.file_type().is_symlink()
-}
+use crate::fsutil::is_reparse_metadata;
 
 fn ensure_within_siduo(workspace: &Path, relative: &Path) -> Result<PathBuf, String> {
     let workspace_canonical = workspace

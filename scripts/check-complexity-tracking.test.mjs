@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +7,7 @@ import { test } from "node:test";
 import {
   MIN_COMPLEXITY_CHARS,
   checkComplexityTracking,
+  detectNewSourceDirs,
   isDependencyFile,
   isPlaceholderComplexity,
 } from "./check-complexity-tracking.mjs";
@@ -162,4 +164,65 @@ test("a newly added spec with placeholder complexity is forced to document it", 
     assert.equal(result.requiresSubstantive, true);
     assert.deepEqual(result.findings, []);
   });
+});
+
+test("a new source directory triggers substantive complexity tracking", () => {
+  withRoot({ alpha: "无。", beta: SUBSTANTIVE }, (root) => {
+    const failed = checkComplexityTracking(
+      root,
+      ["ui/src/newdir/Example.ts", "docs/specs/alpha/TECH.md"],
+      { newSourceDirs: ["ui/src/newdir"] },
+    );
+    assert.equal(failed.requiresSubstantive, true);
+    assert.ok(
+      failed.findings.some((f) => f.includes("new source directory")),
+    );
+    assert.ok(failed.findings.some((f) => f.includes("ui/src/newdir")));
+
+    const passed = checkComplexityTracking(
+      root,
+      ["ui/src/newdir/Example.ts", "docs/specs/beta/TECH.md"],
+      { newSourceDirs: ["ui/src/newdir"] },
+    );
+    assert.equal(passed.requiresSubstantive, true);
+    assert.deepEqual(passed.findings, []);
+  });
+});
+
+test("detectNewSourceDirs compares implied directories with the base ref", () => {
+  const root = mkdtempSync(join(tmpdir(), "complexity-dirs-"));
+  try {
+    const git = (...args) =>
+      execFileSync("git", args, { cwd: root, encoding: "utf8" });
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.com");
+    git("config", "user.name", "test");
+    mkdirSync(join(root, "ui", "src", "existing"), { recursive: true });
+    writeFileSync(join(root, "ui", "src", "existing", "a.ts"), "x\n");
+    mkdirSync(join(root, "apps", "desktop", "src-tauri", "src"), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(root, "apps", "desktop", "src-tauri", "src", "lib.rs"),
+      "fn main() {}\n",
+    );
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    assert.deepEqual(
+      detectNewSourceDirs(
+        root,
+        [
+          "ui/src/existing/a.ts",
+          "ui/src/newdir/b.ts",
+          "apps/desktop/src-tauri/src/fresh/c.rs",
+          "docs/specs/x/TECH.md",
+        ],
+        "HEAD",
+      ),
+      ["apps/desktop/src-tauri/src/fresh", "ui/src/newdir"],
+    );
+    assert.equal(detectNewSourceDirs(root, ["ui/src/existing/a.ts"], "HEAD").length, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

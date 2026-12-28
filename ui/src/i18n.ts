@@ -2654,6 +2654,38 @@ const EN: Record<string, string> = {
     "Backend runtime is not ready: it could not be started or has no ACP bridge address; check the backend command and installation",
   "后端请求超时：{method}": "Backend request timed out: {method}",
   "连接已取消": "Connection cancelled",
+  "Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。":
+    "The hooks list is only available in the desktop app; config files live in the project's .claude directory.",
+  "Hooks 来自项目的": "Hooks come from the project's",
+  "与用户目录的 Claude 设置，以及已启用 Claude 插件的":
+    "and the user-level Claude settings, as well as the",
+  "。项目设置修改后重新打开会话生效；插件启用/停用或插件 hooks 内容变更会自动失效缓存（无需重启）；用户":
+    ". Project setting changes take effect after reopening the session; enabling/disabling plugins or changing plugin hook content invalidates the cache automatically (no restart needed); user",
+  "中非插件 hooks 的修改仍需重启应用。":
+    "changes to non-plugin hooks in that file still require restarting the app.",
+  "Claude Code 定义了 {total} 个事件，司舵当前触发 {fired} 个；标记“未触发”的事件写在配置里会被忽略，标记“不适用”的事件在当前架构没有对应生命周期。":
+    "Claude Code defines {total} events; Siduo currently fires {fired} of them. Events marked \"Not fired\" are ignored when written to config, and events marked \"Not applicable\" have no matching lifecycle in the current architecture.",
+  "Hooks 加载失败：{error}": "Failed to load hooks: {error}",
+  "当前工作区没有检测到 Claude hooks。":
+    "No Claude hooks detected in this workspace.",
+  "不是 Claude Code 已知事件名": "Not a known Claude Code event name",
+  "未知事件": "Unknown event",
+  "该事件由 Claude Code 定义，但司舵的后端不会触发":
+    "This event is defined by Claude Code, but Siduo's backend does not fire it",
+  "未触发": "Not fired",
+  "当前架构没有对应生命周期":
+    "No matching lifecycle in the current architecture",
+  "不适用": "Not applicable",
+  "代码审查": "Code review",
+  "审查 {{ inputs.path }}": "Review {{ inputs.path }}",
+  "图片已省略：{name}（导出体积限制）":
+    "Image omitted: {name} (export size limit)",
+  "导出于 {date}": "Exported at {date}",
+  "已按常见密钥模式脱敏。": "Redacted common secret patterns.",
+  "部分图片因导出体积限制已省略。":
+    "Some images were omitted due to the export size limit.",
+  "会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。":
+    "The session is large and the export was truncated; use Markdown or JSON export for the full content.",
 };
 
 /**

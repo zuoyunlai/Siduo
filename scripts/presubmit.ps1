@@ -45,6 +45,8 @@ Step 'model-visible surface' { & node scripts/check-model-surface.mjs --strict }
 Step 'model-visible surface tests' { & node --test scripts/check-model-surface.test.mjs }
 Step 'doc facts' { & node scripts/check-doc-facts.mjs }
 Step 'doc facts tests' { & node --test scripts/check-doc-facts.test.mjs }
+Step 'i18n visible chinese' { & node scripts/check-i18n-visible.mjs }
+Step 'i18n visible chinese tests' { & node --test scripts/check-i18n-visible.test.mjs }
 Step 'complexity tracking' { & node scripts/check-complexity-tracking.mjs }
 Step 'complexity tracking tests' { & node --test scripts/check-complexity-tracking.test.mjs }
 Step 'skill trigger eval tests' { & node --test scripts/skill-trigger-eval.test.mjs }

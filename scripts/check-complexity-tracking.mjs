@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Fails when this change introduces dependencies (or a new spec directory)
+// Fails when this change introduces dependencies, a new spec directory or a new
+// source directory
 // without any changed spec TECH.md documenting substantive complexity tracking.
 //
 // Legacy specs are allowed to keep "无" as long as this change neither touches
@@ -25,6 +26,11 @@ export const DEPENDENCY_FILES = [
 const DEPENDENCY_SET = new Set(DEPENDENCY_FILES);
 const SPEC_FILE_RE = /^docs\/specs\/([^/]+)\/(PRODUCT|TECH)\.md$/;
 const COMPLEXITY_ALIASES = ["复杂度跟踪", "Complexity Tracking"];
+
+export const SOURCE_ROOTS = [
+  "apps/desktop/src-tauri/src/",
+  "ui/src/",
+];
 
 const PLACEHOLDER_WORDS = new Set([
   "无",
@@ -161,6 +167,69 @@ export function detectNewSpecs(root, paths, base) {
 }
 
 /**
+ * Source directories (under SOURCE_ROOTS) implied by changed paths that do not
+ * exist in the base ref (or are untracked when no ref is available).
+ */
+export function detectNewSourceDirs(root, paths, base) {
+  const dirs = new Set();
+  for (const raw of paths) {
+    const path = normalize(raw);
+    const rootMatch = SOURCE_ROOTS.find((prefix) => path.startsWith(prefix));
+    if (!rootMatch) continue;
+    const rest = path.slice(rootMatch.length);
+    const parts = rest.split("/");
+    parts.pop(); // drop the file name
+    let acc = rootMatch.slice(0, -1);
+    for (const part of parts) {
+      acc = `${acc}/${part}`;
+      dirs.add(acc);
+    }
+  }
+  if (dirs.size === 0) return [];
+  const inRepo =
+    gitQuiet(root, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true";
+  if (!inRepo) return [];
+  const ref = resolveBaseRef(root, base);
+  if (ref) {
+    const baseDirs = new Set();
+    const listed = gitQuiet(root, [
+      "ls-tree",
+      "-r",
+      "-d",
+      "--name-only",
+      ref,
+      "--",
+      ...SOURCE_ROOTS.map((prefix) => prefix.slice(0, -1)),
+    ]);
+    for (const line of (listed ?? "").split(/\r?\n/).filter(Boolean)) {
+      baseDirs.add(normalize(line));
+    }
+    return [...dirs].filter((dir) => !baseDirs.has(dir)).sort();
+  }
+  const untracked = gitQuiet(root, [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "--",
+    ...SOURCE_ROOTS.map((prefix) => prefix.slice(0, -1)),
+  ]);
+  const untrackedDirs = new Set();
+  for (const line of (untracked ?? "").split(/\r?\n/).filter(Boolean)) {
+    const path = normalize(line);
+    const rootMatch = SOURCE_ROOTS.find((prefix) => path.startsWith(prefix));
+    if (!rootMatch) continue;
+    const parts = path.slice(rootMatch.length).split("/");
+    parts.pop();
+    let acc = rootMatch.slice(0, -1);
+    for (const part of parts) {
+      acc = `${acc}/${part}`;
+      untrackedDirs.add(acc);
+    }
+  }
+  return [...dirs].filter((dir) => untrackedDirs.has(dir)).sort();
+}
+
+/**
  * @param {string} root repository root
  * @param {string[]} paths changed paths (working tree + diff vs base)
  * @param {{ newSpecs?: string[] }} [options]
@@ -202,8 +271,12 @@ export function checkComplexityTracking(root = process.cwd(), paths = [], option
   const newSpecs = options.newSpecs ?? detectNewSpecs(root, changed, options.base);
   const newSpecSet = new Set(newSpecs);
   const newSpecChanged = specs.filter((spec) => newSpecSet.has(spec.id));
+  const newSourceDirs =
+    options.newSourceDirs ?? detectNewSourceDirs(root, changed, options.base);
   const requiresSubstantive =
-    dependencyChanges.length > 0 || newSpecChanged.length > 0;
+    dependencyChanges.length > 0 ||
+    newSpecChanged.length > 0 ||
+    newSourceDirs.length > 0;
   const substantive = specs.filter((spec) => spec.substantive).map((spec) => spec.id);
 
   const findings = [];
@@ -216,10 +289,19 @@ export function checkComplexityTracking(root = process.cwd(), paths = [], option
       }
     }
     if (specs.length === 0) {
-      const reason =
-        dependencyChanges.length > 0
-          ? dependencyChanges.join(", ")
-          : `new spec ${newSpecChanged.map((spec) => spec.id).join(", ")}`;
+      const reasons = [];
+      if (dependencyChanges.length > 0) {
+        reasons.push(`dependency manifest/lock changed (${dependencyChanges.join(", ")})`);
+      }
+      if (newSpecChanged.length > 0) {
+        reasons.push(
+          `new spec ${newSpecChanged.map((spec) => spec.id).join(", ")}`,
+        );
+      }
+      if (newSourceDirs.length > 0) {
+        reasons.push(`new source directory (${newSourceDirs.join(", ")})`);
+      }
+      const reason = reasons.join("; ");
       findings.push(
         `this change touches ${reason} but no docs/specs/<id>/TECH.md was changed; update the affected spec's ## 复杂度跟踪 with why the simpler approach is insufficient`,
       );
@@ -229,12 +311,18 @@ export function checkComplexityTracking(root = process.cwd(), paths = [], option
         `dependency manifest/lock changed (${dependencyChanges.join(", ")}) without any changed docs/specs/*/TECH.md carrying substantive ## 复杂度跟踪 content (min ${MIN_COMPLEXITY_CHARS} non-whitespace characters; "无"/placeholder is not accepted here)`,
       );
     }
+    if (newSourceDirs.length > 0) {
+      findings.push(
+        `new source directory added (${newSourceDirs.join(", ")}) without any changed docs/specs/*/TECH.md carrying substantive ## 复杂度跟踪 content (min ${MIN_COMPLEXITY_CHARS} non-whitespace characters; explain why the new abstraction is needed and why a simpler approach is insufficient)`,
+      );
+    }
   }
 
   return {
     requiresSubstantive,
     dependencyChanges,
     newSpecs: newSpecs.filter((id) => specFlags.has(id)),
+    newSourceDirs,
     specs,
     substantive,
     findings,

@@ -115,7 +115,7 @@ export function HooksSettings() {
   if (!getPlatformCapabilities().desktop) {
     return (
       <p className="text-sm text-muted-foreground">
-        Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。
+        {t("Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。")}
       </p>
     );
   }
@@ -123,22 +123,24 @@ export function HooksSettings() {
   return (
     <div className="space-y-4 text-sm">
       <p className="text-xs text-muted-foreground">
-        Hooks 来自项目的
+        {t("Hooks 来自项目的")}
         <code className="mx-1 rounded bg-muted px-1">.claude/settings.json</code>
-        与用户目录的 Claude 设置，以及已启用 Claude 插件的
+        {t("与用户目录的 Claude 设置，以及已启用 Claude 插件的")}
         <code className="mx-1 rounded bg-muted px-1">hooks/hooks.json</code>
-        。项目设置修改后重新打开会话生效；插件启用/停用或插件 hooks 内容变更会自动失效缓存（无需重启）；用户
+        {t("。项目设置修改后重新打开会话生效；插件启用/停用或插件 hooks 内容变更会自动失效缓存（无需重启）；用户")}
         <code className="mx-1 rounded bg-muted px-1">settings.json</code>
-        中非插件 hooks 的修改仍需重启应用。
+        {t("中非插件 hooks 的修改仍需重启应用。")}
       </p>
       <p className="text-[11px] text-muted-foreground">
-        Claude Code 定义了 {hookEventCounts().total} 个事件，司舵当前触发{" "}
-        {hookEventCounts().fired} 个；标记“未触发”的事件写在配置里会被忽略，标记“不适用”的事件在当前架构没有对应生命周期。
+        {t("Claude Code 定义了 {total} 个事件，司舵当前触发 {fired} 个；标记“未触发”的事件写在配置里会被忽略，标记“不适用”的事件在当前架构没有对应生命周期。", {
+          total: hookEventCounts().total,
+          fired: hookEventCounts().fired,
+        })}
       </p>
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">
-          Hooks 加载失败：{error}
+          {t("Hooks 加载失败：{error}", { error })}
         </p>
       ) : null}
       {message ? (
@@ -188,10 +190,10 @@ export function HooksSettings() {
       ) : null}
 
       {!loaded ? (
-        <p className="text-xs text-muted-foreground">加载中…</p>
+        <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
       ) : hooks.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          当前工作区没有检测到 Claude hooks。
+          {t("当前工作区没有检测到 Claude hooks。")}
         </p>
       ) : (
         <div className="space-y-2">
@@ -208,24 +210,24 @@ export function HooksSettings() {
                 {!hookEventKnown(hook.event) ? (
                   <span
                     className="rounded border border-warning/40 px-1.5 py-0.5 text-xs text-warning"
-                    title="不是 Claude Code 已知事件名"
+                    title={t("不是 Claude Code 已知事件名")}
                   >
-                    未知事件
+                    {t("未知事件")}
                   </span>
                 ) : !hookEventFired(hook.event) ? (
                   hookEventApplicable(hook.event) ? (
                     <span
                       className="rounded border border-warning/40 px-1.5 py-0.5 text-xs text-warning"
-                      title="该事件由 Claude Code 定义，但司舵的后端不会触发"
+                      title={t("该事件由 Claude Code 定义，但司舵的后端不会触发")}
                     >
-                      未触发
+                      {t("未触发")}
                     </span>
                   ) : (
                     <span
                       className="rounded border border-border px-1.5 py-0.5 text-xs text-muted-foreground"
-                      title="当前架构没有对应生命周期"
+                      title={t("当前架构没有对应生命周期")}
                     >
-                      不适用
+                      {t("不适用")}
                     </span>
                   )
                 ) : null}

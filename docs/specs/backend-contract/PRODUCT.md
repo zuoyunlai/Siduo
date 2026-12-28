@@ -50,6 +50,8 @@
 
 - **FR-016**（2026-12-28 修订）：能力探针表必须有界并随运行时生命周期清理：同一后端记录新 generation 的探针时删除该后端旧 generation 的探针条目（不得误删同 generation 其它能力探针）；提供 `resetCapabilityProbesFor(backendId)` 只清指定后端，并在后端连接关闭（`handleClosedConnection`）与 `resetBackend` 时调用；其它前端仍按 generation/incarnation fencing。
 
+- **FR-017**（2026-12-28 修订）：i18n 门禁必须覆盖未走 `t()`/`translate()` 的可见中文：`scripts/check-i18n-visible.mjs` 扫描 `ui/src` 非测试 `.tsx` 的 JSX 文本节点与可见属性（`title`/`aria-label`/`placeholder`/`label`/`alt`/`description`/`confirmLabel`/`cancelLabel` 等），以及非测试 `.ts` 中用户可见落点（`error`/`notice`/`suggestion`/`message`/`description`/`title`/`label`/`summary`/`detail`/`text` 赋值与 `new Error(...)`）的中文字面量；`t()`/`translate()` 包裹的文案及其 EN 表由既有 `i18n.test.ts` 校验；历史遗留以版本化白名单（`scripts/i18n-visible-baseline.json`，按指纹记录，只减不增）允许，新增未走 `t()` 的可见中文必须失败（exit 1）；`.tsx` 可见中文必须清零（不设白名单）。
+
 ## 验收标准
 
 - **AC-014**（FR-010）：内置后端就绪后广播 `backend://changed`；界面在「连接失败 → ready」转换时自动重建连接并清除失败横幅；对内置后端的成功重启使 generation 递增一次，失败的重启不递增。
@@ -74,6 +76,8 @@
 - **AC-019**（FR-015）：`presubmit.ps1` 与 CI 含 `skill-trigger-eval.test.mjs` 步骤；check-model-surface 对仅空文件或纯索引改动的 `docs/evaluation/` 不视为证据并有测试；check-specs 对 Complexity Tracking 仅写「无」给出 finding 并有测试；`check-doc-facts` 校验 ADR 0009 数字、补丁 README 表覆盖全部补丁与 specs README 覆盖全部规格目录，故意改错数字时失败。
 
 - **AC-020**（FR-016）：先给 backend a 的 gen 1 记录探针再在 gen 2 记录探针后，a 的 gen 1 条目被清除而 gen 2 其他能力探针保留；backend b 的条目不受影响；`resetCapabilityProbesFor("a")` 只清 a；模拟连接关闭/后端重置后该后端探针不再影响新运行，且现有 fencing 测试保持通过。
+
+- **AC-021**（FR-017）：扫描器对夹具中的 JSX 文本/可见属性及 TS 可见落点未走 `t()` 中文报错、`t("中文")` 不报错、白名单内旧条目放行、新增条目失败；`node scripts/check-i18n-visible.mjs` 在当前仓库通过（`.tsx` 零命中，`.ts` 仅白名单内条目），`node --test scripts/check-i18n-visible.test.mjs` 通过；改动 `.tsx` 加一条硬编码中文即失败。
 
 ## 成功标准
 

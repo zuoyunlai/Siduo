@@ -309,7 +309,7 @@ export function WorkflowSettings() {
           value={source}
           onChange={(event) => setSource(event.target.value)}
           rows={7}
-          placeholder={`id: review\ntitle: 代码审查\ninputs:\n  path: string\nsteps:\n  - id: read\n    type: prompt\n    text: 审查 {{ inputs.path }}`}
+          placeholder={`id: review\ntitle: ${t("代码审查")}\ninputs:\n  path: string\nsteps:\n  - id: read\n    type: prompt\n    text: ${t("审查 {{ inputs.path }}")}`}
           className="w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"
         />
         <button

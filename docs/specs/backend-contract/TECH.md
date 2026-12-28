@@ -17,6 +17,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 10（FR-017 i18n 可见中文扫描）
+
+- 新增 `scripts/check-i18n-visible.mjs` + 测试：扫描 `.tsx` JSX 文本/可见属性与 `.ts` 可见落点的未翻译中文；历史 `.ts` 命中写入 `scripts/i18n-visible-baseline.json` 指纹白名单（只减不增），新增即失败；`.tsx` 命中直接失败。`presubmit.ps1` 接入该脚本与测试。既有 `ui/src/i18n.test.ts` 保留 t()/translate() 的 EN 表校验。
+
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 
 - `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 时清除同后端旧 generation 条目（保留同 generation 其它能力）；新增 `resetCapabilityProbesFor(backendId)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用（经 backendReset 注入回调）。测试：backendCapabilities 新增旧 generation 清理/按后端重置用例。

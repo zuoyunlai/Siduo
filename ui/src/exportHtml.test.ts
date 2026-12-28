@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { sessionToHtml } from "./exportHtml";
 import type { TranscriptItem } from "./acp/transcript";
+import { setLanguage } from "./i18n";
 
 const base = {
   title: "测试会话",
@@ -153,5 +154,28 @@ describe("sessionToHtml", () => {
     expect(result.html).not.toContain("AAAAAAAA");
     expect(result.html).toContain("图片已省略");
     expect(result.html).toContain("after");
+  });
+
+  it("localizes export chrome when the UI language is English", () => {
+    setLanguage("en");
+    try {
+      const output = html([
+        { kind: "thought", id: "1", text: "thinking" },
+        {
+          kind: "tool",
+          id: "2",
+          toolCallId: "t1",
+          title: "shell",
+          status: "completed",
+          output: "done",
+        },
+      ]);
+      expect(output).toContain('<html lang="en">');
+      expect(output).toContain("Exported at ");
+      expect(output).toContain("<summary>Thinking</summary>");
+      expect(output).toContain(" · Done</summary>");
+    } finally {
+      setLanguage("zh");
+    }
   });
 });
