@@ -242,6 +242,9 @@
     "allow-host-schedule-delete",
     "allow-host-schedule-set-paused",
     "allow-host-schedule-run-now",
-    "allow-host-schedule-collect-due"
+    "allow-host-schedule-collect-due",
+    "allow-native-agent-create",
+    "allow-native-agent-update",
+    "allow-native-agent-delete"
   ]
 }

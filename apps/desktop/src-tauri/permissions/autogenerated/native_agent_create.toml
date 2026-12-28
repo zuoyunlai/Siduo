@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-agent-create"
+description = "Enables the native_agent_create command without any pre-configured scope."
+commands.allow = ["native_agent_create"]
+
+[[permission]]
+identifier = "deny-native-agent-create"
+description = "Denies the native_agent_create command without any pre-configured scope."
+commands.deny = ["native_agent_create"]

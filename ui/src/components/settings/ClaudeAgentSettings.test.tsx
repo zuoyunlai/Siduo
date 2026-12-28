@@ -133,4 +133,48 @@ describe("ClaudeAgentSettings", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(storeState.listTools).not.toHaveBeenCalled();
   });
+
+  it("creates an agent definition through the Host command", async () => {
+    useBackend(CLAUDE_INFO);
+    const { fireEvent } = await import("@testing-library/react");
+    render(<ClaudeAgentSettings />);
+    await screen.findByText("代码审查");
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "list_claude_agents") return agents;
+      if (command === "native_agent_create") {
+        return { name: "新代理", description: "做点事", content: "指令" };
+      }
+      return undefined;
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "新建代理" }));
+    fireEvent.change(screen.getByLabelText("代理名称"), {
+      target: { value: "新代理" },
+    });
+    fireEvent.change(screen.getByLabelText("代理描述"), {
+      target: { value: "做点事" },
+    });
+    fireEvent.change(screen.getByLabelText("代理指令内容"), {
+      target: { value: "按步骤执行" },
+    });
+    fireEvent.change(screen.getByLabelText("工具（逗号分隔，可选）"), {
+      target: { value: "Read, Grep" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存代理" }));
+
+    expect(
+      await screen.findByText("已保存代理“新代理”"),
+    ).toBeInTheDocument();
+    expect(invokeMock).toHaveBeenCalledWith("native_agent_create", {
+      workspace: "G:\\work",
+      input: {
+        name: "新代理",
+        description: "做点事",
+        content: "按步骤执行",
+        model: null,
+        tools: ["Read", "Grep"],
+        global: false,
+      },
+    });
+  });
 });

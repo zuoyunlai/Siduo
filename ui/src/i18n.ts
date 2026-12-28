@@ -537,6 +537,20 @@ const EN: Record<string, string> = {
   "计划名称和提示词不能为空": "Schedule name and prompt are required",
   "还没有 Host 计划。": "No Host schedules yet.",
   "间隔分钟（5–10080）": "Interval minutes (5–10080)",
+  "代理名称": "Agent name",
+  "代理名称和描述不能为空": "Agent name and description are required",
+  "代理指令内容": "Agent instructions",
+  "代理描述": "Agent description",
+  "保存代理": "Save agent",
+  "删除代理 {name}": "Delete agent {name}",
+  "删除代理“{name}”？": "Delete agent “{name}”?",
+  "工具（逗号分隔，可选）": "Tools (comma separated, optional)",
+  "已保存代理“{name}”": "Saved agent “{name}”",
+  "已删除代理“{name}”": "Deleted agent “{name}”",
+  "新建代理": "New agent",
+  "编辑代理 {name}": "Edit agent {name}",
+  "读取 .claude/agents/ 下的代理定义；修改文件后重新打开设置即可刷新。":
+    "Reads agent definitions under .claude/agents/; reopen settings after changing files to refresh.",
   "被覆盖的技能（{count}）": "Shadowed skills ({count})",
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":
@@ -2614,6 +2628,7 @@ const EN: Record<string, string> = {
   "中优先级": "Medium priority",
   "低优先级": "Low priority",
   "{done}/{total} 已完成": "{done}/{total} completed",
+
 };
 
 /**

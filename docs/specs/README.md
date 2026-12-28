@@ -89,6 +89,8 @@
 | `acp-transcript-fidelity/` | 已实现 | ACP 流式更新保真：plan 展示、per-session chunk 批合并、未知更新有界保留、usage cost 对齐 |
 | `acp-slash-commands/` | 已实现 | 外部后端经 ACP `available_commands_update` 通告的斜杠命令进入 `/` 补全；goose RPC 仍优先 |
 
+| `host-agents/` | 已实现 | Host 管理 `.claude/agents` 代理定义（新建/编辑/删除），项目级受工作区信任门禁约束 |
+
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 
 `remote-workspace` 与 `keyboard-shortcuts` 的功能已随版本发布，但各自保留一个诚实的未勾任务（真机输入法矩阵、真实局域网时延），收敛前状态维持「草稿」，行为以代码与各自 `PRODUCT.md` 为准。
