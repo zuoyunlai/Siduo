@@ -52,6 +52,8 @@
 
 - **FR-017**（2026-12-28 修订）：i18n 门禁必须覆盖未走 `t()`/`translate()` 的可见中文：`scripts/check-i18n-visible.mjs` 扫描 `ui/src` 非测试 `.tsx` 的 JSX 文本节点与可见属性（`title`/`aria-label`/`placeholder`/`label`/`alt`/`description`/`confirmLabel`/`cancelLabel` 等），以及非测试 `.ts` 中用户可见落点（`error`/`notice`/`suggestion`/`message`/`description`/`title`/`label`/`summary`/`detail`/`text` 赋值与 `new Error(...)`）的中文字面量；`t()`/`translate()` 包裹的文案及其 EN 表由既有 `i18n.test.ts` 校验；历史遗留以版本化白名单（`scripts/i18n-visible-baseline.json`，按指纹记录，只减不增）允许，新增未走 `t()` 的可见中文必须失败（exit 1）；`.tsx` 可见中文必须清零（不设白名单）。
 
+- **FR-018**（2026-12-28 修订）：e2e 必须覆盖 Host 资产与扩展入口及 session/resume：`ui/e2e/` 新增基于 mocked desktop IPC + fake-agent 的用例，覆盖 host-apps（列表/导入/导出/删除）、host-recipes（列表/保存/删除）、host-schedules（列表/保存/暂停/立即执行并确认）、host-agents（列表/新建/编辑/删除）、host-hooks（列表/添加/删除）与扩展页只读列表；`fake-agent.mjs` 支持仅声明 `sessionCapabilities.resume` 的模式并实现 `session/resume`，e2e 验证打开已有会话走 `session/resume`（无回放、保留本地视图）且 `session/load` 能力后端仍走 load。
+
 ## 验收标准
 
 - **AC-014**（FR-010）：内置后端就绪后广播 `backend://changed`；界面在「连接失败 → ready」转换时自动重建连接并清除失败横幅；对内置后端的成功重启使 generation 递增一次，失败的重启不递增。
@@ -78,6 +80,8 @@
 - **AC-020**（FR-016）：先给 backend a 的 gen 1 记录探针再在 gen 2 记录探针后，a 的 gen 1 条目被清除而 gen 2 其他能力探针保留；backend b 的条目不受影响；`resetCapabilityProbesFor("a")` 只清 a；模拟连接关闭/后端重置后该后端探针不再影响新运行，且现有 fencing 测试保持通过。
 
 - **AC-021**（FR-017）：扫描器对夹具中的 JSX 文本/可见属性及 TS 可见落点未走 `t()` 中文报错、`t("中文")` 不报错、白名单内旧条目放行、新增条目失败；`node scripts/check-i18n-visible.mjs` 在当前仓库通过（`.tsx` 零命中，`.ts` 仅白名单内条目），`node --test scripts/check-i18n-visible.test.mjs` 通过；改动 `.tsx` 加一条硬编码中文即失败。
+
+- **AC-022**（FR-018）：新增 e2e 用例在 Chrome + fake-agent 下通过（或按环境限制记录未运行原因）；host 资产各入口通过 mocked IPC 完成对应 CRUD 往返并断言命令参数；扩展页只读展示授权 MCP；resume-only fake agent 下打开已有会话调用 `session/resume` 且不调用 `session/load`，`loadSession` 为 true 的默认 fake agent 仍走 `session/load`。
 
 ## 成功标准
 

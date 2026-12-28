@@ -315,6 +315,33 @@
 - **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e、cargo deny、补丁重建。
 - **git 状态**：批次 10 改动（11 个已跟踪文件 + 3 个新脚本/基线文件）在台账写入后本地提交。
 
+### 批次 11（E2 剩余：e2e 覆盖补齐，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| E2 e2e 未覆盖 host-apps/recipes/schedules/agents/hooks/extensions/session-resume | P1 | 已修复并验证 | 新增共享 mock 助手 `ui/e2e/desktop-ipc.ts`（mocked Tauri IPC + 真实 fake-agent ACP）、`ui/e2e/host-assets.spec.ts`（6 用例）与 `ui/e2e/session-resume.spec.ts`（2 用例）：host-apps 列表/导入/导出（`write_workspace_file` 断言）/删除；host-recipes 列表/保存/删除；host-schedules 列表/保存/暂停双向/立即执行（mock 派发 `host-schedule-due`，真实执行 newSession+send 后断言 `host_schedule_confirm_run {id, claimId}` 且未 release）；host-agents 列表（实际命令 `list_claude_agents`，规格级名 `native_agent_list` 不存在，按代码）/新建/更新/删除；host-hooks `list_hooks`/`native_hook_add`/UI 删除 `native_hook_delete`；非 goose 扩展页只读展示共享 MCP（`mcp_registry_list`/`mcp_grants_list`，无添加/启用/移除/搜索控件）。`ui/e2e/fake-agent.mjs` 新增 `--resume-only` 模式（声明 `loadSession:false + sessionCapabilities.resume`、实现 `session/resume` 无回放；监听 `RESUME_AGENT_PORT=bridge+1` 默认 4401）与测试用 `/__calls` 调用日志；`ports.mjs`/`playwright.config.ts` 同步新端口与 webServer；`session-resume.spec.ts` 断言 resume-only 下 `session/resume` 命中、`session/load` 为 0、本地视图保留，默认 `loadSession:true` 仍走 load。规格：backend-contract FR-018/AC-022、TECH 批次 11 |
+| C4 剩余（store 抽运行时服务/长会话性能/AcpConnection 类型）/ E1 收口 / D4 遗留 / `.ts` 中文旧条目 | P2/P1 | 待开始 | store 运行时服务抽取、虚拟化与 Markdown AST 缓存（先建性能基线）、AcpConnection 返回类型收紧；补丁减负到私有 ≤27 个 / ≤10,732 行与 0035/0043 证据；401 反应式刷新（桥层不可观察）、OAuth 清理重试跨重启；`.ts` 225 条中文旧文案在白名单未清偿 |
+
+#### 批次 11 过程记录（2026-12-28）
+- **e2e 实践**：本机 Chrome channel 可用、4173/4399/4400/4401 无冲突，未跳过用例；新用例 8 passed（14.5s）、回归 m0/external-backend/multi-backend 19 passed（25.3s）、**全量 e2e 62 passed / 0 failed**（28.0s）、`src/e2ePorts.test.ts` 5 passed、UI build exit 0。
+- **适配说明**：规格级命令名 `native_agent_list` 实际为 `list_claude_agents`，用例按真实代码覆盖；`RESUME_AGENT_PORT = bridge + 1` 未改 `resolvePorts()` 三端口契约以避免破坏 `e2ePorts.test.ts`；host-schedule 确认路径通过 mock 的 `host-schedule-due` 事件复现 Rust `host_schedule_run_now` 派发（e2e 不启动 Tauri 宿主，非真实 Rust 端到端）；选择器使用现有中文 aria-label/role，后续改文案需同步 spec。
+- **门禁**：`check-specs` 再次因 apply_patch 误删 `## 成功标准` 标题报错，已用行插入恢复（后续改 backend-contract PRODUCT 需注意保留标题）；恢复后 specs ok、doc-facts ok、complexity ok、model-surface 无变更、i18n-visible OK（`.tsx` 0 / `.ts` 225 白名单）、workspace-guards 95/182/151/246、capabilities 246 同步、backend-contract 7/53/39。
+- **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）；本批未改 Rust，Rust 沿用批次 10 实测（1112 passed/0 failed/10 ignored、clippy/fmt 0）；UI 单元测试本批未改 `ui/src`（子代理跑了 build 与 e2e；批次 10 全量 281 文件/2375 用例）。
+
+#### 批次 11 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm --prefix ui run build` | 通过（tsc + vite build，exit 0） |
+| `npm --prefix ui run test:e2e -- e2e/host-assets.spec.ts e2e/session-resume.spec.ts` | **8 passed / 0 failed**（14.5s，exit 0） |
+| `npm --prefix ui run test:e2e -- e2e/m0.spec.ts e2e/external-backend.spec.ts e2e/multi-backend.spec.ts` | **19 passed / 0 failed**（25.3s，exit 0） |
+| `npm --prefix ui run test:e2e`（全量） | **62 passed / 0 failed**（28.0s，exit 0） |
+| `npm --prefix ui test -- --run src/e2ePorts.test.ts` | 5 passed / 0 failed |
+| `node scripts/check-specs.mjs` / `check-doc-facts.mjs` / `check-complexity-tracking.mjs` / `check-model-surface.mjs --strict` / `check-i18n-visible.mjs` | 均通过 |
+| `node scripts/check-workspace-guards.mjs` / `check-capabilities.mjs` / `check-backend-contract.mjs` | 95/182/151/246；246 同步；7 深度能力/53 补丁/39 私有 |
+
+- **git 状态**：批次 11 改动（3 个已跟踪文件 + 3 个新 e2e 文件）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

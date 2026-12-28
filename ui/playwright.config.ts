@@ -3,6 +3,7 @@ import {
   BRIDGE_AGENT_PORT,
   FAKE_AGENT_PORT,
   PREVIEW_PORT,
+  RESUME_AGENT_PORT,
 } from "./e2e/ports.mjs";
 
 // Windows hands whole dynamic-port blocks to Hyper-V/WSL at boot (`netsh int
@@ -10,9 +11,10 @@ import {
 // EACCES before a single spec runs. 4173 is vite's own preview default; the
 // override is the escape hatch when a later boot reserves it.
 //
-// `SIDUO_E2E_PORT` moves all three servers together (one value -> preview `<n>`,
-// fake agent `<n> + 1`, bridge `<n> + 2`), so a parallel worktree never fights
-// over the default 4173/4399/4400 triple. See `e2e/ports.mjs`.
+// `SIDUO_E2E_PORT` moves every server together (one value -> preview `<n>`,
+// fake agent `<n> + 1`, bridge `<n> + 2`, resume-only `<n> + 3`), so a parallel
+// worktree never fights over the default 4173/4399/4400/4401 set. See
+// `e2e/ports.mjs`.
 export default defineConfig({
   testDir: "./e2e",
   timeout: 30_000,
@@ -37,6 +39,13 @@ export default defineConfig({
       // Same WS shape, but backed by a real stdio child (EB T024).
       command: `node e2e/fake-agent.mjs --bridge-stdio ${BRIDGE_AGENT_PORT}`,
       port: BRIDGE_AGENT_PORT,
+      reuseExistingServer: false,
+    },
+    {
+      // Same fake agent, but advertises only sessionCapabilities.resume and
+      // answers session/resume (FR-018).
+      command: "node e2e/fake-agent.mjs --resume-only",
+      port: RESUME_AGENT_PORT,
       reuseExistingServer: false,
     },
     {

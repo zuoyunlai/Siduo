@@ -2,10 +2,14 @@ import { spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer, WebSocket } from "ws";
-import { BRIDGE_AGENT_PORT, FAKE_AGENT_PORT } from "./ports.mjs";
+import {
+  BRIDGE_AGENT_PORT,
+  FAKE_AGENT_PORT,
+  RESUME_AGENT_PORT,
+} from "./ports.mjs";
 
 // The ports come from `SIDUO_E2E_PORT` (see `ports.mjs`): unset uses the
-// defaults 4173/4399/4400, and a single value moves all three ports together.
+// defaults 4173/4399/4400/4401, and a single value moves every port together.
 const PORT = FAKE_AGENT_PORT;
 const BRIDGE_PORT = BRIDGE_AGENT_PORT;
 const CORS = {
@@ -45,6 +49,30 @@ function servePair(req, res) {
   res.end();
 }
 
+/**
+ * HTTP surface of the default/resume-only fake agents: the pairing endpoints
+ * plus a test-only call log so e2e can prove which JSON-RPC methods the UI
+ * actually sent (`session/load` vs `session/resume`). The stdio bridge keeps
+ * the plain pairing handler.
+ */
+function handleDefaultRequest(calls) {
+  return (req, res) => {
+    const path = req.url?.split("?")[0] ?? "";
+    if (req.method === "GET" && path === "/__calls") {
+      res.writeHead(200, { ...CORS, "Content-Type": "application/json" });
+      res.end(JSON.stringify(calls));
+      return;
+    }
+    if (req.method === "POST" && path === "/__calls/reset") {
+      calls.length = 0;
+      res.writeHead(200, { ...CORS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    servePair(req, res);
+  };
+}
+
 let serverRequestId = 1000;
 
 /**
@@ -54,14 +82,17 @@ let serverRequestId = 1000;
  * construct one, even though a server that never listens would be harmless.
  * The relay builds its own WS server for its own port elsewhere.
  */
-function startDefaultServer() {
-  const server = createServer(servePair);
+function startDefaultServer({ port = PORT, resumeOnly = false } = {}) {
+  const calls = [];
+  const server = createServer(handleDefaultRequest(calls));
   const wss = new WebSocketServer({ server, path: "/acp" });
   wss.on("connection", (socket, request) =>
-    handleDefaultConnection(socket, request, wss),
+    handleDefaultConnection(socket, request, wss, { resumeOnly, calls }),
   );
-  server.listen(PORT);
-  process.stderr.write(`[fake] listening on ${PORT}\n`);
+  server.listen(port);
+  process.stderr.write(
+    `[fake] listening on ${port}${resumeOnly ? " (resume-only)" : ""}\n`,
+  );
 }
 
 function modeState() {
@@ -99,7 +130,8 @@ function configOptions(provider = "siduo-deepseek") {
   ];
 }
 
-function handleDefaultConnection(socket, request, wss) {
+function handleDefaultConnection(socket, request, wss, options = {}) {
+  const { resumeOnly = false, calls = null } = options;
   const url = new URL(request.url ?? "", `http://127.0.0.1:${PORT}`);
   if (url.searchParams.get("token") !== "test-token") {
     socket.close();
@@ -216,21 +248,43 @@ function handleDefaultConnection(socket, request, wss) {
       pendingResponses.delete(message.id);
       return;
     }
+    if (typeof message.method === "string" && calls) {
+      calls.push({
+        method: message.method,
+        sessionId:
+          typeof message.params?.sessionId === "string"
+            ? message.params.sessionId
+            : null,
+        at: Date.now(),
+      });
+    }
 
     switch (message.method) {
       case "initialize":
         respond(message.id, {
           protocolVersion: 1,
-          agentCapabilities: {
-            loadSession: true,
-            promptCapabilities: {
-              image: false,
-              audio: false,
-              embeddedContext: false,
-            },
-            sessionCapabilities: { list: {} },
-            _meta: { goose: {} },
-          },
+          agentCapabilities: resumeOnly
+            ? {
+                // FR-018: resume-only backend — no replay through session/load.
+                loadSession: false,
+                promptCapabilities: {
+                  image: false,
+                  audio: false,
+                  embeddedContext: false,
+                },
+                sessionCapabilities: { resume: {} },
+                _meta: { goose: {} },
+              }
+            : {
+                loadSession: true,
+                promptCapabilities: {
+                  image: false,
+                  audio: false,
+                  embeddedContext: false,
+                },
+                sessionCapabilities: { list: {} },
+                _meta: { goose: {} },
+              },
           // This mode emulates the goose engine's whole method set, so it must
           // report the goose identity: the capability gate enables every
           // goose-only surface only for the exact name "goose".
@@ -288,6 +342,24 @@ function handleDefaultConnection(socket, request, wss) {
           });
         }
         respond(message.id, {});
+        break;
+      }
+
+      case "session/resume": {
+        // ACP resume semantics: bind the connection to the existing session
+        // without replaying its transcript; only session state is returned.
+        sessionId = message.params.sessionId;
+        socket.siduoSessionId = sessionId;
+        const conversation = conversations.get(sessionId);
+        respond(
+          message.id,
+          conversation
+            ? {
+                modes: modeState(),
+                configOptions: configOptions(sessionProvider),
+              }
+            : {},
+        );
         break;
       }
 
@@ -615,6 +687,14 @@ function handleDefaultConnection(socket, request, wss) {
         });
         break;
 
+      case "_goose/unstable/schedules/list":
+        respond(message.id, { jobs: [] });
+        break;
+
+      case "_goose/unstable/recipes/list":
+        respond(message.id, { recipes: [] });
+        break;
+
       case "_goose/unstable/session/steer": {
         const steerText = message.params.prompt?.[0]?.text ?? "";
         respond(message.id, {
@@ -882,6 +962,8 @@ if (mode === "--terminal") {
   runStdioAgent();
 } else if (mode === "--bridge-stdio") {
   startBridge(Number(modeArgs[0] ?? BRIDGE_PORT));
+} else if (mode === "--resume-only") {
+  startDefaultServer({ port: RESUME_AGENT_PORT, resumeOnly: true });
 } else {
   startDefaultServer();
 }
