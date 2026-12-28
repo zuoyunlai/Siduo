@@ -11,6 +11,27 @@
   - **H 只能 goose 内（hooks 兼容）**、**K 技能/代理**、**P ACP/会话/界面适配**、**M 模型/供应商/工具修复**、**S 安全/Windows/持久化/策略（进程内）**。
 - 回滚：任一补丁回滚均删除对应 `.patch` 后执行 `scripts/build-goose.ps1` 重建 sidecar；不涉及数据迁移。每个补丁的详细内容与人工验收见 [`README.md`](README.md)。
 
+## 2026-12-28 跨后端资产归属修订（ADR 0010）
+
+依据 [ADR 0010](../../docs/adr/0010-host-owned-assets-backend-adapters.md) 与 [`backend-skills`](../../docs/specs/backend-skills/TECH.md)：司舵 Host 已为 `claude-code` 预设提供原生技能管理（`.claude/skills` / `~/.claude/skills`，受信任门禁与路径 containment），该路径不经过 goose 的 `_goose/unstable/sources/*`。**本轮不改任何补丁文件或 sidecar，补丁总数仍为 53 个**；下表是本轮后的保留依据与后续清理口径。
+
+| 补丁组 | 编号 | 本轮结论 |
+|---|---|---|
+| K 技能/代理执行语义 | 0053、0057、0065、0067、0069、0070、0071 | 保留。仍用于内置 goose 后端的技能加载/来源接口、frontmatter 执行、worktree 隔离、fork 选择 agent、项目来源 containment 与来源层（shadowed）查询；claude-code 后端不经过这些补丁。 |
+| S 工作区信任 | 0052 | 保留。goose 后端仍按会话信任快照过滤项目技能/hooks/插件/MCP/agents 等；Host 原生技能命令同样复用该信任注册表，但这不替代 goose 进程内过滤。 |
+| H Claude hooks 兼容 | 0009、0013、0026、0030、0063、0066、0072、0074 | 保留。只在内置 goose 后端生效；外部 Claude Code 后端按 Claude 自身规则执行 `.claude/settings.json` 与插件 hooks。 |
+| P ACP/会话/界面适配 | 0002、0012、0029、0037、0039、0073、0075、0078 等 | 保留。它们是司舵 UI 专用的 goose ACP 扩展（结构化 diff、扩展列表、重生成、outcome、suggest、工具标题等）；与“外部 ACP 后端连接”是两回事——后者是上游 goose 桌面端/CLI 已有能力。 |
+| 其余 A/D/C/M/S 组 | 见上表 | 本轮不受影响；按原归属继续按上游化/合并治理，不因 Host 技能管理改动而删除。 |
+
+**后续清理候选（仅记录，不在本轮执行）**：
+
+1. 内置 goose 后端的 `.agents/skills` 技能 CRUD/导入导出已改由 Host-first 管理（2026-12-28 后续修订），但只读插件/内置/配置目录层仍由 goose `_goose/unstable/sources/*` 补齐。**审计结论（2026-12-28）：`sources/create|update|delete|import|export` 是上游 goose 既有 ACP 接口，司舵补丁并未实现它们；补丁里只有 `0071` 给 `sources/list` 增加 `include_shadowed`（以及来源层 shadow 标记），它仍是 goose 设置页展示“被覆盖的技能”的必要能力，不能删除。** `sources.rs` 被其它补丁触及的部分（0025/0044 测试、0036 EFS 回退、0052 信任、0053 技能语义）均与 UI 迁移无关，保持保留。`0053`/`0057`/`0065`/`0067`/`0069` 是执行语义，不能因 UI 迁移删除，只能随上游吸收或另立规格下线。
+2. `0052` 工作区信任与 `0070` 项目来源 containment 是安全修复，必须保留到上游提供等价能力并进入固定 tag（`0070` 对应上游 issue #14557）；不得以“UI 已迁 Host”为由删除。
+3. `0009`/`0013`/`0026`/`0030` 等 hooks 兼容仅在外部/上游出现等价 ACP 或配置层映射后再评估；外部 Claude Code 后端的原生 hooks 不属于这些补丁的删减依据。
+4. P 类补丁只在 goose 上游提供与司舵 UI 等价且稳定的 ACP 方法后迁用上游并删除对应补丁；不在本轮改动。
+
+**退出/验收门槛**：任何补丁删除或改写必须另立独立批次，并同步 `patches/goose/*.patch`、`capability-map.json`、本台账与 `README.md`，重建 sidecar 后执行 `scripts/build-goose.ps1`、`scripts/test-goose-patches.ps1 -Full`、`scripts/check-patch-compat.ps1 -Pinned` 与 `scripts/presubmit.ps1`。本轮只做归属修订，不满足上述批次条件，故不删补丁。
+
 ## 77/77 分类
 
 | 类别 | 补丁编号 | 去向 / 说明 |

@@ -17,6 +17,11 @@ import { useAppStore } from "../../state/store";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { BUILTIN_SKILL_COLLECTION } from "../../builtinSkillCollection";
 import { useCapability } from "../../backendCapabilities";
+import {
+  nativeSkillBackendName,
+  skillPageDisabled,
+} from "../../nativeSkills";
+import { useNativeSkillScope } from "../../useNativeSkillScope";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
 import {
@@ -80,7 +85,13 @@ export function SkillSettings() {
   const configOptions = useAppStore((state) => state.configOptions);
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
-  const disabled = useCapability("skills") === "off";
+  const native = useNativeSkillScope(workspace);
+  const disabled = skillPageDisabled(useCapability("skills"), native);
+  const nativeMode = native.scope !== null;
+  // goose keeps its layer view, skill locks and trigger probe: its Host-first
+  // mode only moves CRUD/list ownership to Host. Other presets use a pure
+  // native directory view without goose-only controls.
+  const externalNativeMode = nativeMode && native.scope?.preset !== "goose";
   const sharedLibrary = useFeature("SharedLibrary");
   const usageCounts = skillUsage(items);
   const [usageTotals, setUsageTotals] = useState(() => loadSkillUsage());
@@ -246,6 +257,11 @@ export function SkillSettings() {
   }
 
   async function refreshLock(entries: SkillEntry[]) {
+    if (externalNativeMode) {
+      setLockStatus([]);
+      setLockExists(false);
+      return;
+    }
     if (!workspace) {
       setLockStatus([]);
       setLockExists(false);
@@ -299,7 +315,7 @@ export function SkillSettings() {
   useEffect(() => {
     if (disabled) return;
     void refresh();
-  }, [disabled]);
+  }, [disabled, nativeMode]);
 
   const projectSkillCount = skills.filter((skill) => !skill.global).length;
   const lockedCount = lockStatus.filter(
@@ -332,7 +348,7 @@ export function SkillSettings() {
       }
     }
     const changedLock =
-      draft.entry && !draft.entry.global
+      draft.entry && !draft.entry.global && !externalNativeMode
         ? lockStatus.find((status) => status.name === draft.entry?.name)
         : undefined;
     if (changedLock?.state === "changed") {
@@ -368,7 +384,7 @@ export function SkillSettings() {
       }
       const entries = await listSkills();
       let lockError: unknown = null;
-      if (workspace) {
+      if (workspace && !externalNativeMode) {
         try {
           const saved = entries.find(
             (entry) => entry.name === name && !entry.global,
@@ -430,7 +446,7 @@ export function SkillSettings() {
     try {
       await deleteSkill(entry);
       let lockError: unknown = null;
-      if (workspace && !entry.global) {
+      if (workspace && !entry.global && !externalNativeMode) {
         try {
           await removeSkillLock(workspace, entry.name);
         } catch (error) {
@@ -519,7 +535,7 @@ export function SkillSettings() {
             (workspace ? !isInsideWorkspace(entry.path, workspace) : false),
       );
       let lockError: unknown = null;
-      if (!invalid && workspace && !importing.global) {
+      if (!invalid && workspace && !importing.global && !externalNativeMode) {
         try {
           await recordSkillLocks(
             workspace,
@@ -786,6 +802,7 @@ export function SkillSettings() {
                 ? ` · ${t("较原文 +{delta} tokens", { delta: tokenDelta })}`
                 : ` · ${t("较原文 {delta} tokens", { delta: tokenDelta })}`}
         </p>
+        {!externalNativeMode ? (
         <div className="rounded-md border border-border p-3 text-xs">
           <p className="font-medium">{t("测试触发")}</p>
           <label className="mt-2 block">
@@ -837,6 +854,7 @@ export function SkillSettings() {
             </p>
           ) : null}
         </div>
+        ) : null}
         {draft.entry === null ? (
           <label className="block text-sm">
             <span>{t("保存位置")}</span>
@@ -939,11 +957,24 @@ export function SkillSettings() {
           <p className="mt-1 text-xs text-muted-foreground">
             {t("技能会在相关任务中作为提示词加载，可保存到当前工作区或全局。")}
           </p>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            {t(
-              "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。",
-            )}
-          </p>
+          {externalNativeMode ? (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {t(
+                "当前为 {name} 原生技能：保存在 {project}（工作区）与 {global}（全局），由 {name} 自行加载。",
+                {
+                  name: nativeSkillBackendName(native.scope?.preset ?? ""),
+                  project: native.scope?.projectDir ?? "",
+                  global: native.scope?.globalDir ?? "",
+                },
+              )}
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              {t(
+                "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。",
+              )}
+            </p>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <button
@@ -973,6 +1004,7 @@ export function SkillSettings() {
         </div>
       </div>
 
+      {!externalNativeMode ? (
       <div className="rounded-md border border-border p-3 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-1.5 font-medium">
@@ -1012,6 +1044,7 @@ export function SkillSettings() {
           </p>
         ) : null}
       </div>
+      ) : null}
 
       <div className="relative">
         <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -1334,7 +1367,7 @@ export function SkillSettings() {
             global: duplicating.global,
           });
           const entries = await listSkills();
-          if (workspace && !duplicating.global) {
+          if (workspace && !duplicating.global && !externalNativeMode) {
             const saved = entries.find(
               (entry) => entry.name === name && !entry.global,
             );

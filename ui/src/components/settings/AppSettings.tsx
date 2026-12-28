@@ -8,6 +8,7 @@ import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
 import type { GooseApp } from "../../apps";
+import { appsPageDisabled, hostAppsAvailable } from "../../nativeApps";
 import {
   hydrateInstallSources,
   installSourceFor,
@@ -23,7 +24,8 @@ export function AppSettings() {
   const exportApp = useAppStore((state) => state.exportApp);
   const deleteApp = useAppStore((state) => state.deleteApp);
   const workspace = useAppStore((state) => state.workspace);
-  const disabled = useCapability("apps") === "off";
+  const capability = useCapability("apps");
+  const disabled = appsPageDisabled(capability, hostAppsAvailable());
 
   const [apps, setApps] = useState<GooseApp[]>([]);
   const [loading, setLoading] = useState(false);

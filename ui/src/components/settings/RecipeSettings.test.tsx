@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 
-const { storeState, invokeMock } = vi.hoisted(() => ({
+const { storeState, invokeMock, capState } = vi.hoisted(() => ({
   storeState: {
     listRecipes: vi.fn(),
     saveRecipe: vi.fn(),
@@ -21,6 +21,7 @@ const { storeState, invokeMock } = vi.hoisted(() => ({
     configOptions: [] as unknown,
   },
   invokeMock: vi.fn(),
+  capState: { recipes: "unknown" as "off" | "on" | "unknown" },
 }));
 
 vi.mock("../../state/store", () => ({
@@ -31,6 +32,9 @@ vi.mock("../../state/store", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   isTauri: () => true,
+}));
+vi.mock("../../backendCapabilities", () => ({
+  useCapability: () => capState.recipes,
 }));
 
 import { RecipeSettings } from "./RecipeSettings";
@@ -95,6 +99,9 @@ const developerExtension = {
 };
 
 describe("RecipeSettings", () => {
+  beforeEach(() => {
+    capState.recipes = "unknown";
+  });
   beforeEach(() => {
     localStorage.clear();
     sourceStore = "{}";
@@ -171,6 +178,19 @@ describe("RecipeSettings", () => {
     );
 
     expect(onStart).toHaveBeenCalledWith("code-review");
+  });
+
+  it("stays manageable without goose recipes and hides the start action", async () => {
+    capState.recipes = "off";
+    const onStart = vi.fn();
+    render(<RecipeSettings onStart={onStart} />);
+
+    expect(await screen.findByText("代码审查")).toBeInTheDocument();
+    expect(screen.queryByText("当前后端不支持该功能")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "开始对话 代码审查" }),
+    ).not.toBeInTheDocument();
+    expect(onStart).not.toHaveBeenCalled();
   });
 
   it("creates a recipe from its required fields", async () => {

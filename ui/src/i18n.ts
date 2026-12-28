@@ -504,6 +504,14 @@ const EN: Record<string, string> = {
   "内置": "Built-in",
   "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。":
     "Skills with the same name load in project → plugin → global → built-in order; only the winning entry is listed.",
+  "当前为 {name} 原生技能：保存在 {project}（工作区）与 {global}（全局），由 {name} 自行加载。":
+    "{name} native skills: saved under {project} (workspace) and {global} (global) and loaded by {name} itself.",
+  "当前后端使用自己的原生权限模式，由后端自己执行；选择下面的模式会设置后端的权限策略。":
+    "This backend uses its own native permission modes and enforces them itself; choosing one below sets that backend's permission policy.",
+  "扩展由内置 goose 管理；跨后端的 MCP 服务器请在「MCP」设置页配置。":
+    "Extensions are managed by the built-in goose; configure cross-backend MCP servers on the MCP settings page.",
+  "定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。":
+    "Scheduled prompts are dispatched by the built-in goose; external backends have no equivalent scheduling yet.",
   "被覆盖的技能（{count}）": "Shadowed skills ({count})",
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":

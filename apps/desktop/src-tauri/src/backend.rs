@@ -3137,6 +3137,44 @@ mod tests {
         }
 
         #[test]
+        fn injects_local_proxy_bypass_for_external_backends() {
+            let root = temp_root("env-no-proxy");
+            let profile = stdio_profile("env", &system32("cmd.exe"), &[], &root, &[]);
+            let command = build_stdio_command_with_env(&profile, &[], |name| {
+                if name.eq_ignore_ascii_case("NO_PROXY") {
+                    Some(OsString::from("example.com"))
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+
+            let envs: Vec<(String, String)> = command
+                .get_envs()
+                .map(|(name, value)| {
+                    (
+                        name.to_string_lossy().into_owned(),
+                        value
+                            .map(|value| value.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect();
+            for name in ["NO_PROXY", "no_proxy"] {
+                let value = envs
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value.as_str())
+                    .unwrap_or_else(|| panic!("{name} missing from {envs:?}"));
+                assert!(value.contains("127.0.0.1"), "{name}={value}");
+                assert!(value.contains("localhost"), "{name}={value}");
+                assert!(value.contains("::1"), "{name}={value}");
+                assert!(value.contains("example.com"), "{name}={value}");
+            }
+            fs::remove_dir_all(root).ok();
+        }
+
+        #[test]
         fn a_supervised_child_receives_the_allowlisted_environment() {
             let root = temp_root("spawn-env");
             let profile = stdio_profile(

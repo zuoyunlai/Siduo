@@ -7,6 +7,34 @@ import type {
 } from "../acp/connection";
 import type { CapabilityId } from "../backendCapabilities";
 import { errorMessage } from "../errors";
+import {
+  createNativeSkill,
+  deleteNativeSkill,
+  exportNativeSkill,
+  importNativeSkills,
+  listNativeSkills,
+  nativeSkillScope,
+  updateNativeSkill,
+} from "../nativeSkills";
+import { listGooseSkillLayers } from "../gooseSkills";
+import type { GooseApp } from "../apps";
+import {
+  deleteNativeApp,
+  exportNativeApp,
+  hostAppsAvailable,
+  importNativeApp,
+  listNativeApps,
+  mergeHostAndGooseApps,
+} from "../nativeApps";
+import {
+  deleteHostRecipe,
+  hostRecipesAvailable,
+  listHostRecipes,
+  mergeHostAndGooseRecipes,
+  parseRecipeHost,
+  recipeToYamlHost,
+  saveHostRecipe,
+} from "../nativeRecipes";
 import { filterUserInvocableCommands, type SkillEntry } from "../skills";
 import type { SlashCommand } from "../slashCommands";
 import type { AppState } from "./store";
@@ -148,6 +176,21 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async listRecipes() {
+      if (hostRecipesAvailable()) {
+        const hostRecipes = await listHostRecipes();
+        const collectGoose = async () => {
+          try {
+            const conn = await ensureConnection();
+            return conn.listRecipes
+              ? await gooseOptional("recipes", [], () => conn.listRecipes!())
+              : [];
+          } catch {
+            // The Host library stays usable without a live backend connection.
+            return [];
+          }
+        };
+        return mergeHostAndGooseRecipes(hostRecipes, await collectGoose());
+      }
       const conn = await ensureConnection();
       if (!conn.listRecipes) {
         throw new Error("当前后端不支持配方");
@@ -156,6 +199,17 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async saveRecipe(recipe, id) {
+      if (hostRecipesAvailable()) {
+        const conn = await ensureConnection();
+        if (conn.saveRecipe) {
+          const saved = await gooseAction("recipes", "配方", () =>
+            conn.saveRecipe!(recipe, id),
+          );
+          return saved.id;
+        }
+        const saved = await saveHostRecipe(recipe, id);
+        return saved.id;
+      }
       const conn = await ensureConnection();
       if (!conn.saveRecipe) {
         throw new Error("当前后端不支持配方");
@@ -177,6 +231,9 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async parseRecipe(content) {
+      if (hostRecipesAvailable()) {
+        return parseRecipeHost(content);
+      }
       const conn = await ensureConnection();
       if (!conn.parseRecipe) {
         throw new Error("当前后端不支持配方");
@@ -193,6 +250,9 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async recipeToYaml(recipe) {
+      if (hostRecipesAvailable()) {
+        return recipeToYamlHost(recipe);
+      }
       const conn = await ensureConnection();
       if (!conn.recipeToYaml) {
         throw new Error("当前后端不支持配方");
@@ -201,6 +261,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async deleteRecipe(id) {
+      if (hostRecipesAvailable()) {
+        const deleted = await deleteHostRecipe(id);
+        if (deleted) return;
+      }
       const conn = await ensureConnection();
       if (!conn.deleteRecipe) {
         throw new Error("当前后端不支持配方");
@@ -247,40 +311,71 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async listSkills() {
+      const workspace = get().workspace;
+      const scope = await nativeSkillScope(workspace);
+      if (scope?.preset === "goose") {
+        const conn = await ensureConnection();
+        const layers = await listGooseSkillLayers(conn, workspace);
+        return layers.filter((entry) => entry.properties?.shadowed !== true);
+      }
+      if (scope) {
+        const entries = await listNativeSkills(workspace);
+        return entries.filter(
+          (entry) => entry.properties?.shadowed !== true,
+        );
+      }
       const conn = await ensureConnection();
       if (!conn.listSkills) {
         throw new Error("当前后端不支持技能");
       }
       return gooseAction("skills", "技能", () =>
-        conn.listSkills!(get().workspace),
+        conn.listSkills!(workspace),
       );
     },
 
     async listSkillLayers() {
+      const workspace = get().workspace;
+      const scope = await nativeSkillScope(workspace);
+      if (scope?.preset === "goose") {
+        const conn = await ensureConnection();
+        return listGooseSkillLayers(conn, workspace);
+      }
+      if (scope) {
+        return listNativeSkills(workspace);
+      }
       const conn = await ensureConnection();
       // One request: layered list preferred, plain list as the older fallback.
       return gooseAction("skills", "技能", async () => {
         if (conn.listSkillLayers) {
-          return conn.listSkillLayers(get().workspace);
+          return conn.listSkillLayers(workspace);
         }
         if (conn.listSkills) {
-          return conn.listSkills(get().workspace);
+          return conn.listSkills(workspace);
         }
         throw new Error("当前后端不支持技能");
       });
     },
 
     async createSkill(input) {
+      const workspace = get().workspace;
+      if (await nativeSkillScope(workspace)) {
+        await createNativeSkill(workspace, input);
+        return;
+      }
       const conn = await ensureConnection();
       if (!conn.createSkill) {
         throw new Error("当前后端不支持技能");
       }
-      await gooseAction("skills", "技能", () =>
-        conn.createSkill!(input, get().workspace),
-      );
+      await gooseAction("skills", "技能", () => conn.createSkill!(input, workspace));
     },
 
     async updateSkill(entry, input) {
+      const workspace = get().workspace;
+      const scope = await nativeSkillScope(workspace);
+      if (scope && (scope.preset !== "goose" || entry.hostManaged)) {
+        await updateNativeSkill(workspace, entry, input);
+        return;
+      }
       const conn = await ensureConnection();
       if (!conn.updateSkill) {
         throw new Error("当前后端不支持技能");
@@ -289,6 +384,12 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async deleteSkill(entry) {
+      const workspace = get().workspace;
+      const scope = await nativeSkillScope(workspace);
+      if (scope && (scope.preset !== "goose" || entry.hostManaged)) {
+        await deleteNativeSkill(workspace, entry);
+        return;
+      }
       const conn = await ensureConnection();
       if (!conn.deleteSkill) {
         throw new Error("当前后端不支持技能");
@@ -297,6 +398,9 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async exportSkill(entry) {
+      if (await nativeSkillScope(get().workspace)) {
+        return exportNativeSkill(entry);
+      }
       const conn = await ensureConnection();
       if (!conn.exportSkill) {
         throw new Error("当前后端不支持技能");
@@ -305,17 +409,36 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async importSkill(data, global) {
+      const workspace = get().workspace;
+      if (await nativeSkillScope(workspace)) {
+        return importNativeSkills(workspace, data, global);
+      }
       const conn = await ensureConnection();
       if (!conn.importSkill) {
         throw new Error("当前后端不支持技能");
       }
       const imported = await gooseAction("skills", "技能", () =>
-        conn.importSkill!(data, get().workspace, global),
+        conn.importSkill!(data, workspace, global),
       );
       return imported;
     },
 
     async listApps() {
+      if (hostAppsAvailable()) {
+        const hostApps = await listNativeApps();
+        const collectGoose = async (): Promise<GooseApp[]> => {
+          try {
+            const conn = await ensureConnection();
+            return conn.listApps
+              ? await gooseOptional("apps", [], () => conn.listApps!())
+              : [];
+          } catch {
+            // The Host library stays usable without a live backend connection.
+            return [];
+          }
+        };
+        return mergeHostAndGooseApps(hostApps, await collectGoose());
+      }
       const conn = await ensureConnection();
       if (!conn.listApps) {
         throw new Error("当前后端不支持应用");
@@ -324,6 +447,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async importApp(html) {
+      if (hostAppsAvailable()) {
+        const result = await importNativeApp(html);
+        return result.name;
+      }
       const conn = await ensureConnection();
       if (!conn.importApp) {
         throw new Error("当前后端不支持应用");
@@ -335,6 +462,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async exportApp(name) {
+      if (hostAppsAvailable()) {
+        const html = await exportNativeApp(name);
+        if (html !== null) return html;
+      }
       const conn = await ensureConnection();
       if (!conn.exportApp) {
         throw new Error("当前后端不支持应用");
@@ -343,6 +474,10 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     },
 
     async deleteApp(name) {
+      if (hostAppsAvailable()) {
+        const deleted = await deleteNativeApp(name);
+        if (deleted) return;
+      }
       const conn = await ensureConnection();
       if (!conn.deleteApp) {
         throw new Error("当前后端不支持应用");

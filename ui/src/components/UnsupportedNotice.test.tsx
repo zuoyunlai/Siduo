@@ -65,6 +65,34 @@ describe("UnsupportedNotice", () => {
     expect(screen.getByText("切换到支持该功能的后端后可用")).toBeInTheDocument();
   });
 
+  it("renders the hint only when the family is off", () => {
+    useBackend(CLAUDE_INFO);
+    recordCapabilityProbe("schedules", false);
+    render(
+      <UnsupportedNotice
+        capability="schedules"
+        hint="定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。"
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        "定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。",
+      ),
+    ).toBeInTheDocument();
+
+    cleanup();
+    resetCapabilityProbes();
+    useBackend(GOOSE_INFO);
+    render(
+      <UnsupportedNotice
+        capability="schedules"
+        hint="定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。"
+      />,
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
   // R4c: the notice is part of the remote surface, so its copy has to parse in
   // English too. The EN entries are load-bearing: without them the status keeps
   // the Chinese sentences and the assertions below fail.

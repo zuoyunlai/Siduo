@@ -3,6 +3,7 @@ import type {
   ToolListItem,
   ToolPermissionLevel,
 } from "../../acp/connection";
+import { parseModes } from "../../app/appViewState";
 import { useCapability } from "../../backendCapabilities";
 import { getLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
@@ -42,14 +43,16 @@ export function AutonomySettings() {
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
   const setToolPermissions = useAppStore((state) => state.setToolPermissions);
-  const disabled = useCapability("tools") === "off";
+  const modes = useAppStore((state) => state.modes);
+  const setMode = useAppStore((state) => state.setMode);
+  const toolsOff = useCapability("tools") === "off";
   const [tools, setTools] = useState<ToolListItem[]>([]);
   const [query, setQuery] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (disabled) return;
+    if (toolsOff) return;
     if (!currentId) {
       setTools([]);
       return;
@@ -61,7 +64,7 @@ export function AutonomySettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools, disabled]);
+  }, [currentId, listTools, toolsOff]);
 
   function levelLabel(level: ToolPermissionLevel): string {
     if (level === "always_allow") return t("始终允许");
@@ -106,8 +109,50 @@ export function AutonomySettings() {
     void save(entries);
   }
 
-  if (disabled) {
-    return <UnsupportedNotice capability="tools" />;
+  if (toolsOff) {
+    const modeState = parseModes(modes);
+    const availableModes = modeState?.availableModes ?? [];
+    if (availableModes.length === 0) {
+      return <UnsupportedNotice capability="tools" />;
+    }
+    return (
+      <div className="space-y-3">
+        <p className="text-xs text-muted-foreground">
+          {t(
+            "当前后端使用自己的原生权限模式，由后端自己执行；选择下面的模式会设置后端的权限策略。",
+          )}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          {availableModes.map((mode) => (
+            <button
+              key={mode.id}
+              type="button"
+              aria-pressed={mode.id === modeState?.currentModeId}
+              disabled={saving}
+              onClick={() => {
+                setSaving(true);
+                setError(null);
+                void setMode(mode.id)
+                  .catch((cause) =>
+                    setError(
+                      cause instanceof Error ? cause.message : String(cause),
+                    ),
+                  )
+                  .finally(() => setSaving(false));
+              }}
+              className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50 aria-pressed:bg-accent"
+            >
+              {mode.name || mode.id}
+            </button>
+          ))}
+        </div>
+        {error ? (
+          <p role="alert" className="mt-2 text-xs text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    );
   }
 
   if (!currentId) {

@@ -26,7 +26,10 @@ vi.mock("../../state/store", () => ({
   useAppStore: (selector: (state: typeof storeState) => unknown) =>
     selector(storeState),
 }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: invokeMock,
+  isTauri: () => false,
+}));
 vi.mock("../../recipeSources", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../recipeSources")>()),
   recordRecipeImport,

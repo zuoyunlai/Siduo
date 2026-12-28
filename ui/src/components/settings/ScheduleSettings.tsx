@@ -230,7 +230,10 @@ export function ScheduleSettings({
             {t("按 CRON 表达式定时执行提示词；任务在应用启动期间由 goose（内置）调度。")}
           </p>
         </div>
-        <UnsupportedNotice capability="schedules" />
+        <UnsupportedNotice
+          capability="schedules"
+          hint={t("定时计划由内置 goose 调度执行；外部后端暂无等价的定时能力。")}
+        />
       </div>
     );
   }

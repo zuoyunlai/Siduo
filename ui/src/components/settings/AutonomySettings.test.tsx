@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { setLanguage } from "../../i18n";
 import { useAppStore } from "../../state/store";
+import {
+  recordCapabilityProbe,
+  resetCapabilityProbes,
+} from "../../backendCapabilities";
 import { AutonomySettings } from "./AutonomySettings";
 
 const tools = [
@@ -37,21 +41,27 @@ const tools = [
 
 const listTools = vi.fn().mockResolvedValue(tools);
 const setToolPermissions = vi.fn().mockResolvedValue(undefined);
+const setMode = vi.fn().mockResolvedValue(undefined);
 
 describe("AutonomySettings", () => {
   beforeEach(() => {
     listTools.mockClear();
     setToolPermissions.mockClear();
+    setMode.mockClear();
     useAppStore.setState({
       currentId: "s1",
       listTools,
       setToolPermissions,
+      setMode,
+      modes: null,
     } as never);
   });
 
   afterEach(() => {
     cleanup();
     setLanguage("zh");
+    resetCapabilityProbes();
+    useAppStore.setState({ backendInfo: null, backendStatus: null } as never);
   });
 
   it("lists tools and saves a single permission change", async () => {
@@ -147,5 +157,39 @@ describe("AutonomySettings", () => {
     expect(
       screen.getByText("选择一个会话后可配置工具权限"),
     ).toBeInTheDocument();
+  });
+
+  it("falls back to the backend's native permission modes without goose tools", async () => {
+    useAppStore.setState({
+      backendInfo: {
+        protocolVersion: 1,
+        agentInfo: { name: "codex", version: "1.0.0" },
+        agentCapabilities: {},
+      } as never,
+      backendStatus: {
+        generation: 1,
+        incarnation: 1,
+        activeId: "codex",
+        kind: "stdio",
+        state: "ready",
+      },
+      currentId: "s1",
+      modes: {
+        currentModeId: "read-only",
+        availableModes: [
+          { id: "read-only", name: "Read-only" },
+          { id: "auto", name: "Auto" },
+        ],
+      },
+    } as never);
+    recordCapabilityProbe("tools", false);
+    render(<AutonomySettings />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Auto" }));
+
+    expect(setMode).toHaveBeenCalledWith("auto");
+    expect(
+      screen.queryByText("当前后端不支持该功能"),
+    ).not.toBeInTheDocument();
   });
 });

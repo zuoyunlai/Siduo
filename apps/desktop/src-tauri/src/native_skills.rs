@@ -1,0 +1,927 @@
+//! Host-owned skill management for backends with a verified native skill
+//! directory. The first backend is Claude Code (`claude-code` preset), whose
+//! project and user skills live in `.claude/skills` / `~/.claude/skills`.
+//!
+//! This is deliberately a filesystem layer, not a reimplementation of goose's
+//! `sources/*` protocol: the backend loads its own native `SKILL.md` files.
+
+use crate::goose::BackendState;
+use serde::Deserialize;
+use serde_json::{Map, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const MAX_SKILL_BYTES: usize = 1024 * 1024;
+const MAX_NAME_CHARS: usize = 128;
+const MAX_DESCRIPTION_CHARS: usize = 2048;
+const SKILL_FILE: &str = "SKILL.md";
+const CLAUDE_CODE_PRESET: &str = "claude-code";
+const CODEX_PRESET: &str = "codex";
+const GEMINI_PRESET: &str = "gemini";
+const QWEN_CODE_PRESET: &str = "qwen-code";
+const KIMI_PRESET: &str = "kimi";
+const QODER_PRESET: &str = "qoder";
+const CODEBUDDY_PRESET: &str = "codebuddy";
+const CLAUDE_SKILLS_DIR: &str = ".claude/skills";
+const CODEX_PROJECT_SKILLS_DIR: &str = ".agents/skills";
+const CODEX_HOME_SKILLS_DIR: &str = ".codex/skills";
+const GEMINI_SKILLS_DIR: &str = ".gemini/skills";
+const QWEN_SKILLS_DIR: &str = ".qwen/skills";
+const KIMI_SKILLS_DIR: &str = ".kimi/skills";
+const QODER_SKILLS_DIR: &str = ".qoder/skills";
+const CODEBUDDY_SKILLS_DIR: &str = ".codebuddy/skills";
+
+/// Presets whose backend natively loads `SKILL.md` from a verified directory
+/// layout. Only presets with a verified target on this host belong here.
+fn host_skill_targets(preset: &str) -> Option<(&'static str, &'static str)> {
+    match preset {
+        CLAUDE_CODE_PRESET => Some((CLAUDE_SKILLS_DIR, CLAUDE_SKILLS_DIR)),
+        CODEX_PRESET => Some((CODEX_PROJECT_SKILLS_DIR, CODEX_HOME_SKILLS_DIR)),
+        GEMINI_PRESET => Some((GEMINI_SKILLS_DIR, GEMINI_SKILLS_DIR)),
+        QWEN_CODE_PRESET => Some((QWEN_SKILLS_DIR, QWEN_SKILLS_DIR)),
+        KIMI_PRESET => Some((KIMI_SKILLS_DIR, KIMI_SKILLS_DIR)),
+        QODER_PRESET => Some((QODER_SKILLS_DIR, QODER_SKILLS_DIR)),
+        CODEBUDDY_PRESET => Some((CODEBUDDY_SKILLS_DIR, CODEBUDDY_SKILLS_DIR)),
+        "goose" => Some((".agents/skills", ".agents/skills")),
+        _ => None,
+    }
+}
+
+fn active_host_preset(state: &BackendState) -> Result<Option<&'static str>, String> {
+    let active_id = state.active_backend().id().to_string();
+    if active_id == crate::backend::BUNDLED_ID {
+        return Ok(host_skill_targets("goose").map(|_| "goose"));
+    }
+    let root = crate::data_root()?;
+    let file = crate::backend::load(&root)?;
+    let Some(profile) = file.profiles.iter().find(|profile| profile.id == active_id) else {
+        return Ok(None);
+    };
+    let preset = crate::backend::effective_preset(profile);
+    Ok(preset.filter(|preset| host_skill_targets(preset).is_some()))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSkillScope {
+    pub preset: String,
+    pub project_dir: String,
+    pub global_dir: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeSkillEntry {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    pub path: String,
+    pub global: bool,
+    pub writable: bool,
+    pub supporting_files: Vec<String>,
+    pub properties: Map<String, Value>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct NativeSkillInput {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    pub global: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct NativeSkillExport {
+    #[serde(default)]
+    version: Option<u32>,
+    #[serde(rename = "type", default = "default_export_type")]
+    kind: String,
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    content: String,
+    #[serde(default)]
+    properties: Option<Map<String, Value>>,
+}
+
+fn default_export_type() -> String {
+    "skill".to_string()
+}
+
+#[cfg(windows)]
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_type().is_symlink()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_metadata(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+fn is_link_like(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| is_reparse_metadata(&metadata))
+        .unwrap_or(false)
+}
+
+fn is_regular_file(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|metadata| metadata.is_file() && !is_reparse_metadata(&metadata))
+        .unwrap_or(false)
+}
+
+fn existing_root(base: &Path, relative: &str) -> Result<Option<PathBuf>, String> {
+    let mut current = base.to_path_buf();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() {
+            continue;
+        }
+        current = current.join(part);
+        if !current.exists() {
+            return Ok(None);
+        }
+        if is_link_like(&current) {
+            return Err("技能目录位于符号链接或 junction 内，拒绝访问".to_string());
+        }
+        if !current.is_dir() {
+            return Ok(None);
+        }
+    }
+    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = current.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_base) {
+        return Err("技能目录逃出了允许的根目录".to_string());
+    }
+    Ok(Some(canonical))
+}
+
+fn ensure_root(base: &Path, relative: &str) -> Result<PathBuf, String> {
+    let canonical_base = base.canonicalize().map_err(|error| error.to_string())?;
+    let mut current = canonical_base.clone();
+    for part in relative.split(['/', '\\']) {
+        if part.is_empty() {
+            continue;
+        }
+        let next = current.join(part);
+        if next.exists() {
+            if is_link_like(&next) {
+                return Err("技能目录位于符号链接或 junction 内，拒绝访问".to_string());
+            }
+            if !next.is_dir() {
+                return Err("技能目录路径不是文件夹".to_string());
+            }
+        } else {
+            fs::create_dir(&next).map_err(|error| format!("无法创建技能目录：{error}"))?;
+        }
+        current = next.canonicalize().map_err(|error| error.to_string())?;
+        if !current.starts_with(&canonical_base) {
+            return Err("技能目录逃出了允许的根目录".to_string());
+        }
+    }
+    Ok(current)
+}
+
+fn workspace_root(workspace: &str) -> Result<PathBuf, String> {
+    let path = PathBuf::from(workspace);
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.is_dir() {
+        return Err("工作区不是文件夹".to_string());
+    }
+    Ok(canonical)
+}
+
+fn global_base() -> Result<PathBuf, String> {
+    dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())
+}
+
+fn project_root(workspace: &str, preset: &str) -> Result<PathBuf, String> {
+    let (project_dir, _) =
+        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    ensure_root(&workspace_root(workspace)?, project_dir)
+}
+
+fn global_root(preset: &str) -> Result<PathBuf, String> {
+    let (_, global_dir) =
+        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    ensure_root(&global_base()?, global_dir)
+}
+
+fn existing_project_root(workspace: &str, preset: &str) -> Result<Option<PathBuf>, String> {
+    let (project_dir, _) =
+        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    existing_root(&workspace_root(workspace)?, project_dir)
+}
+
+fn existing_global_root(preset: &str) -> Result<Option<PathBuf>, String> {
+    let (_, global_dir) =
+        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    existing_root(&global_base()?, global_dir)
+}
+
+fn parse_frontmatter(raw: &str, dir_name: &str) -> (String, String, String, Map<String, Value>) {
+    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut properties = Map::new();
+    let mut content = normalized.clone();
+    if lines.first().is_some_and(|line| line.trim() == "---") {
+        if let Some(end_offset) = lines
+            .iter()
+            .skip(1)
+            .position(|line| line.trim() == "---" || line.trim() == "...")
+        {
+            let end = end_offset + 1;
+            let yaml = lines[1..end].join("\n");
+            if let Ok(parsed) = serde_yaml::from_str::<serde_yaml::Value>(&yaml) {
+                if let Ok(Value::Object(map)) = serde_json::to_value(parsed) {
+                    properties = map;
+                }
+            }
+            content = lines[end + 1..].join("\n");
+        }
+    }
+    let name = properties
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(dir_name)
+        .to_string();
+    let description = properties
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    (
+        name,
+        description,
+        content.trim_matches('\n').to_string(),
+        properties,
+    )
+}
+
+fn read_entry(dir: &Path, global: bool) -> Option<NativeSkillEntry> {
+    let dir_name = dir.file_name()?.to_string_lossy().into_owned();
+    let skill_md = dir.join(SKILL_FILE);
+    if !is_regular_file(&skill_md) {
+        return None;
+    }
+    let metadata = fs::symlink_metadata(&skill_md).ok()?;
+    if metadata.len() > MAX_SKILL_BYTES as u64 {
+        return None;
+    }
+    let bytes = match crate::fsutil::read_capped(&skill_md, MAX_SKILL_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        _ => return None,
+    };
+    let raw = String::from_utf8(bytes).ok()?;
+    let (name, description, content, properties) = parse_frontmatter(&raw, &dir_name);
+    let canonical_dir = dir.canonicalize().ok()?;
+    Some(NativeSkillEntry {
+        kind: "skill".to_string(),
+        name,
+        description,
+        content,
+        path: canonical_dir.to_string_lossy().into_owned(),
+        global,
+        writable: true,
+        supporting_files: Vec::new(),
+        properties,
+    })
+}
+
+fn list_in_root(root: &Path, global: bool) -> Result<Vec<NativeSkillEntry>, String> {
+    let mut entries = Vec::new();
+    let read_dir = match fs::read_dir(root) {
+        Ok(read_dir) => read_dir,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(entries),
+        Err(error) => return Err(format!("无法读取技能目录：{error}")),
+    };
+    for item in read_dir.flatten() {
+        let path = item.path();
+        let metadata = match fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if is_reparse_metadata(&metadata) || !metadata.is_dir() {
+            continue;
+        }
+        if let Some(entry) = read_entry(&path, global) {
+            entries.push(entry);
+        }
+    }
+    entries.sort_by_key(|left| left.name.to_lowercase());
+    Ok(entries)
+}
+
+fn list_with_roots(
+    project: Option<&Path>,
+    global: Option<&Path>,
+) -> Result<Vec<NativeSkillEntry>, String> {
+    let mut result = Vec::new();
+    let mut project_names = std::collections::HashSet::new();
+    if let Some(root) = project {
+        let entries = list_in_root(root, false)?;
+        project_names.extend(entries.iter().map(|entry| entry.name.to_lowercase()));
+        result.extend(entries);
+    }
+    if let Some(root) = global {
+        for mut entry in list_in_root(root, true)? {
+            if project_names.contains(&entry.name.to_lowercase()) {
+                entry
+                    .properties
+                    .insert("shadowed".to_string(), Value::Bool(true));
+            }
+            result.push(entry);
+        }
+    }
+    Ok(result)
+}
+
+fn validate_text(label: &str, value: &str, max_chars: usize) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err(format!("技能{label}不能为空"));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(format!("技能{label}不能包含控制字符"));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(format!("技能{label}过长"));
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_content(value: &str) -> Result<String, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("技能内容不能为空".to_string());
+    }
+    if value.len() > MAX_SKILL_BYTES {
+        return Err("技能内容超过 1 MB".to_string());
+    }
+    Ok(value.to_string())
+}
+
+fn skill_dir_name(name: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_alphanumeric() || ch == '_' || ch == '.' {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    let out = out
+        .trim_matches(|ch| ch == '-' || ch == ' ' || ch == '.')
+        .to_string();
+    if out.is_empty() || out == "." || out == ".." {
+        return Err("技能名称无法生成目录名".to_string());
+    }
+    if out.chars().count() > 100 {
+        return Err("技能名称生成的目录名过长".to_string());
+    }
+    let stem = out.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return Err("技能名称是 Windows 保留名".to_string());
+    }
+    Ok(out)
+}
+
+fn render_markdown(
+    name: &str,
+    description: &str,
+    content: &str,
+    properties: &Map<String, Value>,
+) -> Result<String, String> {
+    let mut map = properties.clone();
+    map.insert("name".to_string(), Value::String(name.to_string()));
+    map.insert(
+        "description".to_string(),
+        Value::String(description.to_string()),
+    );
+    let yaml = serde_yaml::to_string(&Value::Object(map))
+        .map_err(|error| format!("无法生成技能 frontmatter：{error}"))?;
+    let yaml = yaml.trim_end_matches('\n');
+    let content = content.replace("\r\n", "\n").replace('\r', "\n");
+    let text = format!("---\n{yaml}\n---\n\n{}\n", content.trim_end());
+    if text.len() > MAX_SKILL_BYTES {
+        return Err("技能文件超过 1 MB".to_string());
+    }
+    Ok(text)
+}
+
+fn write_skill(
+    dir: &Path,
+    global: bool,
+    name: &str,
+    description: &str,
+    content: &str,
+    properties: &Map<String, Value>,
+) -> Result<NativeSkillEntry, String> {
+    let text = render_markdown(name, description, content, properties)?;
+    let skill_md = dir.join(SKILL_FILE);
+    crate::fsutil::atomic_write(&skill_md, text.as_bytes())
+        .map_err(|error| format!("无法写入技能：{error}"))?;
+    let mut entry = read_entry(dir, global).ok_or_else(|| "写入后无法读取技能".to_string())?;
+    entry.writable = true;
+    Ok(entry)
+}
+
+fn same_path(left: &Path, right: &Path) -> bool {
+    left.canonicalize().ok() == right.canonicalize().ok()
+}
+
+fn name_taken(root: &Path, name: &str, except_dir: Option<&Path>) -> Result<bool, String> {
+    let needle = name.to_lowercase();
+    for entry in list_in_root(root, false)? {
+        if entry.name.to_lowercase() != needle {
+            continue;
+        }
+        if except_dir.is_some_and(|dir| same_path(Path::new(&entry.path), dir)) {
+            continue;
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+fn create_at(
+    root: &Path,
+    global: bool,
+    raw_name: &str,
+    raw_description: &str,
+    raw_content: &str,
+    properties: Option<Map<String, Value>>,
+    allow_suffix: bool,
+) -> Result<NativeSkillEntry, String> {
+    let name = validate_text("名称", raw_name, MAX_NAME_CHARS)?;
+    let description = validate_text("描述", raw_description, MAX_DESCRIPTION_CHARS)?;
+    let content = validate_content(raw_content)?;
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let empty = Map::new();
+    let mut final_name = name.clone();
+    let mut suffix = 0u32;
+    loop {
+        let taken_name = name_taken(&canonical_root, &final_name, None)?;
+        let dir = canonical_root.join(skill_dir_name(&final_name)?);
+        if !taken_name && !dir.exists() {
+            if is_link_like(&dir) {
+                return Err("技能目录是符号链接或 junction".to_string());
+            }
+            fs::create_dir(&dir).map_err(|error| format!("无法创建技能目录：{error}"))?;
+            let result = write_skill(
+                &dir,
+                global,
+                &final_name,
+                &description,
+                &content,
+                properties.as_ref().unwrap_or(&empty),
+            );
+            if result.is_err() {
+                let _ = fs::remove_dir_all(&dir);
+            }
+            return result;
+        }
+        if !allow_suffix {
+            return Err("同名技能已存在".to_string());
+        }
+        suffix += 1;
+        final_name = if suffix == 1 {
+            format!("{name}-imported")
+        } else {
+            format!("{name}-imported-{suffix}")
+        };
+    }
+}
+
+fn resolve_skill_dir(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    if is_link_like(path) {
+        return Err("技能目录是符号链接或 junction".to_string());
+    }
+    let canonical_root = root.canonicalize().map_err(|error| error.to_string())?;
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&canonical_root)
+        || canonical.parent() != Some(canonical_root.as_path())
+    {
+        return Err("技能路径不在允许的技能目录内".to_string());
+    }
+    if !canonical.is_dir() {
+        return Err("技能路径不是文件夹".to_string());
+    }
+    if !is_regular_file(&canonical.join(SKILL_FILE)) {
+        return Err("技能目录缺少 SKILL.md".to_string());
+    }
+    Ok(canonical)
+}
+
+fn update_at(
+    root: &Path,
+    path: &Path,
+    raw_name: &str,
+    raw_description: &str,
+    raw_content: &str,
+) -> Result<NativeSkillEntry, String> {
+    let dir = resolve_skill_dir(root, path)?;
+    let name = validate_text("名称", raw_name, MAX_NAME_CHARS)?;
+    let description = validate_text("描述", raw_description, MAX_DESCRIPTION_CHARS)?;
+    let content = validate_content(raw_content)?;
+    if name_taken(root, &name, Some(&dir))? {
+        return Err("同名技能已存在".to_string());
+    }
+    let raw = fs::read_to_string(dir.join(SKILL_FILE)).map_err(|error| error.to_string())?;
+    let (_, _, _, properties) = parse_frontmatter(&raw, "");
+    write_skill(&dir, false, &name, &description, &content, &properties)
+}
+
+fn delete_at(root: &Path, path: &Path) -> Result<(), String> {
+    let dir = resolve_skill_dir(root, path)?;
+    fs::remove_dir_all(&dir).map_err(|error| format!("无法删除技能目录：{error}"))
+}
+
+#[tauri::command]
+pub fn native_skill_scope(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+) -> Result<Option<NativeSkillScope>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Ok(None);
+    };
+    let (project_dir, global_dir) =
+        host_skill_targets(preset).ok_or_else(|| "当前后端没有原生技能目录".to_string())?;
+    Ok(Some(NativeSkillScope {
+        preset: preset.to_string(),
+        project_dir: project_dir.to_string(),
+        global_dir: format!("~/{}", global_dir),
+    }))
+}
+
+#[tauri::command]
+pub fn native_skill_list(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+) -> Result<Vec<NativeSkillEntry>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let project = if crate::workspace_trust::is_trusted(&state.home, &workspace) {
+        existing_project_root(&workspace, preset)?
+    } else {
+        None
+    };
+    let global = existing_global_root(preset)?;
+    list_with_roots(project.as_deref(), global.as_deref())
+}
+
+#[tauri::command]
+pub fn native_skill_create(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+    input: NativeSkillInput,
+) -> Result<NativeSkillEntry, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let root = if input.global {
+        global_root(preset)?
+    } else {
+        crate::workspace_trust::require_trusted(&state.home, &workspace, "创建 Claude 技能")?;
+        project_root(&workspace, preset)?
+    };
+    create_at(
+        &root,
+        input.global,
+        &input.name,
+        &input.description,
+        &input.content,
+        None,
+        false,
+    )
+}
+
+#[tauri::command]
+pub fn native_skill_update(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+    path: String,
+    global: bool,
+    name: String,
+    description: String,
+    content: String,
+) -> Result<NativeSkillEntry, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let root = if global {
+        existing_global_root(preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    } else {
+        crate::workspace_trust::require_trusted(&state.home, &workspace, "修改 Claude 技能")?;
+        existing_project_root(&workspace, preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    };
+    let mut entry = update_at(&root, Path::new(&path), &name, &description, &content)?;
+    entry.global = global;
+    Ok(entry)
+}
+
+#[tauri::command]
+pub fn native_skill_delete(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+    path: String,
+    global: bool,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let root = if global {
+        existing_global_root(preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    } else {
+        crate::workspace_trust::require_trusted(&state.home, &workspace, "删除 Claude 技能")?;
+        existing_project_root(&workspace, preset)?.ok_or_else(|| "技能目录不存在".to_string())?
+    };
+    delete_at(&root, Path::new(&path))
+}
+
+#[tauri::command]
+pub fn native_skill_import(
+    state: tauri::State<'_, BackendState>,
+    workspace: String,
+    data: String,
+    global: bool,
+) -> Result<Vec<NativeSkillEntry>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    let Some(preset) = active_host_preset(&state)? else {
+        return Err("当前后端没有原生技能目录".to_string());
+    };
+    let parsed: NativeSkillExport =
+        serde_json::from_str(&data).map_err(|error| format!("无效的技能 JSON：{error}"))?;
+    if parsed.version != Some(1) {
+        return Err("不支持的技能导出格式版本".to_string());
+    }
+    if parsed.kind != "skill" {
+        return Err("只支持导入技能类型的 JSON".to_string());
+    }
+    let root = if global {
+        global_root(preset)?
+    } else {
+        crate::workspace_trust::require_trusted(&state.home, &workspace, "导入 Claude 技能")?;
+        project_root(&workspace, preset)?
+    };
+    let entry = create_at(
+        &root,
+        global,
+        &parsed.name,
+        &parsed.description,
+        &parsed.content,
+        parsed.properties,
+        true,
+    )?;
+    Ok(vec![entry])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let base = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .unwrap_or_else(std::env::temp_dir);
+        let root = base.join(format!(
+            "siduo-native-skills-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&root)
+            .unwrap_or_else(|error| panic!("create {} failed: {error}", root.display()));
+        root
+    }
+
+    fn write_skill(root: &Path, dir: &str, name: &str, extra: &str) -> PathBuf {
+        let path = root.join(dir);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join(SKILL_FILE),
+            format!("---\nname: {name}\ndescription: demo\n{extra}---\n\nbody of {name}\n"),
+        )
+        .unwrap();
+        path
+    }
+
+    #[test]
+    fn lists_project_and_global_skills_and_marks_shadowed_global() {
+        let project = temp_dir("project");
+        let global = temp_dir("global");
+        write_skill(&project, "shared", "shared", "");
+        write_skill(&global, "shared", "shared", "");
+        write_skill(&global, "other", "other", "");
+
+        let listed = list_with_roots(Some(&project), Some(&global)).unwrap();
+        let names: Vec<&str> = listed.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, vec!["shared", "other", "shared"]);
+        let shadowed: Vec<&NativeSkillEntry> = listed
+            .iter()
+            .filter(|entry| entry.properties.get("shadowed") == Some(&Value::Bool(true)))
+            .collect();
+        assert_eq!(shadowed.len(), 1);
+        assert!(shadowed[0].global);
+        assert_eq!(shadowed[0].name, "shared");
+        fs::remove_dir_all(project).ok();
+        fs::remove_dir_all(global).ok();
+    }
+
+    #[test]
+    fn create_update_and_delete_roundtrip_preserves_unknown_frontmatter() {
+        let root = temp_dir("crud");
+        let created = create_at(
+            &root,
+            false,
+            "Demo Skill",
+            "does things",
+            "first body",
+            Some(serde_json::from_value(serde_json::json!({ "allowed-tools": "Read" })).unwrap()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(created.name, "Demo Skill");
+        assert_eq!(
+            created.path,
+            root.join("Demo-Skill")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        );
+
+        let updated = update_at(
+            &root,
+            Path::new(&created.path),
+            "Demo Skill",
+            "new description",
+            "second body",
+        )
+        .unwrap();
+        assert_eq!(updated.description, "new description");
+        assert_eq!(updated.content, "second body");
+        assert_eq!(
+            updated.properties.get("allowed-tools"),
+            Some(&Value::String("Read".to_string()))
+        );
+
+        delete_at(&root, Path::new(&updated.path)).unwrap();
+        assert!(!root.join("Demo-Skill").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_empty_or_control_names_and_descriptions() {
+        let root = temp_dir("validate");
+        assert!(create_at(&root, false, " ", "d", "c", None, false).is_err());
+        assert!(create_at(&root, false, "a\nb", "d", "c", None, false).is_err());
+        assert!(create_at(&root, false, "name", "d", "  ", None, false).is_err());
+        assert!(create_at(
+            &root,
+            false,
+            "name",
+            "d",
+            &"x".repeat(MAX_SKILL_BYTES + 1),
+            None,
+            false
+        )
+        .is_err());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn rejects_path_traversal_and_absolute_delete_paths() {
+        let root = temp_dir("escape");
+        let outside = temp_dir("outside");
+        write_skill(&root, "ok", "ok", "");
+        write_skill(&outside, "victim", "victim", "");
+
+        assert!(resolve_skill_dir(&root, &outside.join("victim")).is_err());
+        assert!(delete_at(&root, Path::new("../outside/victim")).is_err());
+        assert!(delete_at(&root, &root).is_err());
+        assert!(outside.join("victim").exists());
+        assert!(delete_at(&root, &root.join("ok")).is_ok());
+        assert!(!root.join("ok").exists());
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+
+    #[test]
+    fn import_adds_suffix_when_name_already_exists() {
+        let root = temp_dir("import");
+        create_at(&root, false, "demo", "d", "body", None, false).unwrap();
+        let entry = create_at(&root, false, "demo", "d", "body", None, true).unwrap();
+        assert_eq!(entry.name, "demo-imported");
+        let entry2 = create_at(&root, false, "demo", "d", "body", None, true).unwrap();
+        assert_eq!(entry2.name, "demo-imported-2");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn skips_skill_file_larger_than_cap_in_listing() {
+        let root = temp_dir("cap");
+        write_skill(&root, "big", "big", "");
+        fs::write(
+            root.join("big").join(SKILL_FILE),
+            "x".repeat(MAX_SKILL_BYTES + 1),
+        )
+        .unwrap();
+        assert!(list_in_root(&root, false).unwrap().is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn only_verified_presets_declare_a_host_skill_directory() {
+        assert_eq!(
+            host_skill_targets("claude-code"),
+            Some((CLAUDE_SKILLS_DIR, CLAUDE_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("codex"),
+            Some((CODEX_PROJECT_SKILLS_DIR, CODEX_HOME_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("gemini"),
+            Some((GEMINI_SKILLS_DIR, GEMINI_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("qwen-code"),
+            Some((QWEN_SKILLS_DIR, QWEN_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("kimi"),
+            Some((KIMI_SKILLS_DIR, KIMI_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("qoder"),
+            Some((QODER_SKILLS_DIR, QODER_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("codebuddy"),
+            Some((CODEBUDDY_SKILLS_DIR, CODEBUDDY_SKILLS_DIR))
+        );
+        assert_eq!(
+            host_skill_targets("goose"),
+            Some((".agents/skills", ".agents/skills"))
+        );
+        assert_eq!(host_skill_targets("unknown-preset"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rejects_a_junction_as_skill_directory() {
+        let root = temp_dir("junction-root");
+        let outside = temp_dir("junction-outside");
+        let link = root.join("linked");
+        let status = std::process::Command::new("cmd")
+            .args([
+                "/C",
+                "mklink",
+                "/J",
+                &link.to_string_lossy(),
+                &outside.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        if !status.success() {
+            eprintln!("skipping junction test: could not create junction");
+            return;
+        }
+        assert!(resolve_skill_dir(&root, &link).is_err());
+        let _ = fs::remove_dir(&link);
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(outside).ok();
+    }
+}

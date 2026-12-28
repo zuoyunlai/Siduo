@@ -272,7 +272,10 @@ export function ExtensionSettings() {
             {t("官方扩展只能启用或停用；自行添加的扩展可以移除。")}
           </p>
         </div>
-        <UnsupportedNotice capability="extensions" />
+        <UnsupportedNotice
+          capability="extensions"
+          hint={t("扩展由内置 goose 管理；跨后端的 MCP 服务器请在「MCP」设置页配置。")}
+        />
       </div>
     );
   }

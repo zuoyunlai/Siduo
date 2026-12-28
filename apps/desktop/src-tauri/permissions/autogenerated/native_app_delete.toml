@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-app-delete"
+description = "Enables the native_app_delete command without any pre-configured scope."
+commands.allow = ["native_app_delete"]
+
+[[permission]]
+identifier = "deny-native-app-delete"
+description = "Denies the native_app_delete command without any pre-configured scope."
+commands.deny = ["native_app_delete"]

@@ -8,7 +8,6 @@ import { useAppStore } from "../../state/store";
 import { missingToolNames } from "../../toolCoverage";
 import { useT } from "../../i18n";
 import { useCapability } from "../../backendCapabilities";
-import { UnsupportedNotice } from "../UnsupportedNotice";
 
 interface ClaudeAgentInfo {
   name: string;
@@ -45,7 +44,7 @@ export function ClaudeAgentSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
-  const disabled = useCapability("tools") === "off";
+  const toolsOff = useCapability("tools") === "off";
   const [agents, setAgents] = useState<ClaudeAgentInfo[]>([]);
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -91,7 +90,9 @@ export function ClaudeAgentSettings() {
   useEffect(() => {
     let cancelled = false;
     setToolNames(null);
-    if (disabled) return;
+    // The agent list is a Host file read and stays available on every backend.
+    // Only the optional tool-coverage column depends on the goose tools family.
+    if (toolsOff) return;
     if (!currentId) return;
     void listTools(currentId)
       .then((tools) => {
@@ -106,7 +107,7 @@ export function ClaudeAgentSettings() {
     return () => {
       cancelled = true;
     };
-  }, [currentId, listTools, disabled]);
+  }, [currentId, listTools, toolsOff]);
 
   const missingByAgent = new Map(
     agents.map((agent) => [
@@ -128,8 +129,6 @@ export function ClaudeAgentSettings() {
           )}
         </p>
       </div>
-
-      {disabled ? <UnsupportedNotice capability="tools" /> : null}
 
       {!getPlatformCapabilities().desktop ? (
         <p className="text-sm text-muted-foreground">

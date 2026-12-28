@@ -31,5 +31,6 @@ ADR 记录“为什么这样做”，以及以后怎么安全地改回去。功�
 | [0007](0007-acp-backend-transport-modes.md) | 外部 ACP 后端统一走本机回环桥与可替换上游 | 已采纳 |
 | [0008](0008-acp-bridge-security-baseline.md) | 安全与观测基线下沉到 ACP 桥层，goose 补丁只保留进程内能力 | 已采纳 |
 | [0009](0009-backend-contract-layers.md) | 多端总控采用后端契约分层，内置 goose 以深度契约提供进程内能力 | 已采纳 |
+| [0010](0010-host-owned-assets-backend-adapters.md) | 跨后端资产由司舵 Host 统一管理，后端适配器声明能力并原生执行 | 已采纳 |
 
 新 ADR 从 [`TEMPLATE.md`](TEMPLATE.md) 复制，编号取当前最大值加一。

@@ -70,6 +70,8 @@ export interface RecipeEntry {
   last_modified: string;
   schedule_cron?: string | null;
   slash_command?: string | null;
+  /** Set for entries owned by the Siduo Host recipe library. */
+  hostManaged?: boolean;
 }
 
 export function recipeExtensionFrom(

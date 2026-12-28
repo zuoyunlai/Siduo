@@ -81,6 +81,10 @@
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 | `themed-confirm-dialog/` | 已实现 | ui/src 全部确认交互改用跟随主题的应用内模态框（ConfirmDialog + ConfirmHost 队列） |
 | `native-control-theming/` | 已实现 | 复选框强调色、文件选择入口与窗口标题栏跟随应用主题 |
+| `backend-skills/` | 已实现 | Claude 后端经 Host 原生命令管理 `.claude/skills` 与 `~/.claude/skills` 技能（列表/增删改/导入导出） |
+| `backend-settings/` | 已实现 | 外部后端的子代理/工具权限/集合包降级与 NO_PROXY 本机直连 |
+| `host-apps/` | 已实现 | Host 拥有用户级应用库（`~/.siduo/library/apps`），外部后端也可导入/预览/导出/删除应用 |
+| `host-recipes/` | 已实现 | Host 拥有用户级配方库（`~/.siduo/library/recipes`），外部后端也可管理配方资产；goose 仍是唯一执行者 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

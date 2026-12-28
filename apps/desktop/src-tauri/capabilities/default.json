@@ -221,6 +221,21 @@
     "allow-terminal-backend-list",
     "allow-terminal-backend-stop",
     "allow-terminal-backend-start-saved",
-    "allow-terminal-backend-status"
+    "allow-terminal-backend-status",
+    "allow-native-skill-scope",
+    "allow-native-skill-list",
+    "allow-native-skill-create",
+    "allow-native-skill-update",
+    "allow-native-skill-delete",
+    "allow-native-skill-import",
+    "allow-native-app-list",
+    "allow-native-app-import",
+    "allow-native-app-export",
+    "allow-native-app-delete",
+    "allow-host-recipe-list",
+    "allow-host-recipe-save",
+    "allow-host-recipe-delete",
+    "allow-host-recipe-to-yaml",
+    "allow-host-recipe-parse"
   ]
 }

@@ -36,6 +36,9 @@ mod mcp_oauth;
 mod mcp_registry;
 mod mcp_secrets;
 mod media;
+mod native_apps;
+mod native_recipes;
+mod native_skills;
 mod notify;
 mod orchestration;
 mod pairing;
@@ -530,6 +533,21 @@ fn main() {
             lsp::lsp_diagnostics,
             lsp::lsp_invalidate_cache,
             skill_files::skill_supporting_digests,
+            native_skills::native_skill_scope,
+            native_skills::native_skill_list,
+            native_skills::native_skill_create,
+            native_skills::native_skill_update,
+            native_skills::native_skill_delete,
+            native_skills::native_skill_import,
+            native_apps::native_app_list,
+            native_apps::native_app_import,
+            native_apps::native_app_export,
+            native_apps::native_app_delete,
+            native_recipes::host_recipe_list,
+            native_recipes::host_recipe_save,
+            native_recipes::host_recipe_delete,
+            native_recipes::host_recipe_to_yaml,
+            native_recipes::host_recipe_parse,
             notify::notify_turn_done,
             notify::set_window_title,
             updater::check_update,

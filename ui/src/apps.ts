@@ -6,4 +6,6 @@ export interface GooseApp {
   text?: string | null;
   mcpServers?: string[];
   deletable?: boolean;
+  /** Set for entries owned by the Siduo Host app library. */
+  hostManaged?: boolean;
 }

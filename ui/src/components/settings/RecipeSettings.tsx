@@ -21,6 +21,7 @@ import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
 import { useCapability } from "../../backendCapabilities";
+import { hostRecipesAvailable, recipesPageDisabled } from "../../nativeRecipes";
 import {
   recipeExtensionFrom,
   type RecipeDefinition,
@@ -80,7 +81,8 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const workspace = useAppStore((state) => state.workspace);
   const listExtensions = useAppStore((state) => state.listExtensions);
   const configOptions = useAppStore((state) => state.configOptions);
-  const disabled = useCapability("recipes") === "off";
+  const recipesCapability = useCapability("recipes");
+  const disabled = recipesPageDisabled(recipesCapability, hostRecipesAvailable());
 
   const [entries, setEntries] = useState<RecipeEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -1509,7 +1511,7 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
                   >
                     <Download className="h-3 w-3" />
                   </button>
-                  {onStart ? (
+            {onStart && recipesCapability !== "off" ? (
                     <button
                       type="button"
                       aria-label={t("开始对话 {name}", { name: entry.recipe.title })}

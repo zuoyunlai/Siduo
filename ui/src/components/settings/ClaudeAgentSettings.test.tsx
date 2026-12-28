@@ -123,16 +123,14 @@ describe("ClaudeAgentSettings", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("keeps the local agent list on a backend without tool coverage", async () => {
+  it("keeps the local agent list available without goose tool coverage", async () => {
     useBackend(CLAUDE_INFO);
     recordCapabilityProbe("tools", false);
     render(<ClaudeAgentSettings />);
 
     expect(await screen.findByText("代码审查")).toBeInTheDocument();
     expect(screen.getByText("文档整理")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "当前后端不支持该功能",
-    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(storeState.listTools).not.toHaveBeenCalled();
   });
 });

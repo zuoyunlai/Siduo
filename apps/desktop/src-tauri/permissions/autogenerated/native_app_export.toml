@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-app-export"
+description = "Enables the native_app_export command without any pre-configured scope."
+commands.allow = ["native_app_export"]
+
+[[permission]]
+identifier = "deny-native-app-export"
+description = "Denies the native_app_export command without any pre-configured scope."
+commands.deny = ["native_app_export"]

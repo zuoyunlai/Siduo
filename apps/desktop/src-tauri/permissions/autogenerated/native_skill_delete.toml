@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-native-skill-delete"
+description = "Enables the native_skill_delete command without any pre-configured scope."
+commands.allow = ["native_skill_delete"]
+
+[[permission]]
+identifier = "deny-native-skill-delete"
+description = "Denies the native_skill_delete command without any pre-configured scope."
+commands.deny = ["native_skill_delete"]

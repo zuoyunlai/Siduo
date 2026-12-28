@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import { renderWithShortcuts as render } from "../../test-utils";
 
-const { storeState, invokeMock } = vi.hoisted(() => ({
+const { storeState, invokeMock, capState } = vi.hoisted(() => ({
   storeState: {
     listApps: vi.fn(),
     importApp: vi.fn(),
@@ -17,6 +17,7 @@ const { storeState, invokeMock } = vi.hoisted(() => ({
     workspace: "G:\\work",
   },
   invokeMock: vi.fn(),
+  capState: { apps: "unknown" as "off" | "on" | "unknown" },
 }));
 
 vi.mock("../../state/store", () => ({
@@ -27,6 +28,9 @@ vi.mock("../../state/store", () => ({
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: (...args: unknown[]) => invokeMock(...args),
+}));
+vi.mock("../../backendCapabilities", () => ({
+  useCapability: () => capState.apps,
 }));
 
 import { AppSettings } from "./AppSettings";
@@ -48,6 +52,7 @@ const notes = {
 describe("AppSettings", () => {
   beforeEach(() => {
     localStorage.clear();
+    capState.apps = "unknown";
     for (const fn of [storeState.listApps, storeState.importApp, storeState.exportApp, storeState.deleteApp, invokeMock]) {
       fn.mockReset();
     }
@@ -65,6 +70,14 @@ describe("AppSettings", () => {
   });
 
   afterEach(cleanup);
+
+  it("stays available without goose apps when the Host library exists", async () => {
+    capState.apps = "off";
+    render(<AppSettings />);
+
+    expect(await screen.findByText("Notes")).toBeInTheDocument();
+    expect(screen.queryByText("当前后端不支持该功能")).not.toBeInTheDocument();
+  });
 
   it("lists apps and only offers delete for deletable ones", async () => {
     render(<AppSettings />);

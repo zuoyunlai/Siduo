@@ -30,6 +30,8 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 
 2026-12-25 减负（四）：按子系统合并治理——把连续且同能力归属的 19 个补丁合并为 5 个：`0013-claude-hooks-core.patch`（0013–0024 共 12 个）、`0026-claude-hooks-compat-fixes.patch`（0026–0028）、`0030-claude-hooks-plugins.patch`（0030–0032）、`0041-secret-env-scrub.patch`（0041–0042）、`0057-skill-semantics.patch`（0057+0060–0062）。合并不改行为（合并后树的最终状态逐字节一致），补丁数 70 → **51**；下文仍按原子特性编号分节说明，实际文件以 `capability-map.json` 与本表为准。
 
+2026-12-28 归属修订（ADR 0010 / `backend-skills`）：`claude-code` 与 `codex` 预设的技能设置页改由司舵 Host 直接管理各自原生目录；随后内置 goose 后端的 `.agents/skills` CRUD/导入导出也迁到 Host-first，但只读插件/内置/配置目录来源层仍由 goose `_goose/unstable/sources/*` 补齐。**本轮不改 `patches/goose/*.patch`、不改 `capability-map.json`、不重建 sidecar**：技能/代理执行语义（0053、0057、0065、0067、0069、0070、0071）、工作区信任（0052）与 Claude hooks 兼容（0009、0013、0026、0030 等）仍服务内置 goose 后端，继续保留；ACP 外部后端连接本身是上游能力，不属于本目录补丁。清理前置条件与候选清单见 LEDGER「2026-12-28 跨后端资产归属修订」。
+
 ## 补丁一览
 
 | 编号 | 内容 |

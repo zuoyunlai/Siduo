@@ -149,6 +149,60 @@ describe("SkillSettings", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("opens the native Claude skill view without goose-only lock and probe blocks", async () => {
+    invokeMock.mockImplementation(async (command: unknown) =>
+      command === "native_skill_scope"
+        ? {
+            preset: "claude-code",
+            projectDir: ".claude/skills",
+            globalDir: "~/.claude/skills",
+          }
+        : undefined,
+    );
+    render(<SkillSettings />);
+
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("native_skill_scope", {
+        workspace: "G:\\work",
+      }),
+    );
+    await waitFor(() =>
+      expect(document.body.textContent).toContain("Claude Code 原生技能"),
+    );
+    expect(
+      await screen.findByText(
+        "当前为 Claude Code 原生技能：保存在 .claude/skills（工作区）与 ~/.claude/skills（全局），由 Claude Code 自行加载。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("技能锁")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /新建技能/ }));
+    expect(await screen.findByText("保存技能")).toBeInTheDocument();
+    expect(screen.queryByText("测试触发")).not.toBeInTheDocument();
+  });
+
+  it("keeps goose source layers, skill lock and probe visible on the goose Host-first view", async () => {
+    invokeMock.mockImplementation(async (command: unknown) =>
+      command === "native_skill_scope"
+        ? {
+            preset: "goose",
+            projectDir: ".agents/skills",
+            globalDir: "~/.agents/skills",
+          }
+        : undefined,
+    );
+    render(<SkillSettings />);
+
+    expect(await screen.findByText("技能锁")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "同名技能按 项目 → 插件 → 全局 → 内置 的优先级加载；列表只显示生效的一份。",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/原生技能：保存在/),
+    ).not.toBeInTheDocument();
+  });
+
   it("warns when a skill allows a tool the session does not provide", async () => {
     storeState.currentId = "s1";
     storeState.listTools.mockResolvedValue([

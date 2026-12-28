@@ -10,6 +10,8 @@ export interface SkillEntry {
   writable: boolean;
   supportingFiles?: string[];
   properties?: Record<string, unknown>;
+  /** Set by the Host-first goose merge; never written to SKILL.md. */
+  hostManaged?: boolean;
 }
 
 export interface SkillInput {

@@ -234,7 +234,7 @@ pub fn save(root: &Path, file: &BackendsFile) -> Result<(), String> {
 /// (`SIDUO_*`, goose's secret key, provider API keys) is dropped by `env_clear`;
 /// a backend that needs more gets it through its profile's `env_names`, with the
 /// values coming from the credential broker rather than from this file.
-pub(crate) const ENV_ALLOWLIST: [&str; 10] = [
+pub(crate) const ENV_ALLOWLIST: [&str; 12] = [
     "PATH",
     "PATHEXT",
     "SystemRoot",
@@ -245,7 +245,24 @@ pub(crate) const ENV_ALLOWLIST: [&str; 10] = [
     "LOCALAPPDATA",
     "TEMP",
     "TMP",
+    "NO_PROXY",
+    "no_proxy",
 ];
+
+/// Localhost bypass entries ensured for every external agent. Codex and other
+/// CLIs may call a local gateway/model proxy (e.g. 127.0.0.1:<port>); Windows
+/// system proxy settings must not intercept those loopback requests.
+const LOCAL_PROXY_BYPASS: &str = "127.0.0.1,localhost,::1";
+
+fn merged_proxy_bypass(existing: &std::ffi::OsStr) -> String {
+    let existing = existing.to_string_lossy();
+    let existing = existing.trim();
+    if existing.is_empty() {
+        LOCAL_PROXY_BYPASS.to_string()
+    } else {
+        format!("{existing},{LOCAL_PROXY_BYPASS}")
+    }
+}
 
 /// Total start attempts, including the first one.
 pub const SPAWN_ATTEMPTS: usize = 3;
@@ -949,10 +966,28 @@ pub(crate) fn build_stdio_command_with_env(
     // Nothing from Siduo's own environment may reach an external agent: drop the
     // lot, then add back only what a CLI needs to start.
     built.env_clear();
+    let mut no_proxy = None;
+    let mut no_proxy_lower = None;
     for name in ENV_ALLOWLIST {
         if let Some(value) = lookup(name) {
+            if name.eq_ignore_ascii_case("NO_PROXY") {
+                if name == "NO_PROXY" {
+                    no_proxy = Some(value.clone());
+                } else {
+                    no_proxy_lower = Some(value.clone());
+                }
+            }
             built.env(name, value);
         }
+    }
+    for (name, existing) in [
+        ("NO_PROXY", no_proxy.as_deref()),
+        ("no_proxy", no_proxy_lower.as_deref()),
+    ] {
+        let value = existing
+            .map(merged_proxy_bypass)
+            .unwrap_or_else(|| LOCAL_PROXY_BYPASS.to_string());
+        built.env(name, value);
     }
     for (name, value) in env {
         built.env(name, value);

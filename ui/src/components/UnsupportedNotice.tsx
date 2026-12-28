@@ -9,8 +9,10 @@ import { useT } from "../i18n";
  */
 export function UnsupportedNotice({
   capability,
+  hint,
 }: {
   capability: CapabilityId;
+  hint?: string;
 }) {
   const t = useT();
   const availability = useCapability(capability);
@@ -25,6 +27,7 @@ export function UnsupportedNotice({
         {t("当前后端不支持该功能")}
       </p>
       <p className="mt-0.5">{t("切换到支持该功能的后端后可用")}</p>
+      {hint ? <p className="mt-0.5">{hint}</p> : null}
     </div>
   );
 }

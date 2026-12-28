@@ -111,6 +111,8 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 “设置” → “配方” 可把常用提示词保存为配方：
 
+goose 后端走 goose 配方存储并可「开始对话」；桌面版另有 Host 维护的用户级配方库 `~/.siduo/library/recipes`（每个配方一个 YAML 文件），非 goose 后端也可新建、编辑、导入 YAML、复制与删除 Host 配方（仅管理，不提供启动；「开始对话」只在支持配方的后端出现）。两个库在列表中合并，同 id 时 Host 条目优先。
+
 - 编辑器支持标题、描述、指令、活动消息与活动按钮、参数、提供商/模型、扩展、响应 JSON Schema 和子配方；
 - 参数会从指令、消息和活动中的 `{{参数名}}` 自动检测，也可手动添加并设置类型与是否必填；
 - 扩展可从已配置的扩展中选择，留空使用默认扩展；
@@ -120,6 +122,7 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 可新建、编辑和删除配方；点「开始对话」会用该配方新开一个会话；
 - 每个配方可「复制链接」（goose deeplink）或「导出 YAML」到当前工作区；
 - 编辑已有配方时会保留界面上未展示的字段（如 author、retry）。
+- Host 配方要求 `version`、`title`、`description` 非空，其余字段原样保存；单文件上限 1 MB。Host 配方库不写 goose 配方存储，goose 的配方、deeplink、定时与斜杠命令行为不变。
 
 ### 技能
 
@@ -128,6 +131,8 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 - 列出全局与当前项目技能，只读技能（例如内置或插件提供）不可编辑；
 - 可新建技能并选择保存到当前项目（`.agents/skills/`）或全局；
 - 支持编辑名称、描述、内容和删除可写技能，可导出技能 JSON 或从 JSON 文件/粘贴内容导入（项目或全局）。
+- 当前运行时后端为 Claude Code（`claude-code`）、Codex（`codex`）、Gemini CLI（`gemini`）、Qwen Code（`qwen-code`）、Kimi Code（`kimi`）、Qoder（`qoder`）或 CodeBuddy（`codebuddy`）时，同一页面由司舵 Host 直接管理该后端的原生技能目录：Claude Code 为 `.claude/skills` / `~/.claude/skills`，Codex 为 `.agents/skills` / `~/.codex/skills`，Gemini CLI 为 `.gemini/skills` / `~/.gemini/skills`，Qwen Code 为 `.qwen/skills` / `~/.qwen/skills`，Kimi Code 为 `.kimi/skills` / `~/.kimi/skills`，Qoder 为 `.qoder/skills` / `~/.qoder/skills`，CodeBuddy 为 `.codebuddy/skills` / `~/.codebuddy/skills`（Gemini 官方另支持 `.agents/skills` 别名，Kimi 还兼容 `.claude`/`.codex`/`.agents`）；项目级读写受工作区信任门禁约束。原生模式不显示依赖 goose 的技能锁与测试触发，由对应后端自行加载技能。
+- goose 后端下 `.agents/skills`（项目）与 `~/.agents/skills`（全局）的增删改与导入导出也由 Host 直接管理；插件、内置、配置目录等其他来源层仍由 goose 只读补齐并按 goose 加载顺序合并，技能锁与测试触发保留。
 
 客户端默认启用技能使用引导（bootstrap v4）：每个会话开始时通过应用配置目录的 `AGENTS.md` 要求模型先检查并加载适用技能。内置 `brainstorm` / `debug` / `plan` / `tdd` / `verify` 五个技能，覆盖新功能设计、故障排查、重构计划、测试驱动和完成前验证。设置环境变量 `SIDUO_DISABLE_SKILL_BOOTSTRAP=1` 可关闭引导。
 
@@ -143,12 +148,13 @@ MiniMax 使用编程套餐（M Plan）的订阅 Key（`sk-cp-...`），走国内
 
 ### 应用
 
-“设置” → “应用” 管理对话或导入生成的 goose 应用：
+“设置” → “应用” 管理应用：goose 后端的对话/MCP 应用来自 goose RPC；桌面版另有 Host 维护的用户级应用库 `~/.siduo/library/apps`（JSON 文件保存元数据与 HTML），非 goose 后端也可导入、预览、导出与删除 Host 应用。两者在列表中合并，同名时 Host 条目优先：
 
 - 列出应用名称、简介和来源；内置应用不可删除，自定义应用可删除；
 - 「预览」在沙箱 iframe 中渲染应用 HTML；
 - 「导出」把应用 HTML 写入当前工作区（`<名称>.html`）；
 - 「导入应用」支持选择 HTML 文件或粘贴 HTML 内容。
+- 导入的应用 HTML 需与 goose 应用格式一致：含 `<script type="application/ld+json">` 且其中 `name` 非空；同名导入自动追加 `_1`、`_2` 等后缀；单文件上限 4 MB。Host 应用库不写入 goose 缓存，goose 自身的 Clock 与 MCP 应用行为不变。
 
 ### 界面语言
 
@@ -288,7 +294,8 @@ powershell -File scripts/build-installer.ps1
 - 后端列表与投影目标按声明解析：从预设创建的 profile 会记录 `preset`；旧 profile 没有预设时按命令参数保守推断（参数与预设一致或使用同一 npm 包任意版本），编辑命令改为其他 agent 后会清除过期预设。
 - 「后端发现向导」自动探测本机已有 agent（不启动进程、不读认证内容、不访问网络），走「检测 → 选择 → 确认 → 完成」四步；确认卡片展示可执行路径、参数、工作目录、认证提示与风险提示，确认后才写入配置并通过命令指纹记录信任；完成后可选择一个默认后端并显式「测试连接」。
 - 首次保存或连接 stdio / SSH 配置前必须确认命令与参数，修改命令后需要重新确认；测试连接遵循同一套确认，尚未确认的配置只做静态检查。stdio 工作目录可留空，留空时继承司舵当前工作目录。
-- 外部后端不会继承司舵对内置 goose 的补丁行为（工作区信任、命令策略、工具输出脱敏、hooks、密钥代理等）；连接确认与设置页会显示风险提示，线程页的「后端保障范围」对所有后端类型显示各自保护与桥保障。goose 专属入口（配方、定时计划、技能等）在外部后端按握手 `_meta.goose` 与调用探测决定是否可用，不按 agent 名称判断；MCP 与技能不再按后端 id 硬编码映射。
+- 外部后端不会继承司舵对内置 goose 的补丁行为（工作区信任、命令策略、工具输出脱敏、hooks、密钥代理等）；连接确认与设置页会显示风险提示，线程页的「后端保障范围」对所有后端类型显示各自保护与桥保障。goose 专属入口（配方、定时计划等）在外部后端按握手 `_meta.goose` 与调用探测决定是否可用，不按 agent 名称判断；技能页在 goose 后端以 Host 管理 `.agents/skills`、只读补齐 goose 来源层，在 `claude-code` / `codex` / `gemini` / `qwen-code` / `kimi` / `qoder` / `codebuddy` 预设走各自 Host 原生技能目录（见 `docs/specs/backend-skills/`），其它未核实预设仍按 goose 能力门禁降级。子代理页在所有后端读取 `.claude/agents`（工具覆盖仅 goose 可用）；工具权限页在无 goose tools 能力时提供后端原生权限模式；集合包页在原生技能可用时可用（无配方时只包含技能）；外部后端进程默认追加 `NO_PROXY=127.0.0.1,localhost,::1`，避免本机模型网关被系统代理劫持（见 `docs/specs/backend-settings/`）。MCP 与技能不再按后端实例 id 硬编码映射。
+- 扩展与定时计划没有跨后端等价物：扩展页降级时指引到「MCP」设置页（跨后端 MCP 由共享注册表管理），定时计划页如实说明由内置 goose 调度执行；两条指引均提供中英文案（见 `docs/specs/backend-settings/`）。
 - 司舵 MCP 协作开启后，应用提供本机司舵 MCP server：`delegate_task` 在目标后端创建独立委派子线程并持久化 Task/Dispatch 状态，`worker_done` 完成回报、`task_ask`/决策门与权限审批冒泡、父线程空闲时自动唤醒；也可从命令菜单对当前线程做显式有损接力，或在新建线程时多选后端并行扇出（默认各自独立 worktree）。委派目标必须是已信任、启用并显式开启「允许被委派」的后端。
 - 共享资产库开启后，「设置 → MCP 服务器」提供 host 级 MCP 注册表与逐后端授权（可编辑命令/参数/URL、扫描 Claude/Codex/仓库原生配置并按确认导入、OAuth 登录、凭据仅由桥在转发前解析）；旧 localStorage MCP 配置一次性迁移并自动授予 goose（内置），该授权与其他后端一样可见可撤销。未启用共享库时仅 goose（内置）自动继承本地 MCP 列表，页面会明确标注；外部后端不会自动收到任何本地 MCP 条目。
 - 共享资产库同时提供「设置 → 技能库」投影：规范技能位于工作区 `.siduo/library/skills`，按后端声明的 preset 映射到已核实目录（`.agents/skills` 对应 `goose`，`.claude/skills` 对应 `claude-code`），生成可审阅计划与摘要、写前复核、替换前备份，只更新/删除司舵写入且未被改动的副本；投影到仓库目录受工作区信任门禁约束。

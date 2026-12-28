@@ -3,6 +3,8 @@ import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { Package, Upload } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
+import { skillPageDisabled } from "../../nativeSkills";
+import { useNativeSkillScope } from "../../useNativeSkillScope";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import {
@@ -29,7 +31,8 @@ export function BundleSettings() {
   const listRecipes = useAppStore((state) => state.listRecipes);
   const saveRecipe = useAppStore((state) => state.saveRecipe);
   const workspace = useAppStore((state) => state.workspace);
-  const disabled = useCapability("skills") === "off";
+  const native = useNativeSkillScope(workspace);
+  const disabled = skillPageDisabled(useCapability("skills"), native);
 
   const [name, setName] = useState("team");
   const [title, setTitle] = useState(() => t("团队集合包"));
@@ -53,8 +56,13 @@ export function BundleSettings() {
         const exported = await exportSkill(skill);
         items.push(await skillBundleItem(skill.name, exported.json));
       }
-      for (const entry of await listRecipes()) {
-        items.push(await recipeBundleItem(entry.recipe.title, entry.recipe));
+      try {
+        for (const entry of await listRecipes()) {
+          items.push(await recipeBundleItem(entry.recipe.title, entry.recipe));
+        }
+      } catch {
+        // Recipes are a goose-native asset. A backend with Host-managed skills
+        // can still export/import a skills-only bundle.
       }
       if (items.length === 0) {
         setError(t("没有可导出的技能或配方"));
