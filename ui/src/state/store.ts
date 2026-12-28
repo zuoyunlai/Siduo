@@ -1184,12 +1184,25 @@ function createState(
         if (!currentId) return;
         if (!loadingSessions.has(scopedKey(currentId))) {
           try {
-            set({ items: [] });
-            await conn.loadSession(
-              currentId,
-              cwdForSession(currentId),
-              await resolveMcpServers(),
-            );
+            const useResume =
+              sessionRestoreMethod() === "resume" &&
+              typeof conn.resumeSession === "function";
+            // A resumed session has no history replay; keep the live view
+            // instead of clearing it (acp-session-resume FR-003/FR-006).
+            if (!useResume) set({ items: [] });
+            if (useResume) {
+              await conn.resumeSession!(
+                currentId,
+                cwdForSession(currentId),
+                await resolveMcpServers(),
+              );
+            } else {
+              await conn.loadSession(
+                currentId,
+                cwdForSession(currentId),
+                await resolveMcpServers(),
+              );
+            }
             // Replay chunks may still be inside a batching window; flush
             // before the interrupted check below reads `items`.
             connectionFlushers.get(conn)?.();
@@ -2111,6 +2124,20 @@ function createState(
       info?.agentInfo ?? null,
       info?.agentCapabilities ?? null,
     );
+  }
+
+  /**
+   * How an existing session is restored for the active backend
+   * (acp-session-resume FR-001): `session/load` when the handshake advertises
+   * it (its replay rebuilds the view); otherwise `session/resume` when
+   * advertised (no replay). Anything else keeps the legacy load call so the
+   * existing error path is unchanged.
+   */
+  function sessionRestoreMethod(): "load" | "resume" {
+    const caps = get().backendInfo?.agentCapabilities;
+    if (!caps) return "load";
+    if (caps.loadSession) return "load";
+    return caps.sessionCapabilities?.resume != null ? "resume" : "load";
   }
 
   /**
@@ -4080,6 +4107,19 @@ function createState(
     async loadSessionItems(id) {
       if (get().currentId === id) return get().items;
       const conn = await ensureConnection();
+      if (
+        sessionRestoreMethod() === "resume" &&
+        typeof conn.resumeSession === "function"
+      ) {
+        // A resumed session has no replay to collect; resume it so callers
+        // (HTML export) keep working without pretending history exists.
+        await conn.resumeSession!(
+          id,
+          cwdForSession(id),
+          await resolveMcpServers(),
+        );
+        return [];
+      }
       const items: TranscriptItem[] = [];
       const key = scopedKey(id);
       replayCaptures.set(key, items);
@@ -4110,10 +4150,17 @@ function createState(
           const inFlightThreadId = isTauri()
             ? await ensureThreadBinding(id)
             : threadIdFor(id);
+          const inFlightSnapshot = takeSnapshot(
+            sessionSnapshots,
+            inFlightThreadId,
+          );
           set({
             currentId: id,
           currentThreadId: inFlightThreadId,
-            items: [],
+            items:
+              sessionRestoreMethod() === "resume" && inFlightSnapshot
+                ? [...inFlightSnapshot.items]
+                : [],
             usage: null,
 
             contextReport: null,
@@ -4172,19 +4219,22 @@ function createState(
       // The reload replays the persisted transcript; keep it aside and swap it
       // in once it is complete so the restored view is never duplicated.
       let openCapture: TranscriptItem[] | null = null;
-      if (snapshot) {
-        openCapture = [];
-        openReplayCaptures.set(key, openCapture);
-      }
       try {
         const capabilityTarget = capabilityIdentity();
         const conn = await ensureConnection();
+        const useResume =
+          sessionRestoreMethod() === "resume" &&
+          typeof conn.resumeSession === "function";
+        // `session/load` replays the persisted transcript; `session/resume`
+        // has no replay and keeps the snapshot view set above.
+        if (snapshot && !useResume) {
+          openCapture = [];
+          openReplayCaptures.set(key, openCapture);
+        }
         const cwd = cwdForSession(id);
-        const loaded = await conn.loadSession(
-          id,
-          cwd,
-          await resolveMcpServers(),
-        );
+        const loaded = useResume
+          ? await conn.resumeSession!(id, cwd, await resolveMcpServers())
+          : await conn.loadSession(id, cwd, await resolveMcpServers());
         // Replay updates stream before the load response; apply any text still
         // waiting in a batching window before inspecting items below.
         connectionFlushers.get(conn)?.();

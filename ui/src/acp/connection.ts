@@ -10,6 +10,7 @@ import type {
   NewSessionResponse,
   PromptResponse,
   RequestPermissionResponse,
+  ResumeSessionResponse,
   SessionNotification,
   SetSessionConfigOptionResponse,
 } from "@agentclientprotocol/sdk/unstable";
@@ -125,6 +126,11 @@ export interface AcpConnection {
     cwd: string,
     mcpServers?: McpServer[],
   ): Promise<LoadSessionResponse>;
+  resumeSession?: (
+    sessionId: string,
+    cwd: string,
+    mcpServers?: McpServer[],
+  ) => Promise<ResumeSessionResponse>;
   forkSession?: (
     sessionId: string,
     cwd: string,
@@ -528,6 +534,22 @@ const sessionCommands = new Map<string, SlashCommand[]>();
         }
       }
       return loaded;
+    },
+    resumeSession: async (sessionId, cwd, mcpServers = []) => {
+      const instruction = promptInstruction();
+      const transport = promptTransport();
+      const resumed = (await conn.agent.request(
+        methods.agent.session.resume,
+        {
+          sessionId,
+          cwd,
+          mcpServers,
+          ...(instruction && transport === "standard"
+            ? { systemPrompt: standardSystemPrompt(instruction) }
+            : {}),
+        },
+      )) as ResumeSessionResponse;
+      return resumed;
     },
     applyPromptLanguage: async (sessionId) => {
       if (promptTransport() !== "goose") return;

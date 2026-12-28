@@ -76,6 +76,7 @@ goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 | --- | --- | --- | --- |
 | `initialize` | 核心 | 协议必需 | 失败即后端不可用 |
 | `session/new`、`session/load`、`session/prompt`、`session/cancel` | 核心 | 协议必需 | 缺失则不支持该后端；`session/cancel` 例外：没有任何门禁，实测与风险见 §8 |
+| 会话恢复（`session/resume`） | 标准 | `agentCapabilities.sessionCapabilities.resume` 存在则可用；仅在后端未声明 `loadSession` 时作为恢复方法的回退（`docs/specs/acp-session-resume/`） | 握手 `loadSession: true` 时仍走 `session/load`（带回放）；只声明 resume 时改用 `session/resume`（无回放，保留本地已有视图）；两者都没有时维持 `session/load` 调用与既有错误。跨重启无本地转录持久化，resume-only 后端首次恢复以空视图开始 |
 | 权限请求回调（`session/request_permission`） | 核心 | 客户端回调，agent 发起 | 无请求时不展示审批 |
 | 结构化提问回调（`elicitation/create`，SDK `methods.client.elicitation.create`） | 标准 | 司舵声明 `clientCapabilities.elicitation.form`；agent 发起 | agent 不发请求时不展示表单 |
 | `session/set_mode`、`session/set_config_option` | 标准 | 会话响应中的 `modes`/`configOptions`（能力桶恒 `unknown`，靠数据出现） | 没有 `availableModes`/`configOptions` 时不显示选择器 |
@@ -212,6 +213,7 @@ goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 ## 6. 降级规则
 
 - 核心方法缺失：该后端不可用，UI 显示连接错误，不进入会话。
+- 会话恢复的方法选择（`docs/specs/acp-session-resume/`）：握手 `loadSession: true` → 一律 `session/load`（历史回放替换预览保持不变）；否则 `sessionCapabilities.resume != null` → `session/resume`（无回放，保留当前视图/进程内快照，不清空）；两者都无时照旧调用 `session/load` 并呈现既有错误，绝不自动新建空会话。
 - 标准 ACP 能力缺失：隐藏对应入口，核心对话继续。删除/fork 是例外：它们不是“缺失即隐藏”，而是请求失败即报错（见 §3、§3.1）。
 - 能力探针按 runtime generation 生效（`backendCapabilities.ts`）：探针键是 `${backendId}:${generation}:${id}`（P0 起按后端与 generation 隔离）。切换后端或 bump 某后端的 generation 后旧探针失配，但只有由探针细化的行会重新回到 `unknown`（即 `modes`/`configOptions` 这类 `sessionAdvertised` 行）；`sessionCapability`/`gooseExtension`/`unsupported` 行以及 `core` 行每次都由 `availability()` 从握手重新确定性计算（`core` 只会是 `on` 或 `unknown`，其余是 `on`/`off`；未握手时一律 `unknown`）。`unknown` 照旧尝试，只有确定性 `off` 或失败探针会阻止请求。
 - `safeRequest` 是 thunk：`safeRequest<T>(run: () => Promise<T>)`（`ui/src/acp/connection.ts`）。`-32601` 解析为 `{ supported: false }`，其他错误（含 `-32800` 取消与普通 throw）原样抛出；`safeRequest` 本身不记录探针——由调用点 `gooseAction`/`gooseOptional`（`ui/src/state/store.ts`）在 `{ supported: false }` 时调用 `recordCapabilityProbe`。探针只能细化 `unknown` 行，不会覆盖握手得出的 `on`/`off`。
@@ -244,6 +246,7 @@ goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 - §4 里仍未实测的 goose 单元格：内置 sidecar 整列（本轮没有启动 sidecar 二进制，只有 §1 的 `goose serve` 入口实测可类推），`goose acp`/`goose serve` 两列的图片回合、权限请求、结构化提问，以及配方/技能/扩展/应用/调度与上下文报告/诊断/建议问题等 `_goose/unstable/*` 方法。T033 只跑了三个预设的握手与两条 `Reply with exactly: ok` 回合，没有覆盖这些单元格，仍留给后续手工任务。
 - 外部后端的实时连接测试对 WebSocket/SSH 的覆盖（T018 已裁定延后）。本轮的 WS 验证是 Node 客户端直连 `goose serve`，不涉及司舵的 Rust 桥，也不改变 T018 的裁定。
 - §2.1 的 e2e 中继（`ui/e2e/fake-agent.mjs --bridge-stdio`）与桌面桥的子进程生命周期不同：中继每条 WS 连接都新起一个 `--stdio` 子进程、连接关闭即杀掉；Rust 桥（`acp_bridge.rs` 的 `relay_child_stdio` 及其归还管道的槽位）对一个桥只保留一个子进程，重连时重新挂上仍在运行的那个。因此 `external-backend.spec.ts` 的重连用例证明的是“断开后在一个新子进程上恢复”，不是“存活上游的重新初始化”；后者只由 Rust 侧测试覆盖。
+- `session/resume`（acp-session-resume）：仅用 fake 连接与单元测试验证了选路（load 优先、resume 回退）、请求形状（含 systemPrompt 条件）、无回放时保留本地视图、响应消费与失败不新建会话；真实 resume-only 后端（DeepSeek Harness 官方 ACP 服务器）未在本机安装实测。resume 没有历史回放，司舵当前也没有本地转录持久化，因此 resume-only 后端跨重启首次恢复时视图为空（会话上下文仍在后端），这是规格显式非目标。
 
 ### 8.1 四个预设的手工运行记录（T033，2026-12-10）
 

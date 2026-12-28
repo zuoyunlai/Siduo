@@ -836,6 +836,53 @@ it("sends session/prompt with a text content block", async () => {
     }
   });
 
+  it("resumes a session with session/resume and only passes systemPrompt when advertised", async () => {
+    setPromptLanguage("ui");
+    try {
+      const { connection, socket } = await connectWithHandshake({
+        loadSession: false,
+        sessionCapabilities: { resume: {}, systemPrompt: {} },
+      });
+
+      const pending = connection.resumeSession?.("s1", "C:\\work", []);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const frame = nextFrame(socket, "session/resume");
+      expect(frame.params).toEqual({
+        sessionId: "s1",
+        cwd: "C:\\work",
+        mcpServers: [],
+        systemPrompt: {
+          mode: "append",
+          content: [
+            { type: "text", text: promptLanguageInstruction("ui", "zh") },
+          ],
+        },
+      });
+
+      socket.respond(frame, { modes: null, configOptions: null });
+      await expect(pending).resolves.toMatchObject({ configOptions: null });
+
+      // Without the standard systemPrompt capability the field is omitted.
+      FakeWebSocket.instances = [];
+      const plain = await connectWithHandshake({
+        loadSession: false,
+        sessionCapabilities: { resume: {} },
+      });
+      const plainPending = plain.connection.resumeSession?.("s2", "C:\\work", []);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const plainFrame = nextFrame(plain.socket, "session/resume");
+      expect(plainFrame.params).toEqual({
+        sessionId: "s2",
+        cwd: "C:\\work",
+        mcpServers: [],
+      });
+      plain.socket.respond(plainFrame, {});
+      await plainPending;
+    } finally {
+      setPromptLanguage("off");
+    }
+  });
+
   it("does not send a language instruction when the preference is off", async () => {
     setPromptLanguage("off");
     const { connection, socket } = await connectWithHandshake({
