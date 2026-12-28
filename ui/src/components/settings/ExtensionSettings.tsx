@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
+import { getPlatformCapabilities } from "../../platform/policy";
+import { listMcpGrants, listMcpRegistry } from "../../backendAdmin";
+import { entryGranted, type McpRegistryEntry } from "../../mcp";
 import { useAppStore } from "../../state/store";
 import { useLanguage, useT } from "../../i18n";
 import {
@@ -61,6 +64,10 @@ export function ExtensionSettings() {
   const addExtension = useAppStore((state) => state.addExtension);
   const removeExtension = useAppStore((state) => state.removeExtension);
   const disabled = useCapability("extensions") === "off";
+  const workspace = useAppStore((state) => state.workspace);
+  const activeBackendId = useAppStore(
+    (state) => state.backendStatus?.activeId ?? "",
+  );
 
   const [entries, setEntries] = useState<ExtensionEntry[]>([]);
   const [available, setAvailable] = useState<ExtensionEntry[]>([]);
@@ -73,6 +80,36 @@ export function ExtensionSettings() {
   const [draft, setDraft] = useState<AddDraft | null>(null);
   const [adding, setAdding] = useState(false);
   const [, setSourcesReady] = useState(false);
+  const [sharedServers, setSharedServers] = useState<McpRegistryEntry[] | null>(
+    null,
+  );
+  const [sharedError, setSharedError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!disabled || !getPlatformCapabilities().desktop || !activeBackendId) {
+      setSharedServers(null);
+      return;
+    }
+    let cancelled = false;
+    setSharedError(null);
+    void Promise.all([listMcpRegistry(), listMcpGrants()])
+      .then(([registry, grants]) => {
+        if (cancelled) return;
+        setSharedServers(
+          registry.entries.filter((entry) =>
+            entryGranted(entry, grants, activeBackendId, workspace || undefined),
+          ),
+        );
+      })
+      .catch((loadError) => {
+        if (cancelled) return;
+        setSharedServers([]);
+        setSharedError(errorMessage(loadError));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [disabled, activeBackendId, workspace]);
 
   useEffect(() => {
     void hydrateInstallSources().then(() => setSourcesReady(true));
@@ -276,6 +313,42 @@ export function ExtensionSettings() {
           capability="extensions"
           hint={t("扩展由内置 goose 管理；跨后端的 MCP 服务器请在「MCP」设置页配置。")}
         />
+        {getPlatformCapabilities().desktop ? (
+          <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
+            <p className="text-xs font-medium">
+              {t("当前后端的扩展（共享 MCP 注册表）")}
+            </p>
+            {sharedError ? (
+              <p role="alert" className="text-xs text-destructive">
+                {sharedError}
+              </p>
+            ) : null}
+            {sharedServers === null ? (
+              <p className="text-xs text-muted-foreground">{t("加载中…")}</p>
+            ) : sharedServers.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {t(
+                  "还没有授权给当前后端的 MCP 服务器；请在「MCP」设置页添加并授权。",
+                )}
+              </p>
+            ) : (
+              <ul className="space-y-1">
+                {sharedServers.map((entry) => (
+                  <li
+                    key={`${entry.hostId}:${entry.serverId}`}
+                    className="flex flex-wrap items-center gap-2 text-xs"
+                  >
+                    <span className="font-medium">{entry.name}</span>
+                    <span className="rounded border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {entry.transport}
+                    </span>
+                    <span className="text-muted-foreground">{entry.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
       </div>
     );
   }

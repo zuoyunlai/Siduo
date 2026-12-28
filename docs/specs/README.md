@@ -91,6 +91,7 @@
 | `acp-connection-errors/` | 已实现 | ACP 连接失败即时明确报错：桥接重试耗尽/缺少桌面启动能力/运行时未就绪的本地化可操作文案 |
 | `host-agents/` | 已实现 | Host 管理 `.claude/agents` 代理定义（新建/编辑/删除），项目级受工作区信任门禁约束 |
 | `host-hooks/` | 已实现 | Host 管理项目级 `.claude/settings.json` 的 command 型 hooks（添加/删除），保留其他字段并受工作区信任门禁约束 |
+| `host-extensions/` | 已实现 | 非 goose 后端扩展页只读展示共享 MCP 注册表中已授权给当前后端的服务器，保留 MCP 设置页引导 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

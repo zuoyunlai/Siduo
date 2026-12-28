@@ -559,6 +559,10 @@ const EN: Record<string, string> = {
   "已删除 Hook": "Deleted hook",
   "已添加 Hook": "Added hook",
   "添加项目 Hook": "Add project hook",
+  "当前后端的扩展（共享 MCP 注册表）":
+    "Extensions of the current backend (shared MCP registry)",
+  "还没有授权给当前后端的 MCP 服务器；请在「MCP」设置页添加并授权。":
+    "No MCP servers granted to the current backend yet; add and grant them on the MCP settings page.",
   "被覆盖的技能（{count}）": "Shadowed skills ({count})",
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":

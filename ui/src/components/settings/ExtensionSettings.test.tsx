@@ -14,6 +14,8 @@ const { storeState, invokeMock } = vi.hoisted(() => ({
     setExtensionEnabled: vi.fn(),
     addExtension: vi.fn(),
     removeExtension: vi.fn(),
+    workspace: "G:\\work" as string | undefined,
+    backendStatus: null as { activeId?: string } | null,
   },
   invokeMock: vi.fn(),
 }));
@@ -23,9 +25,22 @@ vi.mock("../../state/store", () => ({
     selector(storeState),
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => true }));
+vi.mock("../../backendCapabilities", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../backendCapabilities")>();
+  return {
+    ...actual,
+    useCapability: (id: string) =>
+      id === "extensions" ? capState.extensions : actual.useCapability(id as never),
+  };
+});
 
 import { ExtensionSettings } from "./ExtensionSettings";
+import { configurePlatformCapabilities } from "../../platform/policy";
+
+const capState = vi.hoisted(() => ({
+  extensions: "unknown" as "off" | "on" | "unknown",
+}));
 
 const developer = {
   extension: {
@@ -302,5 +317,59 @@ describe("ExtensionSettings", () => {
     await waitFor(() =>
       expect(storeState.removeExtension).toHaveBeenCalledWith("fs"),
     );
+  });
+
+  it("lists shared MCP servers granted to the backend when goose extensions are unsupported", async () => {
+    capState.extensions = "off";
+    storeState.backendStatus = { activeId: "codex" };
+    configurePlatformCapabilities({ desktop: true });
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "mcp_registry_list") {
+        return {
+          version: 1,
+          entries: [
+            {
+              serverId: "s1",
+              hostId: "local",
+              name: "github",
+              transport: "stdio",
+              command: "npx",
+              args: [],
+              cwd: "",
+              url: "",
+              envNames: [],
+              headerNames: [],
+              workspaceOverrides: [],
+              status: "ok",
+              oauth: false,
+              source: "manual",
+            },
+          ],
+        };
+      }
+      if (command === "mcp_grants_list") {
+        return {
+          version: 1,
+          grants: [
+            {
+              grantId: "g1",
+              hostId: "local",
+              backendId: "codex",
+              serverId: "s1",
+              trustedHash: "h",
+              state: "on",
+            },
+          ],
+        };
+      }
+      return undefined;
+    });
+    render(<ExtensionSettings />);
+
+    expect(await screen.findByText("github")).toBeInTheDocument();
+    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
+    expect(screen.getAllByText(/MCP/).length).toBeGreaterThan(0);
+    capState.extensions = "unknown";
+    storeState.backendStatus = null;
   });
 });
