@@ -92,6 +92,7 @@
 | `host-agents/` | 已实现 | Host 管理 `.claude/agents` 代理定义（新建/编辑/删除），项目级受工作区信任门禁约束 |
 | `host-hooks/` | 已实现 | Host 管理项目级 `.claude/settings.json` 的 command 型 hooks（添加/删除），保留其他字段并受工作区信任门禁约束 |
 | `host-extensions/` | 已实现 | 非 goose 后端扩展页只读展示共享 MCP 注册表中已授权给当前后端的服务器，保留 MCP 设置页引导 |
+| `logging-resilience/` | 已实现 | Rust 日志的 stderr 镜像在管道关闭时不 panic，不阻断 ACP 握手与文件日志 |
 | `acp-session-resume/` | 已实现 | 仅声明 `sessionCapabilities.resume` 的外部后端用 `session/resume` 恢复会话（无回放，保留本地视图）；支持 `load` 的后端仍走 `session/load` |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。

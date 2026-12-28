@@ -188,7 +188,7 @@ pub fn log(level: Level, scope: &str, message: &str) {
         return;
     }
     let entry = format_entry(level, scope, message);
-    eprintln!("{entry}");
+    write_console(std::io::stderr().lock(), &entry);
     if let Some(dir) = LOG_DIR.get() {
         let date = local_date();
         let _guard = LOG_LOCK
@@ -196,6 +196,14 @@ pub fn log(level: Level, scope: &str, message: &str) {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = write_entry(dir, &date, &entry);
     }
+}
+
+/// Mirrors one entry to the inherited stderr without panicking when that
+/// stream is gone. A launch from a short-lived parent can leave the child with
+/// a closed pipe; `eprintln!` would panic on the first log call (before the
+/// file write), aborting whatever protocol/connection task logged it.
+fn write_console<W: Write>(mut out: W, entry: &str) {
+    let _ = writeln!(out, "{entry}");
 }
 
 pub fn error(scope: &str, message: &str) {
@@ -246,8 +254,9 @@ macro_rules! log_error {
 mod tests {
     use super::{
         days_from_civil, format_entry, format_line, parse_level, parse_log_day, prune_logs,
-        write_entry, Level, MAX_LOG_BYTES,
+        write_console, write_entry, Level, MAX_LOG_BYTES,
     };
+    use std::io::Write;
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -255,6 +264,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
+    }
+
+    struct ClosedPipe;
+
+    impl Write for ClosedPipe {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "closed",
+            ))
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn console_mirror_writes_a_line_and_ignores_a_closed_pipe() {
+        let mut buffer = Vec::new();
+        write_console(&mut buffer, "entry");
+        assert_eq!(String::from_utf8(buffer).unwrap(), "entry\n");
+        // A broken inherited stderr must never panic a logging caller.
+        write_console(ClosedPipe, "entry");
     }
 
     #[test]
