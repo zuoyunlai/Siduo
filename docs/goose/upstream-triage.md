@@ -3,7 +3,7 @@
 范围与方法：本台账覆盖当前 `patches/goose/` 下全部 53 个 `.patch`（已外移的 8 个保留历史行），基线为
 `scripts/build-goose.ps1` 固定的 goose 提交
 `360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`，2026-12-26 由 v1.63.0 升级；
-0005、0008、0040、0054、0056、0058、0059、0064 已于 2026-12-25 外移删除，0078 为新增的深度契约握手声明；2026-12-26 升级 v1.64.0 时 11 个补丁按新上下文重生成并新增 0079-v164-build-fixes.patch）。每个补丁都用
+0005、0008、0040、0054、0056、0058、0059、0064 已于 2026-12-25 外移删除，0078 已于 2026-12-28 下沉司舵 ACP 桥并删除（不再有补丁）；2026-12-26 升级 v1.64.0 时 11 个补丁按新上下文重生成并新增 0079-v164-build-fixes.patch）。每个补丁都用
 `grep '^+++ b/'` 提取触及文件全集、用 `grep -E '^\+(pub )?(async )?fn|^\+pub struct|^\+struct|^\+pub enum|^\+enum|^\+const|^\+impl'`
 提取新增符号，并对 `SIDUO_`、broker、worktree、trust、`skills/builtins/`、tauri、
 localhost/端口、`X-Secret-Key`、`SECRET_ENV` 等关键词做逐补丁命中统计；分类只依据
@@ -63,8 +63,8 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 编号 | 补丁 | 触及文件（缩写，最多 3 个） | 分类 | 上游 issue/PR | 上游已合并 | 回推价值 | 决策 |
 |---|---|---|---|---|---|---|---|
 | 0001 | `0001-windows-utf8-shell.patch` | `agents/platform_extensions/developer/shell.rs` | 通用 | [#14540](https://github.com/aaif-goose/goose/issues/14540) | unknown | 高 | 试点回推：PowerShell/cmd 预置 UTF-8，`cfg(windows)` + 单测；2026-12-25 已提交 issue |
-| 0002 | `0002-acp-diff-output.patch` | `acp/server/tool_calls/conversion.rs`、`agents/platform_extensions/developer/edit.rs` | 通用 | [#14541](https://github.com/aaif-goose/goose/issues/14541) | unknown | 高 | 试点回推：用 ACP 标准 `Diff` 与 MCP `structured_content`，无新增协议字段；2026-12-25 已提交 issue |
-| 0003 | `0003-tool-argument-repair.patch` | `agents/state_machine/ops_toolcalling.rs`、`json.rs` | 通用 | [#14542](https://github.com/aaif-goose/goose/issues/14542) | unknown | 高 | 试点回推：尾逗号/弯引号/外层引号修复 + 单测；2026-12-25 已提交 issue |
+| 0002 | `0002-acp-diff-output.patch` | `acp/server/tool_calls/conversion.rs`、`agents/platform_extensions/developer/edit.rs` | 通用 | [#14541](https://github.com/aaif-goose/goose/issues/14541) | unknown | 高 | 试点回推：用 ACP 标准 `Diff` 与 MCP `structured_content`，无新增协议字段；2026-12-25 已提交 issue；2026-12-28 归维护类 upstream-candidate（已提交 issue #14541） |
+| 0003 | `0003-tool-argument-repair.patch` | `agents/state_machine/ops_toolcalling.rs`、`json.rs` | 通用 | [#14542](https://github.com/aaif-goose/goose/issues/14542) | unknown | 高 | 试点回推：尾逗号/弯引号/外层引号修复 + 单测；2026-12-25 已提交 issue；2026-12-28 归维护类 upstream-candidate（已提交 issue #14542） |
 | 0004 | `0004-capability-fallback.patch` | `agents/mod.rs`、`agents/reply_parts.rs`、`agents/state_machine/ops_toolcalling.rs`（+1） | 灰色 | unknown | unknown | 中 | 暂缓：引入 `capabilities.json` 文件约定与提示注入策略，需先与上游讨论形态 |
 | 0005 | ~~`0005-acp-tauri-origin.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到司舵桥：`acp_bridge/ws_protocol.rs::rewrite_head` 在转发内置 sidecar 握手时丢弃 `Origin`；原补丁硬编码 `tauri.localhost` 白名单已不存在 |
 | 0006 | `0006-command-policy.patch` | `agents/services.rs`、`agents/state_machine/tool_approval.rs`、`permission/command_policy.rs`（+4） | 灰色 | #11399 | unknown | 高 | **上游正在实现同构能力**（#11399 OPEN，维护者已定“原生规则 + 每会话固定快照 + 缺策略即阻断”）；我方补丁是该能力的先行实现，按上游讨论对齐后提交价值最高 |；2026-12-26 已对齐 fail-closed/会话固定快照/学习规则独立文件（仅剩整串正则与分段求值未对齐）
@@ -82,14 +82,14 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 0030 | `0030-claude-hooks-plugins.patch`（合并 0030–0032，3 个原补丁） | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 合并 3 个私有/兼容补丁为单文件（0030、0031、0032）；与 0031/0032 打包（Claude 插件 hooks 加载） |
 | 0033 | `0033-permission-save-fallback.patch` | `config/permission.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0034 | `0034-redact-tool-secrets.patch` | `agents/extension_manager/mod.rs`、`agents/extension_manager/tests.rs` | 灰色 | unknown | unknown | 中 | 可提：按环境变量名模式脱敏工具输出；需上游接受“输出可能被改写”的策略 |
-| 0035 | `0035-command-rule-save-fallback.patch` | `permission/command_policy_manager.rs` | 通用 | unknown | unknown | 中 | 并入 0010 的 rename 回退补丁（依赖 0006 引入的文件；上游无对应线程） |
+| 0035 | `0035-command-rule-save-fallback.patch` | `permission/command_policy_manager.rs` | 通用（依赖 0006） | unknown | unknown | 中 | 2026-12-28 归入 `command-policy` 能力：依赖 0006 引入的私有文件，上游无该文件，不能单独上游；原「并入 0010」决定撤销 |
 | 0036 | `0036-efs-source-and-cache-fallbacks.patch` | `sources.rs`、`canonical/registry.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0037 | `0037-tool-outcome-meta.patch` | `acp/server/tool_calls/conversion.rs`、`inference.rs`、`tool_approval.rs`（+2） | 灰色 | unknown | unknown | 中 | 可提：`_meta.goose.outcome` 机器可读结果；跨 `oi-kit-agent` 改动需一并提 |
 | 0038 | `0038-plugin-move-efs-fallback.patch` | `plugins/mod.rs`、`plugins/formats/gemini.rs`、`plugins/formats/open_plugins.rs` | 通用 | #14534 | unknown | 中 | 并入 0010 的 rename 回退补丁（上游无对应线程） |
 | 0039 | `0039-tool-outcome-coverage.patch` | `agents/state_machine/ops_toolcalling.rs`、`agents/state_machine/tool_hooks.rs`、`tool_approval.rs`（+1） | 灰色 | unknown | unknown | 中 | 随 0037 打包（outcome 覆盖补全，部分依赖 0006） |
 | 0040 | ~~`0040-authenticated-ready-endpoint.patch`~~（已删） | `acp/transport/mod.rs` | 已外移 | — | — | — | 2026-12-25 外移到司舵侧：就绪探测改走上游既有 `/mcp-app-proxy?secret=` 鉴权路由（v1.63.0 与 v1.64.0 均存在），原 `/ready` 路由已不存在 |
 | 0041 | `0041-secret-env-scrub.patch`（合并 0041–0042，2 个原补丁） | `agents/platform_extensions/developer/shell.rs` | 私有 | unknown | unknown | 低 | 合并 2 个私有/兼容补丁为单文件（0041、0042）；不外提：依赖 `SIDUO_SECRET_ENV_NAMES` 约定 |
- | 0043 | `0043-windows-image-path-detection.patch` | `images.rs` | 通用 | #13003 | unknown | 高 | 上游已有 #13003 讨论 Windows 图片路径；维护者倾向移除“按路径隐式上传图片”而非修复，本补丁在该方向下将失效，升级到含该变更的版本时评估删除 | 
+| 0043 | `0043-windows-image-path-detection.patch` | `images.rs` | 通用 | [#13003](https://github.com/aaif-goose/goose/issues/13003)（他方讨论，非我方提交） | unknown | 中 | 2026-12-28 归入 `model-reliability` 能力（上游 #13003 讨论非我方提交、不能记 submitted；升级到含移除隐式上传的版本时评估删除） |
 | 0044 | `0044-rustfmt-test-assertions.patch` | `plugins/mcp_servers.rs`、`sources.rs` | 通用 | unknown | unknown | 低 | 低优先：纯格式化；随相关补丁顺手提 |
 | 0045 | `0045-env-lock-tests.patch` | `acp/server/apps.rs`、`goose_apps/cache.rs`、`hints/load_hints.rs` | 通用 | unknown | unknown | 低 | 低优先：测试环境变量加锁，消除并行竞争 |
 | 0046 | `0046-logging-env-lock.patch` | `logging.rs` | 通用 | unknown | unknown | 低 | 低优先：logging 测试用临时根 + env_lock |
@@ -113,7 +113,7 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 0067 | `0067-agent-worktree-isolation.patch` | `agents/mod.rs`、`agents/services.rs`、`agents/subagent_worktree.rs`（+1） | 私有 | unknown | unknown | 低 | 不外提：子代理 worktree 隔离；临时目录前缀 `siduo-worktree-{}`，测试用 git 身份 `siduo@local` |
 | 0068 | `0068-timeout-test-command.patch` | `agents/retry.rs` | 通用 | unknown | unknown | 低 | 低优先：测试用 `ping` 替代 `timeout.exe`，修 Windows 立即退出 |
 | 0069 | `0069-skill-fork-agent.patch` | `agents/platform_extensions/summon.rs`、`agents/state_machine/ops_skills.rs` | 灰色 | unknown | unknown | 中 | 可提：技能 fork 到子代理，依赖 0053/0062 的执行语义 |
- | 0070 | `0070-project-source-containment.patch` | `sources.rs` | 通用 | #14557 | unknown | 高 | 2026-12-26 已提交上游 issue #14557（项目技能源路径逃逸，含源码定位与回归测试建议）；等 Ready 后再提 PR | 
+| 0070 | `0070-project-source-containment.patch` | `sources.rs` | 通用 | [#14557](https://github.com/aaif-goose/goose/issues/14557) | unknown | 高 | 2026-12-26 已提交上游 issue #14557（项目技能源路径逃逸，含源码定位与回归测试建议）；等 Ready 后再提 PR；2026-12-28 归维护类 upstream-candidate（已提交 issue #14557） |
 | 0071 | `0071-source-layers.patch` | `acp/server/sources.rs`、`custom_requests.rs`、`skills/mod.rs` | 灰色 | unknown | unknown | 低 | 暂缓：`include_shadowed` 层列表目前只服务我方 UI |
 | 0072 | `0072-claude-hook-exit-zero-and-plain-context.patch` | `hooks/mod.rs` | 灰色 | unknown | unknown | 中 | 拆两半：仅“exit 0 一律 Allow”是独立普适语义，可单独上游化；“纯文本 stdout 进上下文”依赖 0022 引入的 `additional_context_from_run`，两半的 diff 上下文又都基于 0009 的 `HookRun` 重构，需改写为上游形态再提 |
 | 0073 | `0073-session-suggest.patch` | `acp/server/custom_dispatch.rs`、`acp/server/manage_sessions.rs`、`custom_requests.rs` | 私有 | unknown | unknown | 低 | 不外提：会话标题/提问建议是司舵 UI 产品流程 |
@@ -121,7 +121,7 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | 0075 | `0075-tool-call-label-language.patch` | `acp/server.rs`、`acp/server/tool_calls/enrichment.rs`、`tool_call_labels.rs`（新增） | 灰色 | unknown | unknown | 中 | 可提：工具调用标签的语言选择是通用 ACP 展示能力，不绑定司舵 UI |
 | 0076 | `0076-command-policy-hardening.patch` | `permission/command_policy.rs`、`permission/command_policy_manager.rs` | 灰色 | #11399 | unknown | 高 | 与 0006 同簇（上游 #11399）；我方已实现整串全位置匹配与 `git -c` / `find -exec` 结构化检查，对应上游讨论里的复合命令与包装命令绕过风险 |；2026-12-26 已对齐 fail-closed/会话固定快照/学习规则独立文件（仅剩整串正则与分段求值未对齐）
 | 0077 | `0077-mcp-env-user-declared.patch` | `oi-kit-agent/src/mcp/stdio.rs` | 灰色 | unknown | unknown | 低 | 与 0042 同簇（secret 传递），依赖我方 secret broker 的约定 |
-| 0078 | `0078-deep-contract-handshake.patch` | `acp/server.rs` | 私有 | unknown | unknown | 低 | 不外提：`_meta.siduo.deepContract` 是司舵深度契约的握手载体，与 `ui/src/backendContract.json` 强绑定 |
+| 0078 | ~~`0078-deep-contract-handshake.patch`~~（已删） | `acp/server.rs` | 已外移（桥层） | — | — | — | 2026-12-28 下沉司舵 ACP 桥：桥转发内置 sidecar 的 `initialize` 响应时按 `ui/src/backendContract.json` 注入 `agentCapabilities._meta.siduo.deepContract`，外部后端不注入；补丁已删除 |
 | 0079 | `0079-v164-build-fixes.patch` | `agents/state_machine/tool_hooks.rs`、`oi-kit-providers/src/declarative.rs` | 灰色 | unknown | unknown | 中 | v1.64 适配缝隙：`declarative.rs` 的 retry 字段初始化依赖我方 0007（不可单独上游）；`tool_hooks.rs` 让失败调用的 `tool_output` 为空、只写 `error`，以通过 v1.64 新增测试，属普适语义，可单独评估上游化 |
 | 0080 | `0080-pending-approval-reconnect-routing.patch` | `acp/server.rs`、`acp/server/load_session.rs` | 灰色 | #11684 | unknown | 高 | 2026-12-26 真实模型 e2e 修复：旧连接 run 仍 active 时新连接 `session/load` 仍重发待审批，并把 `forward_agent_stream` 与完成通知路由到最近激活该会话的连接（桥 linger 场景重连后批准并继续）；上游 #11684 未 Ready，暂不提 PR |
 
@@ -131,9 +131,9 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 |---|---|---|
 | 通用 | 16 | 0001, 0002, 0003, 0010, 0011, 0025, 0033, 0035, 0036, 0038, 0043, 0044, 0045, 0046, 0068, 0070 |
 | 灰色 | 31 | 0004, 0006, 0007, 0009, 0012, 0013, 0026, 0029, 0030, 0034, 0037, 0039, 0047, 0048, 0049, 0050, 0053, 0055, 0057, 0063, 0065, 0066, 0069, 0071, 0072, 0074, 0075, 0076, 0077 |
-| 私有 | 6 | 0041, 0051, 0052, 0067, 0073, 0078 |
-| 已外移（不再有补丁） | 8 | 0005、0040（2026-12-25 分别由桥层丢弃 Origin、就绪探测改走上游 `/mcp-app-proxy` 替代）；0054、0056、0058、0059、0064（2026-12-25 内容型内置技能改由司舵投放，见 `skill-layers` 规格修订）；0008（2026-12-25 断线待审批改由桥层保持 sidecar 连接实现） |
-| 合计 | 53 | — |
+| 私有 | 5 | 0041, 0051, 0052, 0067, 0073 |
+| 已外移（不再有补丁） | 9 | 0005、0040（2026-12-25 分别由桥层丢弃 Origin、就绪探测改走上游 `/mcp-app-proxy` 替代）；0054、0056、0058、0059、0064（2026-12-25 内容型内置技能改由司舵投放，见 `skill-layers` 规格修订）；0008（2026-12-25 断线待审批改由桥层保持 sidecar 连接实现）；0078（2026-12-28 深度契约握手下沉桥层） |
+| 合计 | 52 | — |
 
 按回推价值：高 10（0001、0002、0003、0006、0011、0013、0043、0070、0076、0080）、中 28、低 15。
 

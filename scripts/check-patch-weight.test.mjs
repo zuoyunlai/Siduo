@@ -101,16 +101,15 @@ test('real repo: report-only stays exit 0 and REPORT_ONLY', () => {
   const run = runScript([]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /result=REPORT_ONLY/);
-  assert.match(run.stdout, /private in-process: patches=39 added=15332 removed=1064/);
+  assert.match(run.stdout, /private in-process: patches=37 added=15031 removed=1022/);
   assert.match(run.stdout, /budget \(v06, target 30%, enforced=False\)/);
 });
 
-test('real repo: -FailOnRegression fails closed on capability evidence gaps', () => {
+test('real repo: -FailOnRegression passes with capability evidence gaps cleared', () => {
   const run = runScript(['-FailOnRegression']);
-  assert.equal(run.status, 1, run.stdout + run.stderr);
-  assert.match(run.stdout, /result=FAIL/);
-  assert.match(run.stdout, /capability map error: patch 0035-command-rule-save-fallback\.patch/);
-  assert.match(run.stdout, /capability map error: patch 0043-windows-image-path-detection\.patch/);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.match(run.stdout, /result=PASS/);
+  assert.doesNotMatch(run.stdout, /capability map error/);
 });
 
 test('real repo: -Json -EnforceBudget is valid JSON with budget fields and exit 1', () => {
@@ -118,15 +117,15 @@ test('real repo: -Json -EnforceBudget is valid JSON with budget fields and exit 
   assert.equal(status, 1);
   assert.equal(json.failed, true);
   assert.equal(json.targetPercent, 30);
-  assert.equal(json.privatePatches, 39);
-  assert.equal(json.privateAdded, 15332);
-  assert.equal(json.patchesReducedPercent, 0);
-  assert.equal(json.addedReducedPercent, 0);
+  assert.equal(json.privatePatches, 37);
+  assert.equal(json.privateAdded, 15031);
+  assert.equal(json.patchesReducedPercent, 5.13);
+  assert.equal(json.addedReducedPercent, 1.96);
   assert.equal(json.budgetPassed, false);
   assert.equal(json.budgetFailures.length, 2);
   assert.equal(json.privatePatchesThreshold, 27);
   assert.equal(json.privateAddedThreshold, 10732);
-  assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 3);
+  assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 0);
 });
 
 test('frozen baseline file is never modified by enforcement runs', () => {

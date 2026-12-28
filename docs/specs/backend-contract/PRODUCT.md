@@ -55,6 +55,7 @@
 - **FR-018**（2026-12-28 修订）：e2e 必须覆盖 Host 资产与扩展入口及 session/resume：`ui/e2e/` 新增基于 mocked desktop IPC + fake-agent 的用例，覆盖 host-apps（列表/导入/导出/删除）、host-recipes（列表/保存/删除）、host-schedules（列表/保存/暂停/立即执行并确认）、host-agents（列表/新建/编辑/删除）、host-hooks（列表/添加/删除）与扩展页只读列表；`fake-agent.mjs` 支持仅声明 `sessionCapabilities.resume` 的模式并实现 `session/resume`，e2e 验证打开已有会话走 `session/resume`（无回放、保留本地视图）且 `session/load` 能力后端仍走 load。
 
 - **FR-019**（2026-12-28 修订）：`AcpConnection` 接口的会话与控制方法必须返回具体类型而不是 `unknown`：使用 SDK 已有响应类型（如 `ListSessionsResponse`、`NewSessionResponse`、`LoadSessionResponse`、`ResumeSessionResponse`、`ForkSessionResponse`、`SetSessionConfigOptionResponse`、`SetSessionModeResponse`/`DeleteSessionResponse` 等 SDK 提供者；SDK 未提供的方法可在 `ui/src/acp/connection.ts` 内定义最小响应类型）并在 `connectAcp` 实现中让 `controlRequest` 泛型返回该类型；store 与组件调用点移除不必要的 `as`/`unknown` 强转；测试 doubles 同步返回类型（不得靠放宽接口回到 unknown）。
+- **FR-020**（2026-12-28 修订）：深度契约握手必须由桥层为内置 goose 注入：桥转发内置 sidecar 的 `initialize` 响应时，按单一来源 `ui/src/backendContract.json`（`contractVersion` 与 `deepCapabilities[].id`）向 `result.agentCapabilities._meta.siduo.deepContract` 注入 `{version, capabilities}`，保留既有 `_meta`（如 `goose`）；外部后端（stdio/远程/直连）的响应不注入。内置 goose 不再用补丁声明该握手（删除 `0078-deep-contract-handshake.patch`）；`scripts/check-backend-contract.mjs` 校验桥注入以清单为单一来源。
 
 ## 验收标准
 
@@ -86,10 +87,11 @@
 - **AC-022**（FR-018）：新增 e2e 用例在 Chrome + fake-agent 下通过（或按环境限制记录未运行原因）；host 资产各入口通过 mocked IPC 完成对应 CRUD 往返并断言命令参数；扩展页只读展示授权 MCP；resume-only fake agent 下打开已有会话调用 `session/resume` 且不调用 `session/load`，`loadSession` 为 true 的默认 fake agent 仍走 `session/load`。
 
 - **AC-023**（FR-019）：`AcpConnection` 中 `listSessions`/`listAllSessions`/`searchSessions`（及可行的 setMode/deleteSession/archive/rename/steer 等）声明为具体 SDK/最小响应类型，`connection.ts` 对应实现无 `Promise<unknown>`，调用点无新增 `as never`；`npm --prefix ui run build`（tsc -b）通过、全量 UI 单测通过；剩余仍为 `unknown` 的方法（如有）在台账列出原因。
+- **AC-024**（FR-020）：桥层对内置 sidecar 的 `initialize` 响应注入 `agentCapabilities._meta.siduo.deepContract`，其 version 与 capabilities 与 `ui/src/backendContract.json` 完全一致且保留既有 `_meta.goose`；对非 initialize 响应与外部后端响应不改写；不存在 0078 补丁；UI `readDeepContract` 仍能读取该握手；`node scripts/check-backend-contract.mjs` 通过且断言桥注入来源为清单。
 
 ## 成功标准
 
-- **SC-001**：补丁台账归属覆盖率 100%（当前全部补丁 53/53 含能力 ID 或维护类别与上游状态；2026-12-25 外移与合并前为 76/76（2026-12-26 新增 0080 修复重连审批路由））。
+- **SC-001**：补丁台账归属覆盖率 100%（当前全部补丁 52/52 含能力 ID 或维护类别与上游状态（2026-12-28 批次 13 将 0078 深度契约握手下沉桥层并删除该补丁）；2026-12-25 外移与合并前为 76/76（2026-12-26 新增 0080 修复重连审批路由））。
 - **SC-002**：按 `agentInfo.name` 硬编码功能门禁的出现数 = 0（静态检查）。
 - **SC-003**：私有进程内补丁数或新增行数较 2026-12-24 基线在 v0.6 前下降 ≥30%，v0.8 前下降 ≥50%。
 - **SC-004**：外部/远程/终端后端标为「完整」的保护项数 = 0；保护矩阵与能力清单一致率 100%。

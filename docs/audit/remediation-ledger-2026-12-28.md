@@ -371,6 +371,21 @@
 - **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e（本批未改 e2e 相关，批次 11 全量 62 passed）、cargo deny、补丁重建。
 - **git 状态**：批次 12 改动（12 个已跟踪文件）在台账写入后本地提交。
 
+### 批次 13（E1 第一刀：补丁证据与能力归属收口 + 深度契约握手下沉桥层，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| E1 维护类证据错误（0035/0043） | P1 | 已修复并验证 | `patches/goose/capability-map.json`：0035 归 `command-policy`（依赖 0006 新增私有文件，上游无该文件，无法单独上游），0043 归 `model-reliability`（上游 #13003 是他方讨论、我方未提交，不能记 submitted）；`docs/goose/upstream-triage.md` 同步决策。门禁 capabilityErrors 3 → 0 |
+| E1 已提交上游候选重新归类 | P1 | 已修复并验证 | 0002（#14541）、0003（#14542）、0070（#14557）均已有我方提交的上游 issue（见 upstream-triage.md），capability-map 由 capabilityId 改为 `maintenance: upstream-candidate` + `upstreamStatus: submitted`；不计私有进程内能力预算（代码仍保留到上游吸收）。私有进程内补丁 39 → 37（含删 0078）、私有新增行 15,332 → 15,031 |
+| E1 补丁减负（真实迁移） | P1 | 已修复并验证 | 删除 `0078-deep-contract-handshake.patch`（+50）：`payload_policy.rs` 新增 `deep_contract_handshake()`（`include_str!("../../../../../ui/src/backendContract.json")` 单一来源 + OnceLock）、`inject_deep_contract_handshake()`（写 `result.agentCapabilities._meta.siduo.deepContract`，保留 `_meta.goose`）、`transform_bundled_sidecar_payload()`（先脱敏再注入）；`ServerPayloadMode::{External,BundledSidecar}`，`relay_server_frames`/`relay_server_frames_io` 单帧与分片路径都按 mode 变换，仅 `relay_sidecar` 传 BundledSidecar（stdio/远程不注入）。`scripts/check-backend-contract.mjs` 改校验桥注入来源为清单且 0078 不存在；新增 7 个 Rust 测试（payload_policy 4 + 帧级 3） |
+| E1 剩余预算差距 | P1 | 待继续（如实留红） | 冻结基线（2026-12-24：私有 39 / 15,332）不变；当前 52 补丁 / +15,543 / −1,143，私有 37 / +15,031 / −1,022（较基线 −5.13% / −1.96%，v0.6 目标 ≤27 / ≤10,732）。`-FailOnRegression` 通过（capabilityErrors 0），`-FailOnRegression -EnforceBudget` exit 1 仅预算两条（无证据错误）。剩余主要体量：hooks 簇 8 个（0009/0013/0026/0030/0063/0066/0072/0074）、workspace-trust（0052）、command-policy（0006/0076）、skill 簇、acp-extensions 簇 |
+| C4 剩余（store 抽运行时服务）/ D4 遗留 / `.ts` 旧中文 | P2/P1 | 待开始 | 同批次 12 记录，本批未改动 |
+
+- **验证（合并后实测）**：Rust 全量 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` exit 0（1129 tests：1119 passed / 10 ignored / 0 failed；`acp_bridge` 87 passed / 3 ignored）；`cargo clippy --offline --all-targets -- -D warnings` exit 0；`cargo fmt -- --check` exit 0；`scripts/check-patch-compat.ps1 -Pinned -RepoUrl G:/Siduo/.build/goose` exit 0（52/52 ok/failed 0）；`check-patch-weight.ps1 -FailOnRegression` exit 0（result=PASS，capabilityErrors 0）；`-FailOnRegression -EnforceBudget` exit 1（仅预算 2 条：37>27、15031>10732）；`node --test scripts/check-patch-weight.test.mjs` 9 passed；`check-backend-contract.mjs` `7 deep capabilities, 52 patches attributed (37 private in-process)`；`check-specs` 0 findings；`check-doc-facts` ok；complexity / model-surface --strict / i18n-visible / workspace-guards / capabilities 均通过。
+- **基线更新原因**：`scripts/patch-weight-baseline.json` 由 2026-12-26（53/+15,593/39/+15,332）刷新为 2026-12-28（52/+15,543/37/+15,031/−1,022），用于回归比较与 ADR 文档事实校验；冻结预算常量 `$FrozenBudget` 不变。
+- **未运行**：`scripts/build-goose.ps1` 重建 sidecar（删补丁后正式发布前需重建；旧二进制即使仍带 0078 也因桥按清单注入同值而不冲突）；`test-goose-patches.ps1 -Full`（本批未改补丁内容，只删 0078；Rust 桥测试已覆盖注入行为）；完整 `presubmit.ps1`（预算门仍红）；e2e（未改 ui/src；沿用批次 11 的 62 passed）。
+- **git 状态**：批次 13 改动（14 个文件含删除 0078）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

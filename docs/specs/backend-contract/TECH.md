@@ -8,8 +8,8 @@
 - 能力判定：`ui/src/backendCapabilities.ts:34` 定义 `CapabilityId`，`:103` 的 `availability()` 计算握手声明与探测结果；`ui/src/state/store.ts:2102` 按 `(backendId, generation)` 记录能力探测。
 - 桥基线：`apps/desktop/src-tauri/src/acp_bridge.rs` 承担审批路由、帧脱敏与方法级审计；`apps/desktop/src-tauri/src/bridge_policy.rs` 对审批请求附加桥策略提示。
 - 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx` 的 `protectionLines` 由 `ui/src/backendContract.json` 与当前后端握手生成三类保护态；`PROTECTION_MATRIX_KINDS` 只保留三个后端种类的显示标签。
-- 深度能力载体：`patches/goose/*.patch` 共 53 个（v1.64.0；2026-12-25 外移与按子系统合并后，含 0078 深度契约握手），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
-- 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 53 个补丁；`scripts/check-backend-contract.mjs` 校验清单、0078 握手与归属表一致并接入 presubmit。
+- 深度能力载体：`patches/goose/*.patch` 共 52 个（v1.64.0；2026-12-28 批次 13 下沉 0078 深度契约握手后，2026-12-25 外移与按子系统合并），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
+- 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 52 个补丁；`scripts/check-backend-contract.mjs` 校验清单、桥层 `initialize` 响应的 `deepContract` 注入（来源 `ui/src/backendContract.json`）与归属表一致并接入 presubmit。
 - 扩展协商（2026-12-28，FR-011）：清单每项增加 `required` 与 `sinceContract`（默认 `required:false`、`sinceContract:"1.0.0"`，不改变既有三态）；`backendContract.ts` 解析可选 `activated[]`（缺失按 `capabilities` 处理），新增 `negotiateDeepContract(handshake, requested)` 返回 `declared/activated/unsupportedRequired/rejected`，版本主版本不匹配时 `activated` 为空、required 全部列入 `unsupportedRequired`；未声明请求只忽略、绝不回退到其他能力；`deepProtectionState` 对未激活的 required 能力返回 `unavailable`；`contractSnapshot` 增加 `negotiation`；`BackendProtectionNotice` 用 i18n 文案展示缺失 required 的原因。`scripts/check-backend-contract.mjs` 校验布尔 `required` 与合法 `sinceContract`。
 - 外部口径（2026-12-28，FR-012）：Host 已管理 `.claude` 下的 hooks、技能与代理定义后，外部/终端后端的保护矩阵不再把 goose 必需能力缺失显示为「必需能力未激活」，而改用「不继承（仅内置 goose 进程内提供）」并追加外部后端原生执行与 Host 管理范围的说明；清单中 `claude-hooks`、`skill-agent-semantics` 标签与 unavailable 说明改为明确归属 goose 进程内实现，避免被读成 Claude Code 原生能力不可用。`negotiateDeepContract` 与三级状态计算不变。
 - 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
@@ -28,6 +28,11 @@
 ### 2026-12-28 批次 12（FR-019 AcpConnection 类型收紧）
 
 - `ui/src/acp/connection.ts`：`AcpConnection` 接口的会话/控制方法改用 SDK 响应类型（`ListSessionsResponse` 等）或模块内最小响应类型；`controlRequest` 调用处显式泛型；`store.ts` 与相关调用点移除多余强转；测试 doubles 同步类型。
+
+### 2026-12-28 批次 13（FR-020 深度契约握手桥层注入 / E1 证据收口）
+
+- 桥层：`payload_policy.rs` 新增内置 sidecar 握手注入——转发 `initialize` 响应时按 `ui/src/backendContract.json`（`include_str!` 单一来源）写入 `agentCapabilities._meta.siduo.deepContract = {version, capabilities}`，保留既有 `_meta`；仅 `relay_sidecar` 启用（外部后端不注入）。删除 `0078-deep-contract-handshake.patch`；`scripts/check-backend-contract.mjs` 校验桥注入来源与清单一致、无 0078 补丁。
+- 能力归属：`0035` 归 `command-policy`（依赖 0006 的私有文件，无法单独上游）；`0043` 归 `model-reliability`（上游 #13003 非我方提交，维护者倾向移除隐式图片路径）；`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue #14541/#14542/#14557）。预算口径不变（仍按私有进程内能力补丁），剩余差距如实保留。
 
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 

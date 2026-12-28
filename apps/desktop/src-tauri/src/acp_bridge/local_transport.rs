@@ -143,6 +143,7 @@ pub(crate) fn relay_sidecar(
             relay_activity,
             Some(server_pending),
             Some(server_linger),
+            ServerPayloadMode::BundledSidecar,
         );
         client_done_flag.store(true, Ordering::SeqCst);
         let _ = client_done.send(());

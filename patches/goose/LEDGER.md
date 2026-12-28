@@ -1,8 +1,8 @@
 # goose 补丁台账（2026-12-24）
 
-> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件；能力归属与私有增量预算以文末「能力归属与私有增量预算（2026-12-25）」与 `capability-map.json` 为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
+> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件。2026-12-28 批次 13（E1）：`0078` 深度契约握手改由司舵 ACP 桥从 `ui/src/backendContract.json` 注入并删除该补丁；`0035`/`0043` 归入私有能力（`command-policy`/`model-reliability`），`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue）；当前共 **52 个**补丁文件，能力归属以 `capability-map.json` 与文末「2026-12-28 批次 13（E1）」为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
 
-- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**（当前值，与下方「补丁重量」实测一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
+- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**；2026-12-28 批次 13 下沉 0078 后为 **52 个**（当前值，与 scripts/patch-weight-baseline.json 一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
 - 依据：[ADR 0008](../../docs/adr/0008-acp-bridge-security-baseline.md)、[`docs/product-strategy.md`](../../docs/product-strategy.md)、2026-12-24 审计 §7.3。
 - 分类口径：
   - **A 桥层可统一**：可在司舵 ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
@@ -20,7 +20,7 @@
 | K 技能/代理执行语义 | 0053、0057、0065、0067、0069、0070、0071 | 保留。仍用于内置 goose 后端的技能加载/来源接口、frontmatter 执行、worktree 隔离、fork 选择 agent、项目来源 containment 与来源层（shadowed）查询；claude-code 后端不经过这些补丁。 |
 | S 工作区信任 | 0052 | 保留。goose 后端仍按会话信任快照过滤项目技能/hooks/插件/MCP/agents 等；Host 原生技能命令同样复用该信任注册表，但这不替代 goose 进程内过滤。 |
 | H Claude hooks 兼容 | 0009、0013、0026、0030、0063、0066、0072、0074 | 保留。只在内置 goose 后端生效；外部 Claude Code 后端按 Claude 自身规则执行 `.claude/settings.json` 与插件 hooks。 |
-| P ACP/会话/界面适配 | 0002、0012、0029、0037、0039、0073、0075、0078 等 | 保留。它们是司舵 UI 专用的 goose ACP 扩展（结构化 diff、扩展列表、重生成、outcome、suggest、工具标题等）；与“外部 ACP 后端连接”是两回事——后者是上游 goose 桌面端/CLI 已有能力。 |
+| P ACP/会话/界面适配 | 0002、0012、0029、0037、0039、0073、0075 等 | 保留（0078 深度契约握手已于 2026-12-28 下沉桥层并删除）。它们是司舵 UI 专用的 goose ACP 扩展（结构化 diff、扩展列表、重生成、outcome、suggest、工具标题等）；与“外部 ACP 后端连接”是两回事——后者是上游 goose 桌面端/CLI 已有能力。 |
 | 其余 A/D/C/M/S 组 | 见上表 | 本轮不受影响；按原归属继续按上游化/合并治理，不因 Host 技能管理改动而删除。 |
 
 **后续清理候选（仅记录，不在本轮执行）**：
@@ -269,3 +269,12 @@
   - `acp/server/load_session.rs`：`awaiting_confirmation && already_running` 时不再跳过——对旧 run 的 cancel token 调 `resend_pending_tool_permissions`，在新连接重发待审批；旧 run 不取消、响应由共享 `submit_tool_confirmation` 解决，后续事件经最新连接下发。
   - 初版尝试「取消旧 run 再 resume」失败：取消会把待确认写成 toolResponse，pending 变空（未采用）。
 - 验收：真实模型 e2e `real_model_pending_permission_survives_bridge_reconnect` 由 131s 失败变为 14.3s 通过（重连后收到 replay、重发 `session/request_permission`、session/load 响应、应答后收到含 `REAL_E2E_OK` 的 session/update）。补丁数 52→53（+1），+15,540/-1,138 → +15,593/-1,143。
+
+## 2026-12-28 批次 13（E1 第一刀：证据分类收口 + 深度契约握手下沉桥层）
+
+- **删除 `0078-deep-contract-handshake.patch`**（+50，原 acp-extensions）：深度契约握手改由司舵 ACP 桥注入——`payload_policy.rs` 在转发内置 sidecar 的 `initialize` 响应时，按 `ui/src/backendContract.json`（`include_str!` 单一来源）写入 `agentCapabilities._meta.siduo.deepContract = {version, capabilities}` 并保留既有 `_meta`；外部后端（stdio/远程/直连）不注入。`scripts/check-backend-contract.mjs` 改为校验桥注入来源与清单一致。
+- **能力归属修正**：`0035-command-rule-save-fallback.patch`（+10）→ `command-policy`（依赖 0006 引入的私有文件，上游无该文件，不能单独上游）；`0043-windows-image-path-detection.patch`（+39）→ `model-reliability`（上游 #13003 为他方讨论、我方未提交，不能记 submitted）。两项移出维护类 `upstream-candidate` 后 capability 校验错误清零。
+- **上游候选重新归类**：`0002-acp-diff-output`（#14541）、`0003-tool-argument-repair`（#14542）、`0070-project-source-containment`（#14557）均已有我方提交的上游 issue（见 `docs/goose/upstream-triage.md`），由 capabilityId 改为 `maintenance: upstream-candidate`、`upstreamStatus: submitted`；不计私有进程内能力预算（代码仍保留直到上游吸收）。
+- **实测重量**（`check-patch-weight.ps1 -Json`）：52 个补丁 / +15,543 / −1,143；私有进程内 37 个 / +15,031 / −1,022；触达层 oi-kit 12、state_machine 15、both 5、并集 22；capabilityErrors 0。
+- **预算差距（如实保留，门禁仍 FAIL）**：v0.6 目标私有 ≤27 个 / ≤10,732 行；当前 37 个（较 39 基线下 5.13%）/ 15,031 行（较 15,332 基线下 1.96%）。剩余主要体量：hooks 兼容簇（0009/0013/0026/0030/0063/0066/0072/0074）、workspace-trust（0052）、command-policy（0006/0076）、skill-agent-semantics 簇与 acp-extensions 簇；需要后续的迁桥/上游化/删除被取代补丁继续推进，未回写冻结基线（`$FrozenBudget` 仍为 2026-12-24：39 / 15,332）。
+- 文档同步：`scripts/patch-weight-baseline.json`（2026-12-28：52/+15,543/−1,143；私有 37/+15,031/−1,022）、`docs/adr/0009-backend-contract-layers.md`、`patches/goose/README.md`（删除 0078 行）、`docs/goose/upstream-triage.md`、`docs/specs/backend-contract/{PRODUCT,TECH}.md`（FR-020/AC-024，SC-001 52/52）。

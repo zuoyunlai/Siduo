@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Gate for the backend contract layers (ADR 0009 / backend-contract):
 // 1. ui/src/backendContract.json is the single manifest (version + unique ids).
-// 2. patches/goose/0078-deep-contract-handshake.patch declares the same
-//    contract version and deep capability list to ACP clients.
+// 2. The ACP bridge injects the deep-contract handshake for the bundled
+//    sidecar's initialize response from that manifest (include_str! single
+//    source); the retired 0078 goose patch must not exist, and external
+//    backends must stay on the non-injecting transform.
 // 3. patches/goose/capability-map.json maps every patch to a manifest
 //    capability ID or a maintenance category with a valid upstream status.
 import fs from "node:fs";
@@ -15,6 +17,9 @@ const manifestPath = path.join(root, "ui", "src", "backendContract.json");
 const mapPath = path.join(root, "patches", "goose", "capability-map.json");
 const patchDir = path.join(root, "patches", "goose");
 const handshakePatch = path.join(patchDir, "0078-deep-contract-handshake.patch");
+const bridgeDir = path.join(root, "apps", "desktop", "src-tauri", "src", "acp_bridge");
+const payloadPolicyPath = path.join(bridgeDir, "payload_policy.rs");
+const localTransportPath = path.join(bridgeDir, "local_transport.rs");
 const MAINTENANCE = new Set(["test-format", "upstream-candidate", "bridge-candidate"]);
 const UPSTREAM = new Set(["not-submitted", "submitted", "accepted", "merged"]);
 // Upstream threads we can be cited by: `owner/repo#number`, e.g. `aaif-goose/goose#11399`.
@@ -63,23 +68,53 @@ export function checkBackendContract() {
   }
   const deepIds = deep.map((entry) => entry.id);
 
-  // The goose patch must declare the exact same version and capability list.
-  let patchText = "";
-  try {
-    patchText = fs.readFileSync(handshakePatch, "utf8");
-  } catch {
-    errors.push(`handshake patch missing: ${path.relative(root, handshakePatch)}`);
+  // The bridge must inject the handshake from the manifest for the bundled
+  // sidecar only; the goose patch that used to declare it is retired.
+  if (fs.existsSync(handshakePatch)) {
+    errors.push(
+      `bridge: retired handshake patch still exists: ${path.relative(root, handshakePatch)}`,
+    );
   }
-  if (patchText) {
-    const version = patchText.match(/"version":\s*"([^"]+)"/)?.[1];
-    const block = patchText.match(/"capabilities":\s*\[([\s\S]*?)\]/)?.[1] ?? "";
-    const declared = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-    if (version !== contractVersion) {
-      errors.push(`handshake patch version '${version}' != manifest '${contractVersion}'`);
+  let policyText = "";
+  try {
+    policyText = fs.readFileSync(payloadPolicyPath, "utf8");
+  } catch {
+    errors.push(`bridge: missing ${path.relative(root, payloadPolicyPath)}`);
+  }
+  if (policyText) {
+    const include = 'include_str!("../../../../../ui/src/backendContract.json")';
+    if (!policyText.includes(include)) {
+      errors.push(`bridge: payload_policy.rs must embed the manifest via ${include}`);
     }
-    if (declared.join(",") !== deepIds.join(",")) {
+    for (const field of ["contractVersion", "deepCapabilities", '"deepContract"']) {
+      if (!policyText.includes(field)) {
+        errors.push(`bridge: payload_policy.rs must derive the handshake field ${field}`);
+      }
+    }
+    if (!/Self::External\s*=>\s*transform_server_payload\(/.test(policyText)) {
+      errors.push("bridge: external backends must keep using transform_server_payload (no injection)");
+    }
+    if (
+      !/fn transform_bundled_sidecar_payload[\s\S]*?transform_server_payload\(/.test(policyText)
+    ) {
       errors.push(
-        `handshake patch capabilities [${declared.join(", ")}] != manifest [${deepIds.join(", ")}]`,
+        "bridge: bundled sidecar transform must run transform_server_payload before injecting",
+      );
+    }
+    if (!/Self::BundledSidecar\s*=>\s*transform_bundled_sidecar_payload\(/.test(policyText)) {
+      errors.push("bridge: bundled sidecar mode must use transform_bundled_sidecar_payload");
+    }
+  }
+  let transportText = "";
+  try {
+    transportText = fs.readFileSync(localTransportPath, "utf8");
+  } catch {
+    errors.push(`bridge: missing ${path.relative(root, localTransportPath)}`);
+  }
+  if (transportText) {
+    if (!transportText.includes("ServerPayloadMode::BundledSidecar")) {
+      errors.push(
+        "bridge: local_transport.rs must enable ServerPayloadMode::BundledSidecar in relay_sidecar",
       );
     }
   }

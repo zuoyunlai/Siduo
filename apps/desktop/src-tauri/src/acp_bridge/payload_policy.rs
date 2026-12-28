@@ -6,7 +6,90 @@
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
+
+/// The backend contract manifest is the single source for the deep-contract
+/// handshake the bridge advertises on behalf of the bundled goose sidecar.
+/// `include_str!` also makes Cargo track the manifest as an input: editing
+/// `ui/src/backendContract.json` rebuilds this crate.
+const BACKEND_CONTRACT_JSON: &str = include_str!("../../../../../ui/src/backendContract.json");
+
+/// Which upstream produced a server payload. Only the bundled goose sidecar
+/// gets the bridge's deep-contract handshake; external backends never do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ServerPayloadMode {
+    External,
+    BundledSidecar,
+}
+
+impl ServerPayloadMode {
+    /// Applies the mode's upstream transform. `External` is the pre-existing
+    /// redaction + policy annotation path; `BundledSidecar` runs the same
+    /// transform first and then injects the handshake into `initialize`
+    /// responses, so redaction is never bypassed.
+    pub(crate) fn transform(self, payload: &[u8]) -> Option<Vec<u8>> {
+        match self {
+            Self::External => transform_server_payload(payload),
+            Self::BundledSidecar => transform_bundled_sidecar_payload(payload),
+        }
+    }
+}
+
+/// Builds `{version, capabilities}` from the manifest once and caches it.
+fn deep_contract_handshake() -> Option<&'static Value> {
+    static HANDSHAKE: OnceLock<Option<Value>> = OnceLock::new();
+    HANDSHAKE
+        .get_or_init(|| {
+            let manifest: Value = serde_json::from_str(BACKEND_CONTRACT_JSON).ok()?;
+            let version = manifest.get("contractVersion")?.as_str()?.to_string();
+            let capabilities = manifest
+                .get("deepCapabilities")?
+                .as_array()?
+                .iter()
+                .map(|entry| entry.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect::<Option<Vec<String>>>()?;
+            if capabilities.is_empty() {
+                return None;
+            }
+            Some(json!({ "version": version, "capabilities": capabilities }))
+        })
+        .as_ref()
+}
+
+/// Writes the deep-contract handshake into an `initialize` response at
+/// `result.agentCapabilities._meta.siduo.deepContract`, preserving every other
+/// field (including `_meta.goose`). Returns `None` for anything that is not a
+/// response carrying an `agentCapabilities` object, or when the manifest could
+/// not be parsed.
+fn inject_deep_contract_handshake(payload: &[u8]) -> Option<Vec<u8>> {
+    let handshake = deep_contract_handshake()?;
+    let mut value: Value = serde_json::from_slice(payload).ok()?;
+    let capabilities = value
+        .pointer_mut("/result/agentCapabilities")?
+        .as_object_mut()?;
+    let meta = capabilities
+        .entry("_meta")
+        .or_insert_with(|| Value::Object(Default::default()))
+        .as_object_mut()?;
+    let siduo = meta
+        .entry("siduo")
+        .or_insert_with(|| Value::Object(Default::default()))
+        .as_object_mut()?;
+    siduo.insert("deepContract".to_string(), handshake.clone());
+    serde_json::to_vec(&value).ok()
+}
+
+/// Bundled-sidecar transform: run the existing redaction/policy transform first
+/// (never bypassing it), then add the deep-contract handshake to `initialize`
+/// responses. Returns `Some` only when the frame changed.
+pub(crate) fn transform_bundled_sidecar_payload(payload: &[u8]) -> Option<Vec<u8>> {
+    let redacted = transform_server_payload(payload);
+    let effective = redacted.as_deref().unwrap_or(payload);
+    if let Some(injected) = inject_deep_contract_handshake(effective) {
+        return Some(injected);
+    }
+    redacted
+}
 
 /// Records a server `session/request_permission` request whose answer has not
 /// arrived yet. The bundled-sidecar relay uses this set to decide whether a
@@ -109,5 +192,99 @@ pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     match redacted {
         std::borrow::Cow::Borrowed(_) => None,
         std::borrow::Cow::Owned(redacted) => Some(redacted.into_bytes()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn initialize_response(meta: Value) -> Vec<u8> {
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": true,
+                    "_meta": meta,
+                }
+            }
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    #[test]
+    fn bundled_sidecar_transform_injects_manifest_handshake_and_preserves_meta() {
+        let original = initialize_response(json!({
+            "goose": { "localInference": {} },
+            "other": "kept"
+        }));
+        let transformed = transform_bundled_sidecar_payload(&original).expect("initialize changed");
+        let parsed: Value = serde_json::from_slice(&transformed).unwrap();
+
+        // The manifest is the single source: exact version and capability ids.
+        let manifest: Value = serde_json::from_str(BACKEND_CONTRACT_JSON).unwrap();
+        let manifest_ids: Vec<&str> = manifest["deepCapabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(manifest_ids.len(), 7);
+        let contract = &parsed["result"]["agentCapabilities"]["_meta"]["siduo"]["deepContract"];
+        assert_eq!(contract["version"], manifest["contractVersion"]);
+        assert_eq!(contract["capabilities"], serde_json::json!(manifest_ids));
+        assert_eq!(contract["version"], "1.0.0");
+
+        // Existing _meta entries and sibling capability fields survive.
+        let meta = &parsed["result"]["agentCapabilities"]["_meta"];
+        assert_eq!(meta["goose"]["localInference"], json!({}));
+        assert_eq!(meta["other"], "kept");
+        assert_eq!(parsed["result"]["agentCapabilities"]["loadSession"], true);
+        assert_eq!(parsed["result"]["protocolVersion"], 1);
+    }
+
+    #[test]
+    fn bundled_sidecar_transform_redacts_before_injecting_handshake() {
+        let token = "ghp_1234567890abcdefghijklmnopqrstuvwxyz";
+        let original = initialize_response(json!({
+            "goose": { "note": token }
+        }));
+        let transformed = transform_bundled_sidecar_payload(&original).expect("changed");
+        let text = String::from_utf8(transformed.clone()).unwrap();
+        assert!(!text.contains(token), "redaction must still apply");
+        let parsed: Value = serde_json::from_slice(&transformed).unwrap();
+        assert!(parsed
+            .pointer("/result/agentCapabilities/_meta/siduo/deepContract/version")
+            .is_some());
+    }
+
+    #[test]
+    fn bundled_sidecar_transform_ignores_non_initialize_and_non_capability_payloads() {
+        let other = br#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#;
+        assert!(transform_bundled_sidecar_payload(other).is_none());
+        let request = br#"{"jsonrpc":"2.0","id":1,"method":"session/new","params":{}}"#;
+        assert!(transform_bundled_sidecar_payload(request).is_none());
+        let no_meta = br#"{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":"plain"}}"#;
+        assert!(transform_bundled_sidecar_payload(no_meta).is_none());
+    }
+
+    #[test]
+    fn external_transform_never_injects_the_deep_contract() {
+        let original = initialize_response(json!({ "goose": { "localInference": {} } }));
+        assert!(
+            transform_server_payload(&original).is_none(),
+            "plain initialize must stay untouched on external backends"
+        );
+        assert!(ServerPayloadMode::External.transform(&original).is_none());
+        let bundled = ServerPayloadMode::BundledSidecar
+            .transform(&original)
+            .expect("bundled sidecar injects");
+        let parsed: Value = serde_json::from_slice(&bundled).unwrap();
+        assert!(parsed
+            .pointer("/result/agentCapabilities/_meta/siduo/deepContract")
+            .is_some());
     }
 }

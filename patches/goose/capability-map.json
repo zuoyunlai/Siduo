@@ -9,16 +9,18 @@
       "upstreamIssue": "aaif-goose/goose#14540"
     },
     "0002-acp-diff-output.patch": {
-      "capabilityId": "acp-extensions",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamIssue": "aaif-goose/goose#14541"
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14541",
+      "upstreamNote": "2026-12-25 已提交上游 issue #14541（ACP 标准 Diff 输出）；等 Ready 后再提 PR。通用修复，归上游候选，不计私有进程内能力预算。"
     },
     "0003-tool-argument-repair.patch": {
-      "capabilityId": "model-reliability",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamIssue": "aaif-goose/goose#14542"
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
+      "upstreamIssue": "aaif-goose/goose#14542",
+      "upstreamNote": "2026-12-25 已提交上游 issue #14542（工具参数修复）；等 Ready 后再提 PR。通用修复，归上游候选，不计私有进程内能力预算。"
     },
     "0004-capability-fallback.patch": {
       "capabilityId": "model-reliability",
@@ -84,9 +86,10 @@
       "upstreamStatus": "not-submitted"
     },
     "0035-command-rule-save-fallback.patch": {
-      "capabilityId": null,
-      "maintenance": "upstream-candidate",
-      "upstreamStatus": "not-submitted"
+      "capabilityId": "command-policy",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "依赖 0006 新增的 command_policy_manager.rs（上游无该文件），无法单独提交上游；归命令策略能力。"
     },
     "0036-efs-source-and-cache-fallbacks.patch": {
       "capabilityId": null,
@@ -113,8 +116,8 @@
       "upstreamStatus": "not-submitted"
     },
     "0043-windows-image-path-detection.patch": {
-      "capabilityId": null,
-      "maintenance": "upstream-candidate",
+      "capabilityId": "model-reliability",
+      "maintenance": null,
       "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#13003",
       "upstreamNote": "上游 #13003 已讨论；维护者倾向移除按路径隐式上传图片（而不是修 Windows 路径），该补丁可能随升级失效"
@@ -207,11 +210,11 @@
       "upstreamStatus": "not-submitted"
     },
     "0070-project-source-containment.patch": {
-      "capabilityId": "skill-agent-semantics",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
+      "capabilityId": null,
+      "maintenance": "upstream-candidate",
+      "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14557",
-      "upstreamNote": "2026-12-26 上游 issue #14557（bug：ACP 项目技能源路径经 symlink/junction 逃逸）；等 Ready 后再提 PR"
+      "upstreamNote": "2026-12-26 已提交上游 issue #14557（bug：ACP 项目技能源路径经 symlink/junction 逃逸）；等 Ready 后再提 PR。通用修复，归上游候选，不计私有进程内能力预算。"
     },
     "0071-source-layers.patch": {
       "capabilityId": "skill-agent-semantics",
@@ -247,11 +250,6 @@
     },
     "0077-mcp-env-user-declared.patch": {
       "capabilityId": "secret-hygiene",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted"
-    },
-    "0078-deep-contract-handshake.patch": {
-      "capabilityId": "acp-extensions",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
     },

@@ -1,7 +1,7 @@
 //! WebSocket framing, handshake and NDJSON codec helpers for the ACP bridge.
 
 pub(crate) use super::payload_policy::{
-    lift_subagent_task, note_server_permission_request, transform_server_payload,
+    lift_subagent_task, note_server_permission_request, transform_server_payload, ServerPayloadMode,
 };
 use super::*;
 use rand::RngCore;
@@ -247,7 +247,9 @@ impl ServerFrameRedactor {
                         ));
                     }
                     if fin {
-                        if let Some(redacted) = transform_server_payload(payload) {
+                        // External upstreams (remote/stdio) never get the
+                        // bundled-sidecar deep-contract injection.
+                        if let Some(redacted) = ServerPayloadMode::External.transform(payload) {
                             let mut encoded = Vec::with_capacity(redacted.len() + 10);
                             write_server_text_frame(&mut encoded, &redacted)?;
                             out.push(encoded);
@@ -527,6 +529,7 @@ pub(crate) fn relay_server_frames(
     activity: Arc<Mutex<Instant>>,
     pending_permissions: Option<Arc<Mutex<HashSet<String>>>>,
     linger: Option<Arc<AtomicBool>>,
+    mode: ServerPayloadMode,
 ) -> io::Result<()> {
     relay_server_frames_io(
         &mut reader,
@@ -534,6 +537,7 @@ pub(crate) fn relay_server_frames(
         activity.as_ref(),
         pending_permissions.as_deref(),
         linger.as_deref(),
+        mode,
     )
 }
 
@@ -548,6 +552,7 @@ fn relay_server_frames_io<R: Read, W: Write>(
     activity: &Mutex<Instant>,
     pending_permissions: Option<&Mutex<HashSet<String>>>,
     linger: Option<&AtomicBool>,
+    mode: ServerPayloadMode,
 ) -> io::Result<()> {
     const MAX_FRAME: u64 = 64 * 1024 * 1024;
     let mut fragmented = None;
@@ -591,7 +596,7 @@ fn relay_server_frames_io<R: Read, W: Write>(
                 if fin {
                     let mut payload = vec![0u8; payload_len as usize];
                     reader.read_exact(&mut payload)?;
-                    let redacted = transform_server_payload(&payload);
+                    let redacted = mode.transform(&payload);
                     relay_complete_text(
                         &payload,
                         redacted,
@@ -617,7 +622,7 @@ fn relay_server_frames_io<R: Read, W: Write>(
                     if fin {
                         fragmented = None;
                         let complete = std::mem::take(&mut text);
-                        let redacted = transform_server_payload(&complete);
+                        let redacted = mode.transform(&complete);
                         relay_complete_text(
                             &complete,
                             redacted,
@@ -1201,11 +1206,101 @@ mod tests {
         pending: Option<&Mutex<HashSet<String>>>,
         linger: Option<&AtomicBool>,
     ) -> (Vec<u8>, io::Result<()>) {
+        run_relay_with_mode(input, pending, linger, ServerPayloadMode::External)
+    }
+
+    fn run_relay_with_mode(
+        input: Vec<u8>,
+        pending: Option<&Mutex<HashSet<String>>>,
+        linger: Option<&AtomicBool>,
+        mode: ServerPayloadMode,
+    ) -> (Vec<u8>, io::Result<()>) {
         let mut reader = Cursor::new(input);
         let writer = Mutex::new(Vec::new());
         let activity = Mutex::new(Instant::now());
-        let result = relay_server_frames_io(&mut reader, &writer, &activity, pending, linger);
+        let result = relay_server_frames_io(&mut reader, &writer, &activity, pending, linger, mode);
         (writer.into_inner().expect("writer lock"), result)
+    }
+
+    fn initialize_response() -> String {
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "_meta": {
+                        "goose": { "localInference": {} },
+                        "other": "kept"
+                    }
+                }
+            }
+        })
+        .to_string()
+    }
+
+    fn assert_injected(frame: &(u8, bool, Vec<u8>)) {
+        assert_eq!(frame.0, 0x1);
+        assert!(frame.1);
+        let parsed: serde_json::Value = serde_json::from_slice(&frame.2).unwrap();
+        let meta = &parsed["result"]["agentCapabilities"]["_meta"];
+        assert_eq!(meta["siduo"]["deepContract"]["version"], "1.0.0");
+        assert_eq!(
+            meta["siduo"]["deepContract"]["capabilities"],
+            serde_json::json!([
+                "workspace-trust",
+                "command-policy",
+                "secret-hygiene",
+                "claude-hooks",
+                "skill-agent-semantics",
+                "acp-extensions",
+                "model-reliability",
+            ])
+        );
+        assert_eq!(meta["goose"]["localInference"], serde_json::json!({}));
+        assert_eq!(meta["other"], "kept");
+    }
+
+    #[test]
+    fn bundled_sidecar_relay_injects_initialize_handshake_on_single_frame() {
+        let message = initialize_response();
+        let input = server_frame(0x1, true, message.as_bytes());
+        let (output, result) =
+            run_relay_with_mode(input.clone(), None, None, ServerPayloadMode::BundledSidecar);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let frames = decode_server_frames(&output);
+        assert_eq!(frames.len(), 1);
+        assert_injected(&frames[0]);
+
+        // The same frame through the external mode is passed through untouched.
+        let (output, result) = run_relay_with_mode(input, None, None, ServerPayloadMode::External);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(output, server_frame(0x1, true, message.as_bytes()));
+    }
+
+    #[test]
+    fn bundled_sidecar_relay_injects_initialize_handshake_after_reassembly() {
+        let message = initialize_response();
+        let bytes = message.as_bytes();
+        let split = bytes.len() / 2;
+        let mut input = server_frame(0x1, false, &bytes[..split]);
+        input.extend_from_slice(&server_frame(0x0, true, &bytes[split..]));
+        let (output, result) =
+            run_relay_with_mode(input, None, None, ServerPayloadMode::BundledSidecar);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        let frames = decode_server_frames(&output);
+        assert_eq!(frames.len(), 1);
+        assert_injected(&frames[0]);
+    }
+
+    #[test]
+    fn bundled_sidecar_relay_leaves_non_initialize_responses_unchanged() {
+        let message = r#"{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1"}}"#;
+        let input = server_frame(0x1, true, message.as_bytes());
+        let (output, result) =
+            run_relay_with_mode(input.clone(), None, None, ServerPayloadMode::BundledSidecar);
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(output, input);
     }
 
     fn assert_no_token_in_payloads(frames: &[(u8, bool, Vec<u8>)]) {

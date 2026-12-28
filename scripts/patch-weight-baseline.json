@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
-  "date": "2026-12-26",
-  "patches": 53,
-  "added": 15593,
+  "date": "2026-12-28",
+  "patches": 52,
+  "added": 15543,
   "removed": 1143,
   "oiKitPatches": 12,
   "stateMachinePatches": 15,
   "bothPatches": 5,
   "internalUnion": 22,
   "top5Added": 8656,
-  "top5SharePercent": 55.5,
+  "top5SharePercent": 55.7,
   "budgetReductionPercent": 30,
   "internalPatchFiles": [
     "0003-tool-argument-repair.patch",
@@ -35,7 +35,7 @@
     "0077-mcp-env-user-declared.patch",
     "0079-v164-build-fixes.patch"
   ],
-  "privateInProcessPatches": 39,
-  "privateInProcessAdded": 15332,
-  "privateInProcessRemoved": 1064
+  "privateInProcessPatches": 37,
+  "privateInProcessAdded": 15031,
+  "privateInProcessRemoved": 1022
 }

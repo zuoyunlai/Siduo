@@ -9,9 +9,9 @@
 重构后的子目录 hints 链路适配（`hint_files_for_tool_call_with_snapshot`），其余
 补丁顺序应用通过；2026-12-26 基线由 v1.63.0 升至 v1.64.0：11 个补丁按 v1.64.0 上下文重生成，新增 `0079-v164-build-fixes.patch`（补 v1.64.0 新增的 `DeclarativeProviderConfig` 初始化字段），52/52 顺序应用通过；所有补丁文件统一为 LF（CRLF 补丁在 LF 检出上会被 `git apply` 拒绝）。
 
-补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 53 个补丁）。
+补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 52 个补丁）。
 
-2026-12-25 减负（一）：新增 `0078-deep-contract-handshake.patch`，并外移 `0005-acp-tauri-origin.patch` 与
+2026-12-25 减负（一）：曾新增 `0078-deep-contract-handshake.patch`（2026-12-28 批次 13 已下沉桥层并删除：桥在转发内置 sidecar 的 `initialize` 响应时按 `ui/src/backendContract.json` 注入 `agentCapabilities._meta.siduo.deepContract`，外部后端不注入），并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。
 就绪探测现走上游既有的鉴权路由 `/mcp-app-proxy?secret=<token>`；WebView 的 `Origin` 由司舵桥在转发到
 内置 sidecar 时丢弃，不再需要 goose 的 Tauri-origin 白名单。
@@ -86,7 +86,6 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0075 | 工具调用生成标题跟随客户端界面语言（`toolCallLabelLanguage`） |
 | 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
-| 0078 | `initialize` 握手在 `agentCapabilities._meta.siduo.deepContract` 声明深度契约版本与能力清单（与 `ui/src/backendContract.json` 同步） |
 | 0079 | v1.64.0 构建修复：`DeclarativeProviderConfig` 初始化字段与 `tool_response` 错误表示 |
 | 0080 | 重连待审批路由：桥 linger 期间旧 run 仍 active 时把待审批重发到最新连接并路由后续事件 |
 
@@ -172,7 +171,7 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 2. 在 `.build/goose` 中修改代码；
 3. 生成只含本次改动的 diff（对当前补丁链基线做差，不要把之前 77 个补丁一起导出）并保存为 `patches/goose/000N-name.patch`；
 4. 在 `patches/goose/capability-map.json` 登记该补丁的 `capabilityId` 或维护类别（`test-format` / `upstream-candidate` / `bridge-candidate`）与 `upstreamStatus`；
-5. 在干净 tag 上验证脚本可重复应用；若新增/调整深度能力，同步 `ui/src/backendContract.json` 与 `0078-deep-contract-handshake.patch` 的版本与清单；
+5. 在干净 tag 上验证脚本可重复应用；若新增/调整深度能力，只需同步 `ui/src/backendContract.json`（桥层转发内置 sidecar 的 `initialize` 响应时从该清单 include 注入 `deepContract`，不再有补丁）；
 6. 提交补丁文件，不要提交 `.build/goose`。
 
 补丁必须保持上游 Apache-2.0 许可与版权声明；不要引入与发行版品牌相关的内容。校验：`npm run check:backend-contract` 与 `scripts/check-patch-weight.ps1 -FailOnRegression`。
