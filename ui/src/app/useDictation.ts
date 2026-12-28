@@ -7,6 +7,7 @@ import {
 } from "react";
 import { startDictation, type DictationRecorder } from "../dictation";
 import { errorMessage } from "../errors";
+import { translate } from "../i18n";
 import { useAppStore } from "../state/store";
 import { scopedSessionKey } from "../sessionKeys";
 
@@ -77,7 +78,7 @@ export function useDictation(
       setDictation({
         recording: false,
         busy: false,
-        message: "请先选择会话",
+        message: translate("请先选择会话"),
       });
       return;
     }

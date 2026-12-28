@@ -43,6 +43,7 @@
 - **FR-010**（2026-12-28 修订）：长会话 Markdown 必须按块缓存：`MarkdownMessage` 将稳定文本按顶层 Markdown 块切分（空白分隔，但不切进围栏代码块，不拆开连续列表/表格/引用块；`splitStableMarkdown` 的 `stable` 已保证完整块），每个块用 `React.memo` 独立渲染/解析；流式追加导致稳定文本变长时，已存在且文本未变的块不得重新渲染/重新解析（DOM 节点保持复用），仅新块或尾部 `tail` 重新解析；块切分与整体 `ReactMarkdown` 渲染结果在语义/DOM 结构上等价（段落、标题、列表、表格、引用、围栏代码块含空行）。
 
 - **FR-011**（2026-12-28 修订）：核心运行时必须从 `store.ts` 闭包抽成可独立测试的服务类：`ui/src/state/runtime/` 提供 `ConnectionPool`（按后端连接池与拨号/初始化重试，`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/丢弃与 flusher）、`TurnRuntime`（`activeRunBySession`/`promptGenerations`/`runningSessions`/`pendingSteerMessages`/`failedSessions` 与回合代际、运行投影）、`SessionLoader`（会话列表加载、打开中登记、重放捕获集合）与 `ReconnectController`（重连定时/尝试/重启/中断标记与作用域）；`store.ts` 的 `createState` 通过这四个服务实例化并持有运行时状态，不再自行定义对应 Map/定时器/epoch 变量；行为与对外 store API 不变（不引入事件总线，不改变现有消息时序/状态投影）。
+- **NFR-005**（2026-12-29 修订）：长会话聊天列表必须有可复跑的渲染性能基线，且流式更新不得让无关组件重渲染：`ChatPane` 在最后一条助手消息文本增长（生成新的 `items` 数组、旧 item 引用保持不变）时，仅最后一条 `MessageBubble` 重渲染，`ToolCallCard` 与旧消息的 `MessageBubble` 不重渲染，旧消息的 Markdown 块不重新解析；`Composer` 在草稿、历史、最后用户消息、流式状态等 props 未变时不因 `items` 流式增长而重渲染，相关 props 变化时必须正常更新。全量列表窗口虚拟化暂缓，触发条件与复评方案记录在 `docs/evaluation/long-session-baseline-2026-12-29.md`；重型性能基准不进入默认测试集，需单独运行。
 ## 验收标准
 
 - **AC-001**（FR-001）：在工作区 A 创建会话后切换到工作区 B，当前会话清空且列表按 B 重新拉取；生成中切换无效。
@@ -61,6 +62,7 @@
 - **AC-014**（FR-010）：块切分单测：追加新块后既有块字符串不变（前缀稳定）；围栏代码块内空行不切分、连续列表/表格/引用不拆散；对含标题/段落/列表/表格/引用/围栏代码块的夹具，块级渲染与整体渲染 HTML 等价（或语义结构断言一致）；重渲染追加一个块时既有块的 DOM 节点引用保持不变（未被重新渲染），新块出现。
 
 - **AC-015**（FR-011）：四个运行时服务各有单测覆盖关键状态转移（连接池复用与代际丢弃、重试预算、回合代际过期/运行集合同步、会话加载 epoch 失效与会话打开登记、重连取消/中断标记/作用域代际）；`store.ts` 不再声明 `connections`/`connectingByBackend`/`reconnectTimer`/`promptGenerations` 等运行时闭包状态；UI 全量单测与 build 通过，既有 store 行为测试不改断言。
+- **AC-016**（NFR-005）：`npm --prefix ui run test:perf` 在 N=200/1000/2000 夹具上断言：流式 20 次更新每次仅重新解析 1 个 Markdown 块且仅最后一条气泡渲染、工具卡 0 次渲染、旧消息 DOM 节点复用；追加新助手消息仅解析新消息的块。默认测试集 `ui/src/components/ChatPane.renderCount.test.tsx` 断言流式更新与追加助手消息不重渲染 Composer 与旧气泡、追加用户消息时 Composer 正常重渲染一次；真实测量数字与虚拟化决定见 `docs/evaluation/long-session-baseline-2026-12-29.md`。
 ## 成功标准
 
 - **SC-001**：M1 端到端用例至少 2 条（diff 可见、工作区栏显示目录名）通过。

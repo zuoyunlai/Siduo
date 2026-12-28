@@ -1,3 +1,4 @@
+import { translate } from "./i18n";
 import { parse as parseYamlText } from "yaml";
 
 export type WorkflowStepType = "prompt" | "command" | "gate";
@@ -42,15 +43,15 @@ function validate(
   source: string,
 ): WorkflowDefinition {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${source} 必须是对象`);
+    throw new Error(translate("{source} 必须是对象", { source }));
   }
   const record = value as Record<string, unknown>;
   const id = typeof record.id === "string" ? record.id.trim() : "";
   const title = typeof record.title === "string" ? record.title.trim() : "";
-  if (!id) throw new Error(`${source} 缺少 id`);
-  if (!title) throw new Error(`${source} 缺少 title`);
+  if (!id) throw new Error(translate("{source} 缺少 id", { source }));
+  if (!title) throw new Error(translate("{source} 缺少 title", { source }));
   if (!Array.isArray(record.steps) || record.steps.length === 0) {
-    throw new Error(`${source} 至少需要一个步骤`);
+    throw new Error(translate("{source} 至少需要一个步骤", { source }));
   }
 
   const inputs: Record<string, string> = {};
@@ -65,18 +66,29 @@ function validate(
   const steps: WorkflowStep[] = [];
   for (const [index, rawStep] of record.steps.entries()) {
     if (!rawStep || typeof rawStep !== "object" || Array.isArray(rawStep)) {
-      throw new Error(`步骤 ${index + 1} 必须是对象`);
+      throw new Error(
+        translate("步骤 {index} 必须是对象", { index: index + 1 }),
+      );
     }
     const step = rawStep as Record<string, unknown>;
     const stepId = typeof step.id === "string" ? step.id.trim() : "";
     const type = step.type;
     const text = typeof step.text === "string" ? step.text : "";
-    if (!stepId) throw new Error(`步骤 ${index + 1} 缺少 id`);
-    if (seen.has(stepId)) throw new Error(`步骤 id 重复：${stepId}`);
+    if (!stepId)
+      throw new Error(
+        translate("步骤 {index} 缺少 id", { index: index + 1 }),
+      );
+    if (seen.has(stepId))
+      throw new Error(translate("步骤 id 重复：{stepId}", { stepId }));
     if (!STEP_TYPES.includes(type as WorkflowStepType)) {
-      throw new Error(`步骤 ${stepId} 的 type 必须是 prompt、command 或 gate`);
+      throw new Error(
+        translate("步骤 {stepId} 的 type 必须是 prompt、command 或 gate", {
+          stepId,
+        }),
+      );
     }
-    if (!text.trim()) throw new Error(`步骤 ${stepId} 缺少 text`);
+    if (!text.trim())
+      throw new Error(translate("步骤 {stepId} 缺少 text", { stepId }));
     seen.add(stepId);
     steps.push({
       id: stepId,
@@ -98,10 +110,14 @@ function validate(
 
 function parseJson(text: string): WorkflowDefinition {
   try {
-    return validate(JSON.parse(text), "工作流 JSON");
+    return validate(JSON.parse(text), translate("工作流 JSON"));
   } catch (error) {
     if (error instanceof SyntaxError) {
-      throw new Error(`工作流 JSON 不是合法 JSON：${error.message}`);
+      throw new Error(
+        translate("工作流 JSON 不是合法 JSON：{message}", {
+          message: error.message,
+        }),
+      );
     }
     throw error;
   }
@@ -109,10 +125,12 @@ function parseJson(text: string): WorkflowDefinition {
 
 function parseYaml(text: string): WorkflowDefinition {
   try {
-    return validate(parseYamlText(text), "工作流 YAML");
+    return validate(parseYamlText(text), translate("工作流 YAML"));
   } catch (error) {
     if (error instanceof Error) {
-      throw new Error(`工作流 YAML 不合法：${error.message}`);
+      throw new Error(
+        translate("工作流 YAML 不合法：{message}", { message: error.message }),
+      );
     }
     throw error;
   }
@@ -120,10 +138,10 @@ function parseYaml(text: string): WorkflowDefinition {
 
 export function parseWorkflow(text: string): WorkflowDefinition {
   const trimmed = text.trim();
-  if (!trimmed) throw new Error("工作流内容不能为空");
+  if (!trimmed) throw new Error(translate("工作流内容不能为空"));
   if (trimmed.startsWith("{")) return parseJson(trimmed);
   if (trimmed.startsWith("[")) {
-    throw new Error("工作流必须是对象，不能是数组");
+    throw new Error(translate("工作流必须是对象，不能是数组"));
   }
   return parseYaml(trimmed);
 }
@@ -160,7 +178,9 @@ export function startRun(
     (key) => !(inputs[key] ?? "").trim(),
   );
   if (missing.length > 0) {
-    throw new Error(`缺少输入：${missing.join("、")}`);
+    throw new Error(
+      translate("缺少输入：{inputs}", { inputs: missing.join("、") }),
+    );
   }
   const timestamp = now();
   return {
@@ -198,16 +218,16 @@ export function advanceRun(
   output?: string,
 ): WorkflowRun {
   if (run.status !== "running") {
-    throw new Error("只有运行中的工作流可以前进");
+    throw new Error(translate("只有运行中的工作流可以前进"));
   }
   const step = workflow.steps[run.stepIndex];
-  if (!step) throw new Error("工作流没有当前步骤");
+  if (!step) throw new Error(translate("工作流没有当前步骤"));
   if (step.type === "gate") {
     if (decision === "reject") {
       return { ...run, status: "cancelled", updatedAt: now() };
     }
     if (decision !== "approve") {
-      throw new Error("gate 步骤需要 approve 或 reject");
+      throw new Error(translate("gate 步骤需要 approve 或 reject"));
     }
   }
   const outputs = { ...run.outputs };

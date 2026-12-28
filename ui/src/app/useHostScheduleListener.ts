@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { errorMessage } from "../errors";
+import { translate } from "../i18n";
 import { logError } from "../log";
 import {
   confirmHostScheduleRun,
@@ -23,7 +24,11 @@ async function confirmRun(plan: HostSchedule & { claimId: string }): Promise<voi
     if (!confirmed) {
       logError(
         "host-schedule",
-        new Error(`计划 “${plan.name}” 的认领已失效，本次执行未记账`),
+        new Error(
+          translate("计划 “{name}” 的认领已失效，本次执行未记账", {
+            name: plan.name,
+          }),
+        ),
       );
     }
   } catch (error) {
@@ -37,7 +42,11 @@ async function releaseRun(plan: HostSchedule & { claimId: string }): Promise<voi
     if (!released) {
       logError(
         "host-schedule",
-        new Error(`计划 “${plan.name}” 的认领已失效，无法释放`),
+        new Error(
+          translate("计划 “{name}” 的认领已失效，无法释放", {
+            name: plan.name,
+          }),
+        ),
       );
     }
   } catch (error) {

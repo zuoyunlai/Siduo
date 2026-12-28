@@ -9,6 +9,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest",
+    "test:perf": "vitest run --mode perf src/components/ChatPane.perf.test.tsx",
     "test:e2e": "playwright test",
     "test:sidecar-contract": "node scripts/sidecar-contract.mjs"
   },

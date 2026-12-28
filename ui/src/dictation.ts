@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 export interface DictationDeps {
   getUserMedia?: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   createRecorder?: (stream: MediaStream, mimeType: string) => MediaRecorder;
@@ -38,7 +40,7 @@ function defaultGetUserMedia(
 ): Promise<MediaStream> {
   const media = globalThis.navigator?.mediaDevices;
   if (!media?.getUserMedia) {
-    return Promise.reject(new Error("当前环境不支持麦克风"));
+    return Promise.reject(new Error(translate("当前环境不支持麦克风")));
   }
   return media.getUserMedia(constraints);
 }
@@ -52,7 +54,7 @@ function encodeAudio(chunks: Blob[], mimeType: string): Promise<string> {
       resolve(result.includes(",") ? result.split(",")[1] : result);
     };
     reader.onerror = () =>
-      reject(reader.error ?? new Error("无法读取录音数据"));
+      reject(reader.error ?? new Error(translate("无法读取录音数据")));
     reader.readAsDataURL(blob);
   });
 }

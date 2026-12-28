@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 export interface ScheduledJob {
   id: string;
   source: string;
@@ -98,7 +100,7 @@ export function scheduleRecipe(input: CreateScheduleInput) {
   return {
     version: "1.0.0",
     title: input.id,
-    description: "由司舵创建的定时任务",
+    description: translate("由司舵创建的定时任务"),
     prompt: input.prompt,
   };
 }

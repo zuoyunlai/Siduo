@@ -1,5 +1,6 @@
 import type { ComponentType } from "react";
 import type { FeatureId } from "../features";
+import { translate } from "../i18n";
 import "./disabled";
 import { extensionRegistry, type Extension } from "./registry";
 
@@ -48,26 +49,40 @@ registerRightPanelMode({
   id: "core.files",
   point: RIGHT_PANEL_MODE_POINT,
   priority: 40,
-  value: { id: "files", label: "文件" },
+  value: {
+    id: "files",
+    get label() { return translate("文件"); },
+  },
 });
 
 registerRightPanelMode({
   id: "core.content",
   point: RIGHT_PANEL_MODE_POINT,
   priority: 30,
-  value: { id: "content", label: "内容" },
+  value: {
+    id: "content",
+    get label() { return translate("内容"); },
+  },
 });
 
 registerRightPanelMode({
   id: "core.symbols",
   point: RIGHT_PANEL_MODE_POINT,
   priority: 20,
-  value: { id: "symbols", label: "符号", feature: "SymbolIndex" },
+  value: {
+    id: "symbols",
+    get label() { return translate("符号"); },
+    feature: "SymbolIndex",
+  },
 });
 
 registerRightPanelMode({
   id: "core.preview",
   point: RIGHT_PANEL_MODE_POINT,
   priority: 10,
-  value: { id: "preview", label: "预览", feature: "Preview" },
+  value: {
+    id: "preview",
+    get label() { return translate("预览"); },
+    feature: "Preview",
+  },
 });

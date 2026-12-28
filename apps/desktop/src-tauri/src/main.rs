@@ -361,6 +361,7 @@ fn main() {
             mcp_registry::mcp_registry_diagnose,
             mcp_registry::mcp_grant_set,
             mcp_registry::mcp_grant_clear,
+            mcp_registry::mcp_pending_cleanup_retry,
             mcp_registry::mcp_secret_set,
             mcp_registry::mcp_secret_clear,
             mcp_registry::mcp_secret_present,

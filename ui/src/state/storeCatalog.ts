@@ -7,6 +7,7 @@ import type {
 } from "../acp/connection";
 import type { CapabilityId } from "../backendCapabilities";
 import { errorMessage } from "../errors";
+import { translate } from "../i18n";
 import {
   createNativeSkill,
   deleteNativeSkill,
@@ -179,7 +180,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async listSchedules() {
       const conn = await ensureConnection();
       if (!conn.listSchedules) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       return gooseAction("schedules", "定时计划", () => conn.listSchedules!());
     },
@@ -187,7 +188,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async createSchedule(input) {
       const conn = await ensureConnection();
       if (!conn.createSchedule) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       await gooseAction("schedules", "定时计划", () =>
         conn.createSchedule!(input),
@@ -197,7 +198,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async updateSchedule(id, cron) {
       const conn = await ensureConnection();
       if (!conn.updateSchedule) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       await gooseAction("schedules", "定时计划", () =>
         conn.updateSchedule!(id, cron),
@@ -207,7 +208,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async deleteSchedule(id) {
       const conn = await ensureConnection();
       if (!conn.deleteSchedule) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       await gooseAction("schedules", "定时计划", () =>
         conn.deleteSchedule!(id),
@@ -217,7 +218,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async pauseSchedule(id) {
       const conn = await ensureConnection();
       if (!conn.pauseSchedule) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       await gooseAction("schedules", "定时计划", () => conn.pauseSchedule!(id));
     },
@@ -225,7 +226,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async unpauseSchedule(id) {
       const conn = await ensureConnection();
       if (!conn.unpauseSchedule) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       await gooseAction("schedules", "定时计划", () =>
         conn.unpauseSchedule!(id),
@@ -235,7 +236,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async runScheduleNow(id) {
       const conn = await ensureConnection();
       if (!conn.runScheduleNow) {
-        throw new Error("当前后端不支持定时计划");
+        throw new Error(translate("当前后端不支持定时计划"));
       }
       return gooseAction("schedules", "定时计划", () =>
         conn.runScheduleNow!(id),
@@ -276,7 +277,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.listRecipes) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       return gooseAction("recipes", "配方", () => conn.listRecipes!());
     },
@@ -289,7 +290,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.saveRecipe) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       const saved = await gooseAction("recipes", "配方", () =>
         conn.saveRecipe!(recipe, id),
@@ -300,7 +301,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async decodeRecipe(deeplink) {
       const conn = await ensureConnection();
       if (!conn.decodeRecipe) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       return gooseAction("recipes", "配方", () =>
         conn.decodeRecipe!(deeplink),
@@ -313,7 +314,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.parseRecipe) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       return gooseAction("recipes", "配方", () => conn.parseRecipe!(content));
     },
@@ -321,7 +322,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async encodeRecipe(recipe) {
       const conn = await ensureConnection();
       if (!conn.encodeRecipe) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       return gooseAction("recipes", "配方", () => conn.encodeRecipe!(recipe));
     },
@@ -332,7 +333,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.recipeToYaml) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       return gooseAction("recipes", "配方", () => conn.recipeToYaml!(recipe));
     },
@@ -342,11 +343,11 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
         await ensureRecipesMigration();
         const deleted = await deleteHostRecipe(id);
         if (deleted) return;
-        throw new Error(`配方 “${id}” 不存在`);
+        throw new Error(translate("配方 “{id}” 不存在", { id }));
       }
       const conn = await ensureConnection();
       if (!conn.deleteRecipe) {
-        throw new Error("当前后端不支持配方");
+        throw new Error(translate("当前后端不支持配方"));
       }
       await gooseAction("recipes", "配方", () => conn.deleteRecipe!(id));
     },
@@ -354,7 +355,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async listExtensions() {
       const conn = await ensureConnection();
       if (!conn.listExtensions) {
-        throw new Error("当前后端不支持扩展管理");
+        throw new Error(translate("当前后端不支持扩展管理"));
       }
       return gooseAction("extensions", "扩展管理", () => conn.listExtensions!());
     },
@@ -362,7 +363,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async setExtensionEnabled(configKey, enabled) {
       const conn = await ensureConnection();
       if (!conn.setExtensionEnabled) {
-        throw new Error("当前后端不支持扩展管理");
+        throw new Error(translate("当前后端不支持扩展管理"));
       }
       await gooseAction("extensions", "扩展管理", () =>
         conn.setExtensionEnabled!(configKey, enabled),
@@ -372,7 +373,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async addExtension(extension, enabled) {
       const conn = await ensureConnection();
       if (!conn.addExtension) {
-        throw new Error("当前后端不支持扩展管理");
+        throw new Error(translate("当前后端不支持扩展管理"));
       }
       await gooseAction("extensions", "扩展管理", () =>
         conn.addExtension!(extension, enabled),
@@ -382,7 +383,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
     async removeExtension(configKey) {
       const conn = await ensureConnection();
       if (!conn.removeExtension) {
-        throw new Error("当前后端不支持扩展管理");
+        throw new Error(translate("当前后端不支持扩展管理"));
       }
       await gooseAction("extensions", "扩展管理", () =>
         conn.removeExtension!(configKey),
@@ -405,7 +406,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.listSkills) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       return gooseAction("skills", "技能", () =>
         conn.listSkills!(workspace),
@@ -431,7 +432,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
         if (conn.listSkills) {
           return conn.listSkills(workspace);
         }
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       });
     },
 
@@ -443,7 +444,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.createSkill) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       await gooseAction("skills", "技能", () => conn.createSkill!(input, workspace));
     },
@@ -457,7 +458,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.updateSkill) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       await gooseAction("skills", "技能", () => conn.updateSkill!(entry, input));
     },
@@ -471,7 +472,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.deleteSkill) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       await gooseAction("skills", "技能", () => conn.deleteSkill!(entry));
     },
@@ -483,7 +484,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.exportSkill) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       return gooseAction("skills", "技能", () => conn.exportSkill!(entry));
     },
@@ -495,7 +496,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.importSkill) {
-        throw new Error("当前后端不支持技能");
+        throw new Error(translate("当前后端不支持技能"));
       }
       const imported = await gooseAction("skills", "技能", () =>
         conn.importSkill!(data, workspace, global),
@@ -524,7 +525,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.listApps) {
-        throw new Error("当前后端不支持应用");
+        throw new Error(translate("当前后端不支持应用"));
       }
       return gooseAction("apps", "应用", () => conn.listApps!());
     },
@@ -537,7 +538,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       }
       const conn = await ensureConnection();
       if (!conn.importApp) {
-        throw new Error("当前后端不支持应用");
+        throw new Error(translate("当前后端不支持应用"));
       }
       const result = await gooseAction("apps", "应用", () =>
         conn.importApp!(html),
@@ -550,11 +551,11 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
         await ensureAppsMigration();
         const html = await exportNativeApp(name);
         if (html !== null) return html;
-        throw new Error(`应用 “${name}” 不存在`);
+        throw new Error(translate("应用 “{name}” 不存在", { name }));
       }
       const conn = await ensureConnection();
       if (!conn.exportApp) {
-        throw new Error("当前后端不支持应用");
+        throw new Error(translate("当前后端不支持应用"));
       }
       return gooseAction("apps", "应用", () => conn.exportApp!(name));
     },
@@ -564,11 +565,11 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
         await ensureAppsMigration();
         const deleted = await deleteNativeApp(name);
         if (deleted) return;
-        throw new Error(`应用 “${name}” 不存在`);
+        throw new Error(translate("应用 “{name}” 不存在", { name }));
       }
       const conn = await ensureConnection();
       if (!conn.deleteApp) {
-        throw new Error("当前后端不支持应用");
+        throw new Error(translate("当前后端不支持应用"));
       }
       await gooseAction("apps", "应用", () => conn.deleteApp!(name));
     },
@@ -654,7 +655,7 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
           return true;
         });
         if (!applied) return;
-        set({ notice: "工具权限已更新" });
+        set({ notice: translate("工具权限已更新") });
       } catch (error) {
         set({ error: errorMessage(error) });
       }

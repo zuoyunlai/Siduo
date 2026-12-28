@@ -6,13 +6,13 @@ export interface MessageEstimate {
   tokens: number;
 }
 
-const KIND_LABELS: Record<string, string> = {
-  user: "用户消息",
-  assistant: "助手消息",
-  tool: "工具调用",
-  thought: "思考",
-  error: "错误",
-};
+const KIND_LABELS = new Map<string, string>([
+  ["user", "用户消息"],
+  ["assistant", "助手消息"],
+  ["tool", "工具调用"],
+  ["thought", "思考"],
+  ["error", "错误"],
+]);
 
 const MAX_ESTIMATES = 50;
 
@@ -28,7 +28,7 @@ export function estimateMessages(
     if (!text.trim()) continue;
     index += 1;
     estimates.push({
-      label: `${index}. ${translate(KIND_LABELS[item.kind] ?? item.kind)}`,
+      label: `${index}. ${translate(KIND_LABELS.get(item.kind) ?? item.kind)}`,
       tokens: Math.ceil(text.length / 4),
     });
   }

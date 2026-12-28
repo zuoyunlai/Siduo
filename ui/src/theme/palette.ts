@@ -1,4 +1,5 @@
 import { createVersionedStorage } from "../settings/schema";
+import { translate } from "../i18n";
 
 export type PaletteId = "ink" | "amber" | "forest" | "indigo";
 
@@ -15,25 +16,25 @@ export interface PaletteDefinition {
 export const PALETTES: PaletteDefinition[] = [
   {
     id: "ink",
-    label: "墨白",
+    get label() { return translate("墨白"); },
     light: ["#fafafa", "#18181b"],
     dark: ["#0c0d10", "#f5f5f6"],
   },
   {
     id: "amber",
-    label: "琥珀",
+    get label() { return translate("琥珀"); },
     light: ["#fdfbf7", "#a9683e"],
     dark: ["#1a1613", "#d8a77d"],
   },
   {
     id: "forest",
-    label: "苔绿",
+    get label() { return translate("苔绿"); },
     light: ["#f9fbf7", "#4f7a42"],
     dark: ["#131b16", "#9ac4a3"],
   },
   {
     id: "indigo",
-    label: "靛蓝",
+    get label() { return translate("靛蓝"); },
     light: ["#f8fafc", "#3f66a3"],
     dark: ["#121924", "#8fb3e0"],
   },

@@ -8,6 +8,7 @@ import {
   type TranscriptItem,
 } from "../acp/transcript";
 import { localizeEngineNotice } from "../engineNotices";
+import { translate } from "../i18n";
 import { publishLocalEvent } from "../localEvents";
 import { parseOAuthUrl } from "../mcpAuth";
 import { transcriptArchiveContent, writeTranscriptArchive } from "../transcripts";
@@ -698,7 +699,7 @@ export function registerConnectionNotifications(
               {
                 kind: "notice",
                 id: uniqueId("notice"),
-                text: "上下文已压缩",
+                text: translate("上下文已压缩"),
               },
             ],
           }),

@@ -1,3 +1,4 @@
+import { translate } from "./i18n";
 import { missingToolNames } from "./toolCoverage";
 
 export interface SkillEntry {
@@ -82,13 +83,13 @@ export function lintSkill(
     issues.push({
       level: "error",
       field: "name",
-      message: "技能名称不能为空",
+      message: translate("技能名称不能为空"),
     });
   } else if (!/^[A-Za-z0-9-]+$/.test(name)) {
     issues.push({
       level: "warning",
       field: "name",
-      message: "技能名称建议只使用字母、数字和连字符",
+      message: translate("技能名称建议只使用字母、数字和连字符"),
     });
   }
 
@@ -96,27 +97,27 @@ export function lintSkill(
     issues.push({
       level: "warning",
       field: "description",
-      message: "建议填写描述，模型靠描述判断何时加载",
+      message: translate("建议填写描述，模型靠描述判断何时加载"),
     });
   } else {
     if (description.length > 1024) {
       issues.push({
         level: "warning",
         field: "description",
-        message: "描述过长，建议控制在 1024 字符以内",
+        message: translate("描述过长，建议控制在 1024 字符以内"),
       });
     }
     if (WORKFLOW_WORDS.test(description)) {
       issues.push({
         level: "warning",
         field: "description",
-        message: "描述只写何时使用，不要总结流程",
+        message: translate("描述只写何时使用，不要总结流程"),
       });
     } else if (!TRIGGER_PREFIX.test(description)) {
       issues.push({
         level: "warning",
         field: "description",
-        message: "描述建议以“当…时使用”开头，写清触发条件",
+        message: translate("描述建议以“当…时使用”开头，写清触发条件"),
       });
     }
   }
@@ -125,28 +126,32 @@ export function lintSkill(
     issues.push({
       level: "error",
       field: "content",
-      message: "技能内容不能为空",
+      message: translate("技能内容不能为空"),
     });
   } else {
     if (content.split("\n").length > 300) {
       issues.push({
         level: "warning",
         field: "content",
-        message: "技能内容较长，建议拆分到支持文件",
+        message: translate("技能内容较长，建议拆分到支持文件"),
       });
     }
     if (TOOL_NAMES.test(content)) {
       issues.push({
         level: "warning",
         field: "content",
-        message: "技能正文建议描述动作而不是具体工具名，便于跨后端复用",
+        message: translate(
+          "技能正文建议描述动作而不是具体工具名，便于跨后端复用",
+        ),
       });
     }
     if (hasChangelogHeading(content)) {
       issues.push({
         level: "warning",
         field: "content",
-        message: "正文疑似包含更新日志，建议移到 CHANGELOG，避免持续占用上下文",
+        message: translate(
+          "正文疑似包含更新日志，建议移到 CHANGELOG，避免持续占用上下文",
+        ),
       });
     }
   }
@@ -186,7 +191,7 @@ export function skillHealth(
       issues.push({
         skill: entry.name,
         level: "warning",
-        message: "工具不可用：{names}",
+        message: translate("工具不可用：{names}"),
         params: { names: missing.join("、") },
       });
     }

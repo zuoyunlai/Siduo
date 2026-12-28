@@ -2686,6 +2686,121 @@ const EN: Record<string, string> = {
     "Some images were omitted due to the export size limit.",
   "会话较大，导出已截断；完整内容请使用 Markdown 或 JSON 导出。":
     "The session is large and the export was truncated; use Markdown or JSON export for the full content.",
+  "(未选择)": "(not selected)",
+  "SSH 远程": "SSH remote",
+  "[本节已截断]": "[Section truncated]",
+  "[选区已截断]": "[Selection truncated]",
+  "catalog 必须是对象": "Catalog must be an object",
+  "catalog 条目 {index} 必须是对象": "Catalog entry {index} must be an object",
+  "catalog 条目 {index} 缺少 name、title 或 url":
+    "Catalog entry {index} is missing name, title or url",
+  "catalog 条目 {name} 的 url 必须是 http/https":
+    "Catalog entry {name} url must be http/https",
+  "catalog 至少需要一个集合包": "The catalog needs at least one bundle",
+  "catalog 超过 4 MB": "Catalog exceeds 4 MB",
+  "gate 步骤需要 approve 或 reject": "A gate step requires approve or reject",
+  "{source} 必须是对象": "{source} must be an object",
+  "{source} 缺少 id": "{source} is missing id",
+  "{source} 缺少 title": "{source} is missing title",
+  "{source} 至少需要一个步骤": "{source} needs at least one step",
+  "不存在": "Not found",
+  "不支持的 catalog 版本：{version}":
+    "Unsupported catalog version: {version}",
+  "不支持的集合包版本：{version}": "Unsupported bundle version: {version}",
+  "不能通过连接池停止活动后端":
+    "The active backend cannot be stopped through the connection pool",
+  "协作模板阶段与后端不匹配":
+    "Collaboration template stages do not match the selected backends",
+  "协作：{name}": "Collaboration: {name}",
+  "只有运行中的工作流可以前进": "Only a running workflow can advance",
+  "只读连接无法启动协作模板":
+    "A read-only connection cannot start a collaboration template",
+  "后端已切换，连接已取消": "The backend changed; the connection was cancelled",
+  "工作流 JSON": "Workflow JSON",
+  "工作流 JSON 不是合法 JSON：{message}":
+    "Workflow JSON is invalid JSON: {message}",
+  "工作流 YAML": "Workflow YAML",
+  "工作流 YAML 不合法：{message}": "Workflow YAML is invalid: {message}",
+  "工作流内容不能为空": "Workflow source cannot be empty",
+  "工作流必须是对象，不能是数组":
+    "A workflow must be an object, not an array",
+  "工作流没有当前步骤": "The workflow has no current step",
+  "已有协作模板正在运行": "A collaboration template is already running",
+  "应用 “{name}” 不存在": "App “{name}” does not exist",
+  "当前后端不支持{label}": "Unsupported by the current backend: {label}",
+  "当前后端不支持删除会话":
+    "This backend does not support deleting sessions",
+  "当前后端不支持定时计划": "This backend does not support schedules",
+  "当前后端不支持导出会话":
+    "This backend does not support exporting sessions",
+  "当前后端不支持应用": "This backend does not support apps",
+  "当前后端不支持归档会话":
+    "This backend does not support archiving sessions",
+  "当前后端不支持恢复会话":
+    "This backend does not support restoring sessions",
+  "当前后端不支持扩展管理":
+    "This backend does not support extension management",
+  "当前后端不支持技能": "This backend does not support skills",
+  "当前后端不支持移动会话": "This backend does not support moving sessions",
+  "当前后端不支持诊断": "This backend does not support diagnostics",
+  "当前后端不支持语音输入":
+    "This backend does not support voice input",
+  "当前后端不支持配方": "This backend does not support recipes",
+  "当前后端不支持重命名会话":
+    "This backend does not support renaming sessions",
+  "当前环境不支持协作模板":
+    "Collaboration templates are not available in this environment",
+  "当前环境不支持麦克风":
+    "The microphone is not available in this environment",
+  "当前聊天模型不接受音频输入；请切换到支持音频的模型":
+    "The active chat model does not accept audio input; switch to a model that supports audio",
+  "技能条目 {name} 缺少 data": "Skill item {name} is missing data",
+  "技能锁有 {count} 处变更": "The skill lock has {count} change(s)",
+  "无法读取录音数据": "Could not read the recording data",
+  "条目 {index} 必须是对象": "Item {index} must be an object",
+  "条目 {index} 缺少 name 或 hash":
+    "Item {index} is missing name or hash",
+  "条目 {name} 的 kind 必须是 skill 或 recipe":
+    "Item {name} kind must be skill or recipe",
+  "条目 {name} 的哈希不匹配，集合包可能已被修改":
+    "Hash mismatch for item {name}; the bundle may have been modified",
+  "步骤 id 重复：{stepId}": "Duplicate step id: {stepId}",
+  "步骤 {index} 必须是对象": "Step {index} must be an object",
+  "步骤 {index} 缺少 id": "Step {index} is missing id",
+  "步骤 {stepId} 的 type 必须是 prompt、command 或 gate":
+    "Step {stepId} type must be prompt, command or gate",
+  "步骤 {stepId} 缺少 text": "Step {stepId} is missing text",
+  "没有可用的会话": "No session available",
+  "由司舵创建的定时任务": "Scheduled task created by Siduo",
+  "缺少输入：{inputs}": "Missing inputs: {inputs}",
+  "至少选择一个后端": "Select at least one backend",
+  "计划 “{name}” 的工作区与当前工作区不同，请切换到该工作区后执行":
+    "Schedule “{name}” belongs to a different workspace; switch to that workspace and run it",
+  "计划 “{name}” 的认领已失效，无法释放":
+    "The claim for schedule “{name}” expired and could not be released",
+  "计划 “{name}” 的认领已失效，本次执行未记账":
+    "The claim for schedule “{name}” expired; this run was not recorded",
+  "请先在 设置 → 聊天 中填写语音识别 API Key":
+    "Enter the speech recognition API Key in Settings → Chat first",
+  "远程后端暂不支持协作模板":
+    "Collaboration templates are not supported on remote backends",
+  "远程工作区暂不支持协作模板":
+    "Collaboration templates are not supported in a remote workspace",
+  "连接已断开": "Disconnected",
+  "连接已断开，正在重连…": "Disconnected; reconnecting…",
+  "配方 “{id}” 不存在": "Recipe “{id}” does not exist",
+  "配方条目 {name} 缺少 recipe": "Recipe item {name} is missing recipe",
+  "阶段 {role} 的后端 {backend} 不可用：{reason}":
+    "The backend for stage {role} ({backend}) is unavailable: {reason}",
+  "阶段会话未创建": "The stage session was not created",
+  "集合包必须是对象": "Bundle must be an object",
+  "集合包缺少 name 或 title": "Bundle is missing name or title",
+  "集合包至少需要一个条目": "A bundle needs at least one item",
+  "集合包超过 4 MB": "Bundle exceeds 4 MB",
+  "移动会话": "Move chat",
+  "恢复会话": "Restore chat",
+  "导出会话": "Export chat",
+  "重试上一条": "Retry last prompt",
 };
 
 /**

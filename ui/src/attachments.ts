@@ -1,4 +1,5 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
+import { translate } from "./i18n";
 
 export interface PromptAttachment {
   id: string;
@@ -44,7 +45,8 @@ function readAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
-    reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+    reader.onerror = () =>
+      reject(reader.error ?? new Error(translate("读取文件失败")));
     reader.readAsDataURL(file);
   });
 }
@@ -52,7 +54,7 @@ function readAsDataUrl(file: File): Promise<string> {
 export async function fileToAttachment(file: File): Promise<PromptAttachment> {
   if (IMAGE_TYPES.has(file.type)) {
     if (file.size > MAX_IMAGE_BYTES) {
-      throw new Error("图片不能超过 5 MB");
+      throw new Error(translate("图片不能超过 5 MB"));
     }
     return {
       id: nextId(),
@@ -66,7 +68,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
 
   if (file.type.startsWith("text/") || TEXT_EXTENSION.test(file.name)) {
     if (file.size > MAX_TEXT_BYTES) {
-      throw new Error("文本文件不能超过 512 KB");
+      throw new Error(translate("文本文件不能超过 512 KB"));
     }
     return {
       id: nextId(),
@@ -78,7 +80,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
     };
   }
 
-  throw new Error("仅支持图片和文本文件");
+  throw new Error(translate("仅支持图片和文本文件"));
 }
 
 export function attachmentUri(name: string): string {

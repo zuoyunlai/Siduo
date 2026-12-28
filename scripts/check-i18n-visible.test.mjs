@@ -303,7 +303,8 @@ test("the real repository passes the visible Chinese check", () => {
   assert.equal(result.tsxHits.length, 0);
   assert.equal(result.findings.length, 0);
   assert.equal(result.baselinedOccurrences, scan.tsHits.length);
-  assert.ok(result.baselineEntries > 0);
+  assert.equal(scan.tsHits.length, 0);
+  assert.equal(result.baselineEntries, 0);
 });
 
 test("buildBaselineEntries is sorted and preserves counts", () => {

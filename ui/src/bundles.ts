@@ -1,3 +1,4 @@
+import { translate } from "./i18n";
 import type { RecipeDefinition } from "./recipes";
 import { recipeHash } from "./recipeSources";
 
@@ -106,37 +107,52 @@ function object(value: unknown): Record<string, unknown> | null {
 
 export function parseBundle(text: string): BundleManifest {
   if (text.length > MAX_BUNDLE_BYTES) {
-    throw new Error("集合包超过 4 MB");
+    throw new Error(translate("集合包超过 4 MB"));
   }
   const parsed: unknown = JSON.parse(text);
   const record = object(parsed);
-  if (!record) throw new Error("集合包必须是对象");
+  if (!record) throw new Error(translate("集合包必须是对象"));
   if (record.version !== BUNDLE_VERSION) {
-    throw new Error(`不支持的集合包版本：${String(record.version)}`);
+    throw new Error(
+      translate("不支持的集合包版本：{version}", {
+        version: String(record.version),
+      }),
+    );
   }
   const name = typeof record.name === "string" ? record.name.trim() : "";
   const title = typeof record.title === "string" ? record.title.trim() : "";
-  if (!name || !title) throw new Error("集合包缺少 name 或 title");
+  if (!name || !title) throw new Error(translate("集合包缺少 name 或 title"));
   if (!Array.isArray(record.items) || record.items.length === 0) {
-    throw new Error("集合包至少需要一个条目");
+    throw new Error(translate("集合包至少需要一个条目"));
   }
 
   const items: BundleItem[] = [];
   for (const [index, raw] of record.items.entries()) {
     const item = object(raw);
-    if (!item) throw new Error(`条目 ${index + 1} 必须是对象`);
+    if (!item)
+      throw new Error(
+        translate("条目 {index} 必须是对象", { index: index + 1 }),
+      );
     const kind = item.kind;
     const itemName = typeof item.name === "string" ? item.name : "";
     const hash = typeof item.hash === "string" ? item.hash : "";
-    if (!itemName || !hash) throw new Error(`条目 ${index + 1} 缺少 name 或 hash`);
+    if (!itemName || !hash)
+      throw new Error(
+        translate("条目 {index} 缺少 name 或 hash", { index: index + 1 }),
+      );
     if (kind === "skill") {
       if (typeof item.data !== "string" || !item.data) {
-        throw new Error(`技能条目 ${itemName} 缺少 data`);
+        throw new Error(
+          translate("技能条目 {name} 缺少 data", { name: itemName }),
+        );
       }
       items.push({ kind: "skill", name: itemName, hash, data: item.data });
     } else if (kind === "recipe") {
       const recipe = object(item.recipe);
-      if (!recipe) throw new Error(`配方条目 ${itemName} 缺少 recipe`);
+      if (!recipe)
+        throw new Error(
+          translate("配方条目 {name} 缺少 recipe", { name: itemName }),
+        );
       items.push({
         kind: "recipe",
         name: itemName,
@@ -144,7 +160,11 @@ export function parseBundle(text: string): BundleManifest {
         recipe: recipe as unknown as RecipeDefinition,
       });
     } else {
-      throw new Error(`条目 ${itemName} 的 kind 必须是 skill 或 recipe`);
+      throw new Error(
+        translate("条目 {name} 的 kind 必须是 skill 或 recipe", {
+          name: itemName,
+        }),
+      );
     }
   }
 
@@ -169,36 +189,53 @@ export async function verifyBundle(bundle: BundleManifest): Promise<void> {
         ? await bundlePayloadHash(item.data)
         : await recipeHash(item.recipe);
     if (hash !== item.hash) {
-      throw new Error(`条目 ${item.name} 的哈希不匹配，集合包可能已被修改`);
+      throw new Error(
+        translate("条目 {name} 的哈希不匹配，集合包可能已被修改", {
+          name: item.name,
+        }),
+      );
     }
   }
 }
 
 export function parseCatalog(text: string): CatalogManifest {
   if (text.length > MAX_BUNDLE_BYTES) {
-    throw new Error("catalog 超过 4 MB");
+    throw new Error(translate("catalog 超过 4 MB"));
   }
   const parsed: unknown = JSON.parse(text);
   const record = object(parsed);
-  if (!record) throw new Error("catalog 必须是对象");
+  if (!record) throw new Error(translate("catalog 必须是对象"));
   if (record.version !== CATALOG_VERSION) {
-    throw new Error(`不支持的 catalog 版本：${String(record.version)}`);
+    throw new Error(
+      translate("不支持的 catalog 版本：{version}", {
+        version: String(record.version),
+      }),
+    );
   }
   if (!Array.isArray(record.bundles) || record.bundles.length === 0) {
-    throw new Error("catalog 至少需要一个集合包");
+    throw new Error(translate("catalog 至少需要一个集合包"));
   }
   const bundles: CatalogBundle[] = [];
   for (const [index, raw] of record.bundles.entries()) {
     const entry = object(raw);
-    if (!entry) throw new Error(`catalog 条目 ${index + 1} 必须是对象`);
+    if (!entry)
+      throw new Error(
+        translate("catalog 条目 {index} 必须是对象", { index: index + 1 }),
+      );
     const name = typeof entry.name === "string" ? entry.name.trim() : "";
     const title = typeof entry.title === "string" ? entry.title.trim() : "";
     const url = typeof entry.url === "string" ? entry.url.trim() : "";
     if (!name || !title || !url) {
-      throw new Error(`catalog 条目 ${index + 1} 缺少 name、title 或 url`);
+      throw new Error(
+        translate("catalog 条目 {index} 缺少 name、title 或 url", {
+          index: index + 1,
+        }),
+      );
     }
     if (!/^https?:\/\//i.test(url)) {
-      throw new Error(`catalog 条目 ${name} 的 url 必须是 http/https`);
+      throw new Error(
+        translate("catalog 条目 {name} 的 url 必须是 http/https", { name }),
+      );
     }
     bundles.push({
       name,

@@ -184,6 +184,7 @@
     "allow-mcp-registry-diagnose",
     "allow-mcp-grant-set",
     "allow-mcp-grant-clear",
+    "allow-mcp-pending-cleanup-retry",
     "allow-mcp-secret-set",
     "allow-mcp-secret-clear",
     "allow-mcp-secret-present",

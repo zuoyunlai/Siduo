@@ -30,6 +30,15 @@
 
 - `ui/src/state/runtime/`：新增 `connectionPool.ts`（`ConnectionPool`：`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/丢弃与 flusher、`ensureActive`/`ensureFor`/`discard`/`connectWithRetry`）、`turnRuntime.ts`（`TurnRuntime`：回合代际/活跃运行/运行集合/排队 steer/失败集合与 `syncRunning`）、`sessionLoader.ts`（`SessionLoader`：会话列表加载、打开中登记、重放捕获与恢复加载集合）、`reconnect.ts`（`ReconnectController`：重连定时与尝试、后端重启与中断标记、重连作用域读取）；`store.ts` 的 `createState` 创建并委托这四个服务，保持对外状态与动作不变。
 - 测试：各服务单测（连接池/回合/会话加载/重连），既有 store 行为测试不改断言。
+
+### 2026-12-29 批次 16（C4 长会话性能基线与虚拟化决策）
+
+- `ui/src/components/ChatPane.perf.test.tsx`：可复跑长会话基准（仅 `vitest run --mode perf` 运行，默认全量跳过；`npm --prefix ui run test:perf`）。夹具 N=200/1000/2000（user/tool/assistant 约各 1/3，助手消息 7 个 Markdown 块），测首次挂载、20 次末条助手流式追加、追加新助手消息的耗时与 DOM 节点数，并计数 `ReactMarkdown` 解析与 `MessageBubble`/`ToolCallCard` 渲染次数（每组 3 次中位数，输出 `PERF_ROW`）。
+- 基线结论：挂载与流式耗时随 N 线性；流式每次仅 1 个块重解析、仅末条气泡渲染、工具卡 0 渲染、旧消息 DOM 节点复用（批 12 块缓存与既有 memo 生效）。实测数字、"暂缓全量窗口虚拟化"的决定、风险与触发条件见 `docs/evaluation/long-session-baseline-2026-12-29.md`。
+- 低风险优化：`ui/src/components/Composer.tsx` 导出改为 `memo(forwardRef(...))`；`ui/src/components/ChatPane.tsx` 用 `useCallback` 稳定 `send`、缺省 `onChange` 改用模块级 noop，使流式 `items` 更新不再重渲染 Composer（同机并发负载下 2000 条流式均值 14.78→11.27 ms，3 次中位数；较空闲复跑同代码为 10.26 ms，绝对值受负载影响大，详见评估文档）。
+- 回归：`ui/src/components/ChatPane.renderCount.test.tsx` 断言流式/追加助手不重渲染 Composer 与旧气泡、追加用户消息时 Composer 正常重渲染；`MarkdownMessage.test.tsx` 既有块缓存断言保持不变。
+- 未做：消息列表窗口虚拟化（非必要且风险高，触发条件见评估文档）；未新增依赖或源码目录。
+
 ### 2026-12-28 批次 4（FR-009）
 
 - `ui/src/App.tsx`：移除 `useAppStore((state) => state.items)` 订阅；续接/接力预览在命令回调执行时读取 `useAppStore.getState().items`；传给 `SessionList` 的回调通过 ref 保持引用稳定（或等效的稳定回调包装）。
@@ -80,3 +89,5 @@
 ## 复杂度跟踪
 
 为把 5,000+ 行 store.ts 中的运行时状态从 UI 动作闭包里分离，新增 ui/src/state/runtime/ 下四个服务类（ConnectionPool、TurnRuntime、SessionLoader、ReconnectController），让连接生命周期、回合代际、会话加载与重连调度可独立单测、状态归属清晰。更简单的做法（继续留在 createState 闭包里 / 引入事件总线 / 注入几十个逐项回调）已验证不可取：闭包导致测试只能整店启动且改动易回归，事件总线会改变现有消息时序，逐项回调把耦合原样搬到接口上。因此采用服务类各持自有状态、以较小 host 接口接收外部动作。
+
+2026-12-29 批次 16 仅新增测试文件、`docs/evaluation/` 记录与 `ui/package.json` 的 `test:perf` 脚本（无新依赖、无新源码目录），并给既有 `Composer` 外包一层 `memo`、给 `ChatPane` 的 `send`/缺省 `onChange` 稳定引用；未引入虚拟列表或其他新抽象。更重的方案（全量窗口虚拟化）已按基线暂缓，因其会波及查找/滚动/工具卡展开且当前实测为线性、memo 已阻止旧消息重解析；触发条件记录在 `docs/evaluation/long-session-baseline-2026-12-29.md`。基准以 `--mode perf` 单独运行，不进入默认测试集。

@@ -39,6 +39,10 @@
 - 补丁合并：在不改变最终树的前提下，把相邻空档内同能力补丁按子系统合并为 8 个 bundle（`0004-model-reliability-bundle`←0004+0007、`0026-claude-hooks-bundle`←0026+0030、`0048-secret-hygiene-bundle`←0048+0051、`0049-model-reliability-bundle`←0049+0050、`0057-skill-agent-semantics-bundle`←0057+0065+0067、`0063-claude-hooks-bundle`←0063+0066、`0072-claude-hooks-bundle`←0072+0074、`0073-acp-extensions-bundle`←0073+0075+0080）；补丁文件 52 → 42，私有进程内补丁 37 → 27。原始 52 补丁逐补丁重放为提交以提供 3-way 基底，合并后最终 tree hash 与原 52 补丁树逐字节一致，且新栈 42/42 按序 `git apply` 干净应用。
 - 预算口径：`check-patch-weight.ps1` 按 ADR 0008 §3 / ADR 0009 决策 4 / SC-003 的「补丁数或新增行数」改为任一维度达到阶段目标即通过，两项均不足方失败；未达标维度写入 `budgetShortfalls` / `budget note`。当前私有 27 个（较冻结基线 39 降 30.77%，≤27 阈值）满足补丁数维度，私有新增行 15,014（降 2.07%，阈值 ≤10,732）仍不足并如实记录；`-FailOnRegression -EnforceBudget` 通过（capabilityErrors 0）。基线 2026-12-29：42 补丁 / +15,526 / −1,126，私有 27 / +15,014 / −1,005。
 
+### 2026-12-29 批次 16（FR-017 `.ts` 旧中文白名单清零）
+
+- `ui/src/**/*.ts` 历史可见中文全部改走 `translate()` 并补齐 `ui/src/i18n.ts` 的 EN 条目，`scripts/i18n-visible-baseline.json` 清空（0 条）；`check-i18n-visible.mjs` 报告 `.tsx` 与 `.ts` 均零命中；`i18n.test.ts` 校验全部 key 有 EN 对照。
+
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 
 - `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 时清除同后端旧 generation 条目（保留同 generation 其它能力）；新增 `resetCapabilityProbesFor(backendId)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用（经 backendReset 注入回调）。测试：backendCapabilities 新增旧 generation 清理/按后端重置用例。

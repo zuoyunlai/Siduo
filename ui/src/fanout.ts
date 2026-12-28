@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 export interface FanoutBackend {
   backendId: string;
   name: string;
@@ -53,11 +55,11 @@ export function planFanout(request: FanoutRequest): FanoutPlan {
     unique.push(backend);
   }
   if (unique.length === 0) {
-    throw new Error("至少选择一个后端");
+    throw new Error(translate("至少选择一个后端"));
   }
   const workspace = trimWorkspace(request.workspace.trim());
   if (!workspace) {
-    throw new Error("请先选择工作区");
+    throw new Error(translate("请先选择工作区"));
   }
   const fanoutId = safeSegment(request.fanoutId ?? `f${Date.now()}`);
   const shared = request.sharedWorkspace === true;

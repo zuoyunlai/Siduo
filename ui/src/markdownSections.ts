@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 export const MAX_SECTION_CHARS = 64 * 1024;
 
 export interface MarkdownSection {
@@ -145,7 +147,7 @@ export function sectionContext(
   }
   return {
     name,
-    text: `${section.text.slice(0, limit)}\n\n[本节已截断]`,
+    text: `${section.text.slice(0, limit)}\n\n${translate("[本节已截断]")}`,
     truncated: true,
   };
 }

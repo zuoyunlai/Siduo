@@ -1,6 +1,7 @@
 import type { RequestPermissionResponse } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
 import { errorMessage } from "../errors";
+import { translate } from "../i18n";
 import { uniqueId } from "./storeHelpers";
 import { clearRetainedUpdates } from "./protocolUpdateRetention";
 import type { AppState, GetState, SetState } from "./store";
@@ -101,7 +102,7 @@ export function createSideChatActions({
               sessionId: "",
               items: [],
               status: "error",
-              error: "当前后端不支持分叉会话",
+              error: translate("当前后端不支持分叉会话"),
               permission: null,
             },
           });

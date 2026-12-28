@@ -847,7 +847,7 @@ function createState(
         .cancel(sessionId)
         .catch((error) => logError("cancel-after-inactivity", error));
       rejectInactivity(
-        new Error("后端超过 10 分钟没有响应，已请求停止"),
+        new Error(translate("后端超过 10 分钟没有响应，已请求停止")),
       );
     }, PROMPT_WATCHDOG_INTERVAL_MS);
     try {
@@ -1066,11 +1066,11 @@ function createState(
   }> {
     if (!isTauri()) return { status: "skipped" };
     if (backendScope() !== BUNDLED_BACKEND_ID) {
-      set({ notice: "配置已更新；将在下次使用 goose（内置）时生效" });
+      set({ notice: translate("配置已更新；将在下次使用 goose（内置）时生效") });
       return { status: "skipped" };
     }
     if (providerReloadBusy()) {
-      set({ notice: "配置已更新；当前回合或审批结束后自动重连生效" });
+      set({ notice: translate("配置已更新；当前回合或审批结束后自动重连生效") });
       if (providerReloadTimer === null) {
         const tick = () => {
           providerReloadTimer = null;
@@ -1643,7 +1643,7 @@ function createState(
       activeDisconnected && get().status === "streaming";
     if (wasStreaming) {
       publishLocalEvent("error", null, {
-        message: "连接已断开",
+        message: translate("连接已断开"),
         reconnecting: true,
       });
       set((state) => ({
@@ -1652,12 +1652,12 @@ function createState(
           {
             kind: "error",
             id: uniqueId("error"),
-            text: "连接已断开，正在重连…",
+            text: translate("连接已断开，正在重连…"),
           },
         ],
       }));
     }
-    rejectClosed(new Error("连接已断开，请重连"));
+    rejectClosed(new Error(translate("连接已断开，请重连")));
     if (activeDisconnected) {
       if (wasStreaming) reconnect.markInterrupted();
       reconnect.schedule();
@@ -1866,13 +1866,17 @@ function createState(
     call: () => Promise<T>,
   ): Promise<T> {
     if (family && backendAvailability(family) === "off") {
-      throw new Error(`当前后端不支持${label}`);
+      throw new Error(
+        translate("当前后端不支持{label}", { label: translate(label) }),
+      );
     }
     const target = capabilityIdentity();
     const result = await safeRequest(call);
     if (!result.supported) {
       if (family) recordCapabilityProbeFor(family, false, target);
-      throw new Error(`当前后端不支持${label}`);
+      throw new Error(
+        translate("当前后端不支持{label}", { label: translate(label) }),
+      );
     }
     if (family) recordCapabilityProbeFor(family, true, target);
     return result.result;
@@ -1940,10 +1944,10 @@ function createState(
         sessionId = get().currentId;
         conn = await ensureConnection();
       }
-      if (!sessionId) throw new Error("没有可用的会话");
+      if (!sessionId) throw new Error(translate("没有可用的会话"));
       if (get().currentId !== sessionId) {
         if (get().workspace !== startWorkspace) {
-          set({ notice: "工作区已切换，消息未发送" });
+          set({ notice: translate("工作区已切换，消息未发送") });
           return;
         }
         enqueueMessage(sessionId, text, attachments);
@@ -2156,20 +2160,20 @@ function createState(
     backendIds: string[];
     isolation: CollaborationIsolation;
   }): Promise<{ run: CollaborationRun; error?: string }> {
-    if (!isTauri()) throw new Error("当前环境不支持协作模板");
-    if (get().readOnly) throw new Error("只读连接无法启动协作模板");
-    if (collaborationRunning) throw new Error("已有协作模板正在运行");
+    if (!isTauri()) throw new Error(translate("当前环境不支持协作模板"));
+    if (get().readOnly) throw new Error(translate("只读连接无法启动协作模板"));
+    if (collaborationRunning) throw new Error(translate("已有协作模板正在运行"));
     const baseWorkspace = get().workspace;
-    if (!baseWorkspace) throw new Error("请先选择工作区");
+    if (!baseWorkspace) throw new Error(translate("请先选择工作区"));
     if (get().workspaceScope !== "local") {
-      throw new Error("远程工作区暂不支持协作模板");
+      throw new Error(translate("远程工作区暂不支持协作模板"));
     }
-    if (!input.task.trim()) throw new Error("请输入协作任务");
+    if (!input.task.trim()) throw new Error(translate("请输入协作任务"));
     if (
       input.template.stages.length === 0 ||
       input.template.stages.length !== input.backendIds.length
     ) {
-      throw new Error("协作模板阶段与后端不匹配");
+      throw new Error(translate("协作模板阶段与后端不匹配"));
     }
     const core = await import("@tauri-apps/api/core");
     const backendList = await core.invoke<{ profiles?: BackendProfile[] }>(
@@ -2184,14 +2188,18 @@ function createState(
       const issue = precheck.issue;
       const reason =
         issue.reason === "missing"
-          ? "不存在"
+          ? translate("不存在")
           : issue.reason === "untrusted"
-            ? "未信任"
+            ? translate("未信任")
             : issue.reason === "terminal"
-              ? "终端托管"
-              : "SSH 远程";
+              ? translate("终端托管")
+              : translate("SSH 远程");
       throw new Error(
-        `阶段 ${ROLE_LABEL_KEYS[issue.role]} 的后端 ${issue.backendId || "(未选择)"} 不可用：${reason}`,
+        translate("阶段 {role} 的后端 {backend} 不可用：{reason}", {
+          role: translate(ROLE_LABEL_KEYS[issue.role]),
+          backend: issue.backendId || translate("(未选择)"),
+          reason,
+        }),
       );
     }
     const originalBackendId = backendScope();
@@ -2305,7 +2313,7 @@ function createState(
     let topError: string | undefined;
     try {
       const firstBackend = input.backendIds[0] ?? "";
-      if (!firstBackend) throw new Error("请为每个阶段选择后端");
+      if (!firstBackend) throw new Error(translate("请为每个阶段选择后端"));
       try {
         await upsertThread({
           threadId: parentThreadId,
@@ -2313,7 +2321,7 @@ function createState(
           workspace: baseWorkspace,
           workspaceScope: workspaceScopeForBackend(firstBackend),
           hostId: hostIdForBackend(firstBackend),
-          title: `协作：${input.template.name}`.slice(0, 200),
+          title: translate("协作：{name}", { name: input.template.name }).slice(0, 200),
           relation: "main",
           createdAt,
           updatedAt: createdAt,
@@ -2340,9 +2348,9 @@ function createState(
         let tracked: ActiveCollaborationStageTask | undefined;
         try {
           const stageBackend = stage?.backendId;
-          if (!stageBackend) throw new Error("请为每个阶段选择后端");
+          if (!stageBackend) throw new Error(translate("请为每个阶段选择后端"));
           if (workspaceScopeForBackend(stageBackend) !== "local") {
-            throw new Error("远程后端暂不支持协作模板");
+            throw new Error(translate("远程后端暂不支持协作模板"));
           }
           if (backendScope() !== stageBackend) {
             await core.invoke("backend_select", { id: stageBackend });
@@ -2384,7 +2392,7 @@ function createState(
             throw new Error(get().error ?? "阶段会话创建失败");
           }
           const sessionId = get().currentId;
-          if (!sessionId) throw new Error("阶段会话未创建");
+          if (!sessionId) throw new Error(translate("阶段会话未创建"));
           result.threadId = threadId;
           result.sessionId = sessionId;
           result.workspace = stageWorkspace;
@@ -2671,7 +2679,7 @@ function createState(
 
     async stopBackendRuntime(backendId) {
       if (backendId === backendScope()) {
-        throw new Error("不能通过连接池停止活动后端");
+        throw new Error(translate("不能通过连接池停止活动后端"));
       }
       const conn = pool.connections.get(backendId);
       if (conn) {
@@ -2870,7 +2878,7 @@ function createState(
 
     async newSession(recipeId, handoff, targetBackendId) {
       if (get().readOnly) {
-        set({ error: "只读连接无法创建会话" });
+        set({ error: translate("只读连接无法创建会话") });
         return;
       }
       if (get().sideChat) void get().closeSideChat();
@@ -3088,24 +3096,24 @@ function createState(
       const preview = get().continuation;
       if (!preview || preview.unsupportedReason) return;
       if (!preview.target.backendId) {
-        set({ error: "请选择续接目标后端" });
+        set({ error: translate("请选择续接目标后端") });
         return;
       }
       if (get().readOnly) {
-        set({ error: "只读连接无法创建会话" });
+        set({ error: translate("只读连接无法创建会话") });
         return;
       }
       set({ continuation: null });
       try {
         if (preview.target.kind === "terminal") {
           if (!isTauri()) {
-            set({ error: "请先在桌面端启动终端托管后端" });
+            set({ error: translate("请先在桌面端启动终端托管后端") });
             return;
           }
           const core = await import("@tauri-apps/api/core");
           const backendId = preview.target.backendId;
           if (!backendId) {
-            set({ error: "请先配置并确认终端托管后端" });
+            set({ error: translate("请先配置并确认终端托管后端") });
             return;
           }
           let terminalId: string | null = null;
@@ -3127,14 +3135,14 @@ function createState(
             terminalId = started?.id ?? null;
           }
           if (!terminalId) {
-            set({ error: "请先启动终端托管后端" });
+            set({ error: translate("请先启动终端托管后端") });
             return;
           }
           await core.invoke("terminal_input", {
             id: terminalId,
             data: `${preview.seed.text}\r`,
           });
-          set({ notice: "已发送到终端（有损续接），原会话已保留" });
+          set({ notice: translate("已发送到终端（有损续接），原会话已保留") });
           return;
         }
         if (preview.target.backendId !== backendScope() && isTauri()) {
@@ -3147,7 +3155,7 @@ function createState(
         await get().newSession(undefined, undefined, preview.target.backendId);
         if (get().error || !get().currentId) return;
         await get().send(preview.seed.text, []);
-        set({ notice: "已在新会话继续（有损续接），原会话已保留" });
+        set({ notice: translate("已在新会话继续（有损续接），原会话已保留") });
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -3157,11 +3165,11 @@ function createState(
       const preview = get().handoff;
       if (!preview) return;
       if (get().readOnly) {
-        set({ error: "只读连接无法创建会话" });
+        set({ error: translate("只读连接无法创建会话") });
         return;
       }
       if (!preview.targetBackendId) {
-        set({ error: "请选择接力目标后端" });
+        set({ error: translate("请选择接力目标后端") });
         return;
       }
       set({ handoff: null });
@@ -3184,7 +3192,7 @@ function createState(
         );
         if (get().error || !get().currentId) return;
         await get().send(preview.seed.text, []);
-        set({ notice: "已在新后端线程继续（有损接力），源线程已保留" });
+        set({ notice: translate("已在新后端线程继续（有损接力），源线程已保留") });
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -3242,11 +3250,11 @@ function createState(
 
     async submitFanout(backends, text) {
       if (get().readOnly) {
-        set({ error: "只读连接无法创建会话" });
+        set({ error: translate("只读连接无法创建会话") });
         return [];
       }
       if (!get().workspace) {
-        set({ error: "请先选择工作区" });
+        set({ error: translate("请先选择工作区") });
         return [];
       }
       try {
@@ -3500,7 +3508,7 @@ function createState(
       const result = resolveGateFirstWin(gate, answer, "user");
       if (!result.ok) {
         if (result.code === "answer_conflict") {
-          set({ error: "answer_conflict：已有不同决议" });
+          set({ error: translate("answer_conflict：已有不同决议") });
         }
         return result.code;
       }
@@ -3527,7 +3535,7 @@ function createState(
         } catch (error) {
           const message = errorMessage(error);
           if (message.includes("answer_conflict")) {
-            set({ error: "answer_conflict：已有不同决议" });
+            set({ error: translate("answer_conflict：已有不同决议") });
             return "answer_conflict";
           }
           if (message.includes("不在选项")) return "invalid_option";
@@ -3551,7 +3559,7 @@ function createState(
       if (!ask) return "empty";
       if (ask.answer !== undefined) {
         if (ask.answer === trimmed) return "ok";
-        set({ error: "answer_conflict：已有不同回答" });
+        set({ error: translate("answer_conflict：已有不同回答") });
         return "answer_conflict";
       }
       if (isTauri()) {
@@ -3580,7 +3588,7 @@ function createState(
         } catch (error) {
           const message = errorMessage(error);
           if (message.includes("answer_conflict")) {
-            set({ error: "answer_conflict：已有不同回答" });
+            set({ error: translate("answer_conflict：已有不同回答") });
             return "answer_conflict";
           }
           set({ error: message });
@@ -3797,7 +3805,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.renameSession) {
-          throw new Error("当前后端不支持重命名会话");
+          throw new Error(translate("当前后端不支持重命名会话"));
         }
         await gooseAction("sessionOps", "重命名会话", () =>
           conn.renameSession!(id, title),
@@ -3854,7 +3862,7 @@ function createState(
         }
         await loadSessions(conn, sessionEpoch);
         await get().openSession(forked.sessionId);
-        set({ notice: "已创建分支" });
+        set({ notice: translate("已创建分支") });
       } catch (error) {
         set({ error: errorMessage(error) });
       }
@@ -3865,7 +3873,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.updateSessionWorkingDir) {
-          throw new Error("当前后端不支持移动会话");
+          throw new Error(translate("当前后端不支持移动会话"));
         }
         await gooseAction("sessionOps", "移动会话", () =>
           conn.updateSessionWorkingDir!(id, workingDir),
@@ -3883,7 +3891,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.deleteSession) {
-          throw new Error("当前后端不支持删除会话");
+          throw new Error(translate("当前后端不支持删除会话"));
         }
         await quiesceSession(id);
         await conn.deleteSession(id);
@@ -3932,7 +3940,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.archiveSession) {
-          throw new Error("当前后端不支持归档会话");
+          throw new Error(translate("当前后端不支持归档会话"));
         }
         await quiesceSession(id);
         await gooseAction("sessionOps", "归档会话", () =>
@@ -3981,7 +3989,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.unarchiveSession) {
-          throw new Error("当前后端不支持恢复会话");
+          throw new Error(translate("当前后端不支持恢复会话"));
         }
         await gooseAction("sessionOps", "恢复会话", () =>
           conn.unarchiveSession!(id),
@@ -3997,11 +4005,11 @@ function createState(
       // Static `off` short-circuits before the idle wait: the user should not
       // sit through 15s of awaitIdle to learn the backend cannot export.
       if (!conn.exportSession || backendAvailability("sessionOps") === "off") {
-        throw new Error("当前后端不支持导出会话");
+        throw new Error(translate("当前后端不支持导出会话"));
       }
       const idle = await awaitIdle(id, 15000);
       if (!idle) {
-        set({ notice: "导出时回复仍在生成，内容可能不完整" });
+        set({ notice: translate("导出时回复仍在生成，内容可能不完整") });
       }
       try {
         return await gooseAction("sessionOps", "导出会话", () =>
@@ -4335,11 +4343,11 @@ function createState(
 
     async send(text: string, attachments: PromptAttachment[] = []) {
       if (get().readOnly) {
-        set({ error: "只读连接无法发送消息" });
+        set({ error: translate("只读连接无法发送消息") });
         return;
       }
       if (!get().workspace) {
-        set({ status: "error", error: "请先选择工作区" });
+        set({ status: "error", error: translate("请先选择工作区") });
         return;
       }
       const sessionId = get().currentId;
@@ -4364,11 +4372,11 @@ function createState(
 
     async steer(text: string, attachments: PromptAttachment[] = []) {
       if (get().readOnly) {
-        set({ error: "只读连接无法发送消息" });
+        set({ error: translate("只读连接无法发送消息") });
         return;
       }
       if (!get().workspace) {
-        set({ status: "error", error: "请先选择工作区" });
+        set({ status: "error", error: translate("请先选择工作区") });
         return;
       }
       const sessionId = get().currentId;
@@ -4399,7 +4407,7 @@ function createState(
         await gooseAction("sessionOps", "插话", () =>
           conn.steer!(sessionId, blocks, runId),
         );
-        set({ notice: "已插话，将在下一步生效" });
+        set({ notice: translate("已插话，将在下一步生效") });
       } catch {
         // The run may have finished between the update and this request.
         // Queue it as a normal follow-up instead of losing the message.
@@ -4506,7 +4514,7 @@ function createState(
       try {
         const conn = await ensureConnection();
         if (!conn.dictationConfig) {
-          return { ready: false, message: "当前后端不支持语音输入" };
+          return { ready: false, message: translate("当前后端不支持语音输入") };
         }
         const provider =
           getDictationProvider() === "model" ? "model" : "openai";
@@ -4514,7 +4522,7 @@ function createState(
           conn.dictationConfig!(),
         );
         if (!config) {
-          return { ready: false, message: "当前后端不支持语音输入" };
+          return { ready: false, message: translate("当前后端不支持语音输入") };
         }
         if (config.providers[provider]?.configured) {
           return { ready: true, message: "" };
@@ -4522,12 +4530,12 @@ function createState(
         if (provider === "model") {
           return {
             ready: false,
-            message: "当前聊天模型不接受音频输入；请切换到支持音频的模型",
+            message: translate("当前聊天模型不接受音频输入；请切换到支持音频的模型"),
           };
         }
         return {
           ready: false,
-          message: "请先在 设置 → 聊天 中填写语音识别 API Key",
+          message: translate("请先在 设置 → 聊天 中填写语音识别 API Key"),
         };
       } catch (error) {
         return { ready: false, message: errorMessage(error) };
@@ -4537,7 +4545,7 @@ function createState(
     async transcribeAudio(audio, mimeType) {
       const conn = await ensureConnection();
       if (!conn.transcribeDictation) {
-        throw new Error("当前后端不支持语音输入");
+        throw new Error(translate("当前后端不支持语音输入"));
       }
       const provider =
         getDictationProvider() === "model" ? "model" : "openai";
@@ -4567,7 +4575,11 @@ function createState(
         const statuses = await compareSkillsLock(skills, lock);
         const drift = statuses.filter((status) => status.state !== "locked");
         if (drift.length > 0) {
-          set({ notice: `技能锁有 ${drift.length} 处变更` });
+          set({
+          notice: translate("技能锁有 {count} 处变更", {
+            count: drift.length,
+          }),
+        });
         }
         return statuses;
       } catch {
@@ -4577,11 +4589,11 @@ function createState(
 
     async getDiagnostics(level) {      const sessionId = get().currentId;
       if (!sessionId) {
-        throw new Error("请先选择会话");
+        throw new Error(translate("请先选择会话"));
       }
       const conn = await ensureConnection();
       if (!conn.getDiagnostics) {
-        throw new Error("当前后端不支持诊断");
+        throw new Error(translate("当前后端不支持诊断"));
       }
       return gooseAction("diagnostics", "诊断", () =>
         conn.getDiagnostics!(sessionId, level),
@@ -4640,7 +4652,7 @@ function createState(
         normalizeWorkspacePath(cwd, get().workspaceScope) !== normalizeWorkspacePath(get().workspace, get().workspaceScope)
       ) {
         if (item.kind === "permission") {
-          set({ notice: "该审批属于其他工作区，请先切换工作区" });
+          set({ notice: translate("该审批属于其他工作区，请先切换工作区") });
           return;
         }
         // `setWorkspace` is the *local* switcher: its own comment says every caller

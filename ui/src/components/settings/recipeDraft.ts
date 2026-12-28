@@ -1,3 +1,4 @@
+import { translate } from "../../i18n";
 import type {
   RecipeDefinition,
   RecipeEntry,
@@ -63,21 +64,21 @@ export function pairsToRecord(
 }
 
 export const INPUT_TYPES: Array<{ value: RecipeParameter["input_type"]; label: string }> = [
-  { value: "string", label: "文本" },
-  { value: "number", label: "数字" },
-  { value: "boolean", label: "布尔" },
-  { value: "date", label: "日期" },
-  { value: "file", label: "文件" },
-  { value: "select", label: "选择" },
+  { value: "string", get label() { return translate("文本"); } },
+  { value: "number", get label() { return translate("数字"); } },
+  { value: "boolean", get label() { return translate("布尔"); } },
+  { value: "date", get label() { return translate("日期"); } },
+  { value: "file", get label() { return translate("文件"); } },
+  { value: "select", get label() { return translate("选择"); } },
 ];
 
 export const REQUIREMENTS: Array<{
   value: RecipeParameter["requirement"];
   label: string;
 }> = [
-  { value: "required", label: "必填" },
-  { value: "optional", label: "可选" },
-  { value: "user_prompt", label: "运行时询问" },
+  { value: "required", get label() { return translate("必填"); } },
+  { value: "optional", get label() { return translate("可选"); } },
+  { value: "user_prompt", get label() { return translate("运行时询问"); } },
 ];
 
 export function emptyDraft(): Draft {
@@ -181,4 +182,3 @@ export function choices(
     .filter((item) => typeof item.value === "string")
     .map((item) => ({ value: item.value as string, name: item.name ?? item.value as string }));
 }
-

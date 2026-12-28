@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-pending-cleanup-retry"
+description = "Enables the mcp_pending_cleanup_retry command without any pre-configured scope."
+commands.allow = ["mcp_pending_cleanup_retry"]
+
+[[permission]]
+identifier = "deny-mcp-pending-cleanup-retry"
+description = "Denies the mcp_pending_cleanup_retry command without any pre-configured scope."
+commands.deny = ["mcp_pending_cleanup_retry"]

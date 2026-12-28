@@ -3,6 +3,7 @@ import type { AcpConnection } from "../../acp/connection";
 import { interruptedMarker } from "../../acp/transcript";
 import type { Bootstrap } from "../../bootstrap";
 import { errorMessage } from "../../errors";
+import { translate } from "../../i18n";
 import type { SessionSnapshot } from "../sessionSnapshots";
 import type { GetState, SetState } from "../store";
 
@@ -90,7 +91,7 @@ export class ReconnectController {
     const host = this.host;
     if (this.timer !== null) return;
     if (this.attempt >= RECONNECT_DELAYS_MS.length) {
-      host.set({ status: "error", error: "连接已断开，请重连" });
+      host.set({ status: "error", error: translate("连接已断开，请重连") });
       return;
     }
     const delay =
@@ -198,7 +199,9 @@ export class ReconnectController {
         }
         if (this.interrupted) {
           this.interrupted = false;
-          host.set({ notice: "上一轮回复因连接中断而停止" });
+          host.set({
+            notice: translate("上一轮回复因连接中断而停止"),
+          });
         }
         if (host.get().currentId === currentId) {
           setTimeout(() => {

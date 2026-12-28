@@ -1,4 +1,5 @@
 import type { DirEntry } from "./workspace";
+import { translate } from "./i18n";
 
 export const MAX_MENTION_CHARS = 512 * 1024;
 export const MAX_DIRECTORY_ENTRIES = 200;
@@ -25,7 +26,7 @@ export function selectionContext(
   }
   return {
     name,
-    text: `${text.slice(0, limit)}\n\n[选区已截断]`,
+    text: `${text.slice(0, limit)}\n\n${translate("[选区已截断]")}`,
     truncated: true,
   };
 }

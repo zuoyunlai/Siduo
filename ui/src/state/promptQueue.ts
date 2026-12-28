@@ -1,4 +1,5 @@
 import type { PromptAttachment } from "../attachments";
+import { translate } from "../i18n";
 import { loadQueued, saveQueued, type QueuedMessage } from "../queued";
 import type { AppState, GetState, SetState } from "./store";
 
@@ -72,7 +73,7 @@ export function createPromptQueue({
     pending.push({ text, attachments });
     queuedBySession.set(key, pending);
     syncQueued();
-    set({ notice: "已加入队列，本轮结束后发送" });
+    set({ notice: translate("已加入队列，本轮结束后发送") });
   }
 
   function takeQueued(sessionId: string) {

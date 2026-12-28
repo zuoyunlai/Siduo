@@ -24,7 +24,8 @@
 ### 2026-12-28 批次 6（FR-034 OAuth 单飞与清理可重试）
 
 - `apps/desktop/src-tauri/src/mcp_oauth.rs`：per-`(hostId, serverId)` single-flight 刷新（异步与阻塞路径共享同一在途结果；记录刷新前的 refresh token，后写者不覆盖已更新的令牌；`store_tokens` 按 refresh → token → expires_at 顺序并处理失败回滚/清理半更新；提供 401 触发一次刷新重试的入口）；`clear_tokens` 返回失败项列表（`Result<(), String>` 或失败明细）。
-- `apps/desktop/src-tauri/src/mcp_registry.rs::mcp_registry_delete`：先失效条目/授权再清理秘密与令牌，汇总清理失败返回可读错误（重试幂等；待清理字段列表在进程内，跨重启重试需后续显式清理命令）。测试：清理失败重试、单飞并发刷新、令牌写入顺序/失败（401 反应式刷新未实现，见 FR-034）。
+- `apps/desktop/src-tauri/src/mcp_registry.rs::mcp_registry_delete`：先失效条目/授权再清理秘密与令牌，汇总清理失败返回可读错误（重试幂等）。
+- 2026-12-29 批次 16（FR-034 清理跨重启）：待清理记录持久化到宿主数据目录（`mcp_pending_cleanups.json`，按 `(hostId, serverId)` 记录字段与 OAuth 标记，锁内加载/保存且失败不静默）；删除条目路径与撤销最后一个授权后 OAuth 令牌清理失败路径均写入待清理记录（grant 路径记录空字段 + OAuth 标记）；清理意图在动凭据前先落盘，成功后移除记录、全部清空时删除文件；损坏的 pending 文件按 persist 约定备份并记日志，不阻塞注册表删除。新增 Tauri 命令 `mcp_pending_cleanup_retry` 逐项幂等重试并汇总成功/失败（返回 `{ cleaned: [{hostId, serverId}], failed: [{hostId, serverId, error}] }`，不含秘密值；成功移除记录、失败保留并返回可读错误；pending 文件读写失败时命令返回可读错误）。测试：清理失败重试、重启后显式重试成功/仍失败、部分失败保留其他记录、损坏文件备份、单飞并发刷新、令牌写入顺序。（401 反应式刷新仍为文档边界，见 FR-034。）
 
 ### 2026-12-28 批次 6（FR-035 适配器事实表单真源）
 

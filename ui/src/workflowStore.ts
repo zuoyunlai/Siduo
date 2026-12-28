@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { translate } from "./i18n";
 import type { WorkflowDefinition, WorkflowRun } from "./workflows";
 
 export const WORKFLOWS_KEY = "siduo.workflows.v1";
@@ -100,7 +101,9 @@ export function saveWorkflow(workflow: WorkflowDefinition): void {
     hasActiveRun &&
     JSON.stringify(existing) !== JSON.stringify(workflow)
   ) {
-    throw new Error("该工作流存在未结束的运行，请先完成或取消后再替换");
+    throw new Error(
+      translate("该工作流存在未结束的运行，请先完成或取消后再替换"),
+    );
   }
   const workflows = loadWorkflows().filter((item) => item.id !== workflow.id);
   workflows.push(workflow);

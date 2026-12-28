@@ -2,22 +2,23 @@
 //!
 //! `mcp-registry.json` stores server definitions once per host (secret *names*
 //! only, never values); `mcp-grants.json` records which backend may receive
-//! which entry. Both go through `persist.rs` (locked, atomic, versioned, capped,
-//! corrupt backups). Credential values live only in the Windows credential
-//! manager through `secrets.rs`.
+//! which entry; `mcp_pending_cleanups.json` persists credential cleanup that
+//! failed so it can be resumed across restarts. All go through `persist.rs`
+//! (locked, atomic, versioned, capped, corrupt backups). Credential values live
+//! only in the Windows credential manager through `secrets.rs`.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
 
 pub const REGISTRY_FILE: &str = "mcp-registry.json";
 pub const GRANTS_FILE: &str = "mcp-grants.json";
+pub const PENDING_CLEANUPS_FILE: &str = "mcp_pending_cleanups.json";
 pub const VERSION: u32 = 1;
 pub const MAX_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
 const REGISTRY_CORRUPT_PREFIX: &str = "mcp-registry.corrupt-";
 const GRANTS_CORRUPT_PREFIX: &str = "mcp-grants.corrupt-";
+const PENDING_CLEANUPS_CORRUPT_PREFIX: &str = "mcp_pending_cleanups.corrupt-";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -126,12 +127,70 @@ impl Default for McpGrantsFile {
     }
 }
 
+/// One entry whose credential cleanup failed (FR-034). `fields` are the secret
+/// field names (`env.NAME` / `header.NAME`); `oauth` says whether OAuth token
+/// kinds also remain to be cleared. Secret values are never stored here.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCleanup {
+    pub host_id: String,
+    pub server_id: String,
+    #[serde(default)]
+    pub fields: Vec<String>,
+    #[serde(default)]
+    pub oauth: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpPendingCleanupsFile {
+    pub version: u32,
+    #[serde(default)]
+    pub cleanups: Vec<PendingCleanup>,
+}
+
+impl Default for McpPendingCleanupsFile {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            cleanups: Vec::new(),
+        }
+    }
+}
+
+/// Structured result of `mcp_pending_cleanup_retry`; never carries secret values.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCleanupTarget {
+    pub host_id: String,
+    pub server_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCleanupFailure {
+    pub host_id: String,
+    pub server_id: String,
+    pub error: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCleanupReport {
+    pub cleaned: Vec<PendingCleanupTarget>,
+    pub failed: Vec<PendingCleanupFailure>,
+}
+
 pub fn registry_path(root: &Path) -> PathBuf {
     root.join(REGISTRY_FILE)
 }
 
 pub fn grants_path(root: &Path) -> PathBuf {
     root.join(GRANTS_FILE)
+}
+
+pub fn pending_cleanups_path(root: &Path) -> PathBuf {
+    root.join(PENDING_CLEANUPS_FILE)
 }
 
 fn valid_id(value: &str) -> bool {
@@ -274,6 +333,26 @@ pub fn load_grants(root: &Path) -> Result<McpGrantsFile, String> {
     }
 }
 
+/// Loads persisted pending credential cleanups. A missing file is an empty
+/// set; corrupt/oversized/unsupported files follow the `persist.rs` convention
+/// (corrupt originals are backed up and reported as an error).
+pub fn load_pending_cleanups(root: &Path) -> Result<McpPendingCleanupsFile, String> {
+    let path = pending_cleanups_path(root);
+    match crate::persist::load_json::<McpPendingCleanupsFile>(
+        &path,
+        MAX_BYTES,
+        PENDING_CLEANUPS_CORRUPT_PREFIX,
+    )? {
+        Some(file) if file.version == VERSION => Ok(file),
+        Some(file) => Err(format!(
+            "{} 的版本 {} 不受支持",
+            path.display(),
+            file.version
+        )),
+        None => Ok(McpPendingCleanupsFile::default()),
+    }
+}
+
 /// Loads registry and grants under both file locks so callers never observe a
 /// torn pair while `delete_entry` or `grant_set` updates them together.
 pub fn load_snapshot(root: &Path) -> Result<(McpRegistryFile, McpGrantsFile), String> {
@@ -408,18 +487,178 @@ pub fn delete_entry_with_removed(
     })
 }
 
-type PendingCleanup = (Vec<String>, bool);
-
-fn pending_cleanups() -> &'static Mutex<HashMap<(String, String), PendingCleanup>> {
-    static PENDING: OnceLock<Mutex<HashMap<(String, String), PendingCleanup>>> = OnceLock::new();
-    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+fn find_pending_cleanup(
+    file: &McpPendingCleanupsFile,
+    host_id: &str,
+    server_id: &str,
+) -> Option<PendingCleanup> {
+    file.cleanups
+        .iter()
+        .find(|item| item.host_id == host_id && item.server_id == server_id)
+        .cloned()
 }
 
-fn lock_pending_cleanups(
-) -> std::sync::MutexGuard<'static, HashMap<(String, String), PendingCleanup>> {
-    pending_cleanups()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+fn merged_pending_cleanup(
+    existing: Option<PendingCleanup>,
+    host_id: &str,
+    server_id: &str,
+    fields: &[String],
+    oauth: bool,
+) -> PendingCleanup {
+    let mut merged = existing.unwrap_or_else(|| PendingCleanup {
+        host_id: host_id.to_string(),
+        server_id: server_id.to_string(),
+        fields: Vec::new(),
+        oauth: false,
+    });
+    for field in fields {
+        if !merged.fields.contains(field) {
+            merged.fields.push(field.clone());
+        }
+    }
+    merged.oauth |= oauth;
+    merged
+}
+
+fn upsert_pending_cleanup(file: &mut McpPendingCleanupsFile, record: PendingCleanup) {
+    if let Some(existing) = file
+        .cleanups
+        .iter_mut()
+        .find(|item| item.host_id == record.host_id && item.server_id == record.server_id)
+    {
+        *existing = record;
+    } else {
+        file.cleanups.push(record);
+    }
+}
+
+fn remove_pending_cleanups_file(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法删除 {}：{error}", path.display())),
+    }
+}
+
+/// Records (or merges into) a pending cleanup record and writes it to
+/// `mcp_pending_cleanups.json` under the pending-file lock.
+fn record_pending_cleanup(
+    root: &Path,
+    host_id: &str,
+    server_id: &str,
+    fields: &[String],
+    oauth: bool,
+) -> Result<(), String> {
+    let path = pending_cleanups_path(root);
+    crate::persist::with_path_lock(&path, || {
+        let mut file = load_pending_cleanups(root)?;
+        let existing = find_pending_cleanup(&file, host_id, server_id);
+        let merged = merged_pending_cleanup(existing, host_id, server_id, fields, oauth);
+        upsert_pending_cleanup(&mut file, merged);
+        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)
+    })
+}
+
+/// Removes one persisted pending cleanup record, deleting the file once it is
+/// empty. Returns whether a record was present.
+fn remove_pending_cleanup(root: &Path, host_id: &str, server_id: &str) -> Result<bool, String> {
+    let path = pending_cleanups_path(root);
+    crate::persist::with_path_lock(&path, || {
+        let mut file = load_pending_cleanups(root)?;
+        let before = file.cleanups.len();
+        file.cleanups
+            .retain(|item| !(item.host_id == host_id && item.server_id == server_id));
+        if file.cleanups.len() == before {
+            return Ok(false);
+        }
+        if file.cleanups.is_empty() {
+            remove_pending_cleanups_file(&path)?;
+        } else {
+            crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        }
+        Ok(true)
+    })
+}
+
+/// After `mcp_grant_clear` finishes an OAuth token cleanup successfully, drop
+/// the OAuth-only pending record it may have left from an earlier failure.
+/// Records that still track secret fields (from a delete path) are kept.
+fn clear_pending_oauth_cleanup(root: &Path, host_id: &str, server_id: &str) -> Result<(), String> {
+    let path = pending_cleanups_path(root);
+    crate::persist::with_path_lock(&path, || {
+        let mut file = load_pending_cleanups(root)?;
+        let before = file.cleanups.len();
+        file.cleanups.retain(|item| {
+            !(item.host_id == host_id
+                && item.server_id == server_id
+                && item.oauth
+                && item.fields.is_empty())
+        });
+        if file.cleanups.len() == before {
+            return Ok(());
+        }
+        if file.cleanups.is_empty() {
+            remove_pending_cleanups_file(&path)?;
+        } else {
+            crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        }
+        Ok(())
+    })
+}
+
+/// Explicit retry (FR-034): walks every persisted pending cleanup record and
+/// repeats the idempotent credential cleanup for each. Successful records are
+/// removed from the file; failures stay persisted and are reported in `failed`
+/// with a readable error (never a secret value). A read/write problem with the
+/// pending file itself is a command-level error.
+pub fn retry_pending_cleanups(root: &Path) -> Result<PendingCleanupReport, String> {
+    let path = pending_cleanups_path(root);
+    crate::persist::with_path_lock(&path, || {
+        let mut file = load_pending_cleanups(root)?;
+        if file.cleanups.is_empty() {
+            return Ok(PendingCleanupReport::default());
+        }
+        let records = std::mem::take(&mut file.cleanups);
+        let mut report = PendingCleanupReport::default();
+        let mut remaining = Vec::new();
+        for record in records {
+            match clear_entry_credentials(
+                &record.host_id,
+                &record.server_id,
+                &record.fields,
+                record.oauth,
+            ) {
+                Ok(()) => report.cleaned.push(PendingCleanupTarget {
+                    host_id: record.host_id,
+                    server_id: record.server_id,
+                }),
+                Err(error) => {
+                    report.failed.push(PendingCleanupFailure {
+                        host_id: record.host_id.clone(),
+                        server_id: record.server_id.clone(),
+                        error,
+                    });
+                    remaining.push(record);
+                }
+            }
+        }
+        if report.cleaned.is_empty() {
+            // Nothing succeeded, so the persisted records are unchanged.
+            return Ok(report);
+        }
+        file.cleanups = remaining;
+        let persisted = if file.cleanups.is_empty() {
+            remove_pending_cleanups_file(&path)
+        } else {
+            crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)
+        };
+        if let Err(error) = persisted {
+            return Err(format!(
+                "已清理部分待处理凭据，但更新待清理记录失败（可重试）：{error}"
+            ));
+        }
+        Ok(report)
+    })
 }
 
 /// Clears the credentials of one MCP entry: every declared secret env/header
@@ -473,31 +712,94 @@ pub(crate) fn delete_registry_entry_with_cleanup(
     server_id: &str,
 ) -> Result<McpRegistryFile, String> {
     let (registry, removed) = delete_entry_with_removed(root, host_id, server_id)?;
-    let key = (host_id.to_string(), server_id.to_string());
-    let pending = lock_pending_cleanups().get(&key).cloned();
-    let (fields, oauth) = match (&removed, pending) {
-        (Some(entry), Some((mut pending_fields, pending_oauth))) => {
-            let mut fields = credential_fields(entry);
-            for field in pending_fields.drain(..) {
-                if !fields.contains(&field) {
-                    fields.push(field);
+    let pending_path = pending_cleanups_path(root);
+
+    // Merge with any persisted pending record and persist the cleanup intent
+    // BEFORE touching credentials so a failure or crash mid-cleanup can always
+    // be resumed -- including after an app restart (FR-034).
+    let planned: Result<Option<(PendingCleanup, Option<String>)>, String> =
+        crate::persist::with_path_lock(&pending_path, || {
+            let loaded = load_pending_cleanups(root);
+            let (mut file, existing, mut persist_error) = match loaded {
+                Ok(file) => {
+                    let existing = find_pending_cleanup(&file, host_id, server_id);
+                    (file, existing, None)
+                }
+                Err(error) => {
+                    crate::log_warn!(
+                        "mcp",
+                        "failed to load pending MCP cleanups during delete: {error}"
+                    );
+                    if pending_path.exists() {
+                        // Oversized/unsupported/unreadable file: keep the
+                        // evidence untouched and fall back to the removed
+                        // entry's own fields (if any).
+                        (McpPendingCleanupsFile::default(), None, Some(error))
+                    } else {
+                        // Corrupt files are moved aside by persist.rs; start a
+                        // fresh record so a failed cleanup stays durable.
+                        (McpPendingCleanupsFile::default(), None, None)
+                    }
+                }
+            };
+            let plan = match (&removed, existing) {
+                (None, None) => return Ok(None),
+                (Some(entry), Some(pending)) => merged_pending_cleanup(
+                    Some(pending),
+                    host_id,
+                    server_id,
+                    &credential_fields(entry),
+                    entry.oauth,
+                ),
+                (Some(entry), None) => merged_pending_cleanup(
+                    None,
+                    host_id,
+                    server_id,
+                    &credential_fields(entry),
+                    entry.oauth,
+                ),
+                (None, Some(pending)) => pending,
+            };
+            if persist_error.is_none() {
+                upsert_pending_cleanup(&mut file, plan.clone());
+                if let Err(error) =
+                    crate::persist::save_json_unlocked(&pending_path, &file, MAX_BYTES)
+                {
+                    crate::log_warn!(
+                        "mcp",
+                        "failed to persist pending MCP cleanup for {host_id}/{server_id}: {error}"
+                    );
+                    persist_error = Some(error);
                 }
             }
-            (fields, entry.oauth || pending_oauth)
-        }
-        (Some(entry), None) => (credential_fields(entry), entry.oauth),
-        (None, Some((fields, oauth))) => (fields, oauth),
-        (None, None) => return Ok(registry),
+            Ok(Some((plan, persist_error)))
+        });
+    let Some((plan, persist_error)) = planned? else {
+        return Ok(registry);
     };
-    match clear_entry_credentials(host_id, server_id, &fields, oauth) {
+
+    match clear_entry_credentials(host_id, server_id, &plan.fields, plan.oauth) {
         Ok(()) => {
-            lock_pending_cleanups().remove(&key);
+            if persist_error.is_none() {
+                if let Err(error) = remove_pending_cleanup(root, host_id, server_id) {
+                    crate::log_warn!(
+                        "mcp",
+                        "failed to remove pending MCP cleanup for {host_id}/{server_id}: {error}"
+                    );
+                    return Err(format!(
+                        "MCP 服务器 {host_id}/{server_id} 已删除并撤销相关授权，凭据已清理，但更新待清理记录失败（可重试）：{error}"
+                    ));
+                }
+            }
             Ok(registry)
         }
         Err(error) => {
-            lock_pending_cleanups().insert(key, (fields, oauth));
+            let suffix = match persist_error {
+                Some(persist_error) => format!("；且待清理记录持久化失败：{persist_error}"),
+                None => String::new(),
+            };
             Err(format!(
-                "MCP 服务器 {host_id}/{server_id} 已删除并撤销相关授权，但清理凭据失败（可重试）：{error}"
+                "MCP 服务器 {host_id}/{server_id} 已删除并撤销相关授权，但清理凭据失败（可重试）：{error}{suffix}"
             ))
         }
     }
@@ -526,10 +828,41 @@ pub(crate) fn clear_grant_and_maybe_tokens(
             })
             .is_some_and(|entry| entry.oauth);
         if oauth_entry {
-            if let Err(error) = crate::mcp_oauth::clear_tokens(host_id, server_id) {
-                return Err(format!(
-                    "MCP 授权已撤销，但清理 OAuth 令牌失败（可重试）：{error}"
-                ));
+            match crate::mcp_oauth::clear_tokens(host_id, server_id) {
+                Ok(()) => {
+                    if let Err(error) = clear_pending_oauth_cleanup(root, host_id, server_id) {
+                        return Err(format!(
+                            "MCP 授权已撤销且 OAuth 令牌已清理，但更新待清理记录失败（可重试）：{error}"
+                        ));
+                    }
+                }
+                Err(error) => {
+                    let persist_error = match record_pending_cleanup(
+                        root,
+                        host_id,
+                        server_id,
+                        &[],
+                        true,
+                    ) {
+                        Ok(()) => None,
+                        Err(persist_error) => {
+                            crate::log_warn!(
+                                    "mcp",
+                                    "failed to persist pending MCP OAuth cleanup for {host_id}/{server_id}: {persist_error}"
+                                );
+                            Some(persist_error)
+                        }
+                    };
+                    let suffix = match persist_error {
+                        Some(persist_error) => {
+                            format!("；且待清理记录持久化失败：{persist_error}")
+                        }
+                        None => String::new(),
+                    };
+                    return Err(format!(
+                        "MCP 授权已撤销，但清理 OAuth 令牌失败（可重试）：{error}{suffix}"
+                    ));
+                }
             }
         }
     }
@@ -838,6 +1171,15 @@ pub fn mcp_grant_clear(
         workspace_id.as_deref(),
         &server_id,
     )
+}
+
+/// Retries every persisted pending credential cleanup (FR-034). Individual
+/// cleanup failures stay persisted and are returned in `failed`; the command
+/// itself fails only when the pending file cannot be read or updated.
+#[tauri::command]
+pub fn mcp_pending_cleanup_retry() -> Result<PendingCleanupReport, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    retry_pending_cleanups(&crate::data_root()?)
 }
 
 #[tauri::command]
@@ -1443,6 +1785,303 @@ mod tests {
             None
         );
         // Retrying an already-clean state stays a no-op success.
+        clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap();
+        fs::remove_dir_all(root).ok();
+    }
+
+    // ---- Batch 16 / FR-034: pending cleanup survives app restarts
+
+    fn seed_delete_secrets(host: &str, server: &str) {
+        crate::secrets::set_mcp_secret(host, server, "env.API_KEY", "env-secret-value").unwrap();
+        crate::secrets::set_mcp_secret(host, server, "header.Authorization", "header-secret-value")
+            .unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "token", "oauth-token-value").unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "refresh", "oauth-refresh-value").unwrap();
+        crate::secrets::set_mcp_oauth(host, server, "expires_at", "100").unwrap();
+    }
+
+    #[test]
+    fn pending_cleanup_is_persisted_after_delete_failure_and_retry_succeeds_after_restart() {
+        let root = temp_root("pending-restart");
+        let (host, server) = unique_delete_target("persist");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = vec!["API_KEY".to_string()];
+        record.header_names = vec!["Authorization".to_string()];
+        upsert_entry(&root, record).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        seed_delete_secrets(&host, &server);
+        let env_account = crate::secrets::mcp_secret_account(&host, &server, "env.API_KEY");
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::test_store::fail_clear(&env_account);
+        crate::secrets::test_store::fail_clear(&refresh_account);
+
+        let error = delete_registry_entry_with_cleanup(&root, &host, &server).unwrap_err();
+        let (registry, grants) = load_snapshot(&root).unwrap();
+        assert!(registry.entries.is_empty());
+        assert!(grants.grants.is_empty());
+        assert!(!error.contains("env-secret-value"), "{error}");
+        assert!(!error.contains("oauth-refresh-value"), "{error}");
+
+        // The failed cleanup is on disk, not just in process memory.
+        let path = pending_cleanups_path(&root);
+        assert!(path.exists());
+        let persisted = load_pending_cleanups(&root).unwrap();
+        assert_eq!(persisted.version, VERSION);
+        assert_eq!(persisted.cleanups.len(), 1);
+        let item = &persisted.cleanups[0];
+        assert_eq!(item.host_id, host);
+        assert_eq!(item.server_id, server);
+        assert_eq!(
+            item.fields,
+            vec![
+                "env.API_KEY".to_string(),
+                "header.Authorization".to_string()
+            ]
+        );
+        assert!(item.oauth);
+        let raw = fs::read_to_string(&path).unwrap();
+        for secret in [
+            "env-secret-value",
+            "header-secret-value",
+            "oauth-token-value",
+            "oauth-refresh-value",
+        ] {
+            assert!(!raw.contains(secret), "pending file leaked a secret: {raw}");
+        }
+
+        // Simulated restart: the retry path reads the record back from disk.
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert!(report.cleaned.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].host_id, host);
+        assert_eq!(report.failed[0].server_id, server);
+        assert!(!report.failed[0].error.contains("env-secret-value"));
+        assert_eq!(load_pending_cleanups(&root).unwrap().cleanups.len(), 1);
+
+        crate::secrets::test_store::unfail(&env_account);
+        crate::secrets::test_store::unfail(&refresh_account);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report.failed, Vec::new());
+        assert_eq!(
+            report.cleaned,
+            vec![PendingCleanupTarget {
+                host_id: host.clone(),
+                server_id: server.clone(),
+            }]
+        );
+        assert!(!path.exists());
+        assert!(load_pending_cleanups(&root).unwrap().cleanups.is_empty());
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY"),
+            None
+        );
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh"),
+            None
+        );
+
+        // Retrying with nothing pending is an empty, idempotent no-op.
+        let again = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(again, PendingCleanupReport::default());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pending_cleanup_retry_keeps_record_when_cleanup_still_fails_without_leaking_secrets() {
+        let root = temp_root("pending-still-failing");
+        let (host, server) = unique_delete_target("still");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = vec!["API_KEY".to_string()];
+        record.header_names = vec!["Authorization".to_string()];
+        upsert_entry(&root, record).unwrap();
+        seed_delete_secrets(&host, &server);
+        let env_account = crate::secrets::mcp_secret_account(&host, &server, "env.API_KEY");
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::test_store::fail_clear(&env_account);
+        crate::secrets::test_store::fail_clear(&refresh_account);
+
+        delete_registry_entry_with_cleanup(&root, &host, &server).unwrap_err();
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert!(report.cleaned.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        let failure = &report.failed[0];
+        assert_eq!(failure.host_id, host);
+        assert_eq!(failure.server_id, server);
+        assert!(failure.error.contains("API_KEY"), "{}", failure.error);
+        assert!(failure.error.contains("refresh"), "{}", failure.error);
+        let serialized = serde_json::to_string(&report).unwrap();
+        for secret in [
+            "env-secret-value",
+            "header-secret-value",
+            "oauth-token-value",
+            "oauth-refresh-value",
+        ] {
+            assert!(!failure.error.contains(secret), "{}", failure.error);
+            assert!(
+                !serialized.contains(secret),
+                "report leaked a secret: {serialized}"
+            );
+        }
+        // The failed record stays persisted for a later retry.
+        let remaining = load_pending_cleanups(&root).unwrap();
+        assert_eq!(remaining.cleanups.len(), 1);
+        assert_eq!(remaining.cleanups[0].host_id, host);
+        assert_eq!(remaining.cleanups[0].server_id, server);
+        assert!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY").is_some(),
+            "a still-failing secret must remain for the next retry"
+        );
+        crate::secrets::test_store::unfail(&env_account);
+        crate::secrets::test_store::unfail(&refresh_account);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pending_cleanup_retry_keeps_other_records_on_partial_failure() {
+        let root = temp_root("pending-partial");
+        let (host_a, server_a) = unique_delete_target("part-a");
+        let (host_b, server_b) = unique_delete_target("part-b");
+        for (host, server) in [(&host_a, &server_a), (&host_b, &server_b)] {
+            crate::secrets::set_mcp_secret(host, server, "env.API_KEY", "partial-secret-value")
+                .unwrap();
+            record_pending_cleanup(&root, host, server, &["env.API_KEY".to_string()], false)
+                .unwrap();
+        }
+        let account_b = crate::secrets::mcp_secret_account(&host_b, &server_b, "env.API_KEY");
+        crate::secrets::test_store::fail_clear(&account_b);
+
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(
+            report.cleaned,
+            vec![PendingCleanupTarget {
+                host_id: host_a.clone(),
+                server_id: server_a.clone(),
+            }]
+        );
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(report.failed[0].host_id, host_b);
+        assert_eq!(report.failed[0].server_id, server_b);
+        assert!(!report.failed[0].error.contains("partial-secret-value"));
+        let remaining = load_pending_cleanups(&root).unwrap().cleanups;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].host_id, host_b);
+        assert_eq!(remaining[0].server_id, server_b);
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host_a, &server_a, "env.API_KEY"),
+            None
+        );
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host_b, &server_b, "env.API_KEY").as_deref(),
+            Some("partial-secret-value")
+        );
+
+        crate::secrets::test_store::unfail(&account_b);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report.cleaned.len(), 1);
+        assert_eq!(report.cleaned[0].host_id, host_b);
+        assert!(report.failed.is_empty());
+        assert!(!pending_cleanups_path(&root).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn pending_cleanup_retry_without_records_returns_an_empty_report() {
+        let root = temp_root("pending-empty");
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report, PendingCleanupReport::default());
+        assert!(!pending_cleanups_path(&root).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn corrupt_pending_cleanup_file_is_backed_up_and_does_not_break_registry_delete() {
+        let root = temp_root("pending-corrupt");
+        let path = pending_cleanups_path(&root);
+        let count_backups = || {
+            fs::read_dir(&root)
+                .unwrap()
+                .flatten()
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(PENDING_CLEANUPS_CORRUPT_PREFIX)
+                })
+                .count()
+        };
+        fs::write(&path, b"{not-json").unwrap();
+        assert!(load_pending_cleanups(&root).is_err());
+        assert!(!path.exists());
+        assert_eq!(count_backups(), 1);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report, PendingCleanupReport::default());
+
+        // A fresh corrupt pending file must not stop the registry delete path:
+        // it is backed up, the entry + grants are invalidated and the cleanup
+        // still completes.
+        fs::write(&path, b"{still-broken").unwrap();
+        let (host, server) = unique_delete_target("corrupt");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = vec!["API_KEY".to_string()];
+        upsert_entry(&root, record).unwrap();
+        crate::secrets::set_mcp_secret(&host, &server, "env.API_KEY", "corrupt-secret-value")
+            .unwrap();
+        let registry = delete_registry_entry_with_cleanup(&root, &host, &server).unwrap();
+        assert!(registry.entries.is_empty());
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY"),
+            None
+        );
+        assert!(!path.exists());
+        // Backups are timestamped per second, so a same-second second corrupt
+        // file may reuse the same backup name; only existence is guaranteed.
+        assert!(count_backups() >= 1);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn grant_clear_oauth_failure_is_persisted_for_retry_command() {
+        let root = temp_root("pending-grant");
+        let (host, server) = unique_delete_target("grant-pending");
+        let mut record = oauth_http_entry(&host, &server);
+        record.env_names = Vec::new();
+        record.header_names = Vec::new();
+        upsert_entry(&root, record).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "token", "grant-pending-token").unwrap();
+        crate::secrets::set_mcp_oauth(&host, &server, "refresh", "grant-pending-refresh").unwrap();
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::test_store::fail_clear(&refresh_account);
+
+        let error =
+            clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap_err();
+        assert!(error.contains("授权已撤销"), "{error}");
+        assert!(!error.contains("grant-pending-token"));
+        assert!(!error.contains("grant-pending-refresh"));
+        let persisted = load_pending_cleanups(&root).unwrap();
+        assert_eq!(persisted.cleanups.len(), 1);
+        assert_eq!(persisted.cleanups[0].host_id, host);
+        assert_eq!(persisted.cleanups[0].server_id, server);
+        assert!(persisted.cleanups[0].fields.is_empty());
+        assert!(persisted.cleanups[0].oauth);
+
+        // Retry while the failure is still injected keeps the record.
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert!(report.cleaned.is_empty());
+        assert_eq!(report.failed.len(), 1);
+        assert_eq!(load_pending_cleanups(&root).unwrap().cleanups.len(), 1);
+
+        crate::secrets::test_store::unfail(&refresh_account);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report.cleaned.len(), 1);
+        assert!(report.failed.is_empty());
+        assert_eq!(crate::secrets::get_mcp_oauth(&host, &server, "token"), None);
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh"),
+            None
+        );
+        assert!(!pending_cleanups_path(&root).exists());
+        // Repeating the grant clear after the retry stays a no-op success.
         clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap();
         fs::remove_dir_all(root).ok();
     }

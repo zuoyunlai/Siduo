@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { translate } from "./i18n";
 import type { ThreadHandoff } from "./threads";
 
 export type HostScheduleKind =
@@ -127,7 +128,10 @@ export async function runDueHostSchedule(
 ): Promise<void> {
   if (deps.workspace && plan.workspace && deps.workspace !== plan.workspace) {
     throw new Error(
-      `计划 “${plan.name}” 的工作区与当前工作区不同，请切换到该工作区后执行`,
+      translate(
+        "计划 “{name}” 的工作区与当前工作区不同，请切换到该工作区后执行",
+        { name: plan.name },
+      ),
     );
   }
   await deps.newSession(undefined, undefined, plan.backendId ?? undefined);

@@ -1,6 +1,7 @@
 import {
   Fragment,
   forwardRef,
+  memo,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -158,7 +159,7 @@ export interface ComposerHandle {
   addAttachments: (attachments: PromptAttachment[]) => void;
 }
 
-export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
+export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function Composer(
   {
   streaming,
   queued = 0,
@@ -1604,4 +1605,4 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       </div>
     </div>
   );
-});
+}));

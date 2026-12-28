@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { translate } from "./i18n";
 import { createSettingsStore, type SettingDefinition } from "./settings/schema";
 import type { PromptLanguage } from "./promptLanguage";
 
@@ -434,21 +435,21 @@ export function useFontSize(): FontSize {
 }
 
 export const FONT_SIZE_OPTIONS: Array<{ value: FontSize; label: string }> = [
-  { value: "small", label: "小" },
-  { value: "default", label: "默认" },
-  { value: "large", label: "大" },
-  { value: "xlarge", label: "特大" },
+  { value: "small", get label() { return translate("小"); } },
+  { value: "default", get label() { return translate("默认"); } },
+  { value: "large", get label() { return translate("大"); } },
+  { value: "xlarge", get label() { return translate("特大"); } },
 ];
 
 export const CHAT_WIDTH_OPTIONS: Array<{
   value: number | null;
   label: string;
 }> = [
-  { value: null, label: "自适应" },
-  { value: 720, label: "窄" },
-  { value: 900, label: "标准" },
-  { value: 1080, label: "宽" },
-  { value: 1280, label: "超宽" },
+  { value: null, get label() { return translate("自适应"); } },
+  { value: 720, get label() { return translate("窄"); } },
+  { value: 900, get label() { return translate("标准"); } },
+  { value: 1080, get label() { return translate("宽"); } },
+  { value: 1280, get label() { return translate("超宽"); } },
 ];
 
 export function getGuardrailsEnabled(): boolean {

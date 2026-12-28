@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useDeferredValue,
   useEffect,
   useMemo,
@@ -81,6 +82,7 @@ export interface ChatPaneProps {
 }
 
 const PARSE_ERROR_MARKER = "The tool call could not be parsed";
+const noopDraftChange = () => {};
 
 /** Registry metadata for the search command; `run` is bound here, to this pane's state. */
 const CHAT_FIND_META = DEFAULT_SHORTCUT_COMMANDS.find(
@@ -307,10 +309,13 @@ export function ChatPane({
     setPinned(distance < 48);
   }
 
-  function send(text: string, attachments: PromptAttachment[]) {
-    setPinned(true);
-    onSend(text, attachments);
-  }
+  const send = useCallback(
+    (text: string, attachments: PromptAttachment[]) => {
+      setPinned(true);
+      onSend(text, attachments);
+    },
+    [onSend],
+  );
 
   return (
     <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
@@ -567,7 +572,7 @@ export function ChatPane({
           onNewSession={onNewSession}
           lastMessage={lastMessage}
           history={history}
-          onChange={onDraftChange ?? (() => {})}
+          onChange={onDraftChange ?? noopDraftChange}
           onSend={send}
           onSteer={onSteer}
           onCancel={onCancel}

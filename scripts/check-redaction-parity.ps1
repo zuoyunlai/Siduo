@@ -4,8 +4,10 @@ $Root = Split-Path -Parent $PSScriptRoot
 
 $rustPath = Join-Path $Root 'apps\desktop\src-tauri\src\redaction.rs'
 $uiPath = Join-Path $Root 'ui\src\redaction.ts'
-$patchPath = Get-ChildItem (Join-Path $Root 'patches\goose') `
-    -Filter '*-redact-token-patterns.patch' |
+$patchPath = Get-ChildItem (Join-Path $Root 'patches\goose') -Filter '*.patch' |
+    Where-Object {
+        Select-String -LiteralPath $_.FullName -Pattern '^\+\s*r"\(\?x\)' -Quiet
+    } |
     Select-Object -First 1
 if (-not $patchPath) {
     throw 'cannot find the redaction patch in patches/goose'

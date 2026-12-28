@@ -225,6 +225,7 @@ const GATED_COMMANDS: &[&str] = &[
     "mcp_registry_diagnose",
     "mcp_grant_set",
     "mcp_grant_clear",
+    "mcp_pending_cleanup_retry",
     "mcp_secret_set",
     "mcp_secret_clear",
     "mcp_secret_present",

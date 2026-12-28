@@ -149,7 +149,7 @@ export class ConnectionPool {
       this.connectingPromise = (async () => {
         const resolved = await host.bootstrapProvider();
         if (epoch !== this.epochValue) {
-          throw new Error("后端已切换，连接已取消");
+          throw new Error(translate("后端已切换，连接已取消"));
         }
         this.bootstrapValue = resolved;
         host.rememberBackendScope(resolved);
@@ -198,7 +198,7 @@ export class ConnectionPool {
           } catch {
             // The socket may already be closed.
           }
-          throw new Error("后端已切换，连接已取消");
+          throw new Error(translate("后端已切换，连接已取消"));
         }
         let rejectClosed: ((error: Error) => void) | null = null;
         const closed = new Promise<never>((_, reject) => {

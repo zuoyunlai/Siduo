@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 export interface SpecDefinition {
   id: string;
   meta: string;
@@ -195,7 +197,7 @@ function parseTasks(text: string | null): {
           body: section.body,
           bodyStart: section.bodyStart,
         }))
-      : [{ title: "任务", body: text, bodyStart: 1 }];
+      : [{ title: translate("任务"), body: text, bodyStart: 1 }];
 
   let done = 0;
   let total = 0;
