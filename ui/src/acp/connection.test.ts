@@ -187,6 +187,40 @@ describe("connectAcp", () => {
     ).rejects.toThrow(/timeout|websocket/i);
   });
 
+  it("reports an explicit localized bridge error after retries are exhausted", async () => {
+    class ClosingWebSocket extends FakeWebSocket {
+      constructor(url: string, protocols?: string[]) {
+        super(url, protocols, false);
+        queueMicrotask(() => this.close());
+      }
+    }
+    const failure = async (lang: "zh" | "en") => {
+      setLanguage(lang);
+      try {
+        await connectAcp({
+          acpUrl: "ws://127.0.0.1:3284/acp",
+          token: "s3cret",
+          WebSocketImpl: ClosingWebSocket as unknown as typeof WebSocket,
+          retryDelayMs: 1,
+          connectTimeoutMs: 50,
+        });
+        throw new Error("expected connectAcp to reject");
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    try {
+      const zh = await failure("zh");
+      expect(zh).toContain("无法连接后端 ACP 桥");
+      expect(zh).toMatch(/closed|websocket/i);
+      const en = await failure("en");
+      expect(en).toContain("Cannot connect to the backend ACP bridge");
+      expect(en).toMatch(/closed|websocket/i);
+    } finally {
+      setLanguage("zh");
+    }
+  });
+
   it("sends initialize with protocol version 1", async () => {
     const { connection, socket } = await connect();
 

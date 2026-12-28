@@ -88,7 +88,7 @@
 | `host-schedules/` | 已实现 | Host 拥有跨后端定时计划（interval/daily 子集），应用运行期间由前端代表当前后端执行；goose 计划合并展示 |
 | `acp-transcript-fidelity/` | 已实现 | ACP 流式更新保真：plan 展示、per-session chunk 批合并、未知更新有界保留、usage cost 对齐 |
 | `acp-slash-commands/` | 已实现 | 外部后端经 ACP `available_commands_update` 通告的斜杠命令进入 `/` 补全；goose RPC 仍优先 |
-
+| `acp-connection-errors/` | 已实现 | ACP 连接失败即时明确报错：桥接重试耗尽/缺少桌面启动能力/运行时未就绪的本地化可操作文案 |
 | `host-agents/` | 已实现 | Host 管理 `.claude/agents` 代理定义（新建/编辑/删除），项目级受工作区信任门禁约束 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。

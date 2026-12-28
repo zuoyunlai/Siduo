@@ -226,6 +226,7 @@ goose 1.61.1 的入口行为（2026-12-10 本机实测）：
 
 - 升级 goose 或接入新 ACP agent 时，重新核对 `initialize` 能力与方法清单，并把结果回填到 §4。
 - 新增 `_goose/unstable/*` 调用点必须同时更新本文件与 `ui/src/backendCapabilities.ts`；新增或拆分 `CapabilityId` 必须同步 §3.1。
+- 命名纪律（2026-12-28）：司舵自己新增的私有扩展（方法名/元数据键）一律使用 `_siduo/<name>` 与 `_meta.siduo.*`，不再新增 `_goose/unstable/*` 方法；存量 `_goose/unstable/*` 调用点仅作事实登记、不迁移（见 `docs/specs/acp-transcript-fidelity/TECH.md` §5）。
 - 修改 `safeRequest` 或探针语义（generation、`unknown` 仍尝试、只隐藏 `off`）必须同步 §6。
 - T033 的四个适配器手工运行已落地（2026-12-10，记录见 §5 与 §8.1）：回填过的是 §4 的 Claude Code / Codex / Gemini CLI 三列、§5 表的版本与 Windows 运行条件、本节的对应条目。后续升级适配器、换机或补上 Codex / Gemini 的登录与安装后，重跑同一套脚本（`.superpowers/sdd/external-backend/t033/probe.mjs`）并把结果回填同一批位置。
 - 本文件只记录事实与降级约定，不复制上游源码。

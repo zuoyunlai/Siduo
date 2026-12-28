@@ -25,7 +25,7 @@ import {
   getPromptLanguage,
   getToolCallTitlesEnabled,
 } from "../preferences";
-import { getLanguage } from "../i18n";
+import { getLanguage, translate } from "../i18n";
 import {
   promptLanguageInstruction,
   systemPromptTransport,
@@ -338,7 +338,12 @@ async function openSocket(
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error("websocket error");
+  throw new Error(
+    translate("无法连接后端 ACP 桥：{reason}", {
+      reason:
+        lastError instanceof Error ? lastError.message : "websocket error",
+    }),
+  );
 }
 
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {

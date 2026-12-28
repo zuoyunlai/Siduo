@@ -2628,7 +2628,11 @@ const EN: Record<string, string> = {
   "中优先级": "Medium priority",
   "低优先级": "Low priority",
   "{done}/{total} 已完成": "{done}/{total} completed",
-
+  "无法连接后端 ACP 桥：{reason}": "Cannot connect to the backend ACP bridge: {reason}",
+  "当前环境缺少桌面端进程启动能力，无法启动该后端":
+    "This environment lacks desktop process-launch capability; cannot start this backend",
+  "后端运行时未就绪：无法启动该后端或缺少 ACP 桥地址，请检查后端命令与安装状态":
+    "Backend runtime is not ready: it could not be started or has no ACP bridge address; check the backend command and installation",
 };
 
 /**

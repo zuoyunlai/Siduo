@@ -2058,7 +2058,9 @@ function createState(
     const inflight = connectingByBackend.get(backendId);
     if (inflight) return inflight;
     if (!isTauri()) {
-      throw new Error("当前环境不支持多后端并行连接");
+      throw new Error(
+        translate("当前环境缺少桌面端进程启动能力，无法启动该后端"),
+      );
     }
     let task: Promise<AcpConnection>;
     task = (async () => {
@@ -2067,7 +2069,11 @@ function createState(
         profileId: backendId,
       });
       if (!boot || typeof boot !== "object" || !boot.acpUrl) {
-        throw new Error("后端运行时未就绪");
+        throw new Error(
+          translate(
+            "后端运行时未就绪：无法启动该后端或缺少 ACP 桥地址，请检查后端命令与安装状态",
+          ),
+        );
       }
       rememberBackendKind(backendId, boot.backendKind);
       const conn = await connectionFactory(boot);

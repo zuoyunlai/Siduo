@@ -72,6 +72,13 @@
 - 仅保留最近一次 update（新 chunk/更新覆盖旧 raw），不进入 UI 渲染；`transcripts.ts` 的 `cleanValue` 跳过 `raw` 键，归档不含它；`exportHtml`/`handoffSeed` 等按字段读取，不读取 raw。
 - 取舍：每 item 只留最近一次 update 的副本（文本 chunk 会与 text 短暂重复一份），换取协议升级/排查时原始数据可见；本地 `error`/`notice` item 与 `applyNativeSubagent` 产物不带 raw。
 
+### 8. v2 设计原则内化（P2-2，不迁移）
+
+借鉴报告 P2-2 的三条原则作为 transcript/连接层的内部设计约束（goose v1.64 钉住 `protocolVersion: 1`，v2 仍为 Preview，本轮不做 wire 迁移）：
+- 事件驱动回合状态：现有 `session_info_update._meta.goose.activeRunId` 作为回合开始/结束信号驱动 `running/ready`；将来若接入 v2 的 `state_update`，优先映射为同一状态机入口。
+- patch/upsert 语义：消息与工具/计划 item 的更新以「省略=保持、明确值=替换、chunk=追加」为准；现有 `upsertTool`、`replacePlanItem` 已按该语义实现，`applyUpdate` 不原地改输入。
+- 显式版本选择、不自动探测/不自动降级：`initialize` 固定 `protocolVersion: 1`，能力差异走 `backendCapabilities` 门控与 `-32601` 探测，不因未知版本静默重试。
+
 ### 未选方案
 
 - 不引入 acp-components 的 store 分片/Platform 抽象/双端协议适配（违反宪法 VII「不新增抽象」）。
