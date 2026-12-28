@@ -129,6 +129,31 @@ describe("ConfirmDialog", () => {
     trigger.remove();
   });
 
+  it("traps Tab inside the dialog and wraps in both directions", () => {
+    render(
+      <ConfirmDialog
+        open
+        title="删除工作区"
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    const cancel = screen.getByRole("button", { name: "取消" });
+    const confirm = screen.getByRole("button", { name: "确定" });
+
+    expect(cancel).toHaveFocus();
+    expect(
+      fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
+    expect(confirm).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    expect(fireEvent.keyDown(confirm, { key: "Tab" })).toBe(false);
+    expect(cancel).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
   it("renders nothing when closed", () => {
     render(
       <ConfirmDialog

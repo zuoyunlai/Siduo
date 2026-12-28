@@ -72,6 +72,32 @@ describe("PermissionDialog", () => {
     expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
   });
 
+  it("traps Tab inside the dialog and wraps in both directions", () => {
+    render(
+      <PermissionDialog
+        permission={permission}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    const copy = screen.getByRole("button", { name: "复制详情" });
+    const reject = screen.getByRole("button", { name: "本次拒绝" });
+    expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
+
+    reject.focus();
+    expect(fireEvent.keyDown(reject, { key: "Tab" })).toBe(false);
+    expect(copy).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    copy.focus();
+    expect(
+      fireEvent.keyDown(copy, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
+    expect(reject).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
   it("copies the tool details", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

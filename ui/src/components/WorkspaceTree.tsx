@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import { errorText } from "../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
@@ -126,6 +127,8 @@ export function WorkspaceTree({
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
   const rootEpoch = useRef(0);
+  const deleteDialogRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(deleteDialogRef, deleteTarget !== null);
 
   async function load(relative: string, force = false, silent = false) {
     const epoch = rootEpoch.current;
@@ -848,6 +851,7 @@ export function WorkspaceTree({
       {deleteTarget ? (
         <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
           <section
+            ref={deleteDialogRef}
             role="dialog"
             aria-modal="true"
             className="app-dialog w-full max-w-sm rounded-2xl p-6"

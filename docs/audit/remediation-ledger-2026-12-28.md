@@ -252,6 +252,36 @@
 - **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；且 patch weight gate 在预算/证据缺口解决前按批次 7 设计会红）、e2e、`cargo deny`、补丁重建。
 - **git 状态**：批次 8 改动（10 个已跟踪文件 + 4 个权限 TOML + `ui/src/state/collaborationRun.test.ts`）在本台账写入后本地提交。
 
+### 批次 9（C4 前半：缓存生命周期清理 + 模态框焦点陷阱，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| C4 未知更新缓存只增不减 | P2 | 已修复并验证 | `ui/src/state/protocolUpdateRetention.ts`：新增 `MAX_RETAINED_SESSIONS = 32`，写入时刷新会话 LRU 顺序、超限淘汰最旧会话；新增 `clearRetainedUpdatesForBackend(backendId)`（清 `<backendId>:*`）；`store.ts` 的 `handleClosedConnection` 与 `resetBackend`（经 backendReset 注入 `clearProtocolStateForBackend`）清该后端保留缓存，`deleteSession` 清该会话键，`sideChat.ts` 的关闭与过期 fork 清理清对应键。测试：`protocolUpdateRetention.test.ts` 新增 33 会话 LRU 淘汰/刷新保留/按后端清理用例。规格：acp-transcript-fidelity FR-010/AC-011 |
+| C4 probe 表只增不减 | P2 | 已修复并验证 | `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 探针时清除同后端旧 generation 条目（同 generation 其它能力保留）；新增 `resetCapabilityProbesFor(backendId)` 与 `capabilityProbeCount(backendId?)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用按后端重置。测试：`backendCapabilities.test.ts` 新增旧 generation 清理与按后端重置用例（22 passed）。规格：backend-contract FR-016/AC-020 |
+| C4 模态框无焦点陷阱 | P2 | 已修复并验证 | 新增 `ui/src/useFocusTrap.ts` 与 `ui/src/useFocusTrap.test.ts`（10 用例）：在 document 上捕获阶段监听 `keydown`（只处理属于本对话框或焦点已落 body 的 Tab，另一对话框拥有焦点时不抢），Tab 末元素回绕到首、Shift+Tab 首元素回绕到末、焦点在对话框外时拉回，无聚焦元素时保持/聚焦容器，不依赖布局属性（jsdom 可用），不改初始聚焦/Escape；接入全部 16 个组件共 17 处 `aria-modal="true"`（ArchiveManager、CollaborationDialog、ConfirmDialog、ContextInspector、FilePreview(zoom)、NewProjectDialog、PermissionDialog、SessionRenameDialog、SettingsDialog、WorkspaceTree(delete)、WorkspaceTrustDialog、BackendDiscoveryWizard、CapabilityGuide、FirstRunSetup、BackendSettings(2 处)、RemoteWorkspaceSettings）；ConfirmDialog/PermissionDialog/SettingsDialog 增补 Tab/Shift+Tab 回绕测试。规格：m1-coding-experience NFR-004/AC-013 |
+| C4 剩余 / E2 剩余 / E1 收口 | P2/P1 | 待开始 | store 抽运行时服务（连接池/回合运行/会话加载/重连）、长会话虚拟化与 Markdown AST 缓存（先建性能基线）、AcpConnection 类型收紧；i18n 可见中文非 `t()` 扫描与白名单、e2e 覆盖补齐；补丁减负与 0035/0043 证据 |
+
+#### 批次 9 过程记录（2026-12-28）
+- **缓存生命周期**：仅在前端内存（不上报/不落盘）；`handleClosedConnection` 在断连/丢弃连接时清该后端 unknown 更新与探针，`resetBackend` 在切换/重置时同样清；侧聊关闭/过期 fork 与 deleteSession 清会话键。`capabilityProbeCount` 为诊断/测试辅助导出。
+- **焦点陷阱实现取舍**：子代理初版把 keydown 挂在对话框容器上（焦点逃到 body 时收不到 keydown），主线改为 document 捕获监听；为多模态共存加"只在事件目标/焦点属于本对话框或焦点落 body 时处理"守卫，避免上层弹窗（如确认框）与下层设置弹窗互相抢焦点。测试路径与 TECH 统一为 `ui/src/useFocusTrap.ts`。
+- **验证**：cache 定向 4 文件/156 passed；hook+3 组件定向 4 文件/54 passed（子代理）；主线改钩子后 UI 全量 281 文件/2374 用例通过、build exit 0；Node 门禁全过。未改 Rust（沿用批次 8 的 Rust 1112 passed/0 failed/10 ignored、clippy/fmt 0）。
+
+#### 批次 9 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `npm --prefix ui test -- --run`（全量） | **281 files / 2374 tests passed**，exit 0（31.62s） |
+| `npm --prefix ui run build` | exit 0 |
+| cache 定向（protocolUpdateRetention/backendCapabilities/sideChat/store） | 4 files / 156 passed |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-doc-facts.mjs` / `check-complexity-tracking.mjs` / `check-model-surface.mjs --strict` | 均通过 |
+| `node scripts/check-workspace-guards.mjs` | 95 命令 / 182 守卫链接 / 151 host-only / 246 注册 |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（246） |
+| `node scripts/check-backend-contract.mjs` | `7 deep capabilities, 53 patches attributed (39 private in-process)` |
+
+- **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵；patch weight gate 仍按批次 7 如实 FAIL）、e2e、cargo deny、补丁重建；本批未改 Rust。
+- **git 状态**：批次 9 改动（30 个已跟踪文件 + 新文件 `ui/src/useFocusTrap.ts`、`ui/src/useFocusTrap.test.ts`）在台账写入后本地提交。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

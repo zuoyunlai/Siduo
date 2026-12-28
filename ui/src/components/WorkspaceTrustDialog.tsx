@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useFocusTrap } from "../useFocusTrap";
 
 export interface WorkspaceTrustDialogProps {
   open: boolean;
@@ -20,6 +21,8 @@ export function WorkspaceTrustDialog({
   const t = useT();
   const trustRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(dialogRef, open);
 
   useShortcutScope("dialog", {
     onEscape: onCancel,
@@ -48,6 +51,7 @@ export function WorkspaceTrustDialog({
   return (
     <div className="app-overlay fixed inset-0 z-[60] flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="workspace-trust-title"

@@ -13,6 +13,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 9（FR-010 保留缓存生命周期）
+
+- `ui/src/state/protocolUpdateRetention.ts`：`MAX_RETAINED_SESSIONS = 32` LRU（写入刷新会话顺序，超限淘汰最旧）；新增 `clearRetainedUpdatesForBackend(backendId)`（前缀 `<backendId>:`）。`store.ts` 的 `handleClosedConnection`/`resetBackend` 调后端清理、`deleteSession` 与 `sideChat.ts` 关闭/过期 fork 调会话键清理。测试：protocolUpdateRetention 新增 LRU/前缀清理用例。
+
 ### 2026-12-28 批次 4（FR-009）
 
 - `ui/src/state/connectionNotifications.ts`：`KNOWN_SESSION_UPDATES` 与 `OPEN_REPLAY_LIVE_UPDATES` 加入 `current_mode_update`；`processNotificationNow` 在活动后端的当前会话上把 `currentModeId` 写入 `state.modes`（保留 `availableModes`）；`session_info_update` 在原有 goose `activeRunId`/`queuedSteer` 处理后，把 `title`/`updatedAt` 同步到 `state.sessions` 对应条目。

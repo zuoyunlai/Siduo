@@ -2,6 +2,7 @@ import type { RequestPermissionResponse } from "@agentclientprotocol/sdk/unstabl
 import type { AcpConnection } from "../acp/connection";
 import { errorMessage } from "../errors";
 import { uniqueId } from "./storeHelpers";
+import { clearRetainedUpdates } from "./protocolUpdateRetention";
 import type { AppState, GetState, SetState } from "./store";
 
 export type SideChatActions = Pick<
@@ -82,6 +83,7 @@ export function createSideChatActions({
             void conn.deleteSession(forkedId).catch(() => {});
           }
           hiddenSessionIds.delete(scopedKey(forkedId));
+          clearRetainedUpdates(scopedKey(forkedId));
         }
         // A newer side-chat generation may already own the persisted pointer
         // (close followed by reopen); never let this stale open clobber it.
@@ -165,6 +167,7 @@ export function createSideChatActions({
       if (!side || !side.sessionId) return;
       const id = side.sessionId;
       const hiddenKey = scopedKey(id);
+      clearRetainedUpdates(hiddenKey);
       const stillCurrent = () => epoch === getSideChatEpoch();
       hiddenSessionIds.delete(hiddenKey);
       resolvePermissionsForSession(

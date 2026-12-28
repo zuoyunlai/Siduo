@@ -36,6 +36,7 @@ interface BackendResetDeps {
   setTrustResolver: (value: ((decision: WorkspaceTrustDecision) => void) | null) => void;
   getSideChatEpoch: () => number;
   setSideChatEpoch: (value: number) => void;
+  clearProtocolStateForBackend: (backendId: string) => void;
   getConnectEpoch: () => number;
   setConnectEpoch: (value: number) => void;
   setBootstrap: (value: Bootstrap | null) => void;
@@ -75,6 +76,7 @@ export function createBackendResetActions({
   setTrustResolver,
   getSideChatEpoch,
   setSideChatEpoch,
+  clearProtocolStateForBackend,
   getConnectEpoch,
   setConnectEpoch,
   setBootstrap,
@@ -91,6 +93,7 @@ export function createBackendResetActions({
   return {
     async resetBackend() {
       const previousScope = backendScope();
+      clearProtocolStateForBackend(previousScope);
       const preservePool = isTauri() && isFeatureEnabled("MultiBackend");
       let nextBootstrap: Bootstrap | null = null;
       if (preservePool) {

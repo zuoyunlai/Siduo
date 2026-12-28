@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import type { PermissionOption } from "@agentclientprotocol/sdk/unstable";
 import { Check, Copy } from "lucide-react";
 import { useT } from "../i18n";
@@ -60,7 +61,9 @@ export function PermissionDialog({
   const firstAllow = useRef<HTMLButtonElement | null>(null);
   const [detailsCopied, setDetailsCopied] = useState(false);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
   useShortcutScope("dialog", { onEscape: onReject });
+  useFocusTrap(dialogRef);
   const firstAllowIndex = permission.options.findIndex(
     (option) => !isReject(option),
   );
@@ -101,6 +104,7 @@ export function PermissionDialog({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="permission-dialog-title"

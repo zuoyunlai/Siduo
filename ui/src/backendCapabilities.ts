@@ -211,6 +211,16 @@ export function recordCapabilityProbeFor(
 ): boolean {
   const current = capabilityIdentity();
   if (!sameIdentity(current, expected)) return false;
+  // Bounded lifecycle: probes of older generations for this backend can no
+  // longer match (generation fencing) and are pruned when a probe of the
+  // current generation is recorded. Same-generation probes stay intact.
+  const backendPrefix = `${current.backendId}:`;
+  const generationPrefix = `${current.backendId}:${current.generation}:`;
+  for (const key of [...probes.keys()]) {
+    if (key.startsWith(backendPrefix) && !key.startsWith(generationPrefix)) {
+      probes.delete(key);
+    }
+  }
   probes.set(probeKey(current.backendId, current.generation, id), {
     result: supported ? "on" : "off",
     incarnation: current.incarnation,
@@ -230,6 +240,31 @@ export function recordCapabilityProbe(
 export function resetCapabilityProbes(): void {
   probes.clear();
   notify();
+}
+
+/** Clears probes for one backend only (connection close / backend reset). */
+export function resetCapabilityProbesFor(backendId: string): void {
+  if (!backendId) return;
+  const prefix = `${backendId}:`;
+  let removed = false;
+  for (const key of [...probes.keys()]) {
+    if (key.startsWith(prefix)) {
+      probes.delete(key);
+      removed = true;
+    }
+  }
+  if (removed) notify();
+}
+
+/** Diagnostic/test helper: number of stored probe entries (optionally one backend). */
+export function capabilityProbeCount(backendId?: string): number {
+  if (backendId === undefined) return probes.size;
+  const prefix = `${backendId}:`;
+  let count = 0;
+  for (const key of probes.keys()) {
+    if (key.startsWith(prefix)) count += 1;
+  }
+  return count;
 }
 
 function subscribe(listener: () => void): () => void {

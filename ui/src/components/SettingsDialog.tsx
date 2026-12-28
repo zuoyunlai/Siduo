@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import { errorText } from "../errors";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { invoke } from "@tauri-apps/api/core";
@@ -309,6 +310,7 @@ export function SettingsDialog({
   const contentRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(dialogRef, open);
 
   useShortcutScope("dialog", {
     onEscape: onClose,

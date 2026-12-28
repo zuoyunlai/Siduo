@@ -7,10 +7,12 @@ import type {
 } from "@agentclientprotocol/sdk/unstable";
 import {
   availability,
+  capabilityProbeCount,
   capabilityIdentity,
   recordCapabilityProbe,
   recordCapabilityProbeFor,
   resetCapabilityProbes,
+  resetCapabilityProbesFor,
   useCapability,
   type CapabilityId,
 } from "./backendCapabilities";
@@ -90,6 +92,38 @@ afterEach(() => {
 });
 
 describe("availability", () => {
+  it("prunes older-generation probes per backend and resets one backend only", () => {
+    const setStatus = (activeId: string, generation: number) =>
+      act(() => {
+        useAppStore.setState({
+          backendInfo: null,
+          backendStatus: {
+            generation,
+            activeId,
+            kind: "stdio",
+            state: "ready",
+          } as never,
+        });
+      });
+    setStatus("a", 1);
+    expect(recordCapabilityProbeFor("tools", true, capabilityIdentity())).toBe(true);
+    expect(recordCapabilityProbeFor("skills", false, capabilityIdentity())).toBe(true);
+    setStatus("b", 1);
+    expect(recordCapabilityProbeFor("tools", true, capabilityIdentity())).toBe(true);
+    expect(capabilityProbeCount("a")).toBe(2);
+    expect(capabilityProbeCount("b")).toBe(1);
+
+    setStatus("a", 2);
+    expect(recordCapabilityProbeFor("skills", true, capabilityIdentity())).toBe(true);
+    // Old generation entries for backend a are pruned; backend b is untouched.
+    expect(capabilityProbeCount("a")).toBe(1);
+    expect(capabilityProbeCount("b")).toBe(1);
+
+    resetCapabilityProbesFor("a");
+    expect(capabilityProbeCount("a")).toBe(0);
+    expect(capabilityProbeCount("b")).toBe(1);
+  });
+
   it("marks core on once the handshake returned anything", () => {
     expect(availability("core", GOOSE, null)).toBe("on");
     expect(availability("core", null, ALL_SESSION_CAPS)).toBe("on");

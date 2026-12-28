@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, X } from "lucide-react";
 import type { ContextReport } from "../acp/connection";
 import type { TranscriptItem } from "../acp/transcript";
@@ -11,6 +11,7 @@ import {
   type TranscriptArchiveMeta,
 } from "../transcripts";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useFocusTrap } from "../useFocusTrap";
 
 export interface ContextInspectorProps {
   report: ContextReport;
@@ -47,6 +48,7 @@ export function ContextInspector({
   const [archiveContent, setArchiveContent] = useState<string | null>(null);
   const [archiveError, setArchiveError] = useState(false);
   const [archiveCopied, setArchiveCopied] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const estimateTotal = estimates.reduce(
     (sum, estimate) => sum + estimate.tokens,
     0,
@@ -93,6 +95,7 @@ export function ContextInspector({
   // Mounted only while the inspector is open (StatusBar gates it), so Escape needs
   // no `isEnabled`: this component is the dialog layer for as long as it exists.
   useShortcutScope("dialog", { onEscape: onClose });
+  useFocusTrap(dialogRef);
 
   const share = (tokens: number) =>
     report.totalTokens > 0
@@ -147,6 +150,7 @@ export function ContextInspector({
 
   return (
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={t("上下文检查器")}

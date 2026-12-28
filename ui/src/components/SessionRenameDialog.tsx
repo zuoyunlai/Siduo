@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useFocusTrap } from "../useFocusTrap";
 
 export interface SessionRenameDialogProps {
   open: boolean;
@@ -27,6 +28,7 @@ export function SessionRenameDialog({
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   useShortcutScope("dialog", {
     onEscape: onClose,
@@ -54,6 +56,8 @@ export function SessionRenameDialog({
     setError(null);
     setBusy(false);
   }, [open, initialTitle]);
+
+  useFocusTrap(dialogRef, open);
 
   if (!open) return null;
 
@@ -83,6 +87,7 @@ export function SessionRenameDialog({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="session-rename-title"

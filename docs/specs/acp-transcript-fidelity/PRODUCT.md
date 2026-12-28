@@ -39,6 +39,8 @@
 - **NFR-001**：不新增运行时依赖、不修改 goose 补丁与后端持久化格式；未知更新与批合并缓冲均为内存态，不写入 localStorage、`threads.json` 或任何导出。
 - **NFR-002**：批合并窗口 16ms（不提供用户配置）；窗口内首块立即应用（leading edge）；按 `backendId + sessionId` 分桶，跨后端同 id 会话互不串流。
 
+- **FR-010**（2026-12-28 修订）：未知 `sessionUpdate` 保留缓存的会话数必须有界（`MAX_RETAINED_SESSIONS = 32`，按最近写入 LRU 淘汰最旧会话），同一会话写入刷新其新近度；后端连接关闭/重置（`handleClosedConnection`/`resetBackend`）、会话删除（`deleteSession`）与侧聊关闭/过期 fork 清理时，必须清除对应后端前缀（`<backendId>:`）或该会话键的保留缓存，不得跨连接/会话生命周期残留。
+
 ## 验收标准
 
 - **AC-001**（FR-001）：给定空 transcript，发 `plan` 两个条目后再发 `plan` 三个条目 → 只有一个 plan item 且 entries 为最新三个；发 `plan_update {planId:"p1", type:"items"}` 更新同 id → 对应 plan item 替换；发 `plan_update {type:"markdown"}` 同 id → 该 plan item 变为 Markdown 型；发 `plan_removed {planId:"p1"}` → 移除；未知 planId 的 `plan_removed` 不改变 items。
@@ -51,6 +53,8 @@
 - **AC-008**（FR-007）：对当前可见会话发 `notice {severity:"warning", title:"会话提醒", description:"请检查配置"}` → `state.notice` 为「会话提醒：请检查配置」，`items` 为空且不进入未知保留；只带 `title` 时为 `title`；对后台会话（`sessionId` 非 `currentId`）发 notice → `state.notice` 保持不变、`items` 不变。
 - **AC-009**（FR-008）：`applyUpdate` 产生的 user/assistant/thought/tool/plan item 带 `raw` 等于最近一次对应 update（追加/upsert 后更新为新 update）；`transcriptArchiveContent` 输出中无 `raw` 键且不含仅存在于 raw 的标记文本。
 - **AC-010**（FR-009）：当前会话在 `modes = {currentModeId:"auto", availableModes:[...] }` 时收到 `current_mode_update {currentModeId:"plan"}` → `state.modes.currentModeId` 为 `"plan"`、`availableModes` 不变、`items` 不变且不进入未知保留；后台会话的 `current_mode_update` 不改变当前会话的 `modes`。收到 `session_info_update {title:"新标题", updatedAt:"2026-12-28T10:00:00Z"}` → `sessions` 对应条目更新且其它会话不变；`title:null` 清除该条目标题；同时带 goose `activeRunId` 时原有运行状态处理仍生效；`applyUpdate` 对这两类更新返回原数组引用或等值数组、不追加 item。
+
+- **AC-011**（FR-010）：写入 33 个不同会话键后仅保留最近 32 个，重新写入最旧键使其保留且淘汰下一个最旧；`clearRetainedUpdatesForBackend("a")` 只清 `a:*` 不影响 `b:*`；关闭连接/重置后端后该后端保留缓存为空、删除会话后该会话键为空且其它会话不受影响。
 
 ## 成功标准
 

@@ -8,6 +8,8 @@
  */
 
 export const MAX_RETAINED_PROTOCOL_UPDATES = 64;
+/** Upper bound on sessions whose unknown updates stay retained (LRU evicted). */
+export const MAX_RETAINED_SESSIONS = 32;
 
 export interface RetainedProtocolUpdate {
   kind: string;
@@ -35,13 +37,21 @@ export function retainUnknownUpdate(
   let byKind = retained.get(sessionKey);
   if (!byKind) {
     byKind = new Map();
-    retained.set(sessionKey, byKind);
+  } else {
+    // Refresh recency: re-insert so the map's insertion order stays an LRU.
+    retained.delete(sessionKey);
   }
+  retained.set(sessionKey, byKind);
   byKind.set(kind, { kind, update, receivedAt: now });
   while (byKind.size > MAX_RETAINED_PROTOCOL_UPDATES) {
     const oldest = byKind.keys().next().value;
     if (oldest === undefined) break;
     byKind.delete(oldest);
+  }
+  while (retained.size > MAX_RETAINED_SESSIONS) {
+    const oldestSession = retained.keys().next().value;
+    if (oldestSession === undefined) break;
+    retained.delete(oldestSession);
   }
 }
 
@@ -58,4 +68,13 @@ export function getRetainedUpdates(
 export function clearRetainedUpdates(sessionKey?: string): void {
   if (sessionKey === undefined) retained.clear();
   else retained.delete(sessionKey);
+}
+
+/** Clears unknown-update retention for one backend (`<backendId>:*` keys). */
+export function clearRetainedUpdatesForBackend(backendId: string): void {
+  if (!backendId) return;
+  const prefix = `${backendId}:`;
+  for (const key of [...retained.keys()]) {
+    if (key.startsWith(prefix)) retained.delete(key);
+  }
 }

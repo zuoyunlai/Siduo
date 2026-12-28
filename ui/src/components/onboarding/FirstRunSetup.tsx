@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../../useFocusTrap";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { KeyRound } from "lucide-react";
 import { useT } from "../../i18n";
@@ -50,6 +51,8 @@ export function FirstRunSetup({
   const [error, setError] = useState<string | null>(null);
   const primaryRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(dialogRef, open);
 
   useShortcutScope("dialog", {
     onEscape: onClose,
@@ -212,6 +215,7 @@ export function FirstRunSetup({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="first-run-title"

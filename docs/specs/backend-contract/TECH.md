@@ -17,6 +17,10 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 9（FR-016 探针表生命周期）
+
+- `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 时清除同后端旧 generation 条目（保留同 generation 其它能力）；新增 `resetCapabilityProbesFor(backendId)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用（经 backendReset 注入回调）。测试：backendCapabilities 新增旧 generation 清理/按后端重置用例。
+
 ### 2026-12-28 批次 7（FR-014/FR-015 治理真门禁）
 
 - `scripts/check-patch-weight.ps1`：新增冻结 2026-12-24 基线常量（只读，不从现状回写）与阶段目标（v0.6 30% / v0.8 50%），计算私有进程内补丁数与新增行数下降并 fail-closed；加强 capability-map 的维护类证据校验（upstreamIssue/状态）。

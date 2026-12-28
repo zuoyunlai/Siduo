@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   clearRetainedUpdates,
+  clearRetainedUpdatesForBackend,
   getRetainedUpdates,
   MAX_RETAINED_PROTOCOL_UPDATES,
+  MAX_RETAINED_SESSIONS,
   retainUnknownUpdate,
 } from "./protocolUpdateRetention";
 
@@ -47,5 +49,27 @@ describe("protocolUpdateRetention", () => {
     clearRetainedUpdates("bundled:s1");
     expect(getRetainedUpdates("bundled:s1")).toEqual([]);
     expect(getRetainedUpdates("other:s1")).toHaveLength(1);
+  });
+
+  it("bounds retained sessions with LRU eviction and clears one backend prefix", () => {
+    expect(MAX_RETAINED_SESSIONS).toBe(32);
+    for (let index = 0; index < 33; index += 1) {
+      retainUnknownUpdate(`b:s${index}`, {
+        sessionUpdate: "k",
+        value: index,
+      });
+    }
+    expect(getRetainedUpdates("b:s0")).toEqual([]);
+    expect(getRetainedUpdates("b:s32")).toHaveLength(1);
+    // Refresh s1 so s2 becomes the oldest; adding s33 evicts s2, not s1.
+    retainUnknownUpdate("b:s1", { sessionUpdate: "k2", value: 1 });
+    retainUnknownUpdate("b:s33", { sessionUpdate: "k", value: 33 });
+    expect(getRetainedUpdates("b:s1")).toHaveLength(2);
+    expect(getRetainedUpdates("b:s2")).toEqual([]);
+    retainUnknownUpdate("a:s1", { sessionUpdate: "k", value: 1 });
+    clearRetainedUpdatesForBackend("b");
+    expect(getRetainedUpdates("b:s1")).toEqual([]);
+    expect(getRetainedUpdates("b:s32")).toEqual([]);
+    expect(getRetainedUpdates("a:s1")).toHaveLength(1);
   });
 });

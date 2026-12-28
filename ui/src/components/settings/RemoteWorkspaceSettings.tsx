@@ -26,6 +26,7 @@ import { BackendTrustDialog, slugify } from "./BackendSettings";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { useFocusTrap } from "../../useFocusTrap";
 
 /** The `BackendTransport::Ssh` values the form does not expose as fields. */
 const DEFAULT_REMOTE_COMMAND = "goose acp";
@@ -594,6 +595,7 @@ function SshProfileForm({
   const [saving, setSaving] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(dialogRef);
 
   useShortcutScope("dialog", {
     onEscape: () => {

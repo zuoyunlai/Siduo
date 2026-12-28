@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import {
   Archive,
@@ -54,6 +55,7 @@ export function ArchiveManager({
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   useShortcutScope("dialog", {
     onEscape: onClose,
@@ -74,6 +76,8 @@ export function ArchiveManager({
       opener?.focus?.();
     };
   }, [open]);
+
+  useFocusTrap(dialogRef, open);
 
   const archivedSessions = useMemo(
     () =>
@@ -128,6 +132,7 @@ export function ArchiveManager({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="archive-manager-title"

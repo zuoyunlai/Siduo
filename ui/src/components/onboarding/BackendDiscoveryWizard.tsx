@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useFocusTrap } from "../../useFocusTrap";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { errorText as errorMessage } from "../../errors";
@@ -66,6 +67,7 @@ export function BackendDiscoveryWizard() {
   const [guide, setGuide] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
+  useFocusTrap(dialogRef, open);
 
   async function scan() {
     setScanning(true);

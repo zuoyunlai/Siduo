@@ -18,6 +18,7 @@ import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { localizeBackendMessage } from "../../backendMessages";
 import { confirmDialog } from "../ConfirmDialog";
 import { ConnectionTestResult } from "./ConnectionTestResult";
+import { useFocusTrap } from "../../useFocusTrap";
 import {
   backendEnvPresent,
   backendTokenPresent,
@@ -112,6 +113,7 @@ export function BackendTrustDialog({
   const [saving, setSaving] = useState(false);
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  useFocusTrap(dialogRef);
   useShortcutScope("dialog", {
     onEscape: () => {
       if (!saving) onCancel();
@@ -414,6 +416,7 @@ function BackendFormDialog({
   const dialogRef = useRef<HTMLElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const nextEnvKey = useRef(0);
+  useFocusTrap(dialogRef, !hidden);
   useShortcutScope("dialog", {
     onEscape: () => {
       if (!saving) onCancel();

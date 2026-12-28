@@ -40,9 +40,14 @@ import {
   capabilityIdentity,
   effectiveAvailability,
   recordCapabilityProbeFor,
+  resetCapabilityProbesFor,
   type Availability,
   type CapabilityId,
 } from "../backendCapabilities";
+import {
+  clearRetainedUpdates,
+  clearRetainedUpdatesForBackend,
+} from "./protocolUpdateRetention";
 import {
   interruptedMarker,
   transcriptText,
@@ -1821,6 +1826,7 @@ function createState(
   /** Drops one backend's connection and cancels only that backend's work. */
   function handleClosedConnection(scope: string, conn: AcpConnection) {
     connectionFlushers.get(conn)?.();
+    clearBackendProtocolCaches(scope);
     if (connections.get(scope) === conn) {
       connections.delete(scope);
       connectingByBackend.delete(scope);
@@ -1831,6 +1837,12 @@ function createState(
     }
     clearBackendRunningSessions(scope);
     cancelBackendRequests(scope);
+  }
+
+  /** Drops per-backend diagnostic caches whose keys belong to a dead runtime. */
+  function clearBackendProtocolCaches(backendId: string) {
+    clearRetainedUpdatesForBackend(backendId);
+    resetCapabilityProbesFor(backendId);
   }
 
   /** The connection for the backend the UI is bound to (single active in P0). */
@@ -3149,6 +3161,7 @@ function createState(
       rememberSideSession,
       rememberBackendScope,
       rememberBackendKind,
+      clearProtocolStateForBackend: clearBackendProtocolCaches,
       scopedKey,
       getTrustResolver: () => trustResolver,
       setTrustResolver: (value) => {
@@ -4341,6 +4354,7 @@ function createState(
         publishAttention();
         forgetLastSession(id, backendScope());
         forgetBranchSeed(id, backendScope());
+        clearRetainedUpdates(scopedKey(id));
         const removingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {

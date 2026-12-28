@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../platform/policy";
 import { useT } from "../i18n";
@@ -57,6 +58,7 @@ export function NewProjectDialog({
   const [recent, setRecent] = useState<string[]>([]);
   const nameRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const dialogRef = useRef<HTMLElement | null>(null);
 
   useShortcutScope("dialog", {
     onEscape: onClose,
@@ -82,6 +84,8 @@ export function NewProjectDialog({
       opener?.focus?.();
     };
   }, [open]);
+
+  useFocusTrap(dialogRef, open);
 
   if (!open) return null;
 
@@ -110,6 +114,7 @@ export function NewProjectDialog({
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
       <section
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-project-title"

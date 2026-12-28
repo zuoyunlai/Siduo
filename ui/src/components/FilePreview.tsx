@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { useFocusTrap } from "../useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
@@ -83,11 +84,13 @@ export function FilePreview({
   const markdownRef = useRef<HTMLDivElement | null>(null);
   const plainRef = useRef<HTMLPreElement | null>(null);
   const editorRef = useRef<HTMLTextAreaElement | null>(null);
+  const zoomDialogRef = useRef<HTMLDivElement | null>(null);
   const targetLine = jumpLine ?? initialLine ?? undefined;
 
   const isMarkdown = markdownPreview ?? false;
   const dirty = editing && draft !== content;
   const dirtyNotified = useRef(false);
+  useFocusTrap(zoomDialogRef, zoomed && !imageError);
 
   useEffect(() => {
     if (dirty === dirtyNotified.current) return;
@@ -471,6 +474,7 @@ export function FilePreview({
         </div>
         {zoomed && !imageError ? (
           <div
+            ref={zoomDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label={path}

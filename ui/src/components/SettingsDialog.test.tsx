@@ -103,6 +103,36 @@ describe("SettingsDialog", () => {
     expect(document.activeElement).toBe(screen.getByRole("dialog"));
   });
 
+  it("keeps Tab focus inside the dialog and wraps at both ends", async () => {
+    render(<SettingsDialog open onClose={() => {}} />);
+    expect(await screen.findByText("模型供应商")).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog");
+    const focusable = Array.from(
+      dialog.querySelectorAll<HTMLElement>(
+        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      ),
+    ).filter(
+      (element) =>
+        element.getAttribute("tabindex") !== "-1" &&
+        element.closest('[hidden], [aria-hidden="true"]') === null,
+    );
+    expect(focusable.length).toBeGreaterThan(1);
+    const first = focusable[0]!;
+    const last = focusable[focusable.length - 1]!;
+
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+    expect(first).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    first.focus();
+    expect(
+      fireEvent.keyDown(first, { key: "Tab", shiftKey: true }),
+    ).toBe(false);
+    expect(last).toHaveFocus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
+
   it("closes on Escape", () => {
     const onClose = vi.fn();
     render(<SettingsDialog open onClose={onClose} />);
