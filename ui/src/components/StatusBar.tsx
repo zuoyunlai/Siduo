@@ -79,10 +79,13 @@ export function StatusBar({
           : zone === "warning"
             ? "text-warning/80"
             : "";
+  const standardCost = usage?.cost
+    ? `${usage.cost.amount.toLocaleString("zh-CN", { maximumFractionDigits: 4 })} ${usage.cost.currency}`
+    : null;
   const usageText = usage
     ? `${usage.used.toLocaleString("zh-CN")} / ${usage.size.toLocaleString("zh-CN")}${
         percent !== null ? ` (${percent}%)` : ""
-      }`
+      }${standardCost ? ` · ${standardCost}` : ""}`
     : "";
   const turnUsage = sessionUsage?.turn.messages ? sessionUsage.turn : null;
   const totalUsage = sessionUsage?.session.messages

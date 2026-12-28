@@ -983,6 +983,7 @@ function createState(
     const scope = backendScope();
     const stale = connections.get(scope);
     if (stale) {
+      connectionFlushers.get(stale)?.();
       discardedConnections.add(stale);
       connections.delete(scope);
       connectingByBackend.delete(scope);
@@ -1189,6 +1190,9 @@ function createState(
               cwdForSession(currentId),
               await resolveMcpServers(),
             );
+            // Replay chunks may still be inside a batching window; flush
+            // before the interrupted check below reads `items`.
+            connectionFlushers.get(conn)?.();
           } catch (error) {
             set({ error: errorMessage(error) });
             // Audit C3: `items` was cleared before the load; a failed reload
@@ -2147,6 +2151,7 @@ function createState(
   }
 
   function discardConnection(conn: AcpConnection) {
+    connectionFlushers.get(conn)?.();
     discardedConnections.add(conn);
     forgetConnection(conn);
     connecting = null;
@@ -2747,6 +2752,7 @@ function createState(
       }
       const conn = connections.get(backendId);
       if (conn) {
+        connectionFlushers.get(conn)?.();
         discardedConnections.add(conn);
         connections.delete(backendId);
         connectingByBackend.delete(backendId);
@@ -4084,6 +4090,8 @@ function createState(
     },
 
     async openSession(id: string) {
+      const active = activeConnection();
+      if (active) connectionFlushers.get(active)?.();
       if (get().currentId === id && get().status === "streaming") return;
       if (get().sideChat && get().currentId !== id) void get().closeSideChat();
       const key = scopedKey(id);
@@ -4171,6 +4179,9 @@ function createState(
           cwd,
           await resolveMcpServers(),
         );
+        // Replay updates stream before the load response; apply any text still
+        // waiting in a batching window before inspecting items below.
+        connectionFlushers.get(conn)?.();
         if (loaded.modes) {
           recordCapabilityProbeFor("modes", true, capabilityTarget);
         }

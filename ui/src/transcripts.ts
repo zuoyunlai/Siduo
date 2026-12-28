@@ -40,6 +40,9 @@ function cleanValue(
     }
     const result: Record<string, unknown> = {};
     for (const [key, entry] of Object.entries(value)) {
+      // `raw` carries the original protocol payload for in-memory debugging
+      // only; archives keep the normalized view and stay bounded.
+      if (key === "raw") continue;
       if (key === "dataUrl" && typeof entry === "string") {
         markTruncated();
         result.dataUrl = null;

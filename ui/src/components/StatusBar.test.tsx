@@ -62,6 +62,19 @@ describe("StatusBar", () => {
     );
   });
 
+  it("shows the standard ACP usage cost when present", () => {
+    renderBar(
+      <StatusBar
+        status="ready"
+        usage={{ used: 10, size: 100, cost: { amount: 1.25, currency: "USD" } }}
+      />,
+    );
+
+    expect(screen.getByLabelText("上下文用量")).toHaveTextContent(
+      "10 / 100 (10%) · 1.25 USD",
+    );
+  });
+
   it("opens the context report and copies the usage", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

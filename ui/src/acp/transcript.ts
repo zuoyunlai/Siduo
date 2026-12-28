@@ -11,6 +11,15 @@ export interface DiffFile {
   newText: string;
 }
 
+export type PlanEntryStatus = "pending" | "in_progress" | "completed";
+export type PlanEntryPriority = "high" | "medium" | "low";
+
+export interface PlanEntryItem {
+  content: string;
+  status: PlanEntryStatus;
+  priority: PlanEntryPriority;
+}
+
 export interface ToolOutcome {
   code: string;
   source?: string;
@@ -59,6 +68,7 @@ export type TranscriptItem =
       attachments?: UserAttachment[];
       messageId?: string;
       created?: number;
+      raw?: unknown;
     }
   | {
       kind: "assistant";
@@ -67,6 +77,7 @@ export type TranscriptItem =
       messageId?: string;
       created?: number;
       usage?: WireUsage;
+      raw?: unknown;
     }
   | {
       kind: "thought";
@@ -74,6 +85,7 @@ export type TranscriptItem =
       text?: string;
       messageId?: string;
       created?: number;
+      raw?: unknown;
     }
   | {
       kind: "tool";
@@ -90,9 +102,21 @@ export type TranscriptItem =
       toolKind?: string;
       meta?: Record<string, unknown>;
       subagent?: SubagentProgress;
+      raw?: unknown;
     }
   | { kind: "error"; id: string; text: string }
-  | { kind: "notice"; id: string; text: string };
+  | { kind: "notice"; id: string; text: string }
+  | {
+      kind: "plan";
+      id: string;
+      /** Undefined for the legacy single `plan` update; unique per `plan_update`. */
+      planId?: string;
+      entries: PlanEntryItem[];
+      /** Set when the plan arrived as a Markdown plan (`plan_update` type "markdown"). */
+      markdown?: string;
+      path?: string;
+      raw?: unknown;
+    };
 
 export function transcriptText(item: TranscriptItem): string {
   switch (item.kind) {
@@ -101,6 +125,8 @@ export function transcriptText(item: TranscriptItem): string {
       return item.text ?? "";
     case "tool":
       return item.output ?? "";
+    case "plan":
+      return item.markdown ?? item.entries.map((entry) => entry.content).join("\n");
     default:
       return item.text;
   }
@@ -262,6 +288,7 @@ function appendText(
   kind: "assistant" | "thought",
   text: string,
   meta: { messageId?: string; created?: number },
+  raw?: unknown,
 ): TranscriptItem[] {
   const lastIndex = items.length - 1;
   const last = lastIndex >= 0 ? items[lastIndex] : undefined;
@@ -272,6 +299,7 @@ function appendText(
       text: (last.text ?? "") + text,
       messageId: last.messageId ?? meta.messageId,
       created: last.created ?? meta.created,
+      raw,
     };
     return next;
   }
@@ -286,6 +314,7 @@ function appendText(
           text: (item.text ?? "") + text,
           messageId: item.messageId ?? meta.messageId,
           created: item.created ?? meta.created,
+          raw,
         };
         return next;
       }
@@ -299,6 +328,7 @@ function appendText(
       text,
       messageId: meta.messageId,
       created: meta.created,
+      raw,
     },
   ];
 }
@@ -665,6 +695,7 @@ function upsertTool(
         toolKind: toolKind ?? existing.toolKind,
         meta: update._meta ?? existing.meta,
         subagent: applySubagentEvent(existing.subagent, subagent),
+        raw: update,
       };
       return next;
     }
@@ -687,8 +718,91 @@ function upsertTool(
       toolKind,
       meta: update._meta ?? undefined,
       subagent: applySubagentEvent(undefined, subagent),
+      raw: update,
     },
   ];
+}
+
+function normalizePlanEntries(entries: unknown): PlanEntryItem[] {
+  if (!Array.isArray(entries)) return [];
+  const normalized: PlanEntryItem[] = [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.content !== "string") continue;
+    normalized.push({
+      content: raw.content,
+      status:
+        raw.status === "in_progress" || raw.status === "completed"
+          ? raw.status
+          : "pending",
+      priority:
+        raw.priority === "high" || raw.priority === "low"
+          ? raw.priority
+          : "medium",
+    });
+  }
+  return normalized;
+}
+
+function replacePlanItem(
+  items: TranscriptItem[],
+  planId: string | undefined,
+  next: {
+    entries: PlanEntryItem[];
+    markdown?: string;
+    path?: string;
+    raw?: unknown;
+  },
+): TranscriptItem[] {
+  const hasContent =
+    next.entries.length > 0 ||
+    (typeof next.markdown === "string" && next.markdown.trim().length > 0);
+  const index = items.findIndex(
+    (item) => item.kind === "plan" && item.planId === planId,
+  );
+  if (!hasContent) {
+    if (index < 0) return items;
+    return [...items.slice(0, index), ...items.slice(index + 1)];
+  }
+  if (index >= 0) {
+    const existing = items[index];
+    if (existing.kind !== "plan") return items;
+    const replaced: TranscriptItem = {
+      ...existing,
+      entries: next.entries,
+      markdown: next.markdown,
+      path: next.path,
+      raw: next.raw,
+    };
+    const copy = items.slice();
+    copy[index] = replaced;
+    return copy;
+  }
+  return [
+    ...items,
+    {
+      kind: "plan",
+      id: nextId(),
+      planId,
+      entries: next.entries,
+      markdown: next.markdown,
+      path: next.path,
+      raw: next.raw,
+    },
+  ];
+}
+
+function removePlanItem(
+  items: TranscriptItem[],
+  planId: unknown,
+): TranscriptItem[] {
+  if (typeof planId !== "string") return items;
+  const index = items.findIndex(
+    (item) => item.kind === "plan" && item.planId === planId,
+  );
+  if (index < 0) return items;
+  return [...items.slice(0, index), ...items.slice(index + 1)];
 }
 
 function toolOutcome(update: {
@@ -740,6 +854,7 @@ export function applyUpdate(
               attachments: mergeAttachments(last.attachments, attachments),
               messageId: last.messageId ?? itemMessageId,
               created: last.created ?? meta.created,
+              raw: update,
             },
           ];
         }
@@ -755,6 +870,7 @@ export function applyUpdate(
             attachments.length > 0 ? attachments : undefined,
           messageId: itemMessageId,
           created: meta.created,
+          raw: update,
         },
       ];
     }
@@ -764,6 +880,7 @@ export function applyUpdate(
         "assistant",
         textFromContent(update.content),
         meta,
+        update,
       );
     case "agent_thought_chunk":
       return appendText(
@@ -771,10 +888,50 @@ export function applyUpdate(
         "thought",
         textFromContent(update.content),
         meta,
+        update,
       );
     case "tool_call":
     case "tool_call_update":
       return upsertTool(items, update);
+    case "plan":
+      return replacePlanItem(items, undefined, {
+        entries: normalizePlanEntries(
+          (update as { entries?: unknown }).entries,
+        ),
+        raw: update,
+      });
+    case "plan_update": {
+      const plan = (update as {
+        plan?: {
+          type?: unknown;
+          planId?: unknown;
+          entries?: unknown;
+          content?: unknown;
+          path?: unknown;
+        };
+      }).plan;
+      if (!plan || typeof plan.planId !== "string") return items;
+      if (plan.type === "markdown") {
+        return replacePlanItem(items, plan.planId, {
+          entries: [],
+          markdown: typeof plan.content === "string" ? plan.content : "",
+          path: typeof plan.path === "string" ? plan.path : undefined,
+          raw: update,
+        });
+      }
+      if (plan.type === "items") {
+        return replacePlanItem(items, plan.planId, {
+          entries: normalizePlanEntries(plan.entries),
+          raw: update,
+        });
+      }
+      return items;
+    }
+    case "plan_removed":
+      return removePlanItem(
+        items,
+        (update as { planId?: unknown }).planId,
+      );
     default:
       return items;
   }

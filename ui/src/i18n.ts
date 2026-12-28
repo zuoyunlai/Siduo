@@ -2607,6 +2607,13 @@ const EN: Record<string, string> = {
     "This backend does not support setting the reply and thinking language; the model decides.",
   "当前后端未声明该语言设置能力，是否生效由模型决定。":
     "This backend has not declared a language setting capability; the model decides whether it takes effect.",
+  "执行计划": "Execution plan",
+  "待办": "Pending",
+  "进行中": "In progress",
+  "高优先级": "High priority",
+  "中优先级": "Medium priority",
+  "低优先级": "Low priority",
+  "{done}/{total} 已完成": "{done}/{total} completed",
 };
 
 /**

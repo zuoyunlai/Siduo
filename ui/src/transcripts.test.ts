@@ -47,6 +47,29 @@ describe("transcripts", () => {
     expect(parsed.items[0].text).toBe("hello");
   });
 
+  it("omits raw protocol payloads from archives while keeping the normalized view", () => {
+    const content = transcriptArchiveContent(
+      "session-1",
+      [
+        {
+          kind: "assistant",
+          id: "a1",
+          text: "回答",
+          raw: {
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "回答" },
+            secretMarker: "raw-only",
+          },
+        } as unknown as TranscriptItem,
+      ],
+      1234,
+    );
+    const parsed = JSON.parse(content);
+    expect(parsed.items[0].text).toBe("回答");
+    expect(parsed.items[0].raw).toBeUndefined();
+    expect(content).not.toContain("raw-only");
+  });
+
   it("truncates long strings and omits attachment data URLs", () => {
     const item = {
       kind: "user",

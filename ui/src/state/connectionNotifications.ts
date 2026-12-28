@@ -38,6 +38,7 @@ const OPEN_REPLAY_LIVE_UPDATES = new Set([
   "session_info_update",
   "usage_update",
   "config_option_update",
+  "notice",
 ]);
 
 /** Update kinds this notification handler or `applyUpdate` knows about. */
@@ -54,6 +55,7 @@ const KNOWN_SESSION_UPDATES = new Set([
   "config_option_update",
   "session_info_update",
   "usage_update",
+  "notice",
 ]);
 
 const BATCH_WINDOW_MS = 16;
@@ -163,6 +165,24 @@ export function registerConnectionNotifications(
     const notificationKey = sessionKey(notification.sessionId);
     if (!KNOWN_SESSION_UPDATES.has(notification.update.sessionUpdate)) {
       retainUnknownUpdate(notificationKey, notification.update);
+      return;
+    }
+    if (notification.update.sessionUpdate === "notice") {
+      // Live-only channel: never appended to the transcript, snapshots,
+      // replay captures or exports. Background sessions keep their view as-is.
+      if (!isActiveBackend() || notification.sessionId !== get().currentId) {
+        return;
+      }
+      const title =
+        typeof notification.update.title === "string"
+          ? notification.update.title.trim()
+          : "";
+      const description =
+        typeof notification.update.description === "string"
+          ? notification.update.description.trim()
+          : "";
+      if (!title && !description) return;
+      set({ notice: description ? `${title}：${description}` : title });
       return;
     }
     if (notification.update.sessionUpdate === "available_commands_update") {
@@ -419,10 +439,12 @@ export function registerConnectionNotifications(
         cost.currency
           ? { amount: cost.amount, currency: cost.currency }
           : null;
+      const used = notification.update.used;
+      const size = notification.update.size;
       set((state) => ({
         usage: {
-          used: notification.update.used,
-          size: notification.update.size,
+          used,
+          size,
           cost: validCost ?? state.usage?.cost ?? null,
         },
       }));

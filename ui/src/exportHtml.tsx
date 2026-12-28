@@ -168,6 +168,21 @@ function itemHtml(item: TranscriptItem, omitImages = false): RenderedItem {
         redacted,
         hasImages: false,
       };
+    case "plan":
+      return {
+        html: `<section class="plan"><details><summary>执行计划</summary>${
+          item.markdown && item.markdown.trim()
+            ? `<div class="md">${markdownHtml(redact(item.markdown))}</div>`
+            : `<ul>${item.entries
+                .map(
+                  (entry) =>
+                    `<li>${escapeHtml(redact(entry.content))}</li>`,
+                )
+                .join("")}</ul>`
+        }</details></section>`,
+        redacted,
+        hasImages: false,
+      };
   }
 }
 

@@ -761,3 +761,213 @@ describe("tool raw input", () => {
     });
   });
 });
+
+describe("plan updates", () => {
+  const planEntries = (contents: string[]) =>
+    contents.map((content) => ({
+      content,
+      priority: "high",
+      status: "pending",
+    }));
+
+  it("replaces the legacy plan checklist wholesale", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "plan",
+        entries: [
+          { content: "第一步", priority: "high", status: "in_progress" },
+          { content: "第二步", priority: "low", status: "pending" },
+        ],
+      } as SessionUpdate),
+    );
+    expect(items.filter((item) => item.kind === "plan")).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "plan",
+      entries: [
+        { content: "第一步", priority: "high", status: "in_progress" },
+        { content: "第二步", priority: "low", status: "pending" },
+      ],
+    });
+
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan",
+        entries: planEntries(["重排后的唯一一步"]),
+      } as SessionUpdate),
+    );
+    expect(items.filter((item) => item.kind === "plan")).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "plan",
+      entries: [{ content: "重排后的唯一一步" }],
+    });
+  });
+
+  it("normalizes unknown plan status and priority", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "plan",
+        entries: [
+          { content: "x", priority: "urgent", status: "blocked" },
+        ],
+      } as unknown as SessionUpdate),
+    );
+    expect(items[0]).toMatchObject({
+      kind: "plan",
+      entries: [{ content: "x", priority: "medium", status: "pending" }],
+    });
+  });
+
+  it("upserts identified plans by planId and supports markdown", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "p1",
+          entries: planEntries(["a"]),
+        },
+      } as SessionUpdate),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "items",
+          planId: "p2",
+          entries: planEntries(["b"]),
+        },
+      } as SessionUpdate),
+    );
+    expect(items.filter((item) => item.kind === "plan")).toHaveLength(2);
+
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan_update",
+        plan: {
+          type: "markdown",
+          planId: "p1",
+          content: "# 计划\n- [ ] 做",
+          path: "/repo/PLAN.md",
+        },
+      } as SessionUpdate),
+    );
+    const plans = items.filter((item) => item.kind === "plan");
+    expect(plans).toHaveLength(2);
+    expect(plans[0]).toMatchObject({
+      planId: "p1",
+      markdown: "# 计划\n- [ ] 做",
+      path: "/repo/PLAN.md",
+      entries: [],
+    });
+    expect(transcriptText(plans[0])).toBe("# 计划\n- [ ] 做");
+  });
+
+  it("removes identified plans and ignores unknown removals", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "plan_update",
+        plan: { type: "items", planId: "p1", entries: planEntries(["a"]) },
+      } as SessionUpdate),
+    );
+    const untouched = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan_removed",
+        planId: "missing",
+      } as SessionUpdate),
+    );
+    expect(untouched).toBe(items);
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan_removed",
+        planId: "p1",
+      } as SessionUpdate),
+    );
+    expect(items.some((item) => item.kind === "plan")).toBe(false);
+  });
+
+  it("drops a plan when an update clears its content", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "plan",
+        entries: planEntries(["only"]),
+      } as SessionUpdate),
+    );
+    expect(items).toHaveLength(1);
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "plan",
+        entries: [],
+      } as SessionUpdate),
+    );
+    expect(items).toHaveLength(0);
+  });
+});
+
+describe("raw protocol payloads", () => {
+  it("keeps the originating update on derived items, updating it on upsert", () => {
+    const userUpdate = {
+      sessionUpdate: "user_message_chunk",
+      content: { type: "text", text: "问" },
+    } as SessionUpdate;
+    let items = applyUpdate([], notification(userUpdate));
+    expect(items[0]).toMatchObject({ kind: "user", raw: userUpdate });
+
+    const firstAssistant = {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "答" },
+    } as SessionUpdate;
+    items = applyUpdate(items, notification(firstAssistant));
+    expect(items.find((item) => item.kind === "assistant")).toMatchObject({
+      raw: firstAssistant,
+    });
+    const secondAssistant = {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "续" },
+    } as SessionUpdate;
+    items = applyUpdate(items, notification(secondAssistant));
+    expect(items.find((item) => item.kind === "assistant")).toMatchObject({
+      text: "答续",
+      raw: secondAssistant,
+    });
+
+    const firstTool = {
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      title: "shell",
+      status: "pending",
+    } as SessionUpdate;
+    items = applyUpdate(items, notification(firstTool));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({
+      raw: firstTool,
+    });
+    const secondTool = {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "t1",
+      status: "completed",
+    } as SessionUpdate;
+    items = applyUpdate(items, notification(secondTool));
+    expect(items.find((item) => item.kind === "tool")).toMatchObject({
+      raw: secondTool,
+    });
+
+    const plan = {
+      sessionUpdate: "plan",
+      entries: [{ content: "x", priority: "high", status: "pending" }],
+    } as SessionUpdate;
+    items = applyUpdate(items, notification(plan));
+    expect(items.find((item) => item.kind === "plan")).toMatchObject({
+      raw: plan,
+    });
+  });
+});

@@ -10,10 +10,11 @@ import { splitStableMarkdown } from "../acp/markdownSplit";
 import { useT } from "../i18n";
 import { formatCost, type WireUsage } from "../usage";
 import { MarkdownMessage } from "./MarkdownMessage";
+import { PlanCard } from "./PlanCard";
 
 type BubbleItem = Extract<
   TranscriptItem,
-  { kind: "user" | "assistant" | "thought" | "error" | "notice" }
+  { kind: "user" | "assistant" | "thought" | "error" | "notice" | "plan" }
 >;
 
 function CopyButton({ text, dark }: { text: string; dark?: boolean }) {
@@ -267,6 +268,10 @@ function MessageBubbleComponent({
         {text}
       </div>
     );
+  }
+
+  if (item.kind === "plan") {
+    return <PlanCard item={item} />;
   }
 
   if (item.kind === "thought") {
