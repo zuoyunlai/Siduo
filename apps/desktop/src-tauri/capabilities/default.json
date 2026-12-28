@@ -245,6 +245,8 @@
     "allow-host-schedule-collect-due",
     "allow-native-agent-create",
     "allow-native-agent-update",
-    "allow-native-agent-delete"
+    "allow-native-agent-delete",
+    "allow-native-hook-add",
+    "allow-native-hook-delete"
   ]
 }

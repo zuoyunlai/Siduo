@@ -192,6 +192,8 @@ const GATED_COMMANDS: &[&str] = &[
     "native_agent_create",
     "native_agent_update",
     "native_agent_delete",
+    "native_hook_add",
+    "native_hook_delete",
     "notify_turn_done",
     "set_window_title",
     "check_update",

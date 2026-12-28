@@ -15,6 +15,8 @@ pub struct HookInfo {
     pub matcher: Option<String>,
     pub kind: String,
     pub detail: String,
+    /// Full command text for command hooks (not truncated like `detail`).
+    pub command: Option<String>,
 }
 
 fn truncate(value: &str) -> String {
@@ -338,6 +340,10 @@ fn collect_from_file(source: &str, path: &Path, out: &mut Vec<HookInfo>) {
                     matcher: matcher.clone(),
                     kind,
                     detail,
+                    command: action
+                        .get("command")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
                 });
             }
         }
@@ -377,6 +383,254 @@ pub fn list_hooks(
     // picked.
     crate::workspace::require_active_workspace(&backend, &workspace)?;
     Ok(collect_hooks(&workspace))
+}
+
+fn normalize_hook_matcher(matcher: Option<&str>) -> Option<String> {
+    matcher
+        .map(str::trim)
+        .filter(|matcher| !matcher.is_empty())
+        .map(str::to_string)
+}
+
+fn validate_hook_fields(event: &str, matcher: Option<&str>, command: &str) -> Result<(), String> {
+    let valid_event = !event.is_empty()
+        && event.len() <= 64
+        && event
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+    if !valid_event {
+        return Err("Hook 事件名无效".to_string());
+    }
+    if let Some(matcher) = matcher {
+        if matcher.chars().count() > 512 || matcher.chars().any(char::is_control) {
+            return Err("Hook matcher 无效".to_string());
+        }
+    }
+    if command.trim().is_empty()
+        || command.chars().count() > 4096
+        || command.chars().any(char::is_control)
+    {
+        return Err("Hook 命令无效".to_string());
+    }
+    Ok(())
+}
+
+fn add_hook_to_value(
+    value: &mut Value,
+    event: &str,
+    matcher: Option<&str>,
+    command: &str,
+) -> Result<(), String> {
+    let matcher = normalize_hook_matcher(matcher);
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| "settings.json 顶层必须是对象".to_string())?;
+    let hooks = root
+        .entry("hooks".to_string())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| "settings.json 的 hooks 必须是对象".to_string())?;
+    let rules = hooks
+        .entry(event.to_string())
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| format!("hooks.{event} 必须是数组"))?;
+    let existing = rules.iter().position(|rule| {
+        normalize_hook_matcher(rule.get("matcher").and_then(Value::as_str)) == matcher
+            && rule.get("hooks").and_then(Value::as_array).is_some()
+    });
+    let action = serde_json::json!({ "type": "command", "command": command });
+    match existing {
+        Some(index) => {
+            rules[index]
+                .get_mut("hooks")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| "hooks 规则结构无效".to_string())?
+                .push(action);
+        }
+        None => {
+            let mut rule = serde_json::Map::new();
+            if let Some(matcher) = &matcher {
+                rule.insert("matcher".to_string(), Value::String(matcher.clone()));
+            }
+            rule.insert("hooks".to_string(), Value::Array(vec![action]));
+            rules.push(Value::Object(rule));
+        }
+    }
+    Ok(())
+}
+
+fn delete_hook_from_value(
+    value: &mut Value,
+    event: &str,
+    matcher: Option<&str>,
+    command: &str,
+) -> bool {
+    let matcher = normalize_hook_matcher(matcher);
+    let Some(rules) = value
+        .get_mut("hooks")
+        .and_then(Value::as_object_mut)
+        .and_then(|hooks| hooks.get_mut(event))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut index = 0;
+    while index < rules.len() {
+        let matches_matcher =
+            normalize_hook_matcher(rules[index].get("matcher").and_then(Value::as_str)) == matcher;
+        let action_index = if matches_matcher {
+            rules[index]
+                .get("hooks")
+                .and_then(Value::as_array)
+                .and_then(|actions| {
+                    actions.iter().position(|action| {
+                        action.get("type").and_then(Value::as_str) == Some("command")
+                            && action.get("command").and_then(Value::as_str) == Some(command)
+                    })
+                })
+        } else {
+            None
+        };
+        if let Some(action_index) = action_index {
+            if let Some(actions) = rules[index].get_mut("hooks").and_then(Value::as_array_mut) {
+                actions.remove(action_index);
+            }
+            let empty = rules[index]
+                .get("hooks")
+                .and_then(Value::as_array)
+                .is_none_or(|actions| actions.is_empty());
+            if empty {
+                rules.remove(index);
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+fn project_settings_path(workspace: &str) -> PathBuf {
+    Path::new(workspace).join(".claude").join("settings.json")
+}
+
+#[cfg(windows)]
+fn link_is_reparse(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    std::fs::symlink_metadata(path)
+        .map(|metadata| {
+            metadata.file_type().is_symlink()
+                || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        })
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+fn link_is_reparse(path: &Path) -> bool {
+    std::fs::symlink_metadata(path)
+        .map(|metadata| metadata.file_type().is_symlink())
+        .unwrap_or(false)
+}
+
+fn ensure_claude_dir(workspace: &str) -> Result<(), String> {
+    let root = Path::new(workspace)
+        .canonicalize()
+        .map_err(|error| format!("无法定位工作区：{error}"))?;
+    let next = root.join(".claude");
+    if next.exists() {
+        if link_is_reparse(&next) {
+            return Err(".claude 位于符号链接或 junction 内，拒绝写入".to_string());
+        }
+        if !next.is_dir() {
+            return Err(".claude 路径不是文件夹".to_string());
+        }
+    } else {
+        std::fs::create_dir(&next).map_err(|error| format!("无法创建 .claude 目录：{error}"))?;
+    }
+    let canonical = next.canonicalize().map_err(|error| error.to_string())?;
+    if !canonical.starts_with(&root) {
+        return Err(".claude 逃出了工作区".to_string());
+    }
+    Ok(())
+}
+
+fn read_settings_value(workspace: &str, path: &Path) -> Result<Value, String> {
+    if !path.exists() {
+        return Ok(Value::Object(serde_json::Map::new()));
+    }
+    let root = Path::new(workspace)
+        .canonicalize()
+        .map_err(|error| format!("无法定位工作区：{error}"))?;
+    let Some(file) = crate::fsutil::regular_file_within(&root, path) else {
+        return Err(".claude/settings.json 不是工作区内的普通文件".to_string());
+    };
+    match crate::fsutil::read_capped(&file, MAX_JSON_BYTES as usize) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => {
+            let text =
+                String::from_utf8(bytes).map_err(|_| "settings.json 不是 UTF-8".to_string())?;
+            if text.trim().is_empty() {
+                return Ok(Value::Object(serde_json::Map::new()));
+            }
+            serde_json::from_str::<Value>(&text)
+                .map_err(|error| format!("settings.json 不是合法 JSON：{error}"))
+        }
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err("settings.json 超过 1 MB 上限".to_string()),
+        Ok(crate::fsutil::CappedRead::Missing) => Ok(Value::Object(serde_json::Map::new())),
+        Err(error) => Err(format!("无法读取 settings.json：{error}")),
+    }
+}
+
+fn write_settings_value(workspace: &str, path: &Path, value: &Value) -> Result<(), String> {
+    ensure_claude_dir(workspace)?;
+    let body = serde_json::to_vec_pretty(value)
+        .map_err(|error| format!("无法序列化 settings.json：{error}"))?;
+    crate::fsutil::atomic_write(path, &body)
+        .map_err(|error| format!("无法写入 settings.json：{error}"))
+}
+
+#[tauri::command]
+pub fn native_hook_add(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    event: String,
+    matcher: Option<String>,
+    command: String,
+) -> Result<(), String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    crate::workspace_trust::require_trusted(&state.home, &workspace, "添加 Hook")?;
+    let matcher = normalize_hook_matcher(matcher.as_deref());
+    validate_hook_fields(&event, matcher.as_deref(), &command)?;
+    let path = project_settings_path(&workspace);
+    let mut value = read_settings_value(&workspace, &path)?;
+    add_hook_to_value(&mut value, &event, matcher.as_deref(), &command)?;
+    write_settings_value(&workspace, &path, &value)
+}
+
+#[tauri::command]
+pub fn native_hook_delete(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    event: String,
+    matcher: Option<String>,
+    command: String,
+) -> Result<bool, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
+    crate::workspace_trust::require_trusted(&state.home, &workspace, "删除 Hook")?;
+    let matcher = normalize_hook_matcher(matcher.as_deref());
+    validate_hook_fields(&event, matcher.as_deref(), &command)?;
+    let path = project_settings_path(&workspace);
+    if !path.exists() {
+        return Ok(false);
+    }
+    let mut value = read_settings_value(&workspace, &path)?;
+    let removed = delete_hook_from_value(&mut value, &event, matcher.as_deref(), &command);
+    if removed {
+        write_settings_value(&workspace, &path, &value)?;
+    }
+    Ok(removed)
 }
 
 #[cfg(test)]
@@ -928,5 +1182,81 @@ mod tests {
         fs::remove_dir(&link).ok();
         fs::remove_dir_all(outside).ok();
         fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn adds_command_hooks_per_event_and_matcher() {
+        let mut value = serde_json::json!({
+            "model": "sonnet",
+            "hooks": { "Stop": [{ "hooks": [{ "type": "command", "command": "done.sh" }] }] }
+        });
+        add_hook_to_value(&mut value, "PreToolUse", Some("Bash"), "check.sh").unwrap();
+        add_hook_to_value(&mut value, "PreToolUse", Some("Bash"), "check2.sh").unwrap();
+        add_hook_to_value(&mut value, "PreToolUse", Some("Write"), "write.sh").unwrap();
+        add_hook_to_value(&mut value, "Stop", None, "extra.sh").unwrap();
+
+        assert_eq!(value["model"], "sonnet");
+        let rules = value["hooks"]["PreToolUse"].as_array().unwrap();
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0]["matcher"], "Bash");
+        let actions = rules[0]["hooks"].as_array().unwrap();
+        assert_eq!(actions.len(), 2);
+        assert_eq!(actions[1]["command"], "check2.sh");
+        assert_eq!(
+            value["hooks"]["Stop"][0]["hooks"].as_array().unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn deletes_only_the_matching_command_hook() {
+        let mut value = serde_json::json!({
+            "hooks": { "PreToolUse": [{ "matcher": "Bash", "hooks": [
+                { "type": "command", "command": "a.sh" },
+                { "type": "command", "command": "b.sh" }
+            ] }] }
+        });
+        assert!(!delete_hook_from_value(
+            &mut value,
+            "PreToolUse",
+            Some("Write"),
+            "a.sh"
+        ));
+        assert!(delete_hook_from_value(
+            &mut value,
+            "PreToolUse",
+            Some("Bash"),
+            "a.sh"
+        ));
+        assert_eq!(
+            value["hooks"]["PreToolUse"][0]["hooks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(delete_hook_from_value(
+            &mut value,
+            "PreToolUse",
+            Some("Bash"),
+            "b.sh"
+        ));
+        assert!(value["hooks"]["PreToolUse"].as_array().unwrap().is_empty());
+        assert!(!delete_hook_from_value(
+            &mut value,
+            "PreToolUse",
+            Some("Bash"),
+            "b.sh"
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_hook_fields() {
+        assert!(validate_hook_fields("", None, "x.sh").is_err());
+        assert!(validate_hook_fields("Bad Event", None, "x.sh").is_err());
+        assert!(validate_hook_fields("Stop", None, " ").is_err());
+        assert!(validate_hook_fields("Stop", Some("bad\nmatcher"), "x.sh").is_err());
+        assert!(validate_hook_fields("Stop", None, "bad\u{0}cmd").is_err());
+        assert!(validate_hook_fields("PreToolUse", Some("Bash"), "echo ok").is_ok());
     }
 }

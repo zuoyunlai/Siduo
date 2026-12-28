@@ -469,6 +469,8 @@ fn main() {
             terminal::terminal_restart,
             terminal::terminal_snapshot,
             hooks_info::list_hooks,
+            hooks_info::native_hook_add,
+            hooks_info::native_hook_delete,
             skill_collection::fetch_skill_collection,
             skill_collection::fetch_remote_text,
             recipe_sources::read_recipe_sources,

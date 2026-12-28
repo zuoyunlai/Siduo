@@ -551,6 +551,14 @@ const EN: Record<string, string> = {
   "编辑代理 {name}": "Edit agent {name}",
   "读取 .claude/agents/ 下的代理定义；修改文件后重新打开设置即可刷新。":
     "Reads agent definitions under .claude/agents/; reopen settings after changing files to refresh.",
+  "Hook 事件": "Hook event",
+  "Hook 命令": "Hook command",
+  "Hook 命令不能为空": "Hook command is required",
+  "Matcher（可选）": "Matcher (optional)",
+  "删除 Hook {command}": "Delete hook {command}",
+  "已删除 Hook": "Deleted hook",
+  "已添加 Hook": "Added hook",
+  "添加项目 Hook": "Add project hook",
   "被覆盖的技能（{count}）": "Shadowed skills ({count})",
   "被覆盖": "Shadowed",
   "浏览器模式无法编辑模型供应商，请在桌面端操作。":
