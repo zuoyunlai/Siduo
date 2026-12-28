@@ -21,6 +21,12 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-031、FR-032）
+
+- `ui/src/components/DelegationDispatcher.tsx`：轮询间隔降为 10s，保留 `orchestration://changed` 事件刷新；每次读取后用值比较（`delegatedSessions` 键值、`delegationAsks`/`delegationGates` 结构相等）决定是否调用 setter；`mapDelegationAsks` 改用 `Map<dispatchId, dispatch>` 索引（`ui/src/delegationRuntime.ts`）。
+- `apps/desktop/src-tauri/src/bootstrap.rs`：`backend_runtime_ensure`/`backend_runtime_stop` 改为 `async` 命令，在 `tauri::async_runtime::spawn_blocking` 内通过 `AppHandle` 取得 `BackendState` 并执行原有启动/停止与事件逻辑，保持单飞锁与错误语义。
+- 测试：UI 值门控与 Map 索引测试；Rust 既有 bootstrap 测试全绿并新增/确认异步命令编译与行为覆盖。
+
 - 自动弹出前的只读探测复用 `backend_discover`（`where.exe` 依赖探测，不启动进程）：由启动流程在打开向导前调用，按 `group === "discovered"` 判定可新增；向导自身的检测步复用同一数据展示分组摘要。自动路径不写 profile、不改 `backends.json`。
 
 - `pick_workspace_folder` 使用 `rfd::AsyncFileDialog` 在异步命令中等待，不再在线程上同步阻塞原生对话框；取消返回 `None`，界面据此解除 busy。

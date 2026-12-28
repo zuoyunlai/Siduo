@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PromptResponse,
   RequestPermissionRequest,
@@ -11,9 +11,15 @@ import { createAppStore } from "./store";
 
 class SideChatConnection implements AcpConnection {
   forked: string[] = [];
+  createdForks: string[] = [];
   deleted: string[] = [];
+  failDeleteIds = new Set<string>();
   modes: Array<{ sessionId: string; modeId: string }> = [];
   prompts: Array<{ sessionId: string; text: string }> = [];
+  listCalls = 0;
+  forkHook: ((index: number) => Promise<void> | void) | null = null;
+  setModeHook: ((index: number) => Promise<void> | void) | null = null;
+  listSessionsHook: (() => Promise<void> | void) | null = null;
   private updateHandler = (_notification: SessionNotification) => {};
   permissionHandler:
     | ((request: RequestPermissionRequest) => Promise<RequestPermissionResponse>)
@@ -23,10 +29,16 @@ class SideChatConnection implements AcpConnection {
     return { protocolVersion: 1 };
   }
   async listSessions() {
+    this.listCalls += 1;
+    if (this.listSessionsHook) await this.listSessionsHook();
     return {
       sessions: [
         { sessionId: "s1", cwd: "C:\\", title: "主会话" },
-        { sessionId: "side1", cwd: "C:\\", title: "副本" },
+        ...this.createdForks
+          .filter(
+            (id) => !this.deleted.includes(id) || this.failDeleteIds.has(id),
+          )
+          .map((id) => ({ sessionId: id, cwd: "C:\\", title: "副本" })),
       ],
     } as never;
   }
@@ -38,7 +50,10 @@ class SideChatConnection implements AcpConnection {
   }
   async forkSession(sessionId: string) {
     this.forked.push(sessionId);
-    return { sessionId: "side1" } as never;
+    const id = `side${this.createdForks.length + 1}`;
+    this.createdForks.push(id);
+    if (this.forkHook) await this.forkHook(this.forked.length - 1);
+    return { sessionId: id } as never;
   }
   async prompt(sessionId: string, content: unknown): Promise<PromptResponse> {
     const text =
@@ -59,6 +74,7 @@ class SideChatConnection implements AcpConnection {
   async cancel() {}
   async setMode(sessionId: string, modeId: string) {
     this.modes.push({ sessionId, modeId });
+    if (this.setModeHook) await this.setModeHook(this.modes.length - 1);
     return {};
   }
   async setConfigOption() {
@@ -66,6 +82,9 @@ class SideChatConnection implements AcpConnection {
   }
   async deleteSession(sessionId: string) {
     this.deleted.push(sessionId);
+    if (this.failDeleteIds.has(sessionId)) {
+      throw new Error("delete failed");
+    }
     return {};
   }
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
@@ -97,6 +116,14 @@ async function readyStore(connection: SideChatConnection) {
   await store.getState().init();
   await store.getState().newSession();
   return store;
+}
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 describe("side chat", () => {
@@ -191,5 +218,159 @@ describe("side chat", () => {
 
     expect(store.getState().sideChat).toBeNull();
     expect(connection.deleted).toEqual(["side1"]);
+  });
+
+  it("does not revive the side chat when a delayed setMode resolves after close", async () => {
+    const connection = new SideChatConnection();
+    const modeGate = deferred();
+    connection.setModeHook = async () => {
+      await modeGate.promise;
+    };
+    const store = await readyStore(connection);
+    const opening = store.getState().openSideChat();
+    await vi.waitFor(() => expect(connection.modes).toHaveLength(1));
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "",
+      status: "starting",
+    });
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side1");
+
+    await store.getState().closeSideChat();
+    expect(store.getState().sideChat).toBeNull();
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+
+    modeGate.resolve();
+    await opening;
+
+    expect(store.getState().sideChat).toBeNull();
+    expect(connection.deleted).toEqual(["side1"]);
+    expect(connection.modes).toEqual([
+      { sessionId: "side1", modeId: "approve" },
+    ]);
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+  });
+
+  it("clears hidden and persisted records when closing while starting, then reopens fresh", async () => {
+    const connection = new SideChatConnection();
+    connection.failDeleteIds.add("side1");
+    const modeGate = deferred();
+    connection.setModeHook = async () => {
+      await modeGate.promise;
+    };
+    const store = await readyStore(connection);
+    const opening = store.getState().openSideChat();
+    await vi.waitFor(() => expect(connection.modes).toHaveLength(1));
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "",
+      status: "starting",
+    });
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side1");
+
+    await store.getState().closeSideChat();
+    expect(store.getState().sideChat).toBeNull();
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+
+    modeGate.resolve();
+    await opening;
+    expect(store.getState().sideChat).toBeNull();
+    expect(connection.deleted).toEqual(["side1"]);
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+
+    await store.getState().openSideChat();
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "side2",
+      status: "ready",
+    });
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side2");
+    expect(
+      store.getState().sessions.map((session) => session.sessionId),
+    ).toEqual(["s1", "side1"]);
+  });
+
+  it("keeps a reopened side chat intact when the old delayed setMode resolves later", async () => {
+    const connection = new SideChatConnection();
+    const firstModeGate = deferred();
+    connection.setModeHook = async (index) => {
+      if (index === 0) await firstModeGate.promise;
+    };
+    const store = await readyStore(connection);
+    const firstOpening = store.getState().openSideChat();
+    await vi.waitFor(() => expect(connection.modes).toHaveLength(1));
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side1");
+
+    await store.getState().closeSideChat();
+    await store.getState().openSideChat();
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "side2",
+      status: "ready",
+    });
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side2");
+
+    firstModeGate.resolve();
+    await firstOpening;
+
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "side2",
+      status: "ready",
+    });
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBe("side2");
+    expect(connection.deleted).toEqual(["side1"]);
+    expect(connection.modes.map((mode) => mode.sessionId)).toEqual([
+      "side1",
+      "side2",
+    ]);
+  });
+
+  it("deletes a fork that lands after close before the side chat is ready", async () => {
+    const connection = new SideChatConnection();
+    const forkGate = deferred();
+    connection.forkHook = async () => {
+      await forkGate.promise;
+    };
+    const store = await readyStore(connection);
+    const opening = store.getState().openSideChat();
+    await vi.waitFor(() => expect(connection.forked).toHaveLength(1));
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "",
+      status: "starting",
+    });
+
+    await store.getState().closeSideChat();
+    expect(store.getState().sideChat).toBeNull();
+    forkGate.resolve();
+    await opening;
+
+    expect(store.getState().sideChat).toBeNull();
+    expect(connection.deleted).toEqual(["side1"]);
+    expect(connection.modes).toEqual([]);
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+  });
+
+  it("discards the fork when close lands while sessions are reloading", async () => {
+    const connection = new SideChatConnection();
+    const listGate = deferred();
+    let gated = false;
+    connection.listSessionsHook = async () => {
+      if (gated) await listGate.promise;
+    };
+    const store = await readyStore(connection);
+    const baseListCalls = connection.listCalls;
+    gated = true;
+    const opening = store.getState().openSideChat();
+    await vi.waitFor(() =>
+      expect(connection.listCalls).toBeGreaterThan(baseListCalls),
+    );
+    expect(store.getState().sideChat).toMatchObject({
+      sessionId: "",
+      status: "starting",
+    });
+
+    await store.getState().closeSideChat();
+    listGate.resolve();
+    await opening;
+
+    expect(store.getState().sideChat).toBeNull();
+    expect(connection.deleted).toEqual(["side1"]);
+    expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
   });
 });

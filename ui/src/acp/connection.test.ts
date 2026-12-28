@@ -221,6 +221,86 @@ describe("connectAcp", () => {
     }
   });
 
+  it("rejects a control request that never receives a response", async () => {
+    const connection = await connectAcp({
+      acpUrl: "ws://127.0.0.1:3284/acp",
+      token: "s3cret",
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+      requestTimeoutMs: 20,
+    });
+    const socket = FakeWebSocket.instances[0];
+    const pending = connection.setConfigOption("s1", "model", "m");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(socket.lastFrame().method).toBe("session/set_config_option");
+    await expect(pending).rejects.toThrow(/超时|timed out/);
+  });
+
+  it("does not apply the control-request timeout to prompt", async () => {
+    const connection = await connectAcp({
+      acpUrl: "ws://127.0.0.1:3284/acp",
+      token: "s3cret",
+      WebSocketImpl: FakeWebSocket as unknown as typeof WebSocket,
+      requestTimeoutMs: 15,
+    });
+    const socket = FakeWebSocket.instances[0];
+    let settled = false;
+    const pending = connection.prompt("s1", "hi");
+    void pending.then(
+      () => {
+        settled = true;
+      },
+      () => {
+        settled = true;
+      },
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const frame = socket.lastFrame();
+    expect(frame.method).toBe("session/prompt");
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(settled).toBe(false);
+    socket.respond(frame, { stopReason: "end_turn" });
+    await expect(pending).resolves.toMatchObject({ stopReason: "end_turn" });
+  });
+
+  it("honours an explicit single dial attempt and cancellation signal", async () => {
+    let constructed = 0;
+    class CountingClosingWebSocket extends FakeWebSocket {
+      constructor(url: string, protocols?: string[]) {
+        super(url, protocols, false);
+        constructed += 1;
+        queueMicrotask(() => this.close());
+      }
+    }
+    await expect(
+      connectAcp({
+        acpUrl: "ws://127.0.0.1:3284/acp",
+        token: "s3cret",
+        WebSocketImpl: CountingClosingWebSocket as unknown as typeof WebSocket,
+        retryDelayMs: 1,
+        connectTimeoutMs: 10,
+        connectAttempts: 1,
+      }),
+    ).rejects.toThrow(/closed|websocket/i);
+    expect(constructed).toBe(1);
+
+    class SilentWebSocket extends FakeWebSocket {
+      constructor(url: string, protocols?: string[]) {
+        super(url, protocols, false);
+      }
+    }
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 5);
+    await expect(
+      connectAcp({
+        acpUrl: "ws://127.0.0.1:3284/acp",
+        token: "s3cret",
+        WebSocketImpl: SilentWebSocket as unknown as typeof WebSocket,
+        connectTimeoutMs: 5_000,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow(/取消|cancelled/i);
+  });
+
   it("sends initialize with protocol version 1", async () => {
     const { connection, socket } = await connect();
 

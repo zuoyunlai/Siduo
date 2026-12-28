@@ -15,6 +15,11 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-013）
+
+- `ui/src/state/store.ts`：新增按 `(backendId, sessionId)` 作用域的 `promptGenerations` Map；`promptNow` 在插入本地用户消息前递增并记录代际，`await promptWithWatchdog` 返回、`catch` 与 `finally` 清理状态前校验代际，过期回合不再写 `status`、不再删除 `activeRunBySession`/`runningSessions`、不再调用 `drainQueue`/`notifyIdle`；`cancel()` 递增值作废旧代。检查点 `finishTurn` 仍按旧回合自身记录收尾。
+- 测试：`store.test.ts` 新增“cancel 后立即发新回合、旧 prompt 迟到返回不覆盖新回合”的用例。
+
 - 主题链接导入由桌面端命令 `fetch_theme_url(url: String)` 拉取（页面侧 `fetch` 被发布版 CSP 拦住）：命令参数名与同仓 `fetch_skill_collection` / `fetch_remote_text` 一致取 `url`，界面 `invoke("fetch_theme_url", { url })` 传同名键；参数名错位会让 Tauri 在参数绑定阶段直接失败。
 - 界面侧不再吞掉底层失败原因：`fetchThemeFromUrl` 把命令返回的错误原文作为附加条目随本地化条目一起展示。
 

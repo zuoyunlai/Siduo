@@ -48,7 +48,10 @@ import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
 import { ResizeHandle } from "./components/ResizeHandle";
 import { RightDock, type RightMode } from "./components/RightDock";
-import { SessionList } from "./components/SessionList";
+import {
+  SessionList,
+  type SessionListProps,
+} from "./components/SessionList";
 import { SessionRenameDialog } from "./components/SessionRenameDialog";
 import {
   ConfirmDialog,
@@ -191,6 +194,29 @@ import {
   saveWidth,
 } from "./app/appViewState";
 
+type SessionListCallbacks = Required<
+  Pick<
+    SessionListProps,
+    | "onOpen"
+    | "onNewSession"
+    | "onRename"
+    | "onDelete"
+    | "onExport"
+    | "onExportHtml"
+    | "onExportHtmlAs"
+    | "onArchive"
+    | "onNewProject"
+    | "onSearchSessions"
+    | "onRenameWorkspace"
+    | "onRevealWorkspace"
+    | "onCopyWorkspace"
+    | "onOpenWorkspace"
+    | "onArchiveWorkspace"
+    | "onDeleteWorkspace"
+    | "onManageArchives"
+    | "onMoveSession"
+  >
+>;
 
 export default function App() {
   const t = useT();
@@ -262,7 +288,6 @@ export default function App() {
   const openContinuationPreview = useAppStore((state) => state.openContinuationPreview);
   const confirmContinuation = useAppStore((state) => state.confirmContinuation);
   const cancelContinuation = useAppStore((state) => state.cancelContinuation);
-  const currentItems = useAppStore((state) => state.items);
   const usage = useAppStore((state) => state.usage);
   const usageBySession = useAppStore((state) => state.usageBySession);
   const guardrailsEnabled = useGuardrailsEnabled();
@@ -1451,12 +1476,25 @@ useHostScheduleListener();
     }
   }
 
-  const archivedSet = archivedWorkspaceKeys(archivedWorkspaces, workspaceScope);
-  const visibleProjects = projects.filter(
-    (project) => !archivedSet.has(canonicalWorkspaceKey(project.path, workspaceScope)),
+  const archivedSet = useMemo(
+    () => archivedWorkspaceKeys(archivedWorkspaces, workspaceScope),
+    [archivedWorkspaces, workspaceScope],
   );
-  const visibleSessions = sessions.filter(
-    (session) => !archivedSet.has(canonicalWorkspaceKey(session.cwd, workspaceScope)),
+  const visibleProjects = useMemo(
+    () =>
+      projects.filter(
+        (project) =>
+          !archivedSet.has(canonicalWorkspaceKey(project.path, workspaceScope)),
+      ),
+    [projects, archivedSet, workspaceScope],
+  );
+  const visibleSessions = useMemo(
+    () =>
+      sessions.filter(
+        (session) =>
+          !archivedSet.has(canonicalWorkspaceKey(session.cwd, workspaceScope)),
+      ),
+    [sessions, archivedSet, workspaceScope],
   );
   const currentSessionIndex = visibleSessions.findIndex(
     (session) => session.sessionId === currentId,
@@ -1482,6 +1520,75 @@ useHostScheduleListener();
         bindings.length > 0 ? bindings.map(ariaBinding).join(" ") : undefined,
     };
   }
+
+  // SessionList is memoized, so every prop it receives must keep its identity
+  // across App renders that do not touch the session list. Handlers are read
+  // through this ref when invoked; the wrappers below are created once.
+  const sessionListCallbacksRef = useRef<SessionListCallbacks | null>(null);
+  sessionListCallbacksRef.current = {
+    onOpen: (session) => void openSessionInProject(session),
+    onNewSession: (project) => void startSessionInProject(project),
+    onRename: (session) => setRenameTarget(session),
+    onDelete: (session) => void confirmDelete(session),
+    onExport: (session) => void handleExport(session),
+    onExportHtml: (session) => void handleExportHtml(session),
+    onExportHtmlAs: (session) => void handleExportHtmlAs(session),
+    onArchive: (session) => void archiveSession(session.sessionId),
+    onNewProject: () => setNewProjectOpen(true),
+    onSearchSessions: searchSessionsHandler,
+    onRenameWorkspace: (project) => setWorkspaceRenameTarget(project),
+    onRevealWorkspace: (path) => void revealWorkspace(path),
+    onCopyWorkspace: (path) => void copyWorkspacePath(path),
+    onOpenWorkspace: (path) => void setWorkspace(path),
+    onArchiveWorkspace: archiveWorkspace,
+    onDeleteWorkspace: deleteWorkspace,
+    onManageArchives: () => setArchiveManagerOpen(true),
+    onMoveSession: (sessionId, path) => void moveSession(sessionId, path),
+  };
+  const sessionListCallbacks = useMemo<SessionListCallbacks>(
+    () => ({
+      onOpen: (session) => sessionListCallbacksRef.current!.onOpen(session),
+      onNewSession: (project) =>
+        sessionListCallbacksRef.current!.onNewSession(project),
+      onRename: (session) => sessionListCallbacksRef.current!.onRename(session),
+      onDelete: (session) => sessionListCallbacksRef.current!.onDelete(session),
+      onExport: (session) => sessionListCallbacksRef.current!.onExport(session),
+      onExportHtml: (session) =>
+        sessionListCallbacksRef.current!.onExportHtml(session),
+      onExportHtmlAs: (session) =>
+        sessionListCallbacksRef.current!.onExportHtmlAs(session),
+      onArchive: (session) =>
+        sessionListCallbacksRef.current!.onArchive(session),
+      onNewProject: () => sessionListCallbacksRef.current!.onNewProject(),
+      onSearchSessions: (query) =>
+        sessionListCallbacksRef.current!.onSearchSessions(query),
+      onRenameWorkspace: (project) =>
+        sessionListCallbacksRef.current!.onRenameWorkspace(project),
+      onRevealWorkspace: (path) =>
+        sessionListCallbacksRef.current!.onRevealWorkspace(path),
+      onCopyWorkspace: (path) =>
+        sessionListCallbacksRef.current!.onCopyWorkspace(path),
+      onOpenWorkspace: (path) =>
+        sessionListCallbacksRef.current!.onOpenWorkspace(path),
+      onArchiveWorkspace: (path) =>
+        sessionListCallbacksRef.current!.onArchiveWorkspace(path),
+      onDeleteWorkspace: (path) =>
+        sessionListCallbacksRef.current!.onDeleteWorkspace(path),
+      onManageArchives: () =>
+        sessionListCallbacksRef.current!.onManageArchives(),
+      onMoveSession: (sessionId, path) =>
+        sessionListCallbacksRef.current!.onMoveSession(sessionId, path),
+    }),
+    [],
+  );
+  const sessionListWorkspaces = useMemo(
+    () =>
+      visibleProjects.map((project) => ({
+        name: project.name,
+        path: project.path,
+      })),
+    [visibleProjects],
+  );
 
   const leftPanel = (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -1511,29 +1618,9 @@ useHostScheduleListener();
         sessions={visibleSessions}
         currentId={currentId}
         activePath={workspace}
-        onOpen={(session) => void openSessionInProject(session)}
-        onNewSession={(project) => void startSessionInProject(project)}
-        onRename={(session) => setRenameTarget(session)}
-        onDelete={(session) => void confirmDelete(session)}
-        onExport={(session) => void handleExport(session)}
-        onExportHtml={(session) => void handleExportHtml(session)}
-        onExportHtmlAs={(session) => void handleExportHtmlAs(session)}
-        onArchive={(session) => void archiveSession(session.sessionId)}
-        onNewProject={() => setNewProjectOpen(true)}
-        onSearchSessions={searchSessionsHandler}
-        onRenameWorkspace={(project) => setWorkspaceRenameTarget(project)}
-        onRevealWorkspace={(path) => void revealWorkspace(path)}
-        onCopyWorkspace={(path) => void copyWorkspacePath(path)}
-        onOpenWorkspace={(path) => void setWorkspace(path)}
-        onArchiveWorkspace={archiveWorkspace}
-        onDeleteWorkspace={deleteWorkspace}
+        {...sessionListCallbacks}
         archivedWorkspaces={archivedWorkspaces}
-        onManageArchives={() => setArchiveManagerOpen(true)}
-        workspaces={visibleProjects.map((project) => ({
-          name: project.name,
-          path: project.path,
-        }))}
-        onMoveSession={(sessionId, path) => void moveSession(sessionId, path)}
+        workspaces={sessionListWorkspaces}
         streamingId={status === "streaming" ? currentId : null}
         runningIds={running}
         attentionBySession={attentionBySession}
@@ -1917,7 +2004,7 @@ useHostScheduleListener();
                 targets: targets.length > 0 ? targets : undefined,
                 sourceId: currentId,
                 sourceLabel: currentSession?.title ?? "",
-                chatItems: currentItems,
+                chatItems: useAppStore.getState().items,
               });
             },
           },

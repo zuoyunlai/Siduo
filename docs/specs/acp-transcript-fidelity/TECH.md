@@ -13,6 +13,12 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-009）
+
+- `ui/src/state/connectionNotifications.ts`：`KNOWN_SESSION_UPDATES` 与 `OPEN_REPLAY_LIVE_UPDATES` 加入 `current_mode_update`；`processNotificationNow` 在活动后端的当前会话上把 `currentModeId` 写入 `state.modes`（保留 `availableModes`）；`session_info_update` 在原有 goose `activeRunId`/`queuedSteer` 处理后，把 `title`/`updatedAt` 同步到 `state.sessions` 对应条目。
+- `ui/src/acp/transcript.ts`：`applyUpdate` 显式把 `current_mode_update`/`session_info_update` 作为实时更新处理并返回原 `items`（不追加 transcript item）。
+- 测试：`connectionNotifications.test.ts` / `store.test.ts` 覆盖当前/后台会话的 mode 更新、标题与更新时间同步、`title:null` 清除、`applyUpdate` 不追加 item。
+
 ### 1. plan 消费（FR-001、FR-002）
 
 - `TranscriptItem` 增加 `plan` 变体：

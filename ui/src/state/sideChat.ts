@@ -73,8 +73,26 @@ export function createSideChatActions({
           permission: null,
         },
       });
+      const stale = () => epoch !== getSideChatEpoch();
+      let conn: AcpConnection | null = null;
+      let forkedId: string | null = null;
+      const discardFork = () => {
+        if (forkedId) {
+          if (conn?.deleteSession) {
+            void conn.deleteSession(forkedId).catch(() => {});
+          }
+          hiddenSessionIds.delete(scopedKey(forkedId));
+        }
+        // A newer side-chat generation may already own the persisted pointer
+        // (close followed by reopen); never let this stale open clobber it.
+        if (!get().sideChat) rememberSideSession(null);
+      };
       try {
-        const conn = await ensureConnection();
+        conn = await ensureConnection();
+        if (stale()) {
+          discardFork();
+          return;
+        }
         if (!conn.forkSession) {
           set({
             sideChat: {
@@ -88,10 +106,9 @@ export function createSideChatActions({
           return;
         }
         const forked = await conn.forkSession(currentId, cwdForSession(currentId));
-        if (epoch !== getSideChatEpoch()) {
-          if (conn.deleteSession) {
-            void conn.deleteSession(forked.sessionId).catch(() => {});
-          }
+        forkedId = forked.sessionId;
+        if (stale()) {
+          discardFork();
           return;
         }
         hiddenSessionIds.add(scopedKey(forked.sessionId));
@@ -103,6 +120,15 @@ export function createSideChatActions({
             // Keep the inherited mode; approvals still reach the side panel.
           }
         }
+        if (stale()) {
+          discardFork();
+          return;
+        }
+        await loadSessions(conn, sessionEpoch);
+        if (stale()) {
+          discardFork();
+          return;
+        }
         set({
           sideChat: {
             sessionId: forked.sessionId,
@@ -112,9 +138,11 @@ export function createSideChatActions({
             permission: null,
           },
         });
-        await loadSessions(conn, sessionEpoch);
       } catch (error) {
-        if (epoch !== getSideChatEpoch()) return;
+        if (stale()) {
+          discardFork();
+          return;
+        }
         set({
           sideChat: {
             sessionId: "",
@@ -130,13 +158,15 @@ export function createSideChatActions({
     async closeSideChat() {
       const side = get().sideChat;
       const sessionEpoch = getConnectEpoch();
-      setSideChatEpoch(getSideChatEpoch() + 1);
+      const epoch = getSideChatEpoch() + 1;
+      setSideChatEpoch(epoch);
       set({ sideChat: null });
+      rememberSideSession(null);
       if (!side || !side.sessionId) return;
       const id = side.sessionId;
       const hiddenKey = scopedKey(id);
+      const stillCurrent = () => epoch === getSideChatEpoch();
       hiddenSessionIds.delete(hiddenKey);
-      rememberSideSession(null);
       resolvePermissionsForSession(
         id,
         { outcome: { outcome: "cancelled" } },
@@ -150,20 +180,26 @@ export function createSideChatActions({
           // The run may already be finished.
         }
         if (!conn.deleteSession) {
-          hiddenSessionIds.add(hiddenKey);
-          rememberSideSession(id);
+          if (stillCurrent()) {
+            hiddenSessionIds.add(hiddenKey);
+            rememberSideSession(id);
+          }
           return;
         }
         try {
           await conn.deleteSession(id);
           await loadSessions(conn, sessionEpoch);
         } catch {
+          if (stillCurrent()) {
+            hiddenSessionIds.add(hiddenKey);
+            rememberSideSession(id);
+          }
+        }
+      } catch {
+        if (stillCurrent()) {
           hiddenSessionIds.add(hiddenKey);
           rememberSideSession(id);
         }
-      } catch {
-        hiddenSessionIds.add(hiddenKey);
-        rememberSideSession(id);
       }
     },
 

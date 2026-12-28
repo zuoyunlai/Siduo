@@ -94,6 +94,7 @@ class FakeConnection implements AcpConnection {
   failSteer = false;
   failPrompt = false;
   private releasePrompt: (() => void) | null = null;
+  private pendingPromptReleases: Array<() => void> = [];
   private releaseLoad: (() => void) | null = null;
   steered: Array<{
     sessionId: string;
@@ -231,6 +232,7 @@ class FakeConnection implements AcpConnection {
       this.holdNext = false;
       await new Promise<void>((resolve) => {
         this.releasePrompt = resolve;
+        this.pendingPromptReleases.push(resolve);
       });
     }
     if (this.failPrompt) {
@@ -245,6 +247,11 @@ class FakeConnection implements AcpConnection {
   releasePendingPrompt() {
     this.releasePrompt?.();
     this.releasePrompt = null;
+  }
+
+  releaseOldestPrompt() {
+    const release = this.pendingPromptReleases.shift();
+    release?.();
   }
 
   releasePendingLoad() {
@@ -860,6 +867,44 @@ describe("app store sessions", () => {
       expect.any(String),
       "cp1",
     );
+  });
+
+  it("a late return from a cancelled turn cannot clobber the next turn (B5)", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    const sessionId = store.getState().currentId;
+    expect(sessionId).toBeTruthy();
+    await store.getState().cancel();
+    expect(store.getState().status).toBe("ready");
+    expect(connection.cancelled).toContain(sessionId);
+
+    connection.holdNext = true;
+    const second = store.getState().send("second");
+    await vi.waitFor(() => expect(connection.prompts).toBe(2));
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().running).toContain(sessionId);
+
+    // The first turn returns late with `cancelled`: it is stale now and must
+    // leave the second turn's streaming state and running marker untouched.
+    connection.stopReason = "cancelled";
+    connection.releaseOldestPrompt();
+    await tick();
+    await tick();
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().running).toContain(sessionId);
+    expect(store.getState().items.some((item) => item.kind === "user" && item.text === "second")).toBe(true);
+
+    connection.stopReason = "end_turn";
+    connection.releaseOldestPrompt();
+    await second;
+    await first;
+    expect(store.getState().status).toBe("ready");
+    expect(store.getState().running).not.toContain(sessionId);
   });
 
   it("marks a checkpoint raced when a writing tool starts early", async () => {

@@ -18,6 +18,21 @@ import { resetAll, setBinding } from "../shortcuts/store";
 import { useAppStore } from "../state/store";
 import { SessionList } from "./SessionList";
 
+const renderProbe = vi.hoisted(() => ({ count: 0 }));
+
+// Counts SessionList renders by the hook its body calls. A memo bail-out skips
+// the body entirely, so the count only advances for a real render.
+vi.mock("../shortcuts/store", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../shortcuts/store")>();
+  return {
+    ...actual,
+    useShortcutBindings: () => {
+      renderProbe.count += 1;
+      return actual.useShortcutBindings();
+    },
+  };
+});
+
 const one = createProject("C:\\work\\one", "One");
 const two = createProject("C:\\work\\two", "Two");
 const sessions = [
@@ -566,5 +581,63 @@ describe("SessionList", () => {
     expect(
       screen.queryByRole("button", { name: /已归档/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("SessionList memo isolation (AC-012)", () => {
+  afterEach(() => {
+    cleanup();
+    resetCapabilityProbes();
+    resetAll();
+    useBackend(null);
+  });
+
+  function baseProps(): ComponentProps<typeof SessionList> {
+    return {
+      projects: [one, two],
+      sessions,
+      currentId: null,
+      activePath: "C:\\work\\one",
+      onOpen: () => {},
+      onNewSession: () => {},
+      onRename: () => {},
+      onDelete: () => {},
+      onExport: () => {},
+      onExportHtml: () => {},
+      onExportHtmlAs: () => {},
+      onArchive: () => {},
+      onNewProject: () => {},
+    };
+  }
+
+  it("does not re-render when a parent re-renders with identical props", () => {
+    const props = baseProps();
+    const view = render(<SessionList {...props} />);
+    const mounted = renderProbe.count;
+    expect(mounted).toBeGreaterThan(0);
+
+    view.rerender(<SessionList {...props} />);
+
+    expect(renderProbe.count).toBe(mounted);
+  });
+
+  it("re-renders when a data prop changes", () => {
+    const props = baseProps();
+    const view = render(<SessionList {...props} />);
+    const mounted = renderProbe.count;
+
+    view.rerender(<SessionList {...props} currentId="s1" />);
+
+    expect(renderProbe.count).toBeGreaterThan(mounted);
+  });
+
+  it("re-renders when a callback prop changes", () => {
+    const props = baseProps();
+    const view = render(<SessionList {...props} />);
+    const mounted = renderProbe.count;
+
+    view.rerender(<SessionList {...props} onOpen={() => {}} />);
+
+    expect(renderProbe.count).toBeGreaterThan(mounted);
   });
 });

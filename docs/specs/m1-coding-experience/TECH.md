@@ -16,6 +16,12 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-009）
+
+- `ui/src/App.tsx`：移除 `useAppStore((state) => state.items)` 订阅；续接/接力预览在命令回调执行时读取 `useAppStore.getState().items`；传给 `SessionList` 的回调通过 ref 保持引用稳定（或等效的稳定回调包装）。
+- `ui/src/components/SessionList.tsx`：导出 `memo(SessionList)` 隔离父组件无关重渲染。
+- 测试：render-count 回归测试断言追加 `items` 不触发 App 重渲染、同一 props 下 `SessionList` 不重渲染、命令拿到最新 items。
+
 - 所有路径先 canonicalize 根目录，再拒绝 `..` 与绝对路径，拼接后再次 canonicalize 并用组件级前缀判断仍在根内（FR-005）。
 - 目录列表跳过符号链接条目，限制 500 条并按目录优先排序（NFR-001）。
 - 文件读取先检查大小再按 UTF-8 解码，失败返回可读错误（FR-003、NFR-002）。

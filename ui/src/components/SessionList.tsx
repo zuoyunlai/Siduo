@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import {
   AlertTriangle,
@@ -159,7 +159,7 @@ function saveCollapsed(collapsed: Set<string>): void {
   collapsedStorage.save([...collapsed]);
 }
 
-export function SessionList({
+function SessionListImpl({
   projects,
   sessions,
   currentId,
@@ -996,3 +996,5 @@ export function SessionList({
     </div>
   );
 }
+
+export const SessionList = memo(SessionListImpl);

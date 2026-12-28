@@ -36,6 +36,7 @@ const SIDE_CHAT_ITEM_UPDATES = new Set([
  */
 const OPEN_REPLAY_LIVE_UPDATES = new Set([
   "session_info_update",
+  "current_mode_update",
   "usage_update",
   "config_option_update",
   "notice",
@@ -54,6 +55,7 @@ const KNOWN_SESSION_UPDATES = new Set([
   "available_commands_update",
   "config_option_update",
   "session_info_update",
+  "current_mode_update",
   "usage_update",
   "notice",
 ]);
@@ -190,6 +192,28 @@ export function registerConnectionNotifications(
         slashCommandsEpoch: (state.slashCommandsEpoch ?? 0) + 1,
       }));
     }
+    if (notification.update.sessionUpdate === "current_mode_update") {
+      const modeId = (notification.update as { currentModeId?: unknown })
+        .currentModeId;
+      // Live state only: update the visible session of the active backend.
+      // Background sessions keep their own session state and are not treated
+      // as unknown updates.
+      if (
+        typeof modeId === "string" &&
+        modeId &&
+        isActiveBackend() &&
+        notification.sessionId === get().currentId
+      ) {
+        set((state) => {
+          const current =
+            state.modes && typeof state.modes === "object"
+              ? (state.modes as Record<string, unknown>)
+              : {};
+          return { modes: { ...current, currentModeId: modeId } };
+        });
+      }
+      return;
+    }
     const openReplay = openReplayCaptures.get(notificationKey);
     if (
       openReplay &&
@@ -314,6 +338,34 @@ export function registerConnectionNotifications(
       });
     }
     if (notification.update.sessionUpdate === "session_info_update") {
+      const info = notification.update as {
+        title?: unknown;
+        updatedAt?: unknown;
+      };
+      const title = info.title;
+      const updatedAt = info.updatedAt;
+      const updatesTitle =
+        typeof title === "string" || title === null;
+      const updatesTime = typeof updatedAt === "string";
+      if (updatesTitle || updatesTime) {
+        const sessionId = notification.sessionId;
+        set((state) => {
+          const sessions = state.sessions;
+          if (!Array.isArray(sessions)) return {};
+          let changed = false;
+          const next = sessions.map((session) => {
+            if (session.sessionId !== sessionId) return session;
+            const patch: Partial<typeof session> = {};
+            if (typeof title === "string") patch.title = title;
+            else if (title === null) patch.title = null;
+            if (typeof updatedAt === "string") patch.updatedAt = updatedAt;
+            if (Object.keys(patch).length === 0) return session;
+            changed = true;
+            return { ...session, ...patch };
+          });
+          return changed ? { sessions: next } : {};
+        });
+      }
       const goose = (
         notification.update._meta as
           | { goose?: Record<string, unknown> }

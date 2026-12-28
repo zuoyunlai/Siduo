@@ -932,6 +932,15 @@ export function applyUpdate(
         items,
         (update as { planId?: unknown }).planId,
       );
+    // Live session state updates: known by the protocol/client, but they do
+    // not change the transcript. Return the same array untouched.
+    case "current_mode_update":
+    case "session_info_update":
+    case "usage_update":
+    case "config_option_update":
+    case "notice":
+    case "available_commands_update":
+      return items;
     default:
       return items;
   }

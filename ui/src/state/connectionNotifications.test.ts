@@ -42,6 +42,12 @@ interface HarnessState {
   usage: { used: number; size: number; cost?: { amount: number; currency: string } | null } | null;
   notice: string | null;
   slashCommandsEpoch?: number;
+  modes?: Record<string, unknown> | null;
+  sessions: Array<{
+    sessionId: string;
+    title?: string | null;
+    updatedAt?: string | null;
+  }>;
 }
 
 function makeHarness(backendId = "bundled") {
@@ -51,6 +57,11 @@ function makeHarness(backendId = "bundled") {
     sideChat: null,
     usage: null,
     notice: null,
+    modes: null,
+    sessions: [
+      { sessionId: "s1", title: "One", updatedAt: "2026-12-27T00:00:00Z" },
+      { sessionId: "s2", title: "Two", updatedAt: "2026-12-26T00:00:00Z" },
+    ],
   };
   let setCalls = 0;
   const get = (() => state) as ConnectionNotificationDeps["get"];
@@ -331,5 +342,67 @@ describe("connectionNotifications chunk batching", () => {
       amount: 2,
       currency: "EUR",
     });
+  });
+
+  it("applies current_mode_update to the visible session instead of dropping it as unknown", () => {
+    const harness = makeHarness();
+    harness.setState({
+      modes: {
+        currentModeId: "auto",
+        availableModes: [
+          { id: "auto", name: "Auto" },
+          { id: "plan", name: "Plan" },
+        ],
+      },
+    });
+    harness.connection.emit("s1", {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "plan",
+    });
+    expect(harness.getState().modes).toMatchObject({
+      currentModeId: "plan",
+      availableModes: expect.any(Array),
+    });
+    expect(harness.getState().items).toEqual([]);
+    expect(getRetainedUpdates("bundled:s1")).toEqual([]);
+
+    // A background session's mode change never overwrites the visible mode.
+    harness.connection.emit("s2", {
+      sessionUpdate: "current_mode_update",
+      currentModeId: "auto",
+    });
+    expect(harness.getState().modes).toMatchObject({ currentModeId: "plan" });
+    expect(getRetainedUpdates("bundled:s2")).toEqual([]);
+  });
+
+  it("syncs session_info_update title and updatedAt and clears a null title", () => {
+    const harness = makeHarness();
+    harness.connection.emit("s1", {
+      sessionUpdate: "session_info_update",
+      title: "新标题",
+      updatedAt: "2026-12-28T10:00:00Z",
+    });
+    expect(harness.getState().sessions).toEqual([
+      {
+        sessionId: "s1",
+        title: "新标题",
+        updatedAt: "2026-12-28T10:00:00Z",
+      },
+      { sessionId: "s2", title: "Two", updatedAt: "2026-12-26T00:00:00Z" },
+    ]);
+    harness.connection.emit("s1", {
+      sessionUpdate: "session_info_update",
+      title: null,
+    });
+    expect(harness.getState().sessions[0].title).toBeNull();
+    expect(harness.getState().sessions[0].updatedAt).toBe("2026-12-28T10:00:00Z");
+    // A background session still updates the session list.
+    harness.connection.emit("s2", {
+      sessionUpdate: "session_info_update",
+      title: "后台标题",
+    });
+    expect(harness.getState().sessions[1].title).toBe("后台标题");
+    expect(getRetainedUpdates("bundled:s1")).toEqual([]);
+    expect(harness.getState().items).toEqual([]);
   });
 });

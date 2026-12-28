@@ -79,6 +79,46 @@
 
 - 未运行：e2e（`npm --prefix ui run test:e2e`，需真实浏览器与 fake-agent 端口）、`cargo deny`、goose 补丁兼容/重构建；本批未改补丁/依赖清单，但 UI 行为（ack 顺序、claimed 过滤）与 Rust 委派语义已变，收口前建议在关闭司舵后跑完整 `scripts/presubmit.ps1` 与 e2e。
 
+### 批次 4（协议更新/取消代际/超时/渲染/侧聊/轮询/B7，2026-12-28 晚）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| B4 标准更新被静默丢弃 | P1 | 已修复并验证 | `ui/src/state/connectionNotifications.ts`：`KNOWN_SESSION_UPDATES` 与 `OPEN_REPLAY_LIVE_UPDATES` 加入 `current_mode_update`；`processNotificationNow` 在活动后端的当前会话上把 `currentModeId` 写入 `state.modes`（保留 `availableModes`），后台会话/非活动后端忽略且不记为未知；`session_info_update` 在 goose `activeRunId`/`queuedSteer` 处理之外，把 `title`（字符串替换、`null` 清除）与 `updatedAt` 同步到 `state.sessions` 对应条目。`ui/src/acp/transcript.ts::applyUpdate` 对 `current_mode_update`、`session_info_update`、`usage_update`、`config_option_update`、`notice`、`available_commands_update` 显式返回原 `items`（不追加 item）。规格：`acp-transcript-fidelity` FR-009/AC-010 |
+| B5 cancel 代际竞态 | P1 | 已修复并验证 | `ui/src/state/store.ts`：新增 `promptGenerations`（按 `scopedKey(sessionId, backendId)`）；`promptNow` 发起回合时递增并记录代际；`await promptWithWatchdog` 返回后若代际已变直接 return（不记录指标/不 settle/不写 ready/不清运行标记/不 drainQueue/不覆盖通知）；`catch` 同样按代际守卫；`finally` 只在代际仍为当前时清 `runningSessions` 并 `notifyIdle`，检查点仍按旧回合记录 `finishTurn`，共享的 `pendingCheckpoints`/`racedCheckpoints` 仅在代际当前时消费（过期时用 `has` 保守标记 raced 不窃取新回合标记）；`cancel()` 递增代际作废旧代并保持既有清标记/置 ready/取消调用。规格：`m0-tauri-acp-skeleton` FR-013/AC-020 |
+| B6 控制面请求无超时、两层重试叠加 | P1 | 已修复并验证 | `ui/src/acp/connection.ts`：新增统一 `controlRequest`（基于 SDK `cancellationSignal` + `stopWaitingOnCancel`）：除 `prompt` 外的控制请求默认 30s 超时（`ConnectOptions.requestTimeoutMs` 可覆盖），超时以带方法名的本地化错误 reject（code `REQUEST_TIMEOUT`）；`ConnectOptions` 增加 `connectAttempts` 与 `signal`，`openSocket` 支持单次拨号预算与可取消等待；`prompt` 保持由活动看门狗约束。`store.ts` 默认连接工厂传 `connectAttempts: 1`，`connectWithRetry` 外层保留既有退避序列并增加 60s 整体预算（`CONNECT_RETRY_BUDGET_MS`），不再 20×7 叠加；取消/切换代际后不再重试。i18n 新增「后端请求超时：{method}」「连接已取消」中英文。规格：`acp-connection-errors` FR-004/AC-005 |
+| B7 同步 runtime 命令阻塞主线程 | P1 | 已修复并验证 | `apps/desktop/src-tauri/src/bootstrap.rs`：`backend_runtime_ensure`/`backend_runtime_stop` 改为 `#[tauri::command(async)] pub async fn`，阻塞逻辑移入 `tauri::async_runtime::spawn_blocking`，闭包内 `app.state::<BackendState>()` 取状态，`JoinError` 转 `Err(String)`；保持 `try_enter_restart` 单飞锁、活动后端拒绝停止、退出检查、`backend://runtime` 事件与错误文案；新增源码形状回归测试。规格：`multi-backend` FR-032/AC-041 |
+| C1 流式重渲染与 SessionList 未 memo | P2 | 已修复并验证 | `ui/src/App.tsx` 移除 `items` 订阅，续接/接力预览回调执行时读 `useAppStore.getState().items`；`SessionList` 数据 props 用 `useMemo` 缓存，回调 props 经 ref 保持引用稳定并展开传入；`ui/src/components/SessionList.tsx` 导出 `memo(SessionListImpl)`。测试：`SessionList.test.tsx` 3 个 memo 隔离用例（同一 props 父重渲染不重渲染/数据变化重渲染/回调变化重渲染）；新增 `ui/src/App.renderIsolation.test.tsx`（追加 items 不触发 App 重渲染、无关状态变化下传入 SessionList 的 props 逐键引用稳定、续接命令拿到最新 items）。规格：`m1-coding-experience` FR-009/AC-012 |
+| C2 侧聊关闭竞态 | P2 | 已修复并验证 | `ui/src/state/sideChat.ts`：`openSideChat` 在 `ensureConnection`、`forkSession`、`setMode`、`loadSessions` 返回后统一 epoch 守卫；过期时 `discardFork`（`deleteSession` 可用则删除、移除隐藏键；仅当 `sideChat` 已为空时 `rememberSideSession(null)`，避免过期 open 抹掉重开的新记录），绝不写 `sideChat`；`ready` 在 `loadSessions` 后写入；`closeSideChat` 无论 `sessionId` 是否为空都递增 epoch、清空 `sideChat`、`rememberSideSession(null)`，删除失败回写隐藏键也做代际守卫。测试：`sideChat.test.ts` 新增 5 个用例（延迟 setMode 关闭不复活、starting 关闭清理并可重开、关闭重开后旧 setMode 不覆盖、fork 悬挂期间关闭、loadSessions 期间关闭），既有用例保持通过。规格：`session-branching` FR-009/AC-011 |
+| C3 委派调度无条件写 store / O(m×n) | P2 | 已修复并验证 | `ui/src/delegationRuntime.ts`：`mapDelegationAsks` 以 `dispatchId` 建 Map 索引（保持首匹配与顺序），新增 `sameDelegatedSessions`/`sameDelegationAsks`/`sameDelegationGates` 值比较；`DelegationDispatcher.tsx` 轮询从 3s 降为 10s（保留 `orchestration://changed` 事件触发），每次 load 先与 `useAppStore.getState()` 比较，仅值变化才调用 setter；`store.ts` 的 `setDelegationState`/`setDelegatedSessions` 再做值门控。测试：新增 `delegationRuntime.test.ts`（Map 索引/首匹配/值比较），`DelegationDispatcher.test.tsx` 新增值门控 + 10s 回退轮询用例（3s 不轮询、10s 轮询但引用不变）。规格：`multi-backend` FR-031/AC-040 |
+| C4/A6 等其余 | P1/P2 | 待开始 | 延后（`store.ts` 抽运行时服务、缓存清理、焦点陷阱、长会话性能；协作模板并入 Task 引擎与 worktree 生命周期） |
+
+#### 批次 4 过程记录（2026-12-28）
+- **B5 关键判断**：代际只在“写状态/清标记/写通知/drainQueue”处生效；旧回合的检查点 `finishTurn` 仍执行（否则快照会永久悬挂），但共享 map 的记录清理只在代际仍为当前时进行，避免旧回合误删新回合的 pending 检查点或 raced 标记。
+- **B6 实现取舍**：控制面超时放在 `connection.ts` 的 `controlRequest` 统一包装（覆盖 `initialize`、`session/list`、`setMode`、`setConfigOption` 等全部 `agent.request`，`prompt` 显式保留原路径由看门狗约束）；利用 SDK 的 `cancellationSignal` + `stopWaitingOnCancel` 真正发 `$/cancel_request` 并停止等待。默认 `connectAcp` 直调保持 20 次拨号兼容，store 默认工厂传 `connectAttempts: 1` 由外层统一退避并加 60s 总预算，避免既有连接错误测试与行为回归。为兼容 TS 推断，`initialize` 显式指定 `controlRequest<InitializeResponse>`（原写法在泛型包装下被推断为 `InitializeResponse | null`，由 C2 子代理 build 时发现并修正）。
+- **C1 测试探针**：`SessionList` 渲染计数通过 mock `../shortcuts/store` 的 `useShortcutBindings` 统计（Profiler 在 memo 跳过子更新时仍触发，不可靠）；`App.renderIsolation.test.tsx` 在真实 App 路径验证并 mock 掉自带 `items` 订阅的 `StatusBar`。
+- **C2 清理顺序**：过期 open 仅在 `sideChat` 已为空时清持久化记录，防止“旧 open 的迟到清理”覆盖关闭后重开的新会话记录；`ready` 移到 `loadSessions` 之后，避免过期前先亮 ready。
+- **C3 语义保持**：Map 索引保留原 `.find` 的首匹配语义（重复 dispatchId 时第一条生效）；`message.dispatchId` 缺失时不匹配任何 dispatch（与原线性查找对 undefined 无匹配一致）。
+- **B7 验证**：子代理 `b7-runtime-async` 实测 `bootstrap` 85 passed / 0 failed / 1 ignored（含新增源码形状回归 1 条，1 ignored 为既有）、`cargo check` exit 0。
+
+#### 批次 4 最终验证（合并后实测）
+
+| 检查 | 结果 |
+| --- | --- |
+| `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --offline -q` | **1042 passed; 0 failed; 10 ignored**，exit 0 |
+| `cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --offline --all-targets -- -D warnings` | exit 0，零诊断 |
+| `cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check` | exit 0 |
+| `npm --prefix ui test -- --run`（全量） | **279 files / 2332 tests passed**，exit 0（39.33s） |
+| `npm --prefix ui test -- --run src/state/sideChat.test.ts` | 10 passed，exit 0 |
+| `npm --prefix ui test -- --run src/state/multiBackendSwitch.test.ts src/state/switching.test.ts` | 24 passed，exit 0 |
+| `npm --prefix ui run build` | exit 0（`tsc -b && vite build`，仅既有 chunk 警告） |
+| `node scripts/check-specs.mjs` | `specs ok (0 findings)` |
+| `node scripts/check-workspace-guards.mjs` | `workspace-guards ok: 93 workspace commands classified (175 required guard links), 145 host-only commands skipped, 238 registered` |
+| `node scripts/check-capabilities.mjs` | `capabilities in sync`（238×4） |
+| `node scripts/check-backend-contract.mjs` | `7 deep capabilities, 53 patches attributed (39 private in-process)` |
+
+- **未运行**：完整 `scripts/presubmit.ps1`（需关闭司舵）、e2e（需真实 Chrome 与 fake-agent 端口）、`cargo deny`、goose 补丁兼容/重建。本批未改补丁/依赖清单，但改了 Rust 运行时命令、连接层与多个 UI 行为，收口前建议跑完整 presubmit + e2e。
+- **git 状态**：批次 4 改动未提交（29 个已跟踪文件修改 + 2 个新测试文件 `ui/src/App.renderIsolation.test.tsx`、`ui/src/delegationRuntime.test.ts`）。批次 1–3 与两份审计文档已分别提交于 `82a129d`、`8354d3d`。
+
 ## 过程记录
 
 ### P0-1 Git 配置执行（2026-12-28，进行中）

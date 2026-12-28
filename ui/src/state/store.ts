@@ -28,6 +28,11 @@ import {
   withConfigValue,
 } from "./storeHelpers";
 import { connectAcp, safeRequest } from "../acp/connection";
+import {
+  sameDelegatedSessions,
+  sameDelegationAsks,
+  sameDelegationGates,
+} from "../delegationRuntime";
 import { newThreadId, threadIdForSession } from "../threadBinding";
 import { markDiscoveryWizardShown } from "../onboarding";
 import { translate } from "../i18n";
@@ -649,6 +654,10 @@ function createState(
   // the next dial resets before anything reads it, not because the marker expires.
   let dialCancelRequested = false;
   const activeRunBySession = new Map<string, string>();
+  // Per-session prompt generation (audit B5): `cancel()` and a new prompt both
+  // bump it, so a late return from an abandoned turn cannot clear the state of
+  // the turn that replaced it.
+  const promptGenerations = new Map<string, number>();
   const hiddenSessionIds = new Set<string>();
   const SIDE_CHAT_KEY = "siduo.sideChat.session";
   let sideChatEpoch = 0;
@@ -2204,6 +2213,10 @@ function createState(
   }
 
   const CONNECT_RETRY_DELAYS_MS = [250, 500, 1000, 2000, 3000, 5000];
+  // FR-004: the retry loop has one overall budget; each round dials once
+  // (the connection factory passes connectAttempts: 1), so the old
+  // 20-dials × 7-rounds multiplication no longer exists.
+  const CONNECT_RETRY_BUDGET_MS = 60_000;
 
   async function connectWithRetry(): Promise<{
     conn: AcpConnection;
@@ -2211,6 +2224,7 @@ function createState(
   }> {
     initRetryActive = true;
     const epoch = connectEpoch;
+    const startedAt = Date.now();
     try {
       let lastError: unknown = null;
       for (
@@ -2229,8 +2243,10 @@ function createState(
           if (epoch !== connectEpoch) break;
           if (conn) discardConnection(conn);
           if (attempt === CONNECT_RETRY_DELAYS_MS.length) break;
+          const delay = CONNECT_RETRY_DELAYS_MS[attempt];
+          if (Date.now() + delay - startedAt > CONNECT_RETRY_BUDGET_MS) break;
           await new Promise((resolve) =>
-            setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[attempt]),
+            setTimeout(resolve, delay),
           );
         }
       }
@@ -2304,6 +2320,10 @@ function createState(
     const startWorkspace = get().workspace;
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
+    let turnGeneration: { key: string; value: number } | null = null;
+    const staleTurn = () =>
+      turnGeneration !== null &&
+      promptGenerations.get(turnGeneration.key) !== turnGeneration.value;
     try {
       let conn = await ensureConnection();
       if (!sessionId) {
@@ -2322,6 +2342,9 @@ function createState(
       }
 
       const activeKey = scopedKey(sessionId, turnBackendId);
+      const generation = (promptGenerations.get(activeKey) ?? 0) + 1;
+      promptGenerations.set(activeKey, generation);
+      turnGeneration = { key: activeKey, value: generation };
       checkpoint = checkpointTurn(startWorkspace, sessionId);
       pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
@@ -2379,6 +2402,9 @@ function createState(
         : null;
       if (statusLine) blocks.unshift({ type: "text", text: statusLine });
       const response = await promptWithWatchdog(conn, sessionId, blocks);
+      // A late return from a cancelled/superseded turn must not touch the
+      // state of the turn that replaced it (B5).
+      if (staleTurn()) return;
       recordTurnMetrics(turnBackendId, sessionId, response);
       await settleDelegationTurn(sessionId, "completed");
       const promptMessageId = (
@@ -2410,6 +2436,7 @@ function createState(
         void maybeSuggestQuestion(sessionId);
       }
     } catch (error) {
+      if (staleTurn()) return;
       recordTurnFailed();
       if (sessionId) {
         void settleDelegationTurn(sessionId, "error");
@@ -2447,7 +2474,8 @@ function createState(
         });
       }
     } finally {
-      if (sessionId) {
+      const stale = staleTurn();
+      if (sessionId && !stale) {
         const key = scopedKey(sessionId, turnBackendId);
         runningSessions.delete(key);
         syncRunning();
@@ -2456,9 +2484,14 @@ function createState(
       if (sessionId && checkpoint) {
         const key = scopedKey(sessionId, turnBackendId);
         const checkpointId = await checkpoint;
-        pendingCheckpoints.delete(key);
-        pendingCheckpointPromises.delete(key);
-        const raced = racedCheckpoints.delete(key);
+        let raced = false;
+        if (!stale) {
+          pendingCheckpoints.delete(key);
+          pendingCheckpointPromises.delete(key);
+          raced = racedCheckpoints.delete(key);
+        } else {
+          raced = racedCheckpoints.has(key);
+        }
         if (checkpointId) {
           if (raced) {
             await markSnapshotRaced(startWorkspace, sessionId, checkpointId);
@@ -2467,9 +2500,16 @@ function createState(
         }
       } else if (sessionId) {
         const key = scopedKey(sessionId, turnBackendId);
-        pendingCheckpoints.delete(key);
-        pendingCheckpointPromises.delete(key);
-        racedCheckpoints.delete(key);
+        if (!stale) {
+          pendingCheckpoints.delete(key);
+          pendingCheckpointPromises.delete(key);
+          racedCheckpoints.delete(key);
+        }
+      }
+      if (turnGeneration && !stale) {
+        if (promptGenerations.get(turnGeneration.key) === turnGeneration.value) {
+          promptGenerations.delete(turnGeneration.key);
+        }
       }
     }
   }
@@ -3588,10 +3628,18 @@ function createState(
     },
 
     setDelegationState(asks, gates) {
+      const current = get();
+      if (
+        sameDelegationAsks(current.delegationAsks, asks) &&
+        sameDelegationGates(current.delegationGates, gates)
+      ) {
+        return;
+      }
       set({ delegationAsks: asks, delegationGates: gates });
     },
 
     setDelegatedSessions(sessions) {
+      if (sameDelegatedSessions(get().delegatedSessions, sessions)) return;
       set({ delegatedSessions: sessions });
     },
 
@@ -4628,6 +4676,7 @@ function createState(
       const sessionId = get().currentId;
       if (sessionId) {
         const key = scopedKey(sessionId);
+        promptGenerations.set(key, (promptGenerations.get(key) ?? 0) + 1);
         activeRunBySession.delete(key);
         queuedBySession.delete(queuedKey(sessionId));
         runningSessions.delete(key);
@@ -4992,6 +5041,7 @@ export const useAppStore = create<AppState>()((set, get) =>
       return connectAcp({
         acpUrl: usableAcpUrl(boot.acpUrl),
         token: boot.token,
+        connectAttempts: 1,
       });
     },
     resolveBootstrap,

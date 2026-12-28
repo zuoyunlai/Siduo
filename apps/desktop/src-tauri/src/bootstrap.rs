@@ -4,7 +4,7 @@ use crate::goose::{ActiveBackend, BackendRunStatus, BackendState};
 use crate::secrets;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -1899,54 +1899,61 @@ pub fn ensure_pooled_runtime(state: &BackendState, profile_id: &str) -> Result<B
     runtime_bootstrap_for(state, profile_id)
 }
 
-#[tauri::command]
-pub fn backend_runtime_ensure(
+#[tauri::command(async)]
+pub async fn backend_runtime_ensure(
     profile_id: String,
     app: tauri::AppHandle,
-    state: State<'_, BackendState>,
 ) -> Result<Bootstrap, String> {
-    crate::features::require(crate::features::MULTI_BACKEND)?;
-    let _guard = state
-        .try_enter_restart(&profile_id)
-        .ok_or("后端正在切换或重启，请稍候")?;
-    let bootstrap = ensure_pooled_runtime(&state, &profile_id)?;
-    let snapshot = state.runtime_snapshot(&profile_id);
-    let _ = app.emit(
-        "backend://runtime",
-        serde_json::json!({
-            "backendId": profile_id,
-            "generation": snapshot.generation,
-            "incarnation": snapshot.incarnation,
-            "liveness": snapshot.liveness.name(),
-        }),
-    );
-    Ok(bootstrap)
+    let app_for_task = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_task.state::<BackendState>();
+        crate::features::require(crate::features::MULTI_BACKEND)?;
+        let _guard = state
+            .try_enter_restart(&profile_id)
+            .ok_or("后端正在切换或重启，请稍候")?;
+        let bootstrap = ensure_pooled_runtime(&state, &profile_id)?;
+        let snapshot = state.runtime_snapshot(&profile_id);
+        let _ = app_for_task.emit(
+            "backend://runtime",
+            serde_json::json!({
+                "backendId": profile_id,
+                "generation": snapshot.generation,
+                "incarnation": snapshot.incarnation,
+                "liveness": snapshot.liveness.name(),
+            }),
+        );
+        Ok(bootstrap)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-#[tauri::command]
-pub fn backend_runtime_stop(
-    profile_id: String,
-    app: tauri::AppHandle,
-    state: State<'_, BackendState>,
-) -> Result<(), String> {
-    if profile_id == state.active_backend().id() {
-        return Err("不能通过连接池停止活动后端".to_string());
-    }
-    let _guard = state
-        .try_enter_restart(&profile_id)
-        .ok_or("后端正在切换或重启，请稍候")?;
-    stop_extra_runtime(&state, &profile_id);
-    let snapshot = state.runtime_snapshot(&profile_id);
-    let _ = app.emit(
-        "backend://runtime",
-        serde_json::json!({
-            "backendId": profile_id,
-            "generation": snapshot.generation,
-            "incarnation": snapshot.incarnation,
-            "liveness": snapshot.liveness.name(),
-        }),
-    );
-    Ok(())
+#[tauri::command(async)]
+pub async fn backend_runtime_stop(profile_id: String, app: tauri::AppHandle) -> Result<(), String> {
+    let app_for_task = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app_for_task.state::<BackendState>();
+        if profile_id == state.active_backend().id() {
+            return Err("不能通过连接池停止活动后端".to_string());
+        }
+        let _guard = state
+            .try_enter_restart(&profile_id)
+            .ok_or("后端正在切换或重启，请稍候")?;
+        stop_extra_runtime(&state, &profile_id);
+        let snapshot = state.runtime_snapshot(&profile_id);
+        let _ = app_for_task.emit(
+            "backend://runtime",
+            serde_json::json!({
+                "backendId": profile_id,
+                "generation": snapshot.generation,
+                "incarnation": snapshot.incarnation,
+                "liveness": snapshot.liveness.name(),
+            }),
+        );
+        Ok(())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Selects `id` and switches the runtime to it.
@@ -6006,6 +6013,55 @@ mod tests {
                 crate::workspace_scope::require_local_scope(&state).is_err(),
                 expected == "remote",
                 "the guard must refuse exactly where the payload says remote"
+            );
+        }
+    }
+
+    /// FR-032 / AC-041: both pooling commands spawn a runtime (with dial/backoff
+    /// retries) or stop one (kill + wait). Left synchronous they block the Tauri
+    /// main thread and freeze the window, so the async dispatch and the
+    /// `spawn_blocking` hop are pinned on source shape: neither command can be
+    /// driven here (no `AppHandle`).
+    #[test]
+    fn runtime_pool_commands_run_their_blocking_work_off_the_main_thread() {
+        let source = production_source(concat!(
+            include_str!("bootstrap/remote.rs"),
+            include_str!("bootstrap.rs")
+        ));
+        for (command, signature) in [
+            (
+                "backend_runtime_ensure",
+                "pub async fn backend_runtime_ensure(",
+            ),
+            ("backend_runtime_stop", "pub async fn backend_runtime_stop("),
+        ] {
+            let at = source
+                .find(signature)
+                .unwrap_or_else(|| panic!("no {command} in the production source"));
+            let head = &source[..at];
+            let attribute = &head[head
+                .rfind("#[tauri::command")
+                .unwrap_or_else(|| panic!("{command} has no command attribute"))..];
+            assert!(
+                attribute.starts_with("#[tauri::command(async)]"),
+                "{command} is not dispatched off the main thread: {attribute}"
+            );
+            let body = strip_line_comments(&body_of(&source, signature));
+            assert!(
+                body.contains("tauri::async_runtime::spawn_blocking(move ||"),
+                "{command} no longer moves its blocking work onto the blocking pool: {body}"
+            );
+            assert!(
+                body.contains("app_for_task.state::<BackendState>()"),
+                "{command} no longer resolves BackendState inside the blocking task: {body}"
+            );
+            assert!(
+                body.contains("try_enter_restart(&profile_id)"),
+                "{command} no longer holds the per-backend restart gate: {body}"
+            );
+            assert!(
+                body.contains("\"backend://runtime\""),
+                "{command} no longer emits backend://runtime: {body}"
             );
         }
     }

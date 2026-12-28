@@ -35,6 +35,7 @@
 - **FR-006**：新增私有扩展（方法名/元数据键）必须使用 `_siduo/<name>` 与 `_meta.siduo.*` 命名，不再新增 `_goose/unstable/*` 依赖。
 - **FR-007**：ACP `notice` 更新必须走 live 通知通道：仅当活动后端且 `sessionId` 为当前可见会话时写入 `state.notice`（`title`；若有 `description` 则为 `title：description`），不写入 transcript items、不进入快照/回放捕获/导出；后台会话或非活动后端的 notice 静默忽略；空标题且空描述忽略；`severity` 仅作提示，不改变现有横幅样式。
 - **FR-008**：由协议更新派生的 transcript item（`user`/`assistant`/`thought`/`tool`/`plan`）必须保留最近一次原始协议 update 为可选 `raw` 字段（内存调试用）；消息追加或 upsert 时 `raw` 更新为本次 update；`raw` 不写入归档、导出、持久化，归档清洗必须剥离该键。
+- **FR-009**（2026-12-28 修订）：标准更新不得被静默丢弃。`current_mode_update` 必须进入已知更新集合与回放活跃集合，不作为 transcript item 追加；当活动后端的当前会话收到带非空 `currentModeId` 的 `current_mode_update` 时，更新 `state.modes.currentModeId`（保留 `availableModes` 等既有字段），后台会话与非活动后端忽略但不记为未知更新。`session_info_update` 除既有的 goose `activeRunId`/`queuedSteer` 处理外，还必须把 `title`（字符串替换、`null` 清除）与 `updatedAt`（字符串替换）同步到 `state.sessions` 中同一 `sessionId` 的条目；缺失或类型不符的字段不改写，未知会话忽略。`applyUpdate` 对这两类实时更新返回原 `items`（纯函数、不追加 item）。
 - **NFR-001**：不新增运行时依赖、不修改 goose 补丁与后端持久化格式；未知更新与批合并缓冲均为内存态，不写入 localStorage、`threads.json` 或任何导出。
 - **NFR-002**：批合并窗口 16ms（不提供用户配置）；窗口内首块立即应用（leading edge）；按 `backendId + sessionId` 分桶，跨后端同 id 会话互不串流。
 
@@ -49,6 +50,7 @@
 - **AC-007**（FR-006）：[非构建型] 本轮不新增私有扩展方法/元数据键；TECH「方案要点 §5」记录命名纪律作为后续扩展评审依据。
 - **AC-008**（FR-007）：对当前可见会话发 `notice {severity:"warning", title:"会话提醒", description:"请检查配置"}` → `state.notice` 为「会话提醒：请检查配置」，`items` 为空且不进入未知保留；只带 `title` 时为 `title`；对后台会话（`sessionId` 非 `currentId`）发 notice → `state.notice` 保持不变、`items` 不变。
 - **AC-009**（FR-008）：`applyUpdate` 产生的 user/assistant/thought/tool/plan item 带 `raw` 等于最近一次对应 update（追加/upsert 后更新为新 update）；`transcriptArchiveContent` 输出中无 `raw` 键且不含仅存在于 raw 的标记文本。
+- **AC-010**（FR-009）：当前会话在 `modes = {currentModeId:"auto", availableModes:[...] }` 时收到 `current_mode_update {currentModeId:"plan"}` → `state.modes.currentModeId` 为 `"plan"`、`availableModes` 不变、`items` 不变且不进入未知保留；后台会话的 `current_mode_update` 不改变当前会话的 `modes`。收到 `session_info_update {title:"新标题", updatedAt:"2026-12-28T10:00:00Z"}` → `sessions` 对应条目更新且其它会话不变；`title:null` 清除该条目标题；同时带 goose `activeRunId` 时原有运行状态处理仍生效；`applyUpdate` 对这两类更新返回原数组引用或等值数组、不追加 item。
 
 ## 成功标准
 
@@ -70,4 +72,3 @@
 - 目标后端 goose 1.64 走 ACP v1（`protocolVersion: 1`），本规格只针对 v1 `SessionUpdate` 变体。
 - 现有 `MessageBubble` 等渲染入口可承载新增的 `plan` item kind；不在导出的 HTML 中渲染 plan 可接受。
 - 16ms 合并窗口不影响现有单块即时可见的测试假设（leading edge 保留）。
-

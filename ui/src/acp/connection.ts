@@ -47,6 +47,40 @@ export interface ConnectOptions {
   WebSocketImpl?: typeof WebSocket;
   retryDelayMs?: number;
   connectTimeoutMs?: number;
+  /** Dial attempts for a direct `connectAcp` call (default 20). The store
+   * passes 1 so its own retry loop is the single retry budget (FR-004). */
+  connectAttempts?: number;
+  /** Timeout for control-plane requests; `prompt` is excluded and governed by
+   * the prompt activity watchdog instead. Default 30s. */
+  requestTimeoutMs?: number;
+  /** Cancellation signal for the connection and its pending control requests. */
+  signal?: AbortSignal;
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
+const DEFAULT_CONNECT_ATTEMPTS = 20;
+
+function cancelledError(): Error {
+  return new Error(translate("连接已取消"));
+}
+
+function waitDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return new Promise((resolve) => setTimeout(resolve, ms));
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(cancelledError());
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(cancelledError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 export type ToolPermissionLevel =
@@ -308,11 +342,13 @@ async function openSocket(
   protocols: string[] | undefined,
   retryDelayMs: number,
   connectTimeoutMs: number,
+  attempts: number = DEFAULT_CONNECT_ATTEMPTS,
+  signal?: AbortSignal,
 ): Promise<AcpSocket> {
-  const attempts = 20;
   let lastError: unknown = new Error("websocket error");
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (signal?.aborted) throw cancelledError();
     let socket: AcpSocket | null = null;
     try {
       socket = new WebSocketCtor(url, protocols) as unknown as AcpSocket;
@@ -323,13 +359,19 @@ async function openSocket(
           settled = true;
           reject(new Error("websocket handshake timeout"));
         }, connectTimeoutMs);
+        const onAbort = () => settle(cancelledError());
         const settle = (error?: Error) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          signal?.removeEventListener("abort", onAbort);
           if (error) reject(error);
           else resolve();
         };
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener("abort", onAbort, { once: true });
+        }
         socket?.addEventListener("open", () => settle());
         socket?.addEventListener("error", () => settle(new Error("websocket error")));
         socket?.addEventListener("close", () =>
@@ -340,7 +382,8 @@ async function openSocket(
     } catch (error) {
       lastError = error;
       socket?.close();
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+      if (signal?.aborted) throw cancelledError();
+      if (attempt + 1 < attempts) await waitDelay(retryDelayMs, signal);
     }
   }
 
@@ -375,6 +418,8 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     protocols,
     retryDelay,
     connectTimeout,
+    options.connectAttempts ?? DEFAULT_CONNECT_ATTEMPTS,
+    options.signal,
   );
 
   const stream = createWebSocketStream(socket);
@@ -440,6 +485,69 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       }
     })
     .connect(stream);
+  const requestTimeoutMs =
+    options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const connectionSignal = options.signal;
+  const rawAgentRequest = conn.agent.request.bind(conn.agent) as unknown as <
+    T = unknown,
+    P = unknown,
+  >(
+    method: string,
+    params?: P,
+    requestOptions?: {
+      cancellationSignal?: AbortSignal;
+      stopWaitingOnCancel?: boolean;
+    },
+  ) => Promise<T>;
+  /**
+   * Control-plane request (FR-004): every request except `prompt` gets a
+   * timeout and honours the connection cancellation signal. Aborting the
+   * signal also sends `$/cancel_request` (stopWaitingOnCancel) and stops
+   * waiting for the peer's response.
+   */
+  const controlRequest = <T = any, P = any>(
+    method: string,
+    params?: P,
+  ): Promise<T> => {
+    const controller = new AbortController();
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const onAbort = () => controller.abort();
+    if (connectionSignal) {
+      if (connectionSignal.aborted) controller.abort();
+      else connectionSignal.addEventListener("abort", onAbort, { once: true });
+    }
+    if (requestTimeoutMs > 0) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, requestTimeoutMs);
+    }
+    const settle = () => {
+      if (timer !== null) clearTimeout(timer);
+      connectionSignal?.removeEventListener("abort", onAbort);
+    };
+    return rawAgentRequest<T, P>(method, params, {
+      cancellationSignal: controller.signal,
+      stopWaitingOnCancel: true,
+    }).then(
+      (result) => {
+        settle();
+        return result;
+      },
+      (error) => {
+        settle();
+        if (timedOut) {
+          const timeoutError = new Error(
+            translate("后端请求超时：{method}", { method }),
+          ) as Error & { code?: string };
+          timeoutError.code = "REQUEST_TIMEOUT";
+          throw timeoutError;
+        }
+        throw error;
+      },
+    );
+  };
   let handshake: InitializeResponse | null = null;
 
   const promptInstruction = () =>
@@ -451,7 +559,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
     content: [{ type: "text" as const, text }],
   });
   const setGoosePrompt = (sessionId: string, text: string) =>
-    conn.agent.request("_goose/unstable/session/system-prompt/set", {
+    controlRequest("_goose/unstable/session/system-prompt/set", {
       sessionId,
       mode: "append",
       key: "siduo-language",
@@ -463,7 +571,9 @@ const sessionCommands = new Map<string, SlashCommand[]>();
 
   return {
     initialize: async () => {
-      handshake = await conn.agent.request(methods.agent.initialize, {
+      handshake = await controlRequest<InitializeResponse>(
+        methods.agent.initialize,
+        {
         protocolVersion: 1,
         clientCapabilities: {
           fs: { readTextFile: false, writeTextFile: false },
@@ -478,19 +588,20 @@ const sessionCommands = new Map<string, SlashCommand[]>();
           },
         },
         clientInfo: { name: "Siduo", version: __APP_VERSION__ },
-      });
+        },
+      );
       return handshake;
     },
     listSessions: (cwd) =>
-      conn.agent.request(methods.agent.session.list, { cwd }),
+      controlRequest(methods.agent.session.list, { cwd }),
     listAllSessions: () =>
-      conn.agent.request(methods.agent.session.list, {}),
+      controlRequest(methods.agent.session.list, {}),
     searchSessions: (query) =>
-      conn.agent.request(methods.agent.session.list, { _meta: { query } }),
+      controlRequest(methods.agent.session.list, { _meta: { query } }),
     newSession: async (cwd, mcpServers = [], recipeId, siduoThreadId) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
-      const created = await conn.agent.request(methods.agent.session.new, {
+      const created = await controlRequest(methods.agent.session.new, {
         cwd,
         mcpServers,
         ...(instruction && transport === "standard"
@@ -517,7 +628,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
     loadSession: async (sessionId, cwd, mcpServers = []) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
-      const loaded = await conn.agent.request(methods.agent.session.load, {
+      const loaded = await controlRequest(methods.agent.session.load, {
         sessionId,
         cwd,
         mcpServers,
@@ -538,7 +649,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
     resumeSession: async (sessionId, cwd, mcpServers = []) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
-      const resumed = (await conn.agent.request(
+      const resumed = (await controlRequest(
         methods.agent.session.resume,
         {
           sessionId,
@@ -556,7 +667,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       await setGoosePrompt(sessionId, promptInstruction() ?? "");
     },
     forkSession: (sessionId, cwd, keepThroughMessageId) =>
-      conn.agent.request(methods.agent.session.fork, {
+      controlRequest(methods.agent.session.fork, {
         sessionId,
         cwd,
         ...(keepThroughMessageId
@@ -575,21 +686,21 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       await conn.agent.notify(methods.agent.session.cancel, { sessionId });
     },
     setMode: (sessionId, modeId) =>
-      conn.agent.request(methods.agent.session.setMode, { sessionId, modeId }),
+      controlRequest(methods.agent.session.setMode, { sessionId, modeId }),
     setConfigOption: (sessionId, configId, value) =>
-      conn.agent.request(methods.agent.session.setConfigOption, {
+      controlRequest(methods.agent.session.setConfigOption, {
         sessionId,
         configId,
         value,
       }),
     deleteSession: (sessionId) =>
-      conn.agent.request(methods.agent.session.delete, { sessionId }),
+      controlRequest(methods.agent.session.delete, { sessionId }),
     truncateLastUser: (sessionId) =>
-      conn.agent.request("_goose/unstable/session/conversation/truncate_last_user", {
+      controlRequest("_goose/unstable/session/conversation/truncate_last_user", {
         sessionId,
       }),
     steer: (sessionId, content, expectedRunId) =>
-      conn.agent.request("_goose/unstable/session/steer", {
+      controlRequest("_goose/unstable/session/steer", {
         sessionId,
         prompt:
           typeof content === "string"
@@ -598,25 +709,25 @@ const sessionCommands = new Map<string, SlashCommand[]>();
         expectedRunId,
       }),
     archiveSession: (sessionId) =>
-      conn.agent.request("_goose/unstable/session/archive", { sessionId }),
+      controlRequest("_goose/unstable/session/archive", { sessionId }),
     unarchiveSession: (sessionId) =>
-      conn.agent.request("_goose/unstable/session/unarchive", { sessionId }),
+      controlRequest("_goose/unstable/session/unarchive", { sessionId }),
     renameSession: (sessionId, title) =>
-      conn.agent.request("_goose/unstable/session/rename", { sessionId, title }),
+      controlRequest("_goose/unstable/session/rename", { sessionId, title }),
     updateSessionWorkingDir: (sessionId, workingDir) =>
-      conn.agent.request("_goose/unstable/session/working-dir/update", {
+      controlRequest("_goose/unstable/session/working-dir/update", {
         sessionId,
         workingDir,
       }),
     exportSession: async (sessionId, format) => {
-      const response = await conn.agent.request<{ data: string }, Record<string, unknown>>(
+      const response = await controlRequest<{ data: string }, Record<string, unknown>>(
         "_goose/unstable/session/export",
         { sessionId, format },
       );
       return redactText(response.data);
     },
     suggestQuestion: async (sessionId, context) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { suggestion?: string | null },
         Record<string, unknown>
       >("_goose/unstable/session/suggest", { sessionId, context });
@@ -627,30 +738,30 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return suggestion || null;
     },
     listTools: async (sessionId) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { tools: ToolListItem[] },
         Record<string, unknown>
       >("_goose/unstable/tools/list", { sessionId });
       return response.tools ?? [];
     },
     listAgentMentions: async (options) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { agents: AgentMention[] },
         Record<string, unknown>
       >("_goose/unstable/agent-mentions/list", options);
       return response.agents ?? [];
     },
     setToolPermissions: (entries) =>
-      conn.agent.request("_goose/unstable/tools/permissions/set", {
+      controlRequest("_goose/unstable/tools/permissions/set", {
         toolPermissions: entries,
       }),
     getContextReport: (sessionId) =>
-      conn.agent.request<ContextReport, Record<string, unknown>>(
+      controlRequest<ContextReport, Record<string, unknown>>(
         "_goose/unstable/context/report",
         { sessionId },
       ),
     dictationConfig: () =>
-      conn.agent.request<
+      controlRequest<
         {
           providers: Record<
             string,
@@ -664,7 +775,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
         Record<string, unknown>
       >("_goose/unstable/dictation/config", {}),
     transcribeDictation: async (audio, mimeType, provider) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { text: string },
         Record<string, unknown>
       >("_goose/unstable/dictation/transcribe", {
@@ -675,21 +786,21 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.text;
     },
     getDiagnostics: async (sessionId, level) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { report: unknown },
         Record<string, unknown>
       >("_goose/unstable/diagnostics/get", { sessionId, level });
       return response.report;
     },
     listSchedules: async () => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { jobs: ScheduledJob[] },
         Record<string, unknown>
       >("_goose/unstable/schedules/list", {});
       return response.jobs;
     },
     createSchedule: async (input) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { job: ScheduledJob },
         Record<string, unknown>
       >("_goose/unstable/schedules/create", {
@@ -700,39 +811,39 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.job;
     },
     updateSchedule: async (scheduleId, cron) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { job: ScheduledJob },
         Record<string, unknown>
       >("_goose/unstable/schedules/update", { scheduleId, cron });
       return response.job;
     },
     deleteSchedule: (scheduleId) =>
-      conn.agent.request("_goose/unstable/schedules/delete", { scheduleId }),
+      controlRequest("_goose/unstable/schedules/delete", { scheduleId }),
     pauseSchedule: (scheduleId) =>
-      conn.agent.request("_goose/unstable/schedules/pause", { scheduleId }),
+      controlRequest("_goose/unstable/schedules/pause", { scheduleId }),
     unpauseSchedule: (scheduleId) =>
-      conn.agent.request("_goose/unstable/schedules/unpause", { scheduleId }),
+      controlRequest("_goose/unstable/schedules/unpause", { scheduleId }),
     runScheduleNow: async (scheduleId) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         RunScheduleResult,
         Record<string, unknown>
       >("_goose/unstable/schedules/run-now", { scheduleId });
       return response;
     },
     listScheduleSessions: (scheduleId, limit) =>
-      conn.agent.request("_goose/unstable/schedules/sessions/list", {
+      controlRequest("_goose/unstable/schedules/sessions/list", {
         scheduleId,
         limit,
       }),
     listRecipes: async () => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { recipes: RecipeEntry[] },
         Record<string, unknown>
       >("_goose/unstable/recipes/list", {});
       return response.recipes;
     },
     saveRecipe: async (recipe, id) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { id: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/save", {
@@ -742,37 +853,37 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return { id: response.id };
     },
     decodeRecipe: async (deeplink) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { recipe: RecipeDefinition },
         Record<string, unknown>
       >("_goose/unstable/recipes/decode", { deeplink });
       return response.recipe;
     },
     encodeRecipe: async (recipe) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { deeplink: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/encode", { recipe });
       return response.deeplink;
     },
     recipeToYaml: async (recipe) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { yaml: string },
         Record<string, unknown>
       >("_goose/unstable/recipes/to-yaml", { recipe });
       return response.yaml;
     },
     parseRecipe: async (content) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { recipe: RecipeDefinition },
         Record<string, unknown>
       >("_goose/unstable/recipes/parse", { content });
       return response.recipe;
     },
     deleteRecipe: (id) =>
-      conn.agent.request("_goose/unstable/recipes/delete", { id }),
+      controlRequest("_goose/unstable/recipes/delete", { id }),
     listExtensions: async () => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         ExtensionList,
         Record<string, unknown>
       >("_goose/unstable/config/extensions/list", {});
@@ -783,19 +894,19 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       };
     },
     setExtensionEnabled: (configKey, enabled) =>
-      conn.agent.request("_goose/unstable/config/extensions/set-enabled", {
+      controlRequest("_goose/unstable/config/extensions/set-enabled", {
         configKey,
         enabled,
       }),
     addExtension: (extension, enabled) =>
-      conn.agent.request("_goose/unstable/config/extensions/add", {
+      controlRequest("_goose/unstable/config/extensions/add", {
         extension,
         enabled,
       }),
     removeExtension: (configKey) =>
-      conn.agent.request("_goose/unstable/config/extensions/remove", { configKey }),
+      controlRequest("_goose/unstable/config/extensions/remove", { configKey }),
     listSkills: async (projectDir) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/list", {
@@ -806,7 +917,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.sources;
     },
     listSkillLayers: async (projectDir) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/list", {
@@ -818,7 +929,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.sources;
     },
     createSkill: async (input, projectDir) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { source: SkillEntry },
         Record<string, unknown>
       >("_goose/unstable/sources/create", {
@@ -833,7 +944,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.source;
     },
     updateSkill: async (entry, input) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { source: SkillEntry },
         Record<string, unknown>
       >("_goose/unstable/sources/update", {
@@ -846,12 +957,12 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.source;
     },
     deleteSkill: (entry) =>
-      conn.agent.request("_goose/unstable/sources/delete", {
+      controlRequest("_goose/unstable/sources/delete", {
         type: "skill",
         path: entry.path,
       }),
     exportSkill: (entry) =>
-      conn.agent.request<
+      controlRequest<
         { json: string; filename: string },
         Record<string, unknown>
       >("_goose/unstable/sources/export", {
@@ -859,7 +970,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
         path: entry.path,
       }),
     importSkill: async (data, projectDir, global) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { sources: SkillEntry[] },
         Record<string, unknown>
       >("_goose/unstable/sources/import", {
@@ -871,31 +982,31 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       return response.sources ?? [];
     },
     listApps: async () => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { apps: GooseApp[] },
         Record<string, unknown>
       >("_goose/unstable/apps/list", {});
       return response.apps;
     },
     importApp: (html) =>
-      conn.agent.request<
+      controlRequest<
         { name: string; message: string },
         Record<string, unknown>
       >("_goose/unstable/apps/import", { html }),
     exportApp: async (name) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         { html: string },
         Record<string, unknown>
       >("_goose/unstable/apps/export", { name });
       return response.html;
     },
     deleteApp: (name) =>
-      conn.agent.request<
+      controlRequest<
         { name: string; message: string },
         Record<string, unknown>
       >("_goose/unstable/apps/delete", { name }),
     listSlashCommands: async (cwd, sessionId) => {
-      const response = await conn.agent.request<
+      const response = await controlRequest<
         {
           availableCommands?: Array<{
             name: string;

@@ -14,6 +14,11 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-009）
+
+- `ui/src/state/sideChat.ts`：打开流程在 `ensureConnection`、`forkSession`、`setMode`、`loadSessions` 返回后统一做 epoch 守卫；代际过期时删除已分叉会话（`deleteSession` 可用）、从 `hiddenSessionIds` 移除隐藏键并 `rememberSideSession(null)`；`closeSideChat` 在 `sessionId` 为空时同样递增 epoch、清空 `sideChat` 并清理持久化记录。
+- 测试：`sideChat.test.ts` 新增延迟 `setMode` 关闭竞态、空 `sessionId` 关闭清理、重开新建会话用例。
+
 - sidecar 在复制会话后按边界消息的行 id 删除之后的消息，并保证边界消息保留（FR-001、FR-002）。
 - 分叉前校验消息存在且属于源会话，不存在返回资源不存在（FR-003）。
 - 复制完成后写入父会话 id，会话元数据仅在存在父会话时序列化该字段（FR-004）。

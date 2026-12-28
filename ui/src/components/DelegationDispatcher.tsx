@@ -7,6 +7,9 @@ import {
   childThreadTitles,
   deliverableMessages,
   mapDelegationAsks,
+  sameDelegatedSessions,
+  sameDelegationAsks,
+  sameDelegationGates,
   toDelegationNodes,
   type OrchestrationFile,
 } from "../delegationRuntime";
@@ -54,11 +57,25 @@ export function DelegationDispatcher() {
         if (disposed) return;
         orchestrationRef.current = orchestration;
         const nodes = toDelegationNodes(file.threads);
-        setDelegatedSessions(childThreadTitles(file.threads));
-        setDelegationState(
-          mapDelegationAsks(orchestration.messages, orchestration.dispatches),
-          orchestration.gates ?? [],
+        // FR-031 (audit C3): write to the store only when a value actually
+        // changed; polling repeatedly with unchanged data must not re-render
+        // the delegation consumers.
+        const nextSessions = childThreadTitles(file.threads);
+        const state = useAppStore.getState();
+        if (!sameDelegatedSessions(state.delegatedSessions, nextSessions)) {
+          setDelegatedSessions(nextSessions);
+        }
+        const nextAsks = mapDelegationAsks(
+          orchestration.messages,
+          orchestration.dispatches,
         );
+        const nextGates = orchestration.gates ?? [];
+        if (
+          !sameDelegationAsks(state.delegationAsks, nextAsks) ||
+          !sameDelegationGates(state.delegationGates, nextGates)
+        ) {
+          setDelegationState(nextAsks, nextGates);
+        }
         void deliverDelegationWakes(
           deliverableMessages(orchestration.messages),
           nodes,
@@ -75,7 +92,8 @@ export function DelegationDispatcher() {
       }
     };
     void load();
-    const timer = window.setInterval(() => void load(), 3000);
+    // Events stay the primary trigger; polling is a slower fallback now.
+    const timer = window.setInterval(() => void load(), 10000);
     let unlisten: (() => void) | undefined;
     void import("@tauri-apps/api/event")
       .then(({ listen }) =>

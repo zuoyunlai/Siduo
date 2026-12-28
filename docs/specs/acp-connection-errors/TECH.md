@@ -10,6 +10,12 @@
 
 ## 方案要点
 
+### 2026-12-28 批次 4（FR-004）
+
+- `ui/src/acp/connection.ts`：新增统一的控制面请求包装（`withRequestTimeout`）：除 `prompt` 外的 `agent.request` 走带超时的 `request`；`ConnectOptions` 增加可覆盖的超时与拨号次数选项（默认控制超时 30s、拨号 20 次保持兼容）；超时错误带方法语义。
+- `ui/src/state/store.ts`：活动连接与外部池连接的连接工厂显式使用单次拨号预算（外层 `connectWithRetry` 保留既有退避序列与整体上限），初始化和控制调用受统一超时约束；代际切换后不再发起新重试。
+- 测试：`connection.test.ts` 新增服务端永不响应时控制请求超时 reject、`prompt` 不受该超时影响；`store.test.ts` 断言握手路径只使用单次拨号预算。
+
 - `connection.ts`：引入 `translate`，`openSocket` 重试耗尽抛出 `translate("无法连接后端 ACP 桥：{reason}", { reason: lastError instanceof Error ? lastError.message : "websocket error" })`；保留原有重试次数与延迟。既有测试的 `/closed|websocket/i`、`/timeout|websocket/i` 仍匹配（reason 拼接在文案中）。
 - `store.ts`：`ensureConnectionFor` 的两个立即失败分支改用 `translate(...)` 包裹新文案（不改变分支条件与调用顺序）。
 - `ui/src/i18n.ts`：EN 表新增三条键（桥接失败、缺少桌面启动能力、运行时未就绪）。

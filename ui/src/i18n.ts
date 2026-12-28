@@ -2652,6 +2652,8 @@ const EN: Record<string, string> = {
     "This environment lacks desktop process-launch capability; cannot start this backend",
   "后端运行时未就绪：无法启动该后端或缺少 ACP 桥地址，请检查后端命令与安装状态":
     "Backend runtime is not ready: it could not be started or has no ACP bridge address; check the backend command and installation",
+  "后端请求超时：{method}": "Backend request timed out: {method}",
+  "连接已取消": "Connection cancelled",
 };
 
 /**
