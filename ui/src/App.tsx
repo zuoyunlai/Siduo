@@ -180,7 +180,7 @@ import {
 } from "./app/useAppEffects";
 import { useHostScheduleListener } from "./app/useHostScheduleListener";
 import {
-  EFFORT_LABELS,
+  effortLabel,
   LEFT_WIDTH_KEY,
   RIGHT_MODE_KEY,
   RIGHT_WIDTH_KEY,
@@ -1852,7 +1852,7 @@ useHostScheduleListener();
         effort: thinkingState
           ? {
               label: t(
-                EFFORT_LABELS[thinkingState.current ?? ""] ??
+                effortLabel(thinkingState.current ?? "", t) ??
                   thinkingState.options.find(
                     (item) => item.value === thinkingState.current,
                   )?.label ??
@@ -1861,7 +1861,7 @@ useHostScheduleListener();
               ),
               options: thinkingState.options.map((item) => ({
                 value: item.value,
-                label: t(EFFORT_LABELS[item.value] ?? item.label),
+                label: t(effortLabel(item.value, t) ?? item.label),
               })),
               onSelect: (value: string) => void setThinkingEffort(value),
             }

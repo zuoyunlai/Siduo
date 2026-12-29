@@ -2,38 +2,6 @@
   "version": 1,
   "entries": [
     {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|中",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|低",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|完全权限",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|审批",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|智能审批",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|最高",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|高",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/app/appViewState.ts|ts-literal|默认",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端的{label}不能以 - 开头",
       "count": 1
     },
@@ -418,19 +386,7 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/providers.ts|ts-literal|严格 JSON 参数",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/providers.ts|ts-literal|使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|单工具/轮",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|参数自动修复",
       "count": 1
     },
     {
@@ -447,10 +403,6 @@
     },
     {
       "fingerprint": "ui/src/providers.ts|ts-literal|模型名需填写方舟接入点 ID",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|纯文本兜底",
       "count": 1
     },
     {

@@ -17,19 +17,25 @@ export function parseModes(value: unknown): ModeState | null {
   return Array.isArray(modes.availableModes) ? modes : null;
 }
 
-export const EFFORT_LABELS: Record<string, string> = {
-  off: "默认",
-  low: "低",
-  medium: "中",
-  high: "高",
-  max: "最高",
-};
-
-export const MODE_LABELS: Record<string, string> = {
-  auto: "完全权限",
-  approve: "审批",
-  smart_approve: "智能审批",
-};
+export function effortLabel(
+  value: string,
+  t: (source: string) => string,
+): string | undefined {
+  switch (value) {
+    case "off":
+      return t("默认");
+    case "low":
+      return t("低");
+    case "medium":
+      return t("中");
+    case "high":
+      return t("高");
+    case "max":
+      return t("最高");
+    default:
+      return undefined;
+  }
+}
 
 /**
  * How a backend's permission mode is shown in the composer. The built-in goose
@@ -42,7 +48,16 @@ export function modeOptionLabel(
   t: (source: string) => string,
 ): string {
   if (!builtInBackend) return mode.name;
-  return t(MODE_LABELS[mode.id] ?? mode.name);
+  switch (mode.id) {
+    case "auto":
+      return t("完全权限");
+    case "approve":
+      return t("审批");
+    case "smart_approve":
+      return t("智能审批");
+    default:
+      return t(mode.name);
+  }
 }
 
 export const LEFT_WIDTH_KEY = "siduo.layout.leftWidth";

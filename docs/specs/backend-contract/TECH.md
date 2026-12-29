@@ -70,6 +70,10 @@
 
 - 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）；zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）、模型提示常量，以及会被持久化后再由 `t()` 渲染的 `continuationSupport.reason` 保留键语义未动。
 
+### 2026-12-29 批次 33（FR-017 标签表函数化与死常量移除，清偿 12 项）
+
+- `ui/src/app/appViewState.ts`：删除 `EFFORT_LABELS`/`MODE_LABELS` 两个中文标签表，改为 `effortLabel(value, t)` 与 `modeOptionLabel` 的 switch 内 `t("...")`（8 项），`App.tsx` 改为调用 `effortLabel`；`i18n.test.ts` 的 mode/effort 结构测试改为直接扫描 `appViewState.ts` 的字面 `t("…")` 键并断言至少 8 个且都有 EN（不放宽）。`ui/src/providers.ts`：移除无调用且规格明确不在计划的死常量 `DEGRADATION_LADDER`（4 项）。`scripts/i18n-visible-baseline.json` 由 146 指纹 / 156 次降为 134 指纹 / 144 次（−12，只减不增）。
+
 ### 2026-12-29 批次 32（FR-017 zh-only 描述表改用 translate，清偿 37 项）
 
 - `ui/src/extensions.ts`（14 条官方扩展描述表改为 `(language) => translate("...", undefined, language)`，`extensionKindLabel` 的 内置/平台 改直接 translate，共 16 项）、`ui/src/slashCommands.ts`（14 条内置命令描述表同改）、`ui/src/toolDescriptions.ts`（7 条内置工具描述表同改）；三处仍只在 `language === "zh"` 分支查表，英文返回后端原始 description，行为不变。`ui/src/i18n.ts` 补齐 32 个缺失 EN 条目（另 5 个已存在）。`scripts/i18n-visible-baseline.json` 由 183 指纹 / 193 次降为 146 指纹 / 156 次（−37，只减不增）。

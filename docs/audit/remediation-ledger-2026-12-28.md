@@ -707,3 +707,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 156 次均在 146 条基线内）；相关 UI 6 文件（extensions/slashCommands/toolDescriptions/i18n/ExtensionSettings/Composer）80 tests passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 146 指纹 / 156 次按设计保留。
 - **git 状态**：批次 32 改动（7 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+
+### 批次 33（标签表函数化与死常量移除，清偿 12 项，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 32 后余 146 指纹 / 156 次） | P2 | 再清偿 12 项（余 134 指纹 / 144 次） | `ui/src/app/appViewState.ts`：删除 `EFFORT_LABELS`/`MODE_LABELS` 两个中文标签表，改为 `effortLabel(value, t)` 与 `modeOptionLabel` 的 switch 内 `t("...")`（8 项），`App.tsx` 改为调用 `effortLabel`；`i18n.test.ts` 的 mode/effort 结构测试改为直接扫描 `appViewState.ts` 的字面 `t("…")` 键并断言至少 8 个且都有 EN（不放宽）。`ui/src/providers.ts`：移除无调用且规格明确不在计划的死常量 `DEGRADATION_LADDER`（4 项）。`scripts/i18n-visible-baseline.json` 由 146 指纹 / 156 次降为 134 指纹 / 144 次（−12，只减不增） |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 134 指纹 / 144 次、非 sink 144 次；`backend-contract/TECH.md` 批次 33 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交改动；在隔离临时 worktree（`083e52d0` + 本批 7 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed、patch compat 42/42 ok；其余 Node 门禁全过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 144 次均在 134 条基线内）；相关 UI 5 文件 70 tests passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 134 指纹 / 144 次按设计保留。
+- **git 状态**：批次 33 改动（7 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

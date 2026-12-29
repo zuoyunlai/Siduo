@@ -41,16 +41,14 @@ describe("i18n", () => {
     expect(translate("没有这个键")).toBe("没有这个键");
   });
 
-  it("has English entries for mode labels passed through t()", () => {
-    const app =
-      (sources["./App.tsx"] ?? "") +
-      (sources["./app/appViewState.ts"] ?? "");
-    const block =
-      app.match(/const MODE_LABELS: Record<string, string> = \{([\s\S]*?)\};/)?.[1] ?? "";
-    const values = [...block.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
-    expect(values.length).toBeGreaterThan(0);
-    for (const value of values) {
-      expect(hasEnglishTranslation(value), value).toBe(true);
+  it("has English entries for mode and effort labels passed through t()", () => {
+    const source = sources["./app/appViewState.ts"] ?? "";
+    const keys = [...source.matchAll(/\bt\(\s*"([^"\n]+)"/g)].map(
+      (match) => match[1],
+    );
+    expect(keys.length).toBeGreaterThanOrEqual(8);
+    for (const key of keys) {
+      expect(hasEnglishTranslation(key), key).toBe(true);
     }
   });
 

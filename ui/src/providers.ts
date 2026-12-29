@@ -31,13 +31,6 @@ export const DEFAULT_RELIABILITY: ProviderReliability = {
   maxRetryMs: 30000,
 };
 
-export const DEGRADATION_LADDER = [
-  "严格 JSON 参数",
-  "参数自动修复",
-  "单工具/轮",
-  "纯文本兜底",
-];
-
 export const PROVIDERS: ProviderProfile[] = [
   {
     id: "siduo-deepseek",
