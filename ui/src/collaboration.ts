@@ -259,7 +259,9 @@ export function buildStagePrompt(
 
 export const DEFAULT_COLLABORATION_TEMPLATE: CollaborationTemplate = {
   id: "builtin-three-stage",
-  name: "计划 → 执行 → 审查",
+  get name() {
+    return translate("计划 → 执行 → 审查");
+  },
   builtin: true,
   isolation: "worktree",
   stages: [

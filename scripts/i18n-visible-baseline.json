@@ -346,10 +346,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/collaboration.ts|ts-literal|计划 → 执行 → 审查",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/collaboration.ts|ts-literal|（无上一阶段产出）",
       "count": 1
     },
@@ -379,42 +375,6 @@
     },
     {
       "fingerprint": "ui/src/handoffSeed.ts|ts-literal|来源：${}",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|MiniMax（编程套餐）",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|工具调用稳定性待评测",
-      "count": 2
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|推理模型的工具调用需单独验证",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|智谱 GLM",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|模型名需填写方舟接入点 ID",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|豆包（火山方舟）",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|通义千问",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providers.ts|ts-literal|长上下文与工具调用待评测",
       "count": 1
     },
     {

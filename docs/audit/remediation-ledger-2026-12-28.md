@@ -720,3 +720,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 144 次均在 134 条基线内）；相关 UI 5 文件 70 tests passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 134 指纹 / 144 次按设计保留。
 - **git 状态**：批次 33 改动（7 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+
+### 批次 34（providers/协作模板 getter 延迟翻译，清偿 10 项，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 33 后余 134 指纹 / 144 次） | P2 | 再清偿 10 项（余 124 指纹 / 133 次） | `ui/src/providers.ts`：`PROVIDERS` 的 4 个中文 `displayName` 与 6 个 `note` 改为对象 getter 内 `translate("...")`（访问时按当前语言求值，避免模块级冻结），共 9 个唯一键 / 10 次出现；`ui/src/i18n.ts` 补齐 5 个缺失的 note EN 条目。`ui/src/collaboration.ts`：`DEFAULT_COLLABORATION_TEMPLATE.name` 改为 getter `translate("计划 → 执行 → 审查")`（1 项）。`scripts/i18n-visible-baseline.json` 由 134 指纹 / 144 次降为 124 指纹 / 133 次（−10 / −11，只减不增） |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 124 指纹 / 133 次、非 sink 133 次；`backend-contract/TECH.md` 批次 34 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交改动；在隔离临时 worktree（`dc40ddfa` + 本批 6 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed、patch compat 42/42 ok；其余 Node 门禁全过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 133 次均在 124 条基线内）；providers/collaboration/CollaborationDialog/CollaborationSettings/i18n 5 文件 28 tests passed（首轮缺 5 个 note EN，补齐后通过）。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 124 指纹 / 133 次按设计保留。
+- **git 状态**：批次 34 改动（6 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

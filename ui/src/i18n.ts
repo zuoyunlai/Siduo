@@ -2870,6 +2870,11 @@ const EN: Record<string, string> = {
   "按标题读取 Markdown 的单个章节，避免读取整个文件。": "Read one Markdown section by heading without reading the whole file.",
   "读取本地路径或 http(s) 地址中的图片（PNG、JPEG、GIF、WebP）以供查看。": "Read an image (PNG, JPEG, GIF, WebP) from a local path or http(s) URL for viewing.",
   "分析代码结构：目录概览、文件详情或符号调用图。": "Analyze code structure: directory overview, file details, or symbol call graphs.",
+  "推理模型的工具调用需单独验证": "Tool calling for reasoning models needs separate verification",
+  "工具调用稳定性待评测": "Tool-call stability has not been evaluated yet",
+  "长上下文与工具调用待评测": "Long-context and tool-calling behavior have not been evaluated yet",
+  "模型名需填写方舟接入点 ID": "The model name must be the Ark endpoint ID",
+  "使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点": "Uses an M Plan subscription key (sk-cp-) with the domestic OpenAI-compatible endpoint",
 };
 
 /**

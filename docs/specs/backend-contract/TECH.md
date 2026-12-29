@@ -70,6 +70,10 @@
 
 - 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）；zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）、模型提示常量，以及会被持久化后再由 `t()` 渲染的 `continuationSupport.reason` 保留键语义未动。
 
+### 2026-12-29 批次 34（FR-017 providers/协作模板 getter 延迟翻译，清偿 10 项）
+
+- `ui/src/providers.ts`：`PROVIDERS` 的 4 个中文 `displayName` 与 6 个 `note` 改为对象 getter 内 `translate("...")`（访问时按当前语言求值，避免模块级冻结），共 9 个唯一键 / 10 次出现；`ui/src/i18n.ts` 补齐 5 个缺失的 note EN 条目。`ui/src/collaboration.ts`：`DEFAULT_COLLABORATION_TEMPLATE.name` 改为 getter `translate("计划 → 执行 → 审查")`（1 项）。`scripts/i18n-visible-baseline.json` 由 134 指纹 / 144 次降为 124 指纹 / 133 次（−10 / −11，只减不增）。
+
 ### 2026-12-29 批次 33（FR-017 标签表函数化与死常量移除，清偿 12 项）
 
 - `ui/src/app/appViewState.ts`：删除 `EFFORT_LABELS`/`MODE_LABELS` 两个中文标签表，改为 `effortLabel(value, t)` 与 `modeOptionLabel` 的 switch 内 `t("...")`（8 项），`App.tsx` 改为调用 `effortLabel`；`i18n.test.ts` 的 mode/effort 结构测试改为直接扫描 `appViewState.ts` 的字面 `t("…")` 键并断言至少 8 个且都有 EN（不放宽）。`ui/src/providers.ts`：移除无调用且规格明确不在计划的死常量 `DEGRADATION_LADDER`（4 项）。`scripts/i18n-visible-baseline.json` 由 146 指纹 / 156 次降为 134 指纹 / 144 次（−12，只减不增）。

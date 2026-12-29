@@ -1,4 +1,5 @@
 import { createVersionedStorage } from "./settings/schema";
+import { translate } from "./i18n";
 
 export interface ProviderCapabilities {
   nativeTools: boolean;
@@ -44,12 +45,16 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: false,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "推理模型的工具调用需单独验证",
+    get note() {
+      return translate("推理模型的工具调用需单独验证");
+    },
   },
   {
     id: "siduo-qwen",
     shortName: "qwen",
-    displayName: "通义千问",
+    get displayName() {
+      return translate("通义千问");
+    },
     keyEnv: "DASHSCOPE_API_KEY",
     capabilities: {
       nativeTools: true,
@@ -58,12 +63,16 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: false,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "工具调用稳定性待评测",
+    get note() {
+      return translate("工具调用稳定性待评测");
+    },
   },
   {
     id: "siduo-glm",
     shortName: "glm",
-    displayName: "智谱 GLM",
+    get displayName() {
+      return translate("智谱 GLM");
+    },
     keyEnv: "ZHIPU_API_KEY",
     capabilities: {
       nativeTools: true,
@@ -72,7 +81,9 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: false,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "工具调用稳定性待评测",
+    get note() {
+      return translate("工具调用稳定性待评测");
+    },
   },
   {
     id: "siduo-kimi",
@@ -86,12 +97,16 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: false,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "长上下文与工具调用待评测",
+    get note() {
+      return translate("长上下文与工具调用待评测");
+    },
   },
   {
     id: "siduo-doubao",
     shortName: "doubao",
-    displayName: "豆包（火山方舟）",
+    get displayName() {
+      return translate("豆包（火山方舟）");
+    },
     keyEnv: "ARK_API_KEY",
     capabilities: {
       nativeTools: true,
@@ -100,12 +115,16 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: false,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "模型名需填写方舟接入点 ID",
+    get note() {
+      return translate("模型名需填写方舟接入点 ID");
+    },
   },
   {
     id: "siduo-minimax",
     shortName: "minimax",
-    displayName: "MiniMax（编程套餐）",
+    get displayName() {
+      return translate("MiniMax（编程套餐）");
+    },
     keyEnv: "MINIMAX_API_KEY",
     capabilities: {
       nativeTools: true,
@@ -114,7 +133,9 @@ export const PROVIDERS: ProviderProfile[] = [
       strictJson: true,
     },
     reliability: DEFAULT_RELIABILITY,
-    note: "使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点",
+    get note() {
+      return translate("使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点");
+    },
   },
 ];
 
