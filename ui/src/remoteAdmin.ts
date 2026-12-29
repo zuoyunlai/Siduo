@@ -22,9 +22,10 @@
  * name list alone therefore does not tell you which backend a call reaches.
  */
 import { invoke } from "@tauri-apps/api/core";
+import { listWorkspaceDir } from "./fileAdmin";
 import type { BackendProfile } from "./backendProfiles";
 import type { RemoteStatusView, RemoteTestView } from "./remoteStatus";
-import type { DirEntry, DirListing } from "./workspace";
+import type { DirListing } from "./workspace";
 
 export function remoteStatus(): Promise<RemoteStatusView> {
   return invoke<RemoteStatusView>("remote_status");
@@ -149,9 +150,6 @@ export async function scopedListDir(
       truncated: listing.truncated,
     };
   }
-  const entries = await invoke<DirEntry[]>("list_workspace_dir", {
-    workspace,
-    relative,
-  });
+  const entries = await listWorkspaceDir(workspace, relative);
   return { entries, truncated: false };
 }

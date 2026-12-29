@@ -178,7 +178,7 @@ export function NewProjectDialog({
         />
         <button
           type="button"
-          disabled={!platform.workspaceFiles}
+          disabled={!platform.desktop}
           onClick={() => {
             void (async () => {
               try {

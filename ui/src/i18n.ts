@@ -105,6 +105,8 @@ const EN: Record<string, string> = {
   "服务端能力": "Server capabilities",
   "多后端": "Multiple backends",
   "Git 面板": "Git panel",
+  "网页端当前为只读浏览，新建、重命名与删除不可用":
+    "The web client is currently browse-only: creating, renaming and deleting are unavailable.",
   "服务器模式不支持终端托管后端":
     "Terminal-hosted backends are not supported in server mode",
   "这里只保存变量名；变量值保存在本机凭据存储，保存后无法再读回。":

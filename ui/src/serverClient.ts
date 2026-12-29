@@ -1,6 +1,18 @@
 import { storedBootstrap } from "./bootstrap";
 import { translate } from "./i18n";
 
+/**
+ * True when the page is a browser client paired with `siduo-serve` (a stored
+ * bootstrap exists). Tests without a paired session keep the desktop defaults.
+ */
+export function browserHost(): boolean {
+  try {
+    return storedBootstrap() !== null;
+  } catch {
+    return false;
+  }
+}
+
 function serverOrigin(): string {
   const boot = storedBootstrap();
   if (!boot) {

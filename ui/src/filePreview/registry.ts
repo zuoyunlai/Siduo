@@ -1,4 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
+import { readWorkspaceFile, readWorkspaceFileMeta } from "../fileAdmin";
+import { storedBootstrap } from "../bootstrap";
+
+/** True in a browser host that may still read files through the server. */
+function browserHost(): boolean {
+  try {
+    return storedBootstrap() !== null;
+  } catch {
+    return false;
+  }
+}
 import {
   remoteFsReadText,
   remoteFsStat,
@@ -88,6 +99,10 @@ async function loadText({
       signal,
     );
     return { content: file.text };
+  }
+  if (browserHost()) {
+    const content = await readWorkspaceFile(workspace, meta.path);
+    return { content };
   }
   const args = {
     workspace,
@@ -488,6 +503,9 @@ export async function readFileMeta(
     // metadata a remote preview needs comes from the remote command instead.
     const entry = await remoteFsStat(remote, path);
     return remoteFileMeta(entry);
+  }
+  if (browserHost()) {
+    return readWorkspaceFileMeta(workspace, path);
   }
   return invoke<FileMeta>("read_workspace_file_meta", {
     workspace,

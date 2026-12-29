@@ -245,6 +245,9 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
             handle_backends(&mut stream, &request, &state, p)
         }
         ("POST", p) if p.starts_with("/api/git/") => handle_git(&mut stream, &request, &state, p),
+        ("POST", p) if p.starts_with("/api/files/") => {
+            handle_files(&mut stream, &request, &state, p)
+        }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -495,6 +498,70 @@ fn handle_static(
         &served.body,
         head_only,
     );
+}
+
+fn handle_files(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "files",
+            "rejected files request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).to_string();
+    let body: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    let workspace = current_workspace(state);
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let result = match path {
+        "/api/files/list" => crate::files::list(&workspace, &field("relative")),
+        "/api/files/read" => {
+            crate::files::read_text(&workspace, &field("relative")).map(Value::String)
+        }
+        "/api/files/meta" => crate::files::meta(&workspace, &field("relative")),
+        "/api/files/search" => crate::files::search(&workspace, &field("query")),
+        _ => Err(format!("未知文件接口：{path}")),
+    };
+    match result {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err(error) => {
+            state
+                .log
+                .warn("files", &format!("files request failed: {error}"));
+            respond_json(stream, 400, &json!({"error": error}));
+        }
+    }
 }
 
 fn handle_git(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {

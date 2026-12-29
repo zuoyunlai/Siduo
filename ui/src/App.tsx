@@ -116,6 +116,7 @@ import {
   type Project,
 } from "./projects";
 import { visibleProviderOptions } from "./providers";
+import { searchWorkspaceFiles } from "./fileAdmin";
 import type { DirEntry, DirListing } from "./workspace";
 import {
   BUNDLED_BACKEND_ID,
@@ -812,7 +813,7 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
 
   const searchFiles = useCallback(
     async (query: string) =>
-      invoke<string[]>("search_workspace_files", { workspace, query }),
+      searchWorkspaceFiles(workspace, query),
     [workspace],
   );
 

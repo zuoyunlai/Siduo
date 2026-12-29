@@ -114,6 +114,14 @@
 - **测试**：`git.rs` 2 个单元测试（临时 git 仓库验证 status/log/diff 与非法路径拒绝；无 git 时跳过）；前端 `gitAdmin.remote.test.ts`（2 用例）。现有 GitPanel/RightDock 测试保持通过。
 - **限制/后续**：只读（无 stage/commit/checkout/分支切换）；仅当前工作区；无桌面端 30 秒超时与 64 KiB stderr 上限细节；文件树/读写/搜索仍待 M3 后续切片。
 
+### 5.6 M3 第三切片：文件树只读浏览、文本预览与文件名搜索（FR-023，2026-12-29 已实现）
+
+- **服务端 `files.rs`（新增）**：`workspace_root` 规范化工作区；`resolve_within(root, relative)` 拒绝绝对路径/根/前缀/`..` 组件与空字节，`canonicalize` 后再次校验 `starts_with(root)`（防符号链接逃逸）。`list`：读目录、跳过符号链接与 `IGNORED_DIRS`（`.git`/`node_modules`/`target`/`dist`/`build`/`.venv`/`__pycache__` 等）/`IGNORED_FILES`，最多 500 项，路径用 `/` 分隔，目录优先再按名称小写排序；`read_text`：必须普通文件、≤ 200 KB、UTF-8；`meta`：`kind` 仅 `markdown`（.md/.markdown）或 `text`（其余，mime `text/plain`），带 `size`/`mtimeMs`（Web 不支持图片/媒体/HTML 预览，统一当文本读取，非 UTF-8 会在读取时报错）；`search`：栈式遍历（跳过忽略目录与符号链接，访问 ≤ 5000 项/结果 ≤ 100 条），文件名大小写不敏感匹配，排序返回相对路径。2 个单测。
+- **HTTP `http.rs`**：`POST /api/files/{list,read,meta,search}`（Bearer 鉴权；未鉴权 401；仅当前工作区；请求体 `relative`/`query`）；`capabilities.workspaceFiles=true`、`fileSearch=true`（`main.rs` 注册 `mod files`；`runtime_config` 单测同步）。
+- **前端**：新增 `ui/src/fileAdmin.ts`（`listWorkspaceDir/readWorkspaceFile/readWorkspaceFileMeta/searchWorkspaceFiles`，按 `isTauri()` 走 `invoke` 或 `/api/files/*`）；`remoteAdmin.scopedListDir` 改用 `listWorkspaceDir`（远程分支保留）；`filePreview/registry.ts` 在检测到已配对浏览器引导（`storedBootstrap() !== null`）时，`loadText` 走 `readWorkspaceFile`、`readFileMeta` 走 `readWorkspaceFileMeta`（桌面与未配对 jsdom 测试保持 Tauri 路径）；`useFilePreview.ts` 对非 Tauri 但 `capabilities.workspaceFiles` 的宿主放行；`App.tsx` 的 `searchFiles` 改用 `searchWorkspaceFiles`；`serverClient.ts` 新增 `browserHost()`（`storedBootstrap() !== null`）。`WorkspaceTree.tsx`：浏览器不启动 Tauri watcher（退化为 5 秒轮询刷新）；新建文件/文件夹、重命名、删除按钮与右键菜单项在网页端禁用并显示提示「网页端当前为只读浏览，新建、重命名与删除不可用」（i18n 已补英文）；`FilePreview.tsx` 的「编辑」按钮在网页端禁用；`NewProjectDialog` 的「选择目录…」仅在桌面启用（原依 `workspaceFiles`）。
+- **测试**：`files.rs` 单测（列出/读取/元信息/搜索/忽略目录/越界与 200 KB 拒绝）→ 32 单元 + 11 集成；前端 `filePreview/registry.test.ts` 等受影响的 7 个测试文件全部通过（98 用例）；UI 全量 295 文件 / 2465 用例通过（3 skipped）+ 构建成功。
+- **限制/后续**：只读（新建/重命名/删除/保存未开放）；仅文本/Markdown 预览（图片、音视频、HTML 预览未支持）；`attachMention`（把文件作为上下文附加）与 `searchMentions` 仍仅桌面执行；文件树刷新为 5 秒轮询而非推送；搜索仅文件名、无内容搜索与符号索引。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

@@ -2,6 +2,7 @@ mod auth;
 mod backends;
 mod bridge;
 mod config;
+mod files;
 mod git;
 mod http;
 mod logging;

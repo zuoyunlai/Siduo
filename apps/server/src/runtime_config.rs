@@ -202,8 +202,8 @@ pub fn capabilities() -> Value {
         "backends": true,
         "workspaceCreate": true,
         "git": true,
-        "workspaceFiles": false,
-        "fileSearch": false,
+        "workspaceFiles": true,
+        "fileSearch": true,
         "notifications": false,
         "openPath": false,
         "pairing": false,
@@ -264,8 +264,9 @@ mod tests {
         assert_eq!(caps.get("desktop").and_then(Value::as_bool), Some(false));
         assert_eq!(
             caps.get("workspaceFiles").and_then(Value::as_bool),
-            Some(false)
+            Some(true)
         );
+        assert_eq!(caps.get("fileSearch").and_then(Value::as_bool), Some(true));
         assert_eq!(caps.get("voice").and_then(Value::as_bool), Some(true));
     }
 

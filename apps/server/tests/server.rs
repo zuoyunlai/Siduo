@@ -373,7 +373,8 @@ fn config_declares_server_capabilities_and_settings_require_auth() {
     let caps = anonymous["capabilities"].as_object().expect("capabilities");
     assert_eq!(caps["settings"], serde_json::json!(true));
     assert_eq!(caps["desktop"], serde_json::json!(false));
-    assert_eq!(caps["workspaceFiles"], serde_json::json!(false));
+    assert_eq!(caps["workspaceFiles"], serde_json::json!(true));
+    assert_eq!(caps["fileSearch"], serde_json::json!(true));
     assert_eq!(caps["voice"], serde_json::json!(true));
     assert!(anonymous.get("server").is_none());
 

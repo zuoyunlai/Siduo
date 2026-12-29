@@ -376,4 +376,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - `POST /api/git/diff {"path":"../x"}` → 400 `无效的文件路径`；未鉴权 `/api/git/status` → 401。
 - 浏览器实测（ego，打开新链接并点右栏「Git」页签）：显示 `master`、`1 个变更`、`未暂存 (1)`、`M git-demo.txt`、`最近提交 d83876b 初始化演示文件`，无「仅在桌面端可用」提示；点击 `git-demo.txt` 后显示 `diff --git … @@ -1 +1,2 @@ hello +world`。
 - 说明：演示 workspace 新增了 `.git`（本地演示用，不入仓库）；Git 面板为只读；App 的分支徽标探测仍仅桌面执行。
+
+## M3 第三切片：文件树只读浏览、文本预览与文件名搜索（2026-12-29）
+
+规格见 `PRODUCT.md` FR-023 / AC-026 / SC-010；实现见 `TECH.md` §5.6。
+
+- 服务端 `apps/server/src/files.rs`（新增）：`list`（目录优先排序、最多 500 项、跳过符号链接与 `node_modules`/`target`/`dist`/`build`/`.git` 等忽略目录）、`read_text`（≤200 KB、UTF-8）、`meta`（kind 仅 `text`/`markdown`，带 size/mtimeMs）、`search`（文件名大小写不敏感，访问 ≤5000/结果 ≤100）；`resolve_within` 拒绝绝对路径/`..`/符号链接逃逸；2 个单测。`http.rs` 新增鉴权路由 `/api/files/{list,read,meta,search}`（仅当前工作区）；`capabilities.workspaceFiles=true`、`fileSearch=true`。
+- 前端：`fileAdmin.ts`（桌面 invoke / 浏览器 HTTP）；`remoteAdmin.scopedListDir`、`filePreview/registry.ts`（`storedBootstrap() !== null` 判定浏览器并走 HTTP 读文本/元信息）、`useFilePreview`、`App.searchFiles` 接入；`serverClient.ts` 加 `browserHost()`；`WorkspaceTree` 浏览器不启动 Tauri watcher（轮询刷新）、新建/重命名/删除禁用并显示「网页端当前为只读浏览，新建、重命名与删除不可用」；`FilePreview` 的「编辑」在浏览器禁用；`NewProjectDialog` 的「选择目录…」仅桌面启用；i18n 补英文。
+- 自动化：WSL `fmt --check` / `clippy -D warnings` exit 0；`cargo test` → **32 单元 + 11 集成全过**；UI 全量 → **295 文件通过 / 1 skipped、2465 用例通过 / 3 skipped**；`npm --prefix ui run build` 成功；`check-specs` 0 findings。
+- 浏览器实测（ego，重启后的启动 token `9c28…`，`--workspace /home/zuoyunlai/goose-spike/workspace`）：点右栏「文件」页签 → 文件树出现 `git-demo.txt`（无「仅桌面端可用」提示）→ 点文件显示预览 `3 行 · 12 B`、行号 `1 hello / 2 world / 3`；只读提示「网页端当前为只读浏览，新建、重命名与删除不可用」可见，新建文件/新建文件夹/重命名/删除按钮均 `disabled=true`，预览区「编辑」按钮 `disabled=true`。首轮实测时只读提示与本机判定曾因 `isTauri()` 在 jsdom 测试中为 false 触发 8 个测试失败，改用 `browserHost()`（无配对 bootstrap 时按桌面处理）后恢复，受影响测试文件 98 用例全过。
+- 限制：只读；仅文本/Markdown 预览（图片/音视频/HTML 不支持，统一按文本读取，非 UTF-8 会在读取时报错）；附加文件到上下文、符号搜索仍仅桌面；文件树 5 秒轮询。
+- 演示服务在 `--workspace` 的 `git-demo.txt` 与 `.git` 仍保留（本地演示用）。
 - T016 宝塔真实环境反代验证仍待做。

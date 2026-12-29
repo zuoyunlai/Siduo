@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../useFocusTrap";
 import { invoke } from "@tauri-apps/api/core";
+import { browserHost } from "../serverClient";
 import { Check, Copy, ExternalLink, FolderOpen, Search } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { languageFromPath, useHighlightedTokens } from "../highlight";
@@ -757,8 +758,8 @@ export function FilePreview({
                 <button
                   type="button"
                   onClick={startEditing}
-                  disabled={isRemote}
-                  title={isRemote ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
+                  disabled={isRemote || browserHost()}
+                  title={isRemote || browserHost() ? t(REMOTE_UNAVAILABLE_TEXT) : undefined}
                   className="rounded-md border border-border px-2 py-0.5 disabled:opacity-40"
                 >
                   {t("编辑")}

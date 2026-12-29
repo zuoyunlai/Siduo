@@ -53,3 +53,7 @@
 ### M3 Git 只读面板（已完成 2026-12-29）
 
 - [x] T029 [FR-022] 服务端 `apps/server/src/git.rs` 与 `/api/git/{status,log,diff}`（Bearer 鉴权、仅当前工作区、相对路径校验、500 文件/1 MiB 上限）；`capabilities.git=true`；前端新增 `gitAdmin.ts` 并把 `GitPanel.tsx` 分成桌面 invoke / 浏览器 HTTP，能力键 `git` 同步到 policy/runtimeConfig/ServerSettings；补 Rust 单测与 `gitAdmin.remote.test.ts`
+
+### M3 文件树只读浏览与文本预览（已完成 2026-12-29）
+
+- [x] T030 [FR-023] 服务端 `apps/server/src/files.rs` 与 `/api/files/{list,read,meta,search}`（Bearer 鉴权、仅当前工作区、`resolve_within` 防越界/符号链接逃逸、200 KB/500 项/100 结果上限）；`capabilities.workspaceFiles=true`、`fileSearch=true`；前端新增 `fileAdmin.ts`，`remoteAdmin.scopedListDir`、`filePreview/registry.ts`、`useFilePreview`、`App.searchFiles` 接入浏览器运输；`WorkspaceTree` 浏览器禁用写操作并提示只读、`FilePreview` 编辑按钮禁用、`NewProjectDialog` 目录选择仅桌面；补 Rust 单测并完成浏览器实测

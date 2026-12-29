@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../platform/policy";
 import { remoteBrowseProfileId } from "../remoteStatus";
 import { useAppStore } from "../state/store";
 import type { DirListing } from "../workspace";
@@ -36,7 +37,10 @@ export function useFilePreview(
   const htmlActiveRef = useRef(false);
 
   useEffect(() => {
-    if (!selectedFile || !isTauri()) {
+    if (
+      !selectedFile ||
+      (!isTauri() && !getPlatformCapabilities().workspaceFiles)
+    ) {
       setFileContent(null);
       setFileImage(null);
       setFileUrl(null);

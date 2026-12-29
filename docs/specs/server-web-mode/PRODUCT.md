@@ -50,6 +50,7 @@
 - **FR-020**（M2 网页端多后端 UI）：当 `capabilities.backends` 为 true 时，网页端必须恢复多后端入口：输入框「后端」选择器（列出内置与已保存的外部后端，切换后重新连接使新会话进入所选后端）与设置 →「后端」分区（列表/新增/编辑/删除/设为默认/选择/测试连接（已确认后端实时探测）/预设与发现向导/环境变量与 token 写入；服务器模式不支持的类型给出明确提示）；为 false 时这些入口隐藏且页面不报错。桌面端现有行为不变。
 - **FR-021**（M3 第一切片：网页端新建与切换工作区）：服务器必须以 `--workspaces-root`（默认取 `--workspace` 的上级目录）限定网页端可创建/切换的工作区范围，启动时校验 `--workspace` 位于该根目录内。服务器必须提供 `POST /api/workspace`（目录不存在时创建并设为当前工作区）与 `POST /api/workspace/active`（切换已存在目录），请求体为 `{"path":"<绝对路径>"}`、成功返回 `{"path":"<规范路径>","workspace":"<规范路径>"}`；两者均要求有效客户端 token（否则 401 且不改变任何状态），拒绝相对路径、含 `..`、根目录之外以及经符号链接逃逸的路径（400 且不创建目录）。成功后更新内存中的当前工作区：`GET /config.json` 的 `workspace` 与 `server.workspacesRoot` 反映当前值，之后新建的 `/acp` 连接以当前工作区为后端进程 cwd。服务端 `capabilities.workspaceCreate` 为 true（`workspaceFiles`/`fileSearch` 仍为 false）。网页端必须显示并可用「新建工作区」入口：浏览器中 `create_workspace` 与 `workspace_set_active` 走上述 HTTP 接口（Bearer 客户端 token），桌面端继续走 Tauri 命令；新建或切换到的新工作区可用于随后创建的会话（`session/new` 携带新 cwd）。
 - **FR-022**（M3 第二切片：网页端只读 Git 面板）：服务器必须提供只读 Git 接口 `POST /api/git/status`、`POST /api/git/log`（`limit` 1–100，默认 30）、`POST /api/git/diff`（`path` + `staged`），全部要求有效客户端 token 且仅作用于服务器当前工作区。状态返回 `{branch, files[{path,indexStatus,worktreeStatus,untracked,conflicted}], truncated}`（最多 500 个文件）；日志返回 `{hash,shortHash,subject,author,date}` 数组；diff 使用 `--no-ext-diff --no-textconv --unified=3`（可 `--cached`），单文件路径必须为工作区内相对路径（拒绝绝对路径、`..`、`-`），输出上限 1 MiB 并附截断标记。`capabilities.git` 为 true。网页端 Git 面板据此显示分支、变更分组（冲突/已暂存/未暂存/未跟踪）、最近提交与 diff，只读、不提供提交/暂存/切换分支操作；桌面端行为不变。
+- **FR-023**（M3 第三切片：网页端文件树只读浏览、文本/Markdown 预览与文件名搜索）：服务器必须提供 `POST /api/files/list`（`relative`，返回 `{name,path,isDir}` 数组，目录优先、名称排序，最多 500 项，隐藏项与 `node_modules`/`target`/`.git` 等忽略目录不列出，跳过符号链接）、`/api/files/read`（UTF-8 文本，文件 ≤ 200 KB）、`/api/files/meta`（返回 `{path,mime,kind,size,mtimeMs}`，仅文本/`markdown` 两类，其余按 `text` 交给读取报错）、`/api/files/search`（按文件名大小写不敏感匹配，最多 100 条、遍历 ≤ 5000 项）；全部要求有效客户端 token 且仅作用于服务器当前工作区，所有相对路径解析后必须规范化并仍在工作区内（拒绝绝对路径、`..`、符号链接逃逸）。`capabilities.workspaceFiles` 与 `capabilities.fileSearch` 为 true。网页端据此显示文件树、点击文本/Markdown 文件显示只读预览，并能按文件名搜索；网页端的新建/重命名/删除与编辑入口禁用或隐藏（只读），桌面端行为不变。
 - **NFR-001**：安全：默认不得以明文非回环监听启动；启动 token 与客户端 token 随机熵 ≥ 128 位并用常量时间比较；日志不得出现启动 token、客户端 token、API Key；静态与配置响应必须带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。
 - **NFR-002**：兼容：Windows 桌面端行为与构建不变（现有测试保持全部通过）；新增的 `siduo-serve` 在 Linux（Ubuntu）上编译、测试通过且不依赖 Tauri/WebKit/GTK。
 - **NFR-003**：依赖与许可：不复制 AGPL/GPL/商业许可代码；上游 `goose-acp` 的版本与许可证记录在第三方声明；不新增补丁、不新增异步运行时依赖。
@@ -84,6 +85,7 @@
 - **AC-023**（FR-020）：`capabilities.backends=true` 的浏览器端显示后端选择器与设置「后端」分区，可在网页端配置一个外部 stdio 后端、在其中完成一次对话、用选择器切回内置后端后重新连接；`capabilities.backends=false` 时入口隐藏；桌面端既有后端管理与相关测试不回归。
 - **AC-024**（FR-021）：未带或带错误 token 的 `POST /api/workspace` / `POST /api/workspace/active` 返回 401 且不创建目录/不改变状态；带 token 在根目录内创建嵌套目录返回 200、目录存在、响应 `path` 为规范路径、随后 `/config.json.workspace` 等于该路径，新建的 `/acp` 连接 cwd 为该目录；根目录外、相对路径、含 `..` 与符号链接逃逸均返回 400 且不创建；切换到不存在的目录返回 400，切换已有目录返回 200 并更新 `/config.json.workspace`；`capabilities.workspaceCreate=true`；前端单测验证浏览器 `createWorkspace`/`setActiveWorkspace` 走 HTTP 且桌面端仍走 invoke；浏览器实测在页面中新建工作区后可在其中新建会话。
 - **AC-025**（FR-022）：未带或带错误 token 的 `/api/git/*` 返回 401；在含未提交变更的 git 仓库中，`status` 返回分支与该文件状态、`log` 返回最近提交、`diff` 返回含新增行的补丁；`path` 为 `../x`、绝对路径或 `-` 时 `diff` 返回 400；`capabilities.git=true`；前端单测验证浏览器 `gitStatus/gitLog/gitDiff` 走 HTTP 且桌面端仍走 invoke；浏览器中 Git 面板显示分支、变更文件与 diff。
+- **AC-026**（FR-023）：未带或带错误 token 的 `/api/files/*` 返回 401；`list` 返回当前工作区目录条目并忽略 `node_modules` 等；`read`/`meta` 读取文本与 Markdown 成功，超过 200 KB 返回 400「文件超过 200 KB」；`../secret`、绝对路径、`/etc/passwd` 均返回 400 且不读任意文件；`search` 按文件名命中且不返回忽略目录；`capabilities.workspaceFiles=true`、`fileSearch=true`；浏览器实测文件树可展开/打开 `git-demo.txt` 并显示只读预览（含行号与内容），只读提示出现，新建/重命名/删除与「编辑」按钮禁用。
 
 ## 成功标准
 
@@ -96,6 +98,7 @@
 - **SC-007**：M2 完成后，网页端可同时运行 2 个不同后端并各自完成一次流式回复（互不干扰）；未鉴权或错误 token 的后端管理写接口拒绝率 100%（至少 10 次随机 token 试探，0 次成功）。
 - **SC-008**：M3 第一切片完成后，网页端在根目录内新建工作区成功率 100%（3 次，含嵌套目录）；根目录外与非法路径创建请求拒绝率 100%（≥10 次随机非法路径试探，0 次成功）。
 - **SC-009**：M3 Git 切片完成后，网页端在含未提交变更的仓库中读取状态/日志/diff 成功率 100%（3 次）；未鉴权 `/api/git/*` 拒绝率 100%（≥10 次随机 token 试探，0 次成功）。
+- **SC-010**：M3 文件切片完成后，网页端列出工作区根目录、读取文本文件与按文件名搜索各成功 3/3 次；越界路径（`../`、绝对路径）拒绝率 100%（≥10 次试探，0 次成功）。
 
 ## 不变量
 
