@@ -141,6 +141,8 @@ pub struct BackendLaunch {
     pub cwd: PathBuf,
     pub env_clear: bool,
     pub envs: Vec<(String, String)>,
+    /// `Some((url, token))` when the backend is an upstream ACP WebSocket.
+    pub websocket: Option<(String, Option<String>)>,
 }
 
 pub struct BackendStore {
@@ -326,10 +328,26 @@ fn validate_profile(profile: &BackendProfile) -> Result<(), String> {
             }
             Ok(())
         }
-        BackendTransport::WebSocket { .. } => Err(
-            "服务器模式当前仅支持内置 goose 与外部 stdio ACP 后端（WebSocket 后端待后续切片）"
-                .to_string(),
-        ),
+        BackendTransport::WebSocket { url, token_ref } => {
+            let trimmed = url.trim();
+            let rest = trimmed
+                .strip_prefix("ws://")
+                .or_else(|| trimmed.strip_prefix("wss://"))
+                .ok_or_else(|| "WebSocket 地址必须以 ws:// 或 wss:// 开头".to_string())?;
+            if rest.is_empty()
+                || rest.starts_with('/')
+                || rest.chars().any(|ch| ch.is_control() || ch.is_whitespace())
+            {
+                return Err("WebSocket 地址不合法".to_string());
+            }
+            if token_ref
+                .as_deref()
+                .is_some_and(|value| value.len() > 128 || value.chars().any(char::is_control))
+            {
+                return Err("tokenRef 不合法".to_string());
+            }
+            Ok(())
+        }
         BackendTransport::Terminal { .. } => Err("服务器模式当前不支持终端托管后端".to_string()),
         BackendTransport::Ssh { .. } => Err("服务器模式当前不支持 SSH 远程后端".to_string()),
     }
@@ -511,7 +529,13 @@ impl BackendStore {
                 .ok_or_else(|| format!("后端不存在：{id}"))?;
             match &profile.transport {
                 BackendTransport::Stdio { .. } | BackendTransport::Bundled => {}
-                _ => return Err("服务器模式当前仅支持内置 goose 与外部 stdio ACP 后端".to_string()),
+                BackendTransport::WebSocket { url, .. } if url.trim().starts_with("ws://") => {}
+                _ => {
+                    return Err(
+                        "服务器模式当前仅支持内置 goose、外部 stdio 与 ws:// 外部 WebSocket 后端"
+                            .to_string(),
+                    )
+                }
             }
         }
         let mut next = inner.file.clone();
@@ -848,6 +872,7 @@ impl BackendStore {
                 cwd: workspace.to_path_buf(),
                 env_clear: false,
                 envs: Vec::new(),
+                websocket: None,
             });
         }
         let profile = {
@@ -916,9 +941,32 @@ impl BackendStore {
                     cwd: cwd_path,
                     env_clear: true,
                     envs,
+                    websocket: None,
                 })
             }
-            _ => Err("服务器模式当前仅支持内置 goose 与外部 stdio ACP 后端".to_string()),
+            BackendTransport::WebSocket { url, .. } => {
+                let trimmed = url.trim();
+                if !trimmed.starts_with("ws://") {
+                    return Err(
+                        "服务器模式暂不支持 wss:// 后端（当前无 TLS 客户端），请改用 ws:// 或本地隧道"
+                            .to_string(),
+                    );
+                }
+                let token = inner.secrets.token.get(&profile.id).cloned();
+                Ok(BackendLaunch {
+                    id: profile.id.clone(),
+                    program: PathBuf::new(),
+                    args: Vec::new(),
+                    cwd: workspace.to_path_buf(),
+                    env_clear: false,
+                    envs: Vec::new(),
+                    websocket: Some((trimmed.to_string(), token)),
+                })
+            }
+            _ => Err(
+                "服务器模式当前仅支持内置 goose、外部 stdio 与 ws:// 外部 WebSocket 后端"
+                    .to_string(),
+            ),
         }
     }
 }
@@ -1108,8 +1156,16 @@ mod tests {
         assert!(store.select("missing").is_err());
         assert!(store.delete("bundled").is_err());
         assert!(store
-            .save(&json!({"id":"ws","name":"WS","transport":{"kind":"webSocket","url":"ws://x"}}))
+            .save(&json!({"id":"ws","name":"WS","transport":{"kind":"webSocket","url":"http://x"}}))
             .is_err());
+        assert!(store
+            .save(&json!({"id":"ws","name":"WS","transport":{"kind":"webSocket","url":"ws://127.0.0.1:1/acp"}}))
+            .is_ok());
+        assert!(store
+            .save(&json!({"id":"wss","name":"WSS","transport":{"kind":"webSocket","url":"wss://example.com/acp"}}))
+            .is_ok());
+        // wss:// needs a TLS client which the server does not ship yet.
+        assert!(store.select("wss").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -726,5 +726,9 @@ fn handle_acp(mut stream: TcpStream, request: Request, state: &Arc<ServerState>)
         }
     }
     let log = state.log.clone();
-    bridge::run_acp_session_with(stream, &launch, log);
+    if let Some((url, token)) = &launch.websocket {
+        bridge::run_acp_websocket(stream, url, token.as_deref(), log);
+    } else {
+        bridge::run_acp_session_with(stream, &launch, log);
+    }
 }

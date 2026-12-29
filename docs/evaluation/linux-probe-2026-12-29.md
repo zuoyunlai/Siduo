@@ -353,4 +353,10 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - `POST /api/backends/discover` → 9 项；`claude-code`/`codex` 为 `discovered`（服务器 PATH 上 `node`、`npx` 可用），其余 `not-found`；`presets/probe` → `node/npx` available=true，其余 false；`presets/resolve {"id":"goose"}` → 400 `{"error":"缺少依赖：goose"}`（本机未安装 goose CLI，符合预期）。
 - 浏览器实测（ego，设置 →「后端」→ 点 `goose (外部 stdio)` 的「测试连接」）：显示 **连接正常 · 耗时 258 毫秒 / 智能体：goose 1.64.0 / 协议版本 1**，无错误提示；凭据说明文案已为宿主中性版本。
 - 演示服务最终仍以 `bundled` 为活动后端，`goose-ext` 配置与 0600 凭据文件保留在 `/tmp/siduo-live-data`。
+
+## T023 增量 2：`ws://` WebSocket 外部后端（2026-12-29）
+
+- 代码：`ws.rs` 新增无掩码服务端帧读取 `read_server_frame` 与客户端掩码帧写出 `write_masked_frame`；`bridge.rs` 新增 `run_acp_websocket`（上游握手、`Sec-WebSocket-Accept` 校验、双向帧转发与 ping/pong/close/分片、任一端关闭即清理）；`backends.rs` 的 `WebSocket` transport 可保存并选择 `ws://`（`wss://` 可保存但选择/启动报「当前无 TLS 客户端」），`BackendLaunch.websocket` 携带 URL 与 `backend-secrets.json` 中的 token，握手时以 `Authorization: Bearer` 发送；`http.rs` 的 `/acp` 按 `launch.websocket` 走该桥。
+- 验证：WSL `cargo fmt -- --check`、`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **28 单元 + 11 集成全过**；Windows `cargo test --offline` → 26 单元 + 8 集成全过；release 构建成功。端到端手工验证（WSL，临时 Node `ws` 假上游监听 127.0.0.1:8799）：`save ws-demo (ws://127.0.0.1:8799/acp)` → `select ws-demo` → 浏览器侧 WS 连 `/acp` 发 `initialize` → 收到 `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"ws-upstream"},"tag":"upstream-ws"}}` → 切回 `bundled` 并删除 `ws-demo`，均为 200。上游为明文 `ws://`，未做 `wss://`（无 TLS 客户端）与上游 WS 集成测试（只有手工验证记录）。
+- 演示服务重启后的启动 token 为 `4af4…`；`/tmp/siduo-live-data` 中的 `goose-ext` 保留，活动后端 `bundled`。
 - T016 宝塔真实环境反代验证仍待做。

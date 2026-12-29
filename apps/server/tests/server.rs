@@ -752,13 +752,21 @@ fn backend_registry_routes_are_authenticated_and_keep_secrets_write_only() {
     assert_eq!(entry["trusted"], serde_json::json!(true));
     assert!(entry["trustedHash"].as_str().is_some());
 
-    // Unsupported transports are rejected with an actionable message.
-    let ws = serde_json::json!({
-        "profile": {"id": "ws", "name": "WS", "transport": {"kind": "webSocket", "url": "ws://example/x"}}
+    // Unsupported transports are rejected with an actionable message, while a
+    // plain ws:// WebSocket profile can be saved.
+    let terminal = serde_json::json!({
+        "profile": {"id": "term", "name": "Term", "transport": {"kind": "terminal", "command": "x", "args": [], "cwd": "", "envNames": []}}
     });
-    let rejected = post_json("/api/backends/save", &ws.to_string());
+    let rejected = post_json("/api/backends/save", &terminal.to_string());
     assert_eq!(rejected.status, 400);
-    assert!(rejected.json()["error"].as_str().unwrap().contains("stdio"));
+    assert!(rejected.json()["error"].as_str().unwrap().contains("终端"));
+    let ws = serde_json::json!({
+        "profile": {"id": "ws", "name": "WS", "transport": {"kind": "webSocket", "url": "ws://127.0.0.1:9/acp"}}
+    });
+    let saved_ws = post_json("/api/backends/save", &ws.to_string());
+    assert_eq!(saved_ws.status, 200, "resp={}", saved_ws.text());
+    let removed_ws = post_json("/api/backends/delete", r#"{"id":"ws"}"#);
+    assert_eq!(removed_ws.status, 200, "resp={}", removed_ws.text());
 
     // Static test view.
     let tested = post_json(

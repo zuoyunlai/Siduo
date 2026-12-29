@@ -1,5 +1,7 @@
 use crate::logging::LogSink;
+use crate::ws;
 use crate::ws::{read_frame, write_close, write_frame, write_text};
+use base64::Engine as _;
 use std::io::{BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::process::{ChildStdin, Command, Stdio};
@@ -228,6 +230,226 @@ pub fn run_acp_session_with(
     let _ = out_thread.join();
     let _ = err_thread.join();
     log.info("acp", "会话结束，已清理后端子进程");
+}
+
+/// Bridges a browser WebSocket to an upstream ACP WebSocket backend. Only
+/// plain `ws://` upstreams are supported (the crate ships no TLS client).
+pub fn run_acp_websocket(
+    mut browser: TcpStream,
+    url: &str,
+    token: Option<&str>,
+    log: Arc<LogSink>,
+) {
+    use rand::TryRngCore;
+    use std::net::ToSocketAddrs;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    let reject = |browser: &mut TcpStream, log: &LogSink, message: &str| {
+        log.warn("acp", message);
+        let _ = ws::write_close(browser, 1011);
+    };
+    let Some(rest) = url.strip_prefix("ws://") else {
+        reject(&mut browser, &log, "unsupported upstream WebSocket scheme");
+        return;
+    };
+    let (authority, path) = match rest.split_once('/') {
+        Some((authority, tail)) => (authority.to_string(), format!("/{tail}")),
+        None => (rest.to_string(), "/".to_string()),
+    };
+    let (host, port) = if let Some(stripped) = authority.strip_prefix('[') {
+        match stripped.split_once("]:") {
+            Some((host, port)) => (host.to_string(), port.parse::<u16>().unwrap_or(80)),
+            None => (stripped.trim_end_matches(']').to_string(), 80),
+        }
+    } else if let Some((host, port)) = authority.rsplit_once(':') {
+        match port.parse::<u16>() {
+            Ok(port) => (host.to_string(), port),
+            Err(_) => (authority.clone(), 80),
+        }
+    } else {
+        (authority.clone(), 80)
+    };
+    let Some(address) = (host.as_str(), port)
+        .to_socket_addrs()
+        .ok()
+        .and_then(|mut iter| iter.next())
+    else {
+        reject(
+            &mut browser,
+            &log,
+            &format!("无法解析后端 WebSocket 地址 {authority}"),
+        );
+        return;
+    };
+    let mut upstream = match TcpStream::connect_timeout(&address, Duration::from_secs(5)) {
+        Ok(stream) => stream,
+        Err(error) => {
+            reject(
+                &mut browser,
+                &log,
+                &format!("无法连接后端 WebSocket {authority}：{error}"),
+            );
+            return;
+        }
+    };
+    let _ = upstream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = upstream.set_write_timeout(Some(Duration::from_secs(10)));
+    let mut key_bytes = [0u8; 16];
+    if rand::rngs::OsRng.try_fill_bytes(&mut key_bytes).is_err() {
+        reject(&mut browser, &log, "无法生成 WebSocket 握手随机数");
+        return;
+    }
+    let key = base64::engine::general_purpose::STANDARD.encode(key_bytes);
+    let mut request = format!(
+        "GET {path} HTTP/1.1\r\nHost: {authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
+    );
+    if let Some(token) = token.filter(|value| !value.is_empty()) {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    request.push_str("\r\n");
+    if upstream.write_all(request.as_bytes()).is_err() || upstream.flush().is_err() {
+        reject(&mut browser, &log, "向后端 WebSocket 发送握手失败");
+        return;
+    }
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        match upstream.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                head.push(byte[0]);
+                if head.len() > 16 * 1024 || head.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let head_text = String::from_utf8_lossy(&head).to_string();
+    let lower = head_text.to_ascii_lowercase();
+    if !lower.starts_with("http/1.1 101") && !lower.starts_with("http/1.0 101") {
+        reject(
+            &mut browser,
+            &log,
+            &format!(
+                "后端 WebSocket 握手被拒绝：{}",
+                head_text.lines().next().unwrap_or("")
+            ),
+        );
+        return;
+    }
+    let expected = format!(
+        "sec-websocket-accept: {}",
+        ws::accept_key(&key).to_ascii_lowercase()
+    );
+    if !lower
+        .replace("\r\n", "\n")
+        .lines()
+        .any(|line| line.trim() == expected)
+    {
+        reject(&mut browser, &log, "后端 WebSocket 握手应答校验失败");
+        return;
+    }
+    let _ = upstream.set_read_timeout(None);
+    let _ = upstream.set_write_timeout(None);
+    log.info(
+        "acp",
+        &format!("connected upstream backend websocket {authority}"),
+    );
+    let (Ok(mut browser_read), Ok(mut browser_write), Ok(mut upstream_read)) = (
+        browser.try_clone(),
+        browser.try_clone(),
+        upstream.try_clone(),
+    ) else {
+        return;
+    };
+    let upstream_write = Arc::new(Mutex::new(upstream));
+    let should_close = Arc::new(AtomicBool::new(false));
+    let upstream_for_thread = upstream_write.clone();
+    let close_flag = should_close.clone();
+    let upstream_thread = thread::spawn(move || {
+        let mut fragmented: Vec<u8> = Vec::new();
+        loop {
+            match ws::read_server_frame(&mut upstream_read, MAX_WS_MESSAGE) {
+                Ok(None) | Err(_) => break,
+                Ok(Some(frame)) => match frame.opcode {
+                    0x1 | 0x2 => {
+                        if frame.fin {
+                            let text = String::from_utf8_lossy(&frame.payload).into_owned();
+                            if write_text(&mut browser_write, &text).is_err() {
+                                break;
+                            }
+                        } else {
+                            fragmented = frame.payload;
+                        }
+                    }
+                    0x0 => {
+                        fragmented.extend_from_slice(&frame.payload);
+                        if frame.fin {
+                            let text = String::from_utf8_lossy(&fragmented).into_owned();
+                            fragmented.clear();
+                            if write_text(&mut browser_write, &text).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    0x8 => {
+                        let _ = write_close(&mut browser_write, 1000);
+                        break;
+                    }
+                    0x9 => {
+                        if let Ok(mut guard) = upstream_for_thread.lock() {
+                            let _ = ws::write_masked_frame(&mut *guard, 0xA, &frame.payload);
+                        }
+                    }
+                    0xA => {}
+                    _ => break,
+                },
+            }
+        }
+        close_flag.store(true, Ordering::SeqCst);
+        let _ = browser_write.shutdown(Shutdown::Both);
+        if let Ok(guard) = upstream_for_thread.lock() {
+            let _ = guard.shutdown(Shutdown::Both);
+        }
+    });
+    loop {
+        if should_close.load(Ordering::SeqCst) {
+            break;
+        }
+        match read_frame(&mut browser_read, MAX_WS_MESSAGE) {
+            Ok(None) | Err(_) => break,
+            Ok(Some(frame)) => match frame.opcode {
+                0x1 | 0x2 => {
+                    let text = String::from_utf8_lossy(&frame.payload).into_owned();
+                    let Ok(mut guard) = upstream_write.lock() else {
+                        break;
+                    };
+                    if ws::write_masked_frame(&mut *guard, 0x1, text.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+                0x8 => {
+                    if let Ok(mut guard) = upstream_write.lock() {
+                        let _ = ws::write_masked_frame(&mut *guard, 0x8, &[0x03, 0xe8]);
+                    }
+                    break;
+                }
+                0x9 => {
+                    if let Ok(mut guard) = upstream_write.lock() {
+                        let _ = ws::write_masked_frame(&mut *guard, 0xA, &frame.payload);
+                    }
+                }
+                0xA => {}
+                _ => break,
+            },
+        }
+    }
+    should_close.store(true, Ordering::SeqCst);
+    let _ = browser_read.shutdown(Shutdown::Both);
+    let _ = upstream_thread.join();
+    let _ = browser.shutdown(Shutdown::Both);
 }
 
 fn dispatch(
