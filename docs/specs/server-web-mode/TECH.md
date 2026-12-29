@@ -136,6 +136,13 @@
 - **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` 35 单元 + 11 集成全过；UI `filePreview/registry.test.ts`、`FilePreview.test.tsx`、`i18n.test.ts` 68 用例通过；`npm --prefix ui run build` 成功。演示 workspace 放入 1×1 红 PNG `demo.png`（70 字节）后，浏览器（启动 token `8caa…`）在右栏「文件」点击 `demo.png`，页面出现 `alt="demo.png"`、`src` 以 `data:image/png;base64,iVBOR...` 开头的 `<img>`，无错误提示。
 - **限制/后续**：图片以完整原图 data URL 返回（不做桌面端的 `maxDimension` 缩放/缩略图，>20 MB 拒绝）；HTML/音视频预览、mention 附件、内容搜索、符号索引仍待后续切片。
 
+### 5.9 M2 收尾：独立默认后端与切换后保留视图（FR-027，2026-12-29 已实现）
+
+- **服务端 `backends.rs`**：`BackendsFile` 增加 `defaultId`（`Option<String>`，serde default/skip none，兼容无该字段的旧 `backends.json`）。`load` 时若 `defaultId` 指向内置或已存 profile，则 `active_id = defaultId`（启动回到默认后端）；若缺省/非法，则 `default_id = Some(active_id)`。`list_from` 返回 `defaultId`（缺省 `activeId`）。`set_default(id)` 单独实现：校验存在与传输类型（bundled/stdio/`ws://`）后只写 `default_id` 并持久化，不动 `active_id`；`select(id)` 仍只写 `active_id`；`delete(id)` 若删的是默认后端，默认回退到删除后的 `active_id`（常常是 bundled）。集成测试 `backend_registry_routes_...` 更新为断言 `set-default bundled` 后 `activeId=ext-a, defaultId=bundled`。
+- **前端**：`BackendListView` 增 `defaultId?`；`BackendSettings` 计算 `defaultId = list?.defaultId ?? activeId`，内置与外部卡片在「活动中」之外显示「默认」徽标，`设为默认后端` 按钮在已是默认时禁用；`makeDefault` 在网页端不再重载（只 `refresh()`）；`activate`/`remove` 在网页端调用 `reloadPreservingWorkspace(workspace)`（`serverClient.ts` 新增：把当前工作区写回 `sessionStorage["siduo.bootstrap"].cwd` 后再 `location.reload()`），`App.tsx` 输入框下拉切换后端同样改用它，从而重载后回到切换前的工作区并由最近会话记录尽量恢复当前会话。
+- **验证**：WSL `cargo fmt`/`clippy -D warnings` exit 0；`cargo test` 35 单元 + 11 集成全过；UI 相关（`BackendSettings`/`backendAdmin.remote`/`i18n`/`useBackendList`）78 用例通过；`npm --prefix ui run build` 成功；演示服务（启动 token `c033…`）`GET /api/backends` 初始 `activeId=defaultId=bundled`；`set-default goose-ext` → `activeId=bundled, defaultId=goose-ext`；`set-default bundled` → 两者均 `bundled`。
+- **限制**：切换后端仍是整页重载（只是保留工作区与会话记录）；「新线程默认后端」在服务器上等同于启动/重载后新 `activeId`，不改变已建立连接的旧会话后端；发现向导版本门槛、`wss://`、SSH/终端后端、网页端并行扇出/协作模板/跨后端 handoff 仍未做。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

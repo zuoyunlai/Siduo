@@ -430,4 +430,11 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 验证：WSL `cargo fmt` / `clippy -D warnings` exit 0；`cargo test` → **35 单元 + 11 集成全过**；UI 相关 3 个测试文件 68 用例通过；`npm --prefix ui run build` 成功；Windows 离线测试结果见本轮回复。
 - 实测（重启后的启动 token `8caa…`，演示 workspace 新增 1×1 红 PNG `demo.png` 70 字节）：浏览器打开 `?img=1` → 右栏「文件」出现 `demo.png` → 点击后页面出现 `<img alt="demo.png" src="data:image/png;base64,iVBOR...">`，无错误提示；文本/Markdown/文件树/Git 未受影响（同一页面底部仍显示 `master` 与旧会话）。
 - 限制：原图整张 base64（不做 `maxDimension` 缩放，>20 MB 拒绝）；HTML/音视频预览、mention 附件、内容搜索、符号索引仍待后续。
+
+## M2 收尾：独立默认后端与切换后保留视图（2026-12-29）
+
+- 服务端 `backends.rs`：`BackendsFile.defaultId`；启动时 `activeId=defaultId`（缺省/非法回退为当前 active 并补写默认）；列表/配置返回 `defaultId`；`set-default` 只写 `defaultId`，`select` 只写 `activeId`，删除默认回退；集成测试同步。
+- 前端：`BackendListView.defaultId`；`BackendSettings` 显示「默认」徽标、已默认时禁用设默认按钮、网页端设默认不再重载；切换/删除后端用 `reloadPreservingWorkspace(workspace)`（先更新 `sessionStorage["siduo.bootstrap"].cwd` 再重载），`App.tsx` 下拉切换同理。
+- 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **35 单元 + 11 集成全过**；UI 相关 4 文件 78 用例通过；`npm --prefix ui run build` 成功；演示服务（启动 token `c033…`）`GET /api/backends` → `activeId=bundled, defaultId=bundled`；`set-default goose-ext` → `activeId=bundled, defaultId=goose-ext`；`set-default bundled` → 两者 `bundled`。本轮未做浏览器端切换后会话恢复实测（仅编译/单测与 HTTP 实测）。
+- 说明：用户要求「一次全部做完」，但 M4–M6（快照/符号索引、终端/技能/MCP/计划、事件推送与保护层对等）以及 `wss://`/SSH/终端后端/网页并行扇出等仍是大工程，本轮只完成上述可验证的 M2 收尾，不虚构完成。
 - T016 宝塔真实环境反代验证仍待做。

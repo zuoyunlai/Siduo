@@ -105,6 +105,9 @@ pub struct BackendProfile {
 pub struct BackendsFile {
     pub version: u32,
     pub active_id: String,
+    /// Backend used when the server starts (and shown as the default in the UI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_id: Option<String>,
     #[serde(default)]
     pub profiles: Vec<BackendProfile>,
 }
@@ -114,6 +117,7 @@ impl Default for BackendsFile {
         Self {
             version: BACKENDS_VERSION,
             active_id: BUNDLED_ID.to_string(),
+            default_id: None,
             profiles: Vec::new(),
         }
     }
@@ -355,7 +359,7 @@ fn validate_profile(profile: &BackendProfile) -> Result<(), String> {
 
 impl BackendStore {
     pub fn load(root: &Path, bundled: PathBuf, log: Arc<LogSink>) -> Self {
-        let file = match fs::read_to_string(root.join(BACKENDS_FILE)) {
+        let mut file = match fs::read_to_string(root.join(BACKENDS_FILE)) {
             Ok(raw) => match serde_json::from_str::<BackendsFile>(&raw) {
                 Ok(file) if file.version == BACKENDS_VERSION => file,
                 _ => {
@@ -365,6 +369,17 @@ impl BackendStore {
             },
             Err(_) => BackendsFile::default(),
         };
+        // Startup activates the default backend; an unknown default falls back
+        // to whatever active id the file carries.
+        let valid_default = file
+            .default_id
+            .as_deref()
+            .filter(|id| *id == BUNDLED_ID || file.profiles.iter().any(|profile| profile.id == *id))
+            .map(str::to_string);
+        match valid_default {
+            Some(default_id) => file.active_id = default_id,
+            None => file.default_id = Some(file.active_id.clone()),
+        }
         let secrets = match fs::read_to_string(root.join(SECRETS_FILE)) {
             Ok(raw) => serde_json::from_str::<SecretsFile>(&raw).unwrap_or_default(),
             Err(_) => SecretsFile::default(),
@@ -456,6 +471,7 @@ impl BackendStore {
         json!({
             "version": file.version,
             "activeId": active_id,
+            "defaultId": file.default_id.clone().unwrap_or_else(|| file.active_id.clone()),
             "profiles": profiles,
         })
     }
@@ -502,6 +518,13 @@ impl BackendStore {
         }
         if next.active_id == id {
             next.active_id = BUNDLED_ID.to_string();
+        }
+        if next.default_id.as_deref() == Some(id) {
+            next.default_id = Some(if next.active_id == BUNDLED_ID {
+                BUNDLED_ID.to_string()
+            } else {
+                next.active_id.clone()
+            });
         }
         let mut secrets = inner.secrets.clone();
         secrets.env.remove(id);
@@ -550,7 +573,34 @@ impl BackendStore {
     }
 
     pub fn set_default(&self, id: &str) -> Result<Value, String> {
-        self.set_active(id)
+        let mut inner = lock_inner(&self.inner);
+        if !Self::has_profile(&inner.file, id) {
+            return Err(format!("后端不存在：{id}"));
+        }
+        if id != BUNDLED_ID {
+            let profile = inner
+                .file
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .ok_or_else(|| format!("后端不存在：{id}"))?;
+            match &profile.transport {
+                BackendTransport::Stdio { .. } | BackendTransport::Bundled => {}
+                BackendTransport::WebSocket { url, .. } if url.trim().starts_with("ws://") => {}
+                _ => {
+                    return Err(
+                        "服务器模式当前仅支持内置 goose、外部 stdio 与 ws:// 外部 WebSocket 后端"
+                            .to_string(),
+                    )
+                }
+            }
+        }
+        let mut next = inner.file.clone();
+        next.default_id = Some(id.to_string());
+        self.persist_file(&next)?;
+        inner.file = next;
+        Ok(Self::list_from(&inner.file))
     }
 
     pub fn test(&self, raw_profile: &Value, workspace: &Path) -> Value {

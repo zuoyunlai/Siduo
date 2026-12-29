@@ -804,7 +804,7 @@ fn backend_registry_routes_are_authenticated_and_keep_secrets_write_only() {
         .text()
         .contains("super-secret-value"));
 
-    // Select / set-default move activeId; delete falls back to bundled.
+    // Select moves activeId; set-default only moves defaultId.
     let selected = post_json("/api/backends/select", r#"{"id":"ext-a"}"#);
     assert_eq!(selected.status, 200, "resp={}", selected.text());
     assert_eq!(selected.json()["activeId"], serde_json::json!("ext-a"));
@@ -813,7 +813,9 @@ fn backend_registry_routes_are_authenticated_and_keep_secrets_write_only() {
         serde_json::json!("ext-a")
     );
     let defaulted = post_json("/api/backends/set-default", r#"{"id":"bundled"}"#);
-    assert_eq!(defaulted.json()["activeId"], serde_json::json!("bundled"));
+    assert_eq!(defaulted.status, 200, "resp={}", defaulted.text());
+    assert_eq!(defaulted.json()["activeId"], serde_json::json!("ext-a"));
+    assert_eq!(defaulted.json()["defaultId"], serde_json::json!("bundled"));
     let missing = post_json("/api/backends/select", r#"{"id":"nope"}"#);
     assert_eq!(missing.status, 400);
 

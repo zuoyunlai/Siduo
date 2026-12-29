@@ -131,6 +131,7 @@ export type BackendTestView = {
 export type BackendListView = {
   version: number;
   activeId: string;
+  defaultId?: string;
   profiles: BackendProfile[];
 };
 

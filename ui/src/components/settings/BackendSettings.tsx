@@ -1,3 +1,4 @@
+import { reloadPreservingWorkspace } from "../../serverClient";
 import {
   useCallback,
   useEffect,
@@ -5,20 +6,34 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { errorText as errorMessage } from "../../errors";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { Pencil, Plus, Server, Trash2 } from "lucide-react";
-import { useT } from "../../i18n";
-import { useFeature } from "../../features";
-import { logError } from "../../log";
-import { redactErrorDetails } from "../../redaction";
-import { useAppStore } from "../../state/store";
-import { BUNDLED_BACKEND_ID } from "../../workspace";
-import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
-import { localizeBackendMessage } from "../../backendMessages";
-import { confirmDialog } from "../ConfirmDialog";
-import { ConnectionTestResult } from "./ConnectionTestResult";
-import { useFocusTrap } from "../../useFocusTrap";
+import {
+errorText as errorMessage } from "../../errors";
+import {
+invoke, isTauri } from "@tauri-apps/api/core";
+import {
+Pencil, Plus, Server, Trash2 } from "lucide-react";
+import {
+useT } from "../../i18n";
+import {
+useFeature } from "../../features";
+import {
+logError } from "../../log";
+import {
+redactErrorDetails } from "../../redaction";
+import {
+useAppStore } from "../../state/store";
+import {
+BUNDLED_BACKEND_ID } from "../../workspace";
+import {
+useShortcutScope } from "../../shortcuts/ShortcutProvider";
+import {
+localizeBackendMessage } from "../../backendMessages";
+import {
+confirmDialog } from "../ConfirmDialog";
+import {
+ConnectionTestResult } from "./ConnectionTestResult";
+import {
+useFocusTrap } from "../../useFocusTrap";
 import {
   backendEnvPresent,
   backendTokenPresent,
@@ -44,7 +59,8 @@ import {
   PRESET_DEPENDENCY_LABELS,
   USER_INSTALLED_VERSION,
 } from "../../backendPresets";
-import { backendAuthHintText } from "../../backendAuthHint";
+import {
+backendAuthHintText } from "../../backendAuthHint";
 import {
   backendLabel,
   backendProfileKey,
@@ -1126,6 +1142,7 @@ export function BackendSettings(): ReactElement {
   }, []);
 
   const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
+  const defaultId = list?.defaultId ?? activeId;
   const profiles = list?.profiles ?? [];
   // The bundled goose backend comes back in the same list flagged `builtin:`;
   // its own card is rendered apart from the editable user profiles.
@@ -1191,7 +1208,7 @@ export function BackendSettings(): ReactElement {
     try {
       await selectBackend(id);
       if (!isTauri()) {
-        window.location.reload();
+        reloadPreservingWorkspace(workspace);
         return;
       }
       refresh();
@@ -1208,10 +1225,6 @@ export function BackendSettings(): ReactElement {
     setError(null);
     try {
       await setDefaultBackend(id);
-      if (!isTauri()) {
-        window.location.reload();
-        return;
-      }
       refresh();
     } catch (defaultError) {
       logError("backend-default", defaultError);
@@ -1237,7 +1250,7 @@ export function BackendSettings(): ReactElement {
       await deleteBackend(profile.id);
       forgetTest(profile.id);
       if (!isTauri()) {
-        window.location.reload();
+        reloadPreservingWorkspace(workspace);
         return;
       }
       refresh();
@@ -1470,6 +1483,11 @@ export function BackendSettings(): ReactElement {
                     {t("活动中")}
                   </span>
                 ) : null}
+                {defaultId === builtinId ? (
+                  <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                    {t("默认")}
+                  </span>
+                ) : null}
               </p>
               <p className="truncate text-xs text-muted-foreground">
                 {t("随司舵一起提供的本地后端，无需确认。")}
@@ -1530,6 +1548,11 @@ export function BackendSettings(): ReactElement {
                         {t("活动中")}
                       </span>
                     ) : null}
+                    {profile.id === defaultId ? (
+                      <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
+                        {t("默认")}
+                      </span>
+                    ) : null}
                   </p>
                   <p className="truncate font-mono text-xs text-muted-foreground">
                     {targetSummary(profile.transport)}
@@ -1554,7 +1577,7 @@ export function BackendSettings(): ReactElement {
                     <button
                       type="button"
                       aria-label={t("将 {name} 设为默认后端", { name: profile.name })}
-                      disabled={busy !== null || active}
+                      disabled={busy !== null || profile.id === defaultId}
                       onClick={() => void makeDefault(profile.id)}
                       className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
                     >

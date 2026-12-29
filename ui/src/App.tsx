@@ -118,6 +118,7 @@ import {
 import { visibleProviderOptions } from "./providers";
 import { searchWorkspaceFiles, writeWorkspaceFile } from "./fileAdmin";
 import { gitBranch as fetchGitBranch } from "./gitAdmin";
+import { reloadPreservingWorkspace } from "./serverClient";
 import type { DirEntry, DirListing } from "./workspace";
 import {
   BUNDLED_BACKEND_ID,
@@ -338,7 +339,7 @@ export default function App() {
             if (!isTauri()) {
               // The server routes new WS connections to the newly selected
               // backend; a page reload reconnects cleanly to it.
-              window.location.reload();
+              reloadPreservingWorkspace(useAppStore.getState().workspace);
             }
           } catch (error) {
             logError("backend-switch", error);

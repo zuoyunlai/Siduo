@@ -13,6 +13,26 @@ export function browserHost(): boolean {
   }
 }
 
+/**
+ * Reloads the page after a backend switch while keeping the browser paired
+ * session's current workspace, so the user returns to the same workspace and
+ * (via the last-session record) the same conversation.
+ */
+export function reloadPreservingWorkspace(workspace: string | null | undefined): void {
+  try {
+    const boot = storedBootstrap();
+    if (boot && workspace) {
+      sessionStorage.setItem(
+        "siduo.bootstrap",
+        JSON.stringify({ ...boot, cwd: workspace }),
+      );
+    }
+  } catch {
+    // Storage may be unavailable; a plain reload still works.
+  }
+  window.location.reload();
+}
+
 function serverOrigin(): string {
   const boot = storedBootstrap();
   if (!boot) {
