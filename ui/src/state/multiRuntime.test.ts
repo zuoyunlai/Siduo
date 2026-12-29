@@ -249,6 +249,8 @@ describe("multi-runtime connection pool", () => {
     );
     expect(lanes).toHaveLength(2);
     expect(commands("backend_select")).toHaveLength(0);
+    expect(store.getState().currentThreadId).toContain("-alpha");
+    expect(store.getState().currentId).toMatch(/^alpha-/);
     expect(commands("backend_runtime_ensure")).toContainEqual([
       "backend_runtime_ensure",
       { profileId: "beta" },
@@ -282,6 +284,8 @@ describe("multi-runtime connection pool", () => {
     expect(lanes.every((lane) => lane.isolation.kind === "shared")).toBe(true);
     expect(lanes.every((lane) => lane.workspace === "C:\\work")).toBe(true);
     expect(commands("workspace_git_worktree_create")).toHaveLength(0);
+    expect(store.getState().currentThreadId).toContain("-alpha");
+    expect(store.getState().currentId).toMatch(/^alpha-/);
     expect(store.getState().error).toBeNull();
     expect(store.getState().notice).toContain("git");
     expect(store.getState().notice).toContain("并发修改风险");

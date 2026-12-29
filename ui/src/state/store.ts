@@ -3392,26 +3392,45 @@ function createState(
             prepared.push({ lane, workspacePath, conn, sessionId: session.sessionId });
             created.push({ ...lane, workspace: workspacePath });
           }
+          // FR-016: show the parallel thread that belongs to the CURRENT
+          // backend in the active view before firing the prompts, so its
+          // streaming output lands in `items`. The old code switched to the
+          // LAST lane's session id while leaving the previous backend active,
+          // so the view belonged to a session on another backend and no reply
+          // ever appeared. Parallel fan-out must not switch the current
+          // connection (FR-019), so when the current backend has no lane we
+          // leave the view untouched and the notice tells the user to switch
+          // the backend dropdown to inspect the other threads.
+          const activeBackend = backendScope();
+          const target = prepared.find(
+            (lane) => lane.lane.backendId === activeBackend,
+          );
+          if (target) {
+            set({
+              workspace: target.workspacePath,
+              currentId: target.sessionId,
+              currentThreadId: target.lane.threadId,
+              items: [],
+              usage: null,
+              contextReport: null,
+              error: null,
+              notice: null,
+              suggestion: null,
+              status: "ready",
+            });
+            syncQueued();
+            syncPermissionState();
+            await setActiveWorkspace(
+              workspaceScopeForBackend(target.lane.backendId) === "local"
+                ? target.workspacePath
+                : null,
+            );
+          }
           for (const lane of prepared) {
             const blocks = promptContent(text, []);
             void lane.conn.prompt(lane.sessionId, blocks).catch((error) => {
               logError("fanout-prompt", error);
             });
-          }
-          const last = prepared[prepared.length - 1];
-          if (last) {
-            set({
-              workspace: last.workspacePath,
-              currentId: last.sessionId,
-              currentThreadId: last.lane.threadId,
-              status: "ready",
-              error: null,
-            });
-            await setActiveWorkspace(
-              workspaceScopeForBackend(last.lane.backendId) === "local"
-                ? last.workspacePath
-                : null,
-            );
           }
         } else {
           for (const lane of plan.lanes) {
@@ -3493,11 +3512,11 @@ function createState(
         set({
           notice: fallbackToShared
             ? translate(
-                "当前工作区没有可用的 git 仓库，无法创建独立 worktree；并行线程已共享同一工作区，请注意并发修改风险。",
+                "当前工作区没有可用的 git 仓库，无法创建独立 worktree；并行线程已共享同一工作区，请注意并发修改风险；切换输入框的「后端」下拉可查看其他后端的线程。",
               )
             : plan.sharedWarning
               ? plan.sharedWarning
-              : translate("已创建并发送 {count} 个并行线程（各自独立 worktree）", {
+              : translate("已创建并发送 {count} 个并行线程（各自独立 worktree）；切换输入框的「后端」下拉可查看其他后端的线程。", {
                   count: created.length,
                 }),
           error: null,
