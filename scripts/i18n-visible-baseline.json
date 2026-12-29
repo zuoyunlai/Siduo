@@ -350,42 +350,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|参数",
-      "count": 2
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|可执行文件",
-      "count": 2
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|地址",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|工作目录",
-      "count": 2
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|终端托管（降级）：不支持结构化审批卡/能力探测/工具卡",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|能力层级",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|远程命令",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|远程工作区",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/backendProfiles.ts|ts-literal|远程目标",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/builtinSkillCollection.ts|ts-literal|{ \"version\": 1, \"type\": \"skill\", \"name\": \"offline-example\", \"description\": \"当需要验证离线技能导入或网络不可用时使用\", \"content\": \"# 离线示例技能\\\\n\\\\n这是一个随应用内置的最小技能，用于在没有网络和缓存时验证导入流程。\", \"properties\": { \"source\": \"builtin\" } }",
       "count": 1
     },
@@ -438,23 +402,7 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/components/settings/skillSettingsHelpers.ts|ts-literal|写代码前加载",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/components/settings/skillSettingsHelpers.ts|ts-literal|写代码后加载",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/components/settings/skillSettingsHelpers.ts|ts-literal|帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/components/settings/skillSettingsHelpers.ts|ts-literal|未加载",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/components/settings/skillSettingsHelpers.ts|ts-literal|超时",
       "count": 1
     },
     {
@@ -776,62 +724,6 @@
     {
       "fingerprint": "ui/src/state/store.ts|ts-literal|不在选项",
       "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|导出会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|归档会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|恢复会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|插话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|移动会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|诊断",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|语音输入",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|重命名会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|重试上一条",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|定时计划",
-      "count": 7
-    },
-    {
-      "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|应用",
-      "count": 4
-    },
-    {
-      "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|扩展管理",
-      "count": 4
-    },
-    {
-      "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|技能",
-      "count": 7
-    },
-    {
-      "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|配方",
-      "count": 7
     },
     {
       "fingerprint": "ui/src/theme/issues.ts|ts-literal|${} 不允许使用",

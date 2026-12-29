@@ -3851,7 +3851,7 @@ function createState(
         if (!conn.renameSession) {
           throw new Error(translate("当前后端不支持重命名会话"));
         }
-        await gooseAction("sessionOps", "重命名会话", () =>
+        await gooseAction("sessionOps", translate("重命名会话"), () =>
           conn.renameSession!(id, title),
         );
         await loadSessions(conn, sessionEpoch);
@@ -3919,7 +3919,7 @@ function createState(
         if (!conn.updateSessionWorkingDir) {
           throw new Error(translate("当前后端不支持移动会话"));
         }
-        await gooseAction("sessionOps", "移动会话", () =>
+        await gooseAction("sessionOps", translate("移动会话"), () =>
           conn.updateSessionWorkingDir!(id, workingDir),
         );
         forgetLastSession(id, backendScope());
@@ -3987,7 +3987,7 @@ function createState(
           throw new Error(translate("当前后端不支持归档会话"));
         }
         await quiesceSession(id);
-        await gooseAction("sessionOps", "归档会话", () =>
+        await gooseAction("sessionOps", translate("归档会话"), () =>
           conn.archiveSession!(id),
         );
         resolvePermissionsForSession(
@@ -4035,7 +4035,7 @@ function createState(
         if (!conn.unarchiveSession) {
           throw new Error(translate("当前后端不支持恢复会话"));
         }
-        await gooseAction("sessionOps", "恢复会话", () =>
+        await gooseAction("sessionOps", translate("恢复会话"), () =>
           conn.unarchiveSession!(id),
         );
         await loadSessions(conn, sessionEpoch);
@@ -4056,7 +4056,7 @@ function createState(
         set({ notice: translate("导出时回复仍在生成，内容可能不完整") });
       }
       try {
-        return await gooseAction("sessionOps", "导出会话", () =>
+        return await gooseAction("sessionOps", translate("导出会话"), () =>
           conn.exportSession!(id, format),
         );
       } catch (error) {
@@ -4448,7 +4448,7 @@ function createState(
             )
           : null;
         if (statusLine) blocks.unshift({ type: "text", text: statusLine });
-        await gooseAction("sessionOps", "插话", () =>
+        await gooseAction("sessionOps", translate("插话"), () =>
           conn.steer!(sessionId, blocks, runId),
         );
         set({ notice: translate("已插话，将在下一步生效") });
@@ -4485,7 +4485,7 @@ function createState(
         const conn = await ensureConnection();
         // Drop the stored user message and the reply after it; the prompt
         // below writes the message again exactly once.
-        await gooseAction("sessionOps", "重试上一条", async () => {
+        await gooseAction("sessionOps", translate("重试上一条"), async () => {
           await conn.truncateLastUser?.(sessionId);
         });
         resolvePermissionsForSession(
@@ -4593,7 +4593,7 @@ function createState(
       }
       const provider =
         getDictationProvider() === "model" ? "model" : "openai";
-      return gooseAction("dictation", "语音输入", () =>
+      return gooseAction("dictation", translate("语音输入"), () =>
         conn.transcribeDictation!(audio, mimeType, provider),
       );
     },
@@ -4639,7 +4639,7 @@ function createState(
       if (!conn.getDiagnostics) {
         throw new Error(translate("当前后端不支持诊断"));
       }
-      return gooseAction("diagnostics", "诊断", () =>
+      return gooseAction("diagnostics", translate("诊断"), () =>
         conn.getDiagnostics!(sessionId, level),
       );
     },

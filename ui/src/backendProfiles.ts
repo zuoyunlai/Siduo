@@ -7,6 +7,8 @@
  * *names* and a WebSocket profile keeps a `tokenRef` handle.
  */
 
+import { translate } from "./i18n";
+
 export type BackendTransport =
   | { kind: "bundled" }
   | {
@@ -189,26 +191,26 @@ export function describeBackendTarget(
     case "stdio":
       return {
         rows: [
-          { labelKey: "可执行文件", value: resolved || transport.command },
+          { labelKey: translate("可执行文件"), value: resolved || transport.command },
           {
-            labelKey: "参数",
+            labelKey: translate("参数"),
             value: transport.args.length > 0 ? transport.args.join(" ") : null,
           },
-          { labelKey: "工作目录", value: transport.cwd || null },
+          { labelKey: translate("工作目录"), value: transport.cwd || null },
         ],
       };
     case "terminal":
       return {
         rows: [
-          { labelKey: "可执行文件", value: resolved || transport.command },
+          { labelKey: translate("可执行文件"), value: resolved || transport.command },
           {
-            labelKey: "参数",
+            labelKey: translate("参数"),
             value: transport.args.length > 0 ? transport.args.join(" ") : null,
           },
-          { labelKey: "工作目录", value: transport.cwd || null },
+          { labelKey: translate("工作目录"), value: transport.cwd || null },
           {
-            labelKey: "能力层级",
-            value: "终端托管（降级）：不支持结构化审批卡/能力探测/工具卡",
+            labelKey: translate("能力层级"),
+            value: translate("终端托管（降级）：不支持结构化审批卡/能力探测/工具卡"),
             valueKey: true,
           },
         ],
@@ -217,7 +219,7 @@ export function describeBackendTarget(
       return {
         rows: [
           {
-            labelKey: "地址",
+            labelKey: translate("地址"),
             value: resolved || withoutUrlSecrets(transport.url),
           },
         ],
@@ -226,11 +228,11 @@ export function describeBackendTarget(
       return {
         rows: [
           {
-            labelKey: "远程目标",
+            labelKey: translate("远程目标"),
             value: `${transport.user}@${transport.host}:${transport.port}`,
           },
-          { labelKey: "远程命令", value: transport.remoteCommand || null },
-          { labelKey: "远程工作区", value: transport.remoteWorkspace || null },
+          { labelKey: translate("远程命令"), value: transport.remoteCommand || null },
+          { labelKey: translate("远程工作区"), value: transport.remoteWorkspace || null },
         ],
       };
     case "bundled":

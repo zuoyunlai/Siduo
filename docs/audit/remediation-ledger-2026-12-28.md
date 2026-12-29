@@ -655,3 +655,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 270 次均在 233 条基线内）；扫描器测试 17 passed；受影响 UI 9 文件 85 tests passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 233 指纹 / 270 次按设计保留。
 - **git 状态**：批次 28 改动（8 UI/基线 + 2 规格 + 台账）本地提交，未 push；外部并发会话的 Linux 移植改动与 `linux-probe` 未纳入提交。
+
+
+### 批次 29（i18n 非 sink 基线再清偿 27 项 / 54 次，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 28 后余 233 指纹 / 270 次） | P2 | 再清偿 27 项 / 54 次（余 206 指纹 / 216 次） | `ui/src/state/storeCatalog.ts`：5 个 `gooseAction` action 标签（定时计划/配方/扩展管理/技能/应用，共 29 次）改为调用处 `translate()`；`ui/src/state/store.ts`：9 个 `gooseAction` 标签（重命名/移动/归档/恢复/导出会话、插话、重试上一条、语音输入、诊断）改为调用处 `translate()`（`gooseAction` 内部再次 `translate(label)` 在 zh/en 下幂等）；`ui/src/components/settings/skillSettingsHelpers.ts`：`PROBE_VERDICT_LABEL` 表改为 `probeVerdictLabel()` 函数内 `translate()`（4 项），`SkillSettings.tsx` 改调该函数；`ui/src/backendProfiles.ts::describeBackendTarget`：`labelKey` 与 `valueKey` 描述改为 `translate()`（9 项 12 次）。`ui/src/i18n.ts` 补 `扩展管理`、`能力层级` 两个 EN 条目（i18n.test 强制）。`scripts/i18n-visible-baseline.json` 由 233 指纹 / 270 次降为 206 指纹 / 216 次（−27 / −54，只减不增）；`store.ts` 中用于匹配后端错误文本的 `不在选项` 与 `${} · ${}`、zh-only 表、模型提示、中文键表保持不动 |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 206 指纹 / 216 次、非 sink 216 次；`backend-contract/TECH.md` 批次 29 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交的 Linux 移植改动（`save_dialog_unix.rs`/`terminal_unix.rs` 重复命令导致 workspace-guard 失败，与本批无关）；在隔离临时 worktree（`37179385` + 本批 9 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（24.6s）、patch compat 42/42 ok；其余 Node 门禁全过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 216 次均在 206 条基线内）；相关 UI 6 文件 266 tests passed；首轮 presubmit 发现缺 2 个 EN 条目后补齐并复跑通过。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 206 指纹 / 216 次按设计保留。
+- **git 状态**：批次 29 改动（9 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

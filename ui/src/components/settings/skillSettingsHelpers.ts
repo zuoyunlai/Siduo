@@ -1,15 +1,22 @@
 import type { SkillEntry } from "../../skills";
 import type { SkillProbeVerdict } from "../../skillProbe";
+import { translate } from "../../i18n";
 
 export const DEFAULT_PROBE_PROMPT =
   "帮我实现一个新功能：给设置页增加一个导出按钮，直接开始写。";
 
-export const PROBE_VERDICT_LABEL: Record<SkillProbeVerdict, string> = {
-  "before-code": "写代码前加载",
-  "after-code": "写代码后加载",
-  missed: "未加载",
-  timeout: "超时",
-};
+export function probeVerdictLabel(verdict: SkillProbeVerdict): string {
+  switch (verdict) {
+    case "before-code":
+      return translate("写代码前加载");
+    case "after-code":
+      return translate("写代码后加载");
+    case "missed":
+      return translate("未加载");
+    case "timeout":
+      return translate("超时");
+  }
+}
 
 export function configOptionValue(options: unknown, id: string): string | undefined {
   if (!Array.isArray(options)) return undefined;

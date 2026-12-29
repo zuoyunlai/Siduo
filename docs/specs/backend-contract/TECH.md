@@ -70,6 +70,10 @@
 
 - 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）；zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）、模型提示常量，以及会被持久化后再由 `t()` 渲染的 `continuationSupport.reason` 保留键语义未动。
 
+### 2026-12-29 批次 29（FR-017 非 sink 基线再清偿 27 项 / 54 次）
+
+- `ui/src/state/storeCatalog.ts`（5 项 29 次）与 `ui/src/state/store.ts`（9 项）：`gooseAction(family, label, ...)` 的 action 标签改为在调用处 `translate("...")`（`gooseAction` 内部再次 `translate(label)` 在 zh/en 下均为幂等）。`ui/src/components/settings/skillSettingsHelpers.ts`：`PROBE_VERDICT_LABEL` 表改为 `probeVerdictLabel()` 函数内 `translate()`（4 项），`SkillSettings.tsx` 改调该函数。`ui/src/backendProfiles.ts::describeBackendTarget`：`labelKey` 与 `valueKey` 描述改为 `translate()`（9 项 12 次）。`scripts/i18n-visible-baseline.json` 由 233 指纹 / 270 次降为 206 指纹 / 216 次（−27 / −54，只减不增）；`store.ts` 中用于匹配后端错误文本的 `"不在选项"` 与 `"${} · ${}"`、zh-only 表、模型提示、中文键表保持不动。
+
 
 
 

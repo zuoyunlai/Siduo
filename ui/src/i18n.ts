@@ -2818,6 +2818,8 @@ const EN: Record<string, string> = {
   "豆包（火山方舟）": "Doubao (Volcengine Ark)",
   "MiniMax（编程套餐）": "MiniMax (Coding Plan)",
   "计划 → 执行 → 审查": "Plan → Execute → Review",
+  "扩展管理": "Extension management",
+  "能力层级": "Capability tier",
 };
 
 /**

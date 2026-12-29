@@ -60,7 +60,7 @@ import { LibrarySettings } from "./LibrarySettings";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
 import {
   DEFAULT_PROBE_PROMPT,
-  PROBE_VERDICT_LABEL,
+  probeVerdictLabel,
   configOptionValue,
   draftFrom,
   emptyDraft,
@@ -842,7 +842,7 @@ export function SkillSettings() {
           </div>
           {probeState === "done" && probeVerdict ? (
             <p className="mt-2 font-medium">
-              {t(PROBE_VERDICT_LABEL[probeVerdict])}
+              {probeVerdictLabel(probeVerdict)}
             </p>
           ) : null}
           {probeState === "cancelled" ? (
