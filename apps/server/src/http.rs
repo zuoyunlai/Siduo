@@ -549,6 +549,7 @@ fn handle_files(stream: &mut TcpStream, request: &Request, state: &Arc<ServerSta
         "/api/files/read" => {
             crate::files::read_text(&workspace, &field("relative")).map(Value::String)
         }
+        "/api/files/image" => crate::files::read_image(&workspace, &field("relative")),
         "/api/files/meta" => crate::files::meta(&workspace, &field("relative")),
         "/api/files/search" => crate::files::search(&workspace, &field("query")),
         "/api/files/write" => match body.get("content").and_then(Value::as_str) {

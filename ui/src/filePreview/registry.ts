@@ -1,5 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
-import { readWorkspaceFile, readWorkspaceFileMeta } from "../fileAdmin";
+import {
+  readWorkspaceFile,
+  readWorkspaceFileMeta,
+  readWorkspaceImage,
+} from "../fileAdmin";
 import { storedBootstrap } from "../bootstrap";
 
 /** True in a browser host that may still read files through the server. */
@@ -129,6 +133,10 @@ async function loadImage({
   // which makes this a second line of defence against ever aiming
   // `read_workspace_image` — a local command T009 guards — at a remote path.
   if (remote) return {};
+  if (browserHost()) {
+    const image = await readWorkspaceImage(workspace, meta.path);
+    return { image };
+  }
   const args = {
     workspace,
     relative: meta.path,

@@ -5,6 +5,7 @@ use std::time::UNIX_EPOCH;
 
 const MAX_ENTRIES: usize = 500;
 const MAX_FILE_BYTES: u64 = 200 * 1024;
+const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
 const MAX_SEARCH_RESULTS: usize = 100;
 const MAX_SEARCH_VISITED: usize = 5000;
 
@@ -140,12 +141,19 @@ pub fn meta(workspace: &Path, relative: &str) -> Result<Value, String> {
         .extension()
         .map(|value| value.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    // The web preview only renders UTF-8 text today; markdown keeps its own kind
-    // so the existing markdown preview provider is chosen.
-    let (kind, mime) = if extension == "md" || extension == "markdown" {
-        ("markdown", "text/markdown")
-    } else {
-        ("text", "text/plain")
+    // Markdown keeps its own kind so the existing markdown preview provider is
+    // chosen; common image formats are previewed as data URLs over HTTP.
+    let (kind, mime) = match extension.as_str() {
+        "md" | "markdown" => ("markdown", "text/markdown"),
+        "png" => ("image", "image/png"),
+        "jpg" | "jpeg" => ("image", "image/jpeg"),
+        "gif" => ("image", "image/gif"),
+        "webp" => ("image", "image/webp"),
+        "bmp" => ("image", "image/bmp"),
+        "svg" => ("image", "image/svg+xml"),
+        "ico" => ("image", "image/x-icon"),
+        "avif" => ("image", "image/avif"),
+        _ => ("text", "text/plain"),
     };
     let mtime_ms = metadata
         .modified()
@@ -160,6 +168,37 @@ pub fn meta(workspace: &Path, relative: &str) -> Result<Value, String> {
         "size": metadata.len(),
         "mtimeMs": mtime_ms,
     }))
+}
+
+pub fn read_image(workspace: &Path, relative: &str) -> Result<Value, String> {
+    use base64::Engine as _;
+    let root = workspace_root(workspace)?;
+    let path = resolve_within(&root, relative)?;
+    let metadata = fs::metadata(&path).map_err(|error| format!("无法读取文件：{error}"))?;
+    if !metadata.is_file() {
+        return Err("目标不是文件".to_string());
+    }
+    if metadata.len() > MAX_IMAGE_BYTES {
+        return Err("图片超过 20 MB".to_string());
+    }
+    let extension = path
+        .extension()
+        .map(|value| value.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let mime = match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
+        "avif" => "image/avif",
+        _ => return Err("不支持的图片格式".to_string()),
+    };
+    let bytes = fs::read(&path).map_err(|error| format!("无法读取文件：{error}"))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+    Ok(Value::String(format!("data:{mime};base64,{encoded}")))
 }
 
 pub fn search(workspace: &Path, query: &str) -> Result<Value, String> {
@@ -394,6 +433,21 @@ mod tests {
         assert!(write_text(&dir, "../escape.txt", "x").is_err());
         assert!(rename_entry(&dir, "notes", "../moved").is_err());
         assert!(delete_entry(&dir, "../workspace").is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reports_and_reads_image_files_as_data_urls() {
+        let dir = workspace("image");
+        fs::write(dir.join("demo.png"), b"PNGDATA").unwrap();
+        let meta_value = meta(&dir, "demo.png").unwrap();
+        assert_eq!(meta_value["kind"], "image");
+        assert_eq!(meta_value["mime"], "image/png");
+        let url = read_image(&dir, "demo.png").unwrap();
+        let text = url.as_str().unwrap();
+        assert!(text.starts_with("data:image/png;base64,"), "url={text}");
+        assert!(read_image(&dir, "readme.md").is_err());
+        assert!(read_image(&dir, "../escape.png").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

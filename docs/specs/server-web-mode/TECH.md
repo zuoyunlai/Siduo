@@ -129,6 +129,13 @@
 - **前端**：`gitAdmin.ts` 新增 `gitBranch/gitBranches/gitCheckout`（桌面 `workspace_git_branch/workspace_git_branches/workspace_git_checkout`，浏览器 `/api/git/*`）；`BranchChip.tsx` 改用 `gitBranches/gitCheckout`；`App.tsx` 的分支探测 effect 条件由 `isTauri()` 改为 `getPlatformCapabilities().git` 并调用 `gitBranch`，使网页端打开会话后出现分支控件；`BranchChip.test.tsx` 的 tauri mock 补 `isTauri: () => true`。
 - **验证**：HTTP（启动 token `7eb3…`）`branch` 200 `master` → `branches` 返回 `{branches:["master","web-branch"], current:"master"}` → `checkout web-branch` 后 `branch`=`web-branch` → 切回 `master`；`checkout --force` 400「分支名不合法」；未鉴权 401。浏览器打开一个会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，选 `web-branch` 后控件变为 `web-branch`，再切回 `master`。
 
+### 5.8 网页端图片预览（FR-026，2026-12-29 已实现）
+
+- **服务端 `files.rs`**：`meta` 扩展为按扩展名识别 `png/jpg/jpeg/gif/webp/bmp/svg/ico/avif` → `kind:"image"` + 对应 MIME；新增 `read_image(workspace, relative)`（`resolve_within` 防越界；普通文件 ≤ 20 MB；仅上述图片扩展名；读取字节后 `base64` 编码返回 `data:<mime>;base64,...`）；单测 `reports_and_reads_image_files_as_data_urls` → 35 单元 + 11 集成。`http.rs` 的 `handle_files` 增加 `/api/files/image`（Bearer 鉴权、仅当前工作区；非图片/越界返回 400）。
+- **前端**：`fileAdmin.ts` 增加 `readWorkspaceImage`（桌面 `read_workspace_image`，浏览器 `/api/files/image`）；`filePreview/registry.ts` 的 `loadImage` 在 `browserHost()`（存在配对 bootstrap）时改走服务端 data URL（不再只有远程才跳过），其余 provider 路径不变。
+- **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` 35 单元 + 11 集成全过；UI `filePreview/registry.test.ts`、`FilePreview.test.tsx`、`i18n.test.ts` 68 用例通过；`npm --prefix ui run build` 成功。演示 workspace 放入 1×1 红 PNG `demo.png`（70 字节）后，浏览器（启动 token `8caa…`）在右栏「文件」点击 `demo.png`，页面出现 `alt="demo.png"`、`src` 以 `data:image/png;base64,iVBOR...` 开头的 `<img>`，无错误提示。
+- **限制/后续**：图片以完整原图 data URL 返回（不做桌面端的 `maxDimension` 缩放/缩略图，>20 MB 拒绝）；HTML/音视频预览、mention 附件、内容搜索、符号索引仍待后续切片。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

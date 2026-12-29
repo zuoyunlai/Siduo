@@ -49,6 +49,15 @@ export function writeWorkspaceFile(
     : serverRequest("/api/files/write", { body: { relative, content } });
 }
 
+export function readWorkspaceImage(
+  workspace: string,
+  relative: string,
+): Promise<string> {
+  return isTauri()
+    ? invoke<string>("read_workspace_image", { workspace, relative })
+    : serverRequest<string>("/api/files/image", { body: { relative } });
+}
+
 export function createWorkspaceEntry(
   workspace: string,
   relative: string,

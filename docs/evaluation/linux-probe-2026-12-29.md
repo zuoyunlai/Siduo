@@ -420,4 +420,14 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - HTTP 实测（重启后的启动 token `7eb3…`，演示仓库先在 `master` 上创建了 `web-branch`）：`branch` 200 `master`；`branches` 200 `{branches:["master","web-branch"], current:"master"}`；`checkout web-branch` 200 后 `branch`=`web-branch`；`checkout master` 200；`checkout --force` 400「分支名不合法」；未鉴权 `branches` 401。
 - 浏览器实测（ego）：打开会话后出现分支控件（`title="master"`），点击弹出列表 `master`/`web-branch`；选择 `web-branch` 后控件标题变 `web-branch`；再选回 `master` 后控件恢复 `master`（演示仓库最终留在 `master`，`web-branch` 分支保留供演示）。
 - 说明：Git 的 stage/commit/fetch/push 仍未在网页端提供（桌面 GitPanel 同样只读）；分支切换会真实执行 `git checkout`（有未提交冲突时会把 git 错误显示出来）。
+
+## M3 第六切片：网页端图片预览（2026-12-29）
+
+规格见 `PRODUCT.md` FR-026 / AC-029；实现见 `TECH.md` §5.8。
+
+- 服务端 `files.rs`：`meta` 对 `png/jpg/jpeg/gif/webp/bmp/svg/ico/avif` 返回 `kind:"image"` 与对应 MIME；新增 `read_image`（`resolve_within`、普通文件、≤20 MB、扩展名白名单、base64 data URL）；`http.rs` 增加 `/api/files/image`（鉴权、仅当前工作区）。单测 `reports_and_reads_image_files_as_data_urls`。
+- 前端：`fileAdmin.readWorkspaceImage`；`filePreview/registry.ts` 的 `loadImage` 在浏览器宿主走 HTTP data URL。
+- 验证：WSL `cargo fmt` / `clippy -D warnings` exit 0；`cargo test` → **35 单元 + 11 集成全过**；UI 相关 3 个测试文件 68 用例通过；`npm --prefix ui run build` 成功；Windows 离线测试结果见本轮回复。
+- 实测（重启后的启动 token `8caa…`，演示 workspace 新增 1×1 红 PNG `demo.png` 70 字节）：浏览器打开 `?img=1` → 右栏「文件」出现 `demo.png` → 点击后页面出现 `<img alt="demo.png" src="data:image/png;base64,iVBOR...">`，无错误提示；文本/Markdown/文件树/Git 未受影响（同一页面底部仍显示 `master` 与旧会话）。
+- 限制：原图整张 base64（不做 `maxDimension` 缩放，>20 MB 拒绝）；HTML/音视频预览、mention 附件、内容搜索、符号索引仍待后续。
 - T016 宝塔真实环境反代验证仍待做。
