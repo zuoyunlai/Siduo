@@ -153,6 +153,7 @@ const GATED_COMMANDS: &[&str] = &[
     "workspace_git_diff",
     "workspace_git_log",
     "workspace_git_worktrees",
+    "workspace_git_worktree_diff_stat",
     "pick_workspace_folder",
     "search_workspace_entries",
     "search_workspace_contents",

@@ -446,6 +446,32 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     );
   });
 
+  test("fan-out comparison panel lists every lane after a parallel run", async ({
+    page,
+  }) => {
+    await mockTauri(page);
+    await page.goto("http://localhost:4173/");
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    await page.getByRole("button", { name: "并行扇出后端" }).click();
+    await page.getByLabel("Claude Code").check();
+    await page.getByLabel("Codex").check();
+    const composer = page.getByPlaceholder(composerPlaceholder);
+    await composer.fill("fanout prompt");
+    await composer.press("Enter");
+
+    const entry = page.getByRole("button", { name: "对比结果" });
+    await expect(entry).toBeVisible({ timeout: 10000 });
+    await entry.click();
+    const dialog = page.getByRole("dialog", { name: "并行扇出对比" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText("Claude Code").first()).toBeVisible();
+    await expect(dialog.getByText("Codex").first()).toBeVisible();
+    // Every lane shows its own isolation mode instead of a blank column.
+    await expect(dialog.getByText("独立 worktree").first()).toBeVisible();
+    await dialog.getByRole("button", { name: "关闭" }).click();
+    await expect(dialog).toBeHidden();
+  });
+
   test("shared workspace requires explicit choice and warns about concurrent edits", async ({
     page,
   }) => {

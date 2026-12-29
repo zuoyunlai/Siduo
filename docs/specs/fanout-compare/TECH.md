@@ -1,0 +1,86 @@
+# 并行扇出对比面板 — Tech
+
+- 关联 `PRODUCT.md`：`docs/specs/fanout-compare/PRODUCT.md`
+
+## 现状代码
+
+- 并行扇出入口与执行：`ui/src/components/Composer.tsx`（"并行扇出后端"浮层）、`ui/src/fanout.ts`（`planFanout` 生成 lane 计划）、`ui/src/state/store.ts::submitFanout`（建线程、建工作树、发 prompt、落 `threads.json`）。
+- lane 与线程身份：`ui/src/threads.ts`（`SiduoThread`，字段含 `threadId`/`backendId`/`acpSessionId`/`workspace`/`isolation`）、`apps/desktop/src-tauri/src/thread_store.rs`。
+- 后台线程转录：`ui/src/state/connectionNotifications.ts` 收到非活动会话的更新时按线程 id 写快照到 `ui/src/state/sessionSnapshots.ts`；`ui/src/state/store.ts` 持有 `sessionSnapshots` 与 `usageBySession`（`turn.total` 为 token）。
+- 协作运行的本地持久化范式：`ui/src/collaboration.ts`（`createVersionedStorage` + `loadCollaborationRuns`/`saveCollaborationRun` + `MAX_HANDOFF_CHARS` 截断 + `quoteUntrusted` 引用块）。
+- 只读 git 事实：`apps/desktop/src-tauri/src/workspace.rs` 的 `workspace_git_status`/`workspace_git_diff`/`workspace_git_log`，统一走 `platform::git_command`（禁 fsmonitor、禁 `log.showSignature`、禁 textconv/ext-diff）。
+- 工作树隔离：`apps/desktop/src-tauri/src/workspace.rs::create_worktree_in`（分支 `siduo/<name>`）、`worktree_remove_target`（只允许 `<workspace>/.worktrees/<名称>` 的路径校验）。
+- 跨阶段内容传递：`ui/src/collaboration.ts::buildStagePrompt`（带来源标注的引用块 + 截断）。
+
+## 方案要点
+
+- 2026-12-29 批次 39（FR-001～FR-005 实现）：`ui/src/fanoutRuns.ts` 落扇出记录与引用块构造；`ui/src/state/store.ts` 增加 `fanoutCompareRunId` 与 `setFanoutCompareRun`/`readFanoutLaneView`/`runFanoutSummary`/`openFanoutLaneThread`，`submitFanout` 成功后写记录（并在 `workspace_git_worktree_create` 失败时把该路回退为共享工作区，不再整体报错）；`ui/src/components/FanoutCompareDialog.tsx` 为并排面板；`apps/desktop/src-tauri/src/workspace.rs` 新增只读 `workspace_git_worktree_diff_stat`（`worktree_child_target` 复用 `.worktrees` 归属校验，活动工作区放宽为「基线工作区或其 `.worktrees` 子目录」）。测试：Rust `worktree_diff_stat_counts_changed_and_untracked_files`/`worktree_diff_stat_rejects_non_git_directories_and_foreign_paths`；UI `fanoutRuns.test.ts`（10 条）、`state/fanoutCompare.test.ts`（3 条）、`components/FanoutCompareDialog.test.tsx`（3 条）；e2e `multi-backend.spec.ts` 的 `fan-out comparison panel lists every lane after a parallel run`。
+
+### 记录与快照
+- 新增 `ui/src/fanoutRuns.ts`：
+  - `FanoutLaneRecord { backendId, backendName, threadId, sessionId?, workspace?, branch?, isolation, startedAt, finishedAt?, tokens? }`。
+  - `FanoutRun { id, createdAt, prompt, workspace, shared, lanes[] }`。
+  - 持久化沿用 `createVersionedStorage`（键 `siduo.fanout.runs`，版本 1）：保留最近 `MAX_FANOUT_RUNS = 10` 次，序列化体积超过 `MAX_FANOUT_STORAGE_BYTES = 256 KiB` 时先丢弃旧记录的输出内容再截断记录数（与 `collaboration.ts` 同策略）。
+  - `buildFanoutSummaryBlocks(lanes, answers)` 构造汇总引用块：每路一段 `[来源：后端 <name>（<backendId>），线程 <threadId>]` + `quoteUntrusted(truncateForHandoff(text, MAX_HANDOFF_CHARS))`，缺回答的路标注"（该路尚无输出）"，整体上限 `MAX_FANOUT_SUMMARY_CHARS = 12000`，超出时按路顺序丢弃并在末尾标注"（部分路因长度上限未纳入）"。
+- `ui/src/state/store.ts`：
+  - `submitFanout` 成功后写一条 `FanoutRun`（lane 的 `threadId`/`sessionId`/`workspace`/`branch` 来自既有 lane 数据；`startedAt` 为发起时刻），并把 `fanoutCompareRunId` 置为该 run id。
+  - 新增只读 action `readFanoutLaneTranscript(threadId)`：从 `sessionSnapshots` 取该线程快照（**不消费**，`takeSnapshot` 会移除，故需 `sessionSnapshots.get`）并返回 `TranscriptItem[]`；`readFanoutLaneUsage(sessionId)` 返回 `usageBySession[sessionId]?.turn?.total`。
+  - 新增 action `runFanoutSummary(runId, targetBackendId)`：取各路最终回答 → 构造引用块 → 走池化连接在目标后端新建线程（`ensureConnectionFor` + `conn.newSession` + `upsertThread`）并发送提示；若目标后端就是当前后端，把视图切到该新线程，否则给提示引导切换后端查看。
+
+### 只读改动统计
+
+- `apps/desktop/src-tauri/src/workspace.rs` 新增 `workspace_git_worktree_diff_stat(workspace, path, base)`：
+  - 守卫：`require_local_scope` + `require_trusted_workspace` + `require_active_workspace`；`path` 必须通过既有 `worktree_remove_target` 的 `.worktrees` 归属校验（不删除路径，只做归属判定）。
+  - 在 `path` 目录内执行 `git diff --numstat --no-ext-diff --no-textconv <base>`（`base` 为扇出建工作树时的提交；缺省时用 `HEAD`）与 `git ls-files --others --exclude-standard`，输出 `GitDiffStat { files: [{path, added, removed, untracked}], changedFiles, added, removed }`；未跟踪文件只计文件数不计行数，并以 `untracked: true` 标注。
+  - git 调用统一走 `platform::git_command`，不触发仓库配置的外部程序；非 git 目录返回明确错误而不是 panic。
+
+### 面板
+
+- 新增 `ui/src/components/FanoutCompareDialog.tsx`：读取 `loadFanoutRuns()` 中指定 run，每路一列（后端名 + 状态 + 最终回答 + token + 耗时）；"只看最终回答 / 看完整转录"切换；每路可"打开线程"（切到该后端并打开会话）；目标后端下拉 + "交给它汇总"按钮调用 `runFanoutSummary`；git 工作区每路额外一行改动规模（按需调用 diff 统计命令，失败显示原因）。
+- 入口：`ui/src/App.tsx` 在扇出提示条上渲染"对比结果"按钮（`fanoutCompareRunId` 非空时显示），点击打开面板；面板可关闭并再次打开。
+- 文案全部走 `t()`，中英成对补齐（`ui/src/i18n.ts`）。
+
+### 与既有能力的关系
+
+- 不改扇出执行语义（`planFanout`/`submitFanout` 的建线程与工作树逻辑不动），只在成功后追加一条记录。
+- 汇总请求沿用协作模板的引用块约定（来源标注 + 截断 + 不可信语义），不新造一套传递格式。
+- 改动统计复用既有 `platform::git_command` 与 `.worktrees` 归属校验，不新增 git 依赖。
+
+## 宪法检查
+
+- [x] I. 规格先行：并排面板、汇总请求、改动统计与入口提示已写入 PRODUCT.md（FR-001～FR-005、NFR-001～NFR-002）。
+- [x] II. 验证门禁：每条 FR/NFR 有对应 AC；UI 单测、Rust 单测与 e2e 列入测试节与 TASKS。
+- [x] III. 安全边界：面板只读；diff 统计路径限定 `.worktrees` 并受信任与活动工作区门禁；跨后端内容标注来源与截断，不进入指令位置。
+- [x] IV. 补丁与依赖：不改 goose 补丁，不引入新依赖，不新增后台进程；git 读取复用 `platform::git_command`。
+- [x] V. 许可与来源：无 AGPL/GPL 代码复制；参考的是仓库内既有 `collaboration.ts` 与 `workspace.rs` 范式。
+- [x] VI. 界面与文档：文案走 `t()`，中英成对；状态（运行中/不可用/已截断）完整。
+- [x] VII. 简单优先与可回滚：复用既有快照、协作引用块与 git 命令；不改动扇出执行语义，关闭入口即回到今日行为。
+
+## 风险
+
+- 后台线程快照只存在于内存：应用重启后早期扇出可能没有转录可看，面板须显示"转录不可用"而不是空白。
+- 各路回答长度差异大：全部展示会淹没面板，故默认只看最终回答并限长。
+- 汇总请求本身是一次新的模型调用与一次新线程：须明确告知用户，避免被误认为"已自动完成"。
+- `git diff --numstat` 在超大仓库上可能较慢：命令按只读运行并设上限，超时返回明确错误。
+
+## 测试
+
+- UI 单测（`ui/src/fanoutRuns.test.ts`）：记录上限与体积上限、引用块构造与截断、缺回答路的占位。
+- UI 单测（`ui/src/state/fanoutCompare.test.ts`）：`readFanoutLaneTranscript` 取快照不消费、`runFanoutSummary` 在目标后端新建线程并发送带来源的引用块、原 lane 线程不被写入。
+- UI 组件测试（`ui/src/components/FanoutCompareDialog.test.tsx`）：每路一列、只看最终回答/完整转录切换、不可用状态显示。
+- Rust 单测（`apps/desktop/src-tauri/src/workspace.rs`）：非 git 目录返回明确错误；正常仓库返回文件与增删行统计；未跟踪文件被标注且不计入行数。
+- e2e（`ui/e2e/multi-backend.spec.ts`）：扇出完成后出现"对比结果"入口，打开面板看到各路，汇总请求发出且引用块带来源标注。
+
+## 回滚
+
+- 功能入口是新增的，不改动既有扇出执行路径：移除面板入口与新增文件即回到今日行为。
+- 持久化记录为版本化 localStorage 项，删除该键或解析失败即视为空记录，不影响其他功能。
+- 新增 Rust 命令为只读新增，移除命令注册与实现不影响既有 git 面板命令。
+
+## 复杂度跟踪
+
+| 违反项 | 为什么需要 | 更简单方案为何不够 |
+| --- | --- | --- |
+| 新增扇出运行记录（本地版本化存储）与快照读取 action | 面板需要在扇出完成后把各路线程、工作区与回答对应起来，且要在应用重启后仍能打开（FR-001、FR-002） | 复用 `threads.json` 存扇出元数据会把"一次扇出"这一概念塞进线程表，且无法携带提问、分支与耗时；不落盘则重启后面板全空 |
+| 新增只读 `workspace_git_worktree_diff_stat` 命令 | 各路改动的规模只能在各自工作树里统计，主仓索引看不到未提交改动（FR-005） | 复用 `workspace_git_diff` 只能看单文件差异，调用方要自己对 N 个文件发 N 次 IPC 且拿不到增删行合计 |
+| 新增汇总请求的引用块构造与目标后端建线程路径 | 把多路答案交给一个后端合成结论是用户显式动作，且必须不污染各路原线程（FR-004） | 让用户手工复制粘贴无法保证来源标注与截断；复用协作模板的三阶段流程会把"并行对比"变成串行流水线，与扇出语义不符 |

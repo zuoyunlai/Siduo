@@ -43,6 +43,7 @@ import { TerminalBackendPanel } from "./components/TerminalBackendPanel";
 import { BackendProtectionNotice } from "./components/BackendProtectionNotice";
 import { ContinuationPreview } from "./components/ContinuationPreview";
 import { NewProjectDialog } from "./components/NewProjectDialog";
+import { FanoutCompareDialog } from "./components/FanoutCompareDialog";
 import { ArchiveManager } from "./components/ArchiveManager";
 import { PermissionDialog } from "./components/PermissionDialog";
 import { ElicitationDialog } from "./components/ElicitationDialog";
@@ -278,6 +279,8 @@ export default function App() {
     (state) => state.setFanoutSharedWorkspace,
   );
   const submitFanout = useAppStore((state) => state.submitFanout);
+  const fanoutCompareRunId = useAppStore((state) => state.fanoutCompareRunId);
+  const setFanoutCompareRun = useAppStore((state) => state.setFanoutCompareRun);
   const crossHandoff = useAppStore((state) => state.handoff);
   const openHandoffPreview = useAppStore((state) => state.openHandoffPreview);
   const setHandoffTarget = useAppStore((state) => state.setHandoffTarget);
@@ -660,6 +663,7 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
     Section | undefined
   >(undefined);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  const [fanoutCompareOpen, setFanoutCompareOpen] = useState(false);
   const [trustExplainOpen, setTrustExplainOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>(() => loadProjects());
   const isDesktop = useMediaQuery("(min-width: 800px)") || isTauri();
@@ -2348,6 +2352,27 @@ useHostScheduleListener();
                   onDismiss={() => setHandoff(null)}
                 />
               ) : null}
+              {fanoutCompareRunId ? (
+                <div className="flex items-center gap-2 border-b border-border/70 bg-muted/40 px-4 py-2 text-sm">
+                  <span className="text-muted-foreground">
+                    {t("并行扇出已完成，可以并排查看各路回答。")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setFanoutCompareOpen(true)}
+                    className="rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    {t("对比结果")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFanoutCompareRun(null)}
+                    className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground"
+                  >
+                    {t("稍后")}
+                  </button>
+                </div>
+              ) : null}
               {currentId ? (
                 <ChatPane
                   key={`${activeBackendId}:${currentId}`}
@@ -2555,6 +2580,11 @@ useHostScheduleListener();
           open={newProjectOpen}
           onClose={() => setNewProjectOpen(false)}
           onSubmit={submitNewProject}
+        />
+        <FanoutCompareDialog
+          open={fanoutCompareOpen}
+          runId={fanoutCompareRunId}
+          onClose={() => setFanoutCompareOpen(false)}
         />
         <ArchiveManager
           open={archiveManagerOpen}

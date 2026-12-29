@@ -122,6 +122,7 @@
     "allow-workspace-git-diff",
     "allow-workspace-git-log",
     "allow-workspace-git-worktrees",
+    "allow-workspace-git-worktree-diff-stat",
     "allow-pick-workspace-folder",
     "allow-search-workspace-entries",
     "allow-search-workspace-contents",

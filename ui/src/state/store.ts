@@ -109,6 +109,13 @@ import {
 } from "../delegation";
 import { planFanout, type FanoutBackend, type FanoutLane } from "../fanout";
 import {
+  buildFanoutSummaryPrompt,
+  finalAssistantText,
+  loadFanoutRuns,
+  saveFanoutRun,
+  type FanoutLaneRecord,
+} from "../fanoutRuns";
+import {
   type ContinuationSeed,
   type ContinuationSourceKind,
   type ContinuationTarget,
@@ -337,6 +344,8 @@ export interface AppState {
   /** Parallel fan-out backend selections for the new-thread entry (P3 T045). */
   fanoutBackends: string[];
   fanoutSharedWorkspace: boolean;
+  /** Fan-out run the comparison panel shows (FR-001). */
+  fanoutCompareRunId: string | null;
   /** Delegated pending asks/gates mirrored for the parent UI (P3 T043). */
   delegationAsks: DelegationAsk[];
   delegationGates: DelegationGate[];
@@ -414,6 +423,24 @@ export interface AppState {
   setFanoutBackends(ids: string[]): void;
   setFanoutSharedWorkspace(shared: boolean): void;
   submitFanout(backends: FanoutBackend[], text: string): Promise<FanoutLane[]>;
+  /** Opens or closes the fan-out comparison panel (FR-001). */
+  setFanoutCompareRun(runId: string | null): void;
+  /** Reads a background lane's view without consuming its snapshot (FR-002/003). */
+  readFanoutLaneView(
+    threadId: string,
+    sessionId?: string,
+  ): {
+    items: TranscriptItem[];
+    status: ConnectionStatus | null;
+    tokens: number | null;
+  };
+  /** Sends the lane answers to one backend to synthesize a summary (FR-004). */
+  runFanoutSummary(
+    runId: string,
+    targetBackendId: string,
+  ): Promise<{ ok: boolean; threadId?: string; error?: string }>;
+  /** Switches to a lane's backend and opens its thread (FR-003). */
+  openFanoutLaneThread(lane: FanoutLaneRecord): Promise<void>;
   runCollaborationTemplate(input: {
     template: CollaborationTemplate;
     task: string;
@@ -2649,6 +2676,7 @@ function createState(
     continuation: null,
     fanoutBackends: [],
     fanoutSharedWorkspace: false,
+    fanoutCompareRunId: null,
     delegationAsks: [],
     delegationGates: [],
     delegatedSessions: {},
@@ -3248,6 +3276,119 @@ function createState(
       set({ fanoutSharedWorkspace: shared });
     },
 
+    setFanoutCompareRun(runId) {
+      set({ fanoutCompareRunId: runId });
+    },
+
+    readFanoutLaneView(threadId, sessionId) {
+      // `takeSnapshot` is non-destructive: background notifications keep
+      // merging into the same entry, so reading must not consume it (FR-003).
+      const snapshot = takeSnapshot(sessionSnapshots, threadId);
+      const total = sessionId
+        ? get().usageBySession[sessionId]?.turn?.total
+        : undefined;
+      return {
+        items: snapshot?.items ?? [],
+        status: snapshot?.status ?? null,
+        tokens: typeof total === "number" ? total : null,
+      };
+    },
+
+    async runFanoutSummary(runId, targetBackendId) {
+      const run = loadFanoutRuns().find((item) => item.id === runId);
+      if (!run) {
+        const error = translate("找不到这次并行扇出记录");
+        set({ error });
+        return { ok: false, error };
+      }
+      try {
+        const answers = new Map<string, string>();
+        for (const lane of run.lanes) {
+          answers.set(
+            lane.backendId,
+            finalAssistantText(
+              get().readFanoutLaneView(lane.threadId, lane.sessionId).items,
+            ),
+          );
+        }
+        const prompt = buildFanoutSummaryPrompt(run, answers);
+        const conn = await ensureConnectionFor(targetBackendId);
+        const workspace = run.workspace;
+        const threadId = `fanout-summary-${run.id}-${targetBackendId}`
+          .slice(0, 64)
+          .replace(/[^a-zA-Z0-9._-]+/g, "-");
+        const mcpServers = await resolveMcpServers(targetBackendId, workspace);
+        const session = await conn.newSession(
+          workspace,
+          mcpServers,
+          undefined,
+          threadId,
+        );
+        const now = new Date().toISOString();
+        await upsertThread({
+          threadId,
+          backendId: targetBackendId,
+          acpSessionId: session.sessionId,
+          workspace,
+          workspaceScope: workspaceScopeForBackend(targetBackendId),
+          hostId: hostIdForBackend(targetBackendId),
+          title: translate("并行汇总"),
+          relation: "main",
+          isolation: { kind: "shared" },
+          createdAt: now,
+          updatedAt: now,
+        });
+        threadIdBySession.set(
+          `${targetBackendId}:${session.sessionId}`,
+          threadId,
+        );
+        rememberSessionBackend(session.sessionId, targetBackendId);
+        await conn.prompt(session.sessionId, promptContent(prompt, []));
+        set({
+          notice:
+            targetBackendId === backendScope()
+              ? translate("已把各路回答交给该后端汇总，结果见新线程。")
+              : translate(
+                  "已把各路回答交给该后端汇总；切换输入框的「后端」下拉可查看结果线程。",
+                ),
+          error: null,
+        });
+        if (targetBackendId === backendScope()) {
+          set({
+            currentId: session.sessionId,
+            currentThreadId: threadId,
+            items: [],
+            usage: null,
+            status: "ready",
+          });
+        }
+        return { ok: true, threadId };
+      } catch (error) {
+        const message = errorMessage(error);
+        set({ error: message });
+        return { ok: false, error: message };
+      }
+    },
+
+    async openFanoutLaneThread(lane) {
+      if (!lane.sessionId) {
+        set({ notice: translate("该路还没有可打开的线程") });
+        return;
+      }
+      if (lane.backendId !== backendScope() && isTauri()) {
+        try {
+          const core = await import("@tauri-apps/api/core");
+          await core.invoke("backend_select", { id: lane.backendId });
+          await get().resetBackend();
+          if (get().status === "error" || get().error) return;
+        } catch (error) {
+          set({ error: errorMessage(error) });
+          return;
+        }
+      }
+      await get().openSession(lane.sessionId);
+    },
+
     runCollaborationTemplate(input) {
       return runCollaboration(input);
     },
@@ -3327,6 +3468,7 @@ function createState(
         const created: FanoutLane[] = [];
         const now = new Date().toISOString();
         const usePool = isTauri() && isFeatureEnabled("MultiBackend");
+        const laneRecords: FanoutLaneRecord[] = [];
         if (usePool) {
           const core = await import("@tauri-apps/api/core");
           const prepared: Array<{
@@ -3337,15 +3479,27 @@ function createState(
           }> = [];
           for (const lane of plan.lanes) {
             let workspacePath = lane.workspace;
+            let isolationKind: "worktree" | "shared" = lane.isolation.kind;
+            let worktreeName: string | undefined;
             if (lane.isolation.kind === "worktree") {
               const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
-              workspacePath = await core.invoke<string>(
-                "workspace_git_worktree_create",
-                { workspace: get().workspace, name },
-              );
+              worktreeName = name;
+              try {
+                workspacePath = await core.invoke<string>(
+                  "workspace_git_worktree_create",
+                  { workspace: get().workspace, name },
+                );
+              } catch {
+                // FR-016: a worktree that cannot be created (untrusted
+                // workspace, non-git checkout, taken branch) must not abort
+                // the whole fan-out. The lane runs in the shared workspace
+                // instead and the notice says so.
+                workspacePath = get().workspace;
+                isolationKind = "shared";
+              }
             }
             const isolation =
-              lane.isolation.kind === "worktree"
+              isolationKind === "worktree"
                 ? { kind: "worktree" as const, path: workspacePath }
                 : { kind: "shared" as const };
             await upsertThread({
@@ -3391,6 +3545,19 @@ function createState(
             rememberSessionBackend(session.sessionId, lane.backendId);
             prepared.push({ lane, workspacePath, conn, sessionId: session.sessionId });
             created.push({ ...lane, workspace: workspacePath });
+            laneRecords.push({
+              backendId: lane.backendId,
+              backendName: lane.name,
+              threadId: lane.threadId,
+              sessionId: session.sessionId,
+              workspace: workspacePath,
+              branch:
+                isolationKind === "worktree"
+                  ? `siduo/${worktreeName}`
+                  : undefined,
+              isolation: isolationKind,
+              startedAt: Date.now(),
+            });
           }
           // FR-016: show the parallel thread that belongs to the CURRENT
           // backend in the active view before firing the prompts, so its
@@ -3508,6 +3675,20 @@ function createState(
               }
             }
           }
+        }
+        // FR-001: record the fan-out so the comparison panel can show every
+        // lane (backend, thread, session, workspace) after the fact.
+        if (laneRecords.length > 0) {
+          const runId = uniqueId("fanout");
+          saveFanoutRun({
+            id: runId,
+            createdAt: now,
+            prompt: text.trim().slice(0, 4000),
+            workspace: get().workspace,
+            shared: laneRecords.every((lane) => lane.isolation === "shared"),
+            lanes: laneRecords,
+          });
+          set({ fanoutCompareRunId: runId });
         }
         set({
           notice: fallbackToShared

@@ -2378,6 +2378,69 @@ mod tests {
         fs::remove_dir_all(outside).ok();
     }
 
+    /// A temp directory tagged per test: `temp_workspace` can hand two
+    /// parallel tests the same path when the clock ticks twice in a row.
+    fn temp_workspace_tagged(tag: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "siduo-diffstat-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(root.join("src")).unwrap();
+        root
+    }
+
+    #[test]
+    fn worktree_diff_stat_counts_changed_and_untracked_files() {
+        let root = temp_workspace_tagged("counts");
+        init_git_workspace(&root);
+        let worktree = create_worktree_for_test(&root, "lane1");
+        fs::write(Path::new(&worktree).join("base.txt"), "base\nmore\n").unwrap();
+        fs::write(Path::new(&worktree).join("new.txt"), "x\ny\n").unwrap();
+
+        let stat = git_worktree_diff_stat(Path::new(&worktree), None).unwrap();
+        assert_eq!(stat.changed_files, 2);
+        assert_eq!(stat.added, 1);
+        assert_eq!(stat.removed, 0);
+        let changed = stat
+            .files
+            .iter()
+            .find(|file| file.path == "base.txt")
+            .expect("base.txt must be listed");
+        assert_eq!(changed.added, 1);
+        assert!(!changed.untracked);
+        let untracked = stat
+            .files
+            .iter()
+            .find(|file| file.path == "new.txt")
+            .expect("new.txt must be listed");
+        assert!(untracked.untracked);
+        // Untracked files carry no line numbers, so they do not inflate the
+        // added/removed totals.
+        assert_eq!(untracked.added, 0);
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn worktree_diff_stat_rejects_non_git_directories_and_foreign_paths() {
+        let root = temp_workspace_tagged("reject");
+        // A plain directory is not a repository: the error must be explicit.
+        assert!(git_worktree_diff_stat(&root, None).is_err());
+
+        init_git_workspace(&root);
+        let outside = root.join("base.txt");
+        assert!(
+            worktree_child_target(&root, outside.to_str().unwrap(), "读取").is_err(),
+            "a path outside .worktrees must be rejected"
+        );
+
+        fs::remove_dir_all(root).ok();
+    }
+
     #[cfg(windows)]
     #[test]
     fn rejects_dot_worktrees_reparse_point_escape() {
@@ -2935,6 +2998,13 @@ pub async fn workspace_git_worktree_create(
 /// the validated target directory. Reparse-point/symlink checks happen before
 /// any git or filesystem mutation.
 fn worktree_remove_target(workspace: &Path, path: &str) -> Result<PathBuf, String> {
+    worktree_child_target(workspace, path, "移除")
+}
+
+/// Same containment check as [`worktree_remove_target`], with the action
+/// shaping the message so a read-only probe does not claim to remove
+/// anything. Only `<workspace>/.worktrees/<valid name>` is ever accepted.
+fn worktree_child_target(workspace: &Path, path: &str, action: &str) -> Result<PathBuf, String> {
     if path.trim().is_empty() || path.contains('\0') {
         return Err("工作树路径无效".to_string());
     }
@@ -2953,7 +3023,7 @@ fn worktree_remove_target(workspace: &Path, path: &str) -> Result<PathBuf, Strin
     }
     let relative = candidate
         .strip_prefix(workspace)
-        .map_err(|_| "只能移除工作区 .worktrees 下的工作树".to_string())?;
+        .map_err(|_| format!("只能{action}工作区 .worktrees 下的工作树"))?;
     let components: Vec<Component> = relative.components().collect();
     let name = match components.as_slice() {
         [Component::Normal(dir), Component::Normal(name)]
@@ -2963,7 +3033,7 @@ fn worktree_remove_target(workspace: &Path, path: &str) -> Result<PathBuf, Strin
                 .ok_or_else(|| "工作树名称无效".to_string())?
                 .to_string()
         }
-        _ => return Err("只允许移除 <workspace>/.worktrees/<名称>".to_string()),
+        _ => return Err(format!("只允许{action} <workspace>/.worktrees/<名称>")),
     };
     worktree_path_for(workspace, &name)
 }
@@ -3103,6 +3173,145 @@ pub async fn workspace_git_worktrees(
         )
         .map(|output| parse_worktrees(&output))
         .map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// One file's change size relative to the fan-out baseline.
+#[derive(serde::Serialize, Debug, Clone)]
+pub struct GitDiffFile {
+    pub path: String,
+    pub added: usize,
+    pub removed: usize,
+    /// Untracked files are counted as changed but carry no line numbers.
+    pub untracked: bool,
+}
+
+/// Read-only change size of one fan-out worktree (FR-005).
+#[derive(serde::Serialize, Debug, Clone)]
+pub struct GitDiffStat {
+    pub files: Vec<GitDiffFile>,
+    pub changed_files: usize,
+    pub added: usize,
+    pub removed: usize,
+}
+
+fn parse_numstat(output: &str) -> Vec<GitDiffFile> {
+    let mut files = Vec::new();
+    for line in output.lines() {
+        let mut parts = line.splitn(3, '\t');
+        let added = parts.next().unwrap_or("").trim();
+        let removed = parts.next().unwrap_or("").trim();
+        let path = parts.next().unwrap_or("").trim();
+        if path.is_empty() {
+            continue;
+        }
+        files.push(GitDiffFile {
+            path: path.to_string(),
+            added: added.parse::<usize>().unwrap_or(0),
+            removed: removed.parse::<usize>().unwrap_or(0),
+            untracked: false,
+        });
+    }
+    files
+}
+
+/// Change size of `target` relative to `base_ref` (default `HEAD`). Read-only:
+/// the diff driver and textconv are disabled so repository configuration can
+/// not run external programs (workspace-trust FR-015).
+fn git_worktree_diff_stat(target: &Path, base_ref: Option<&str>) -> Result<GitDiffStat, String> {
+    let base = base_ref.unwrap_or("HEAD");
+    if !valid_git_path(base) {
+        return Err("无效的基线引用".to_string());
+    }
+    let (output, truncated) = run_git_capped(
+        target,
+        &["diff", "--numstat", "--no-ext-diff", "--no-textconv", base],
+        MAX_GIT_DIFF_BYTES,
+        GIT_READ_DEADLINE,
+    )
+    .map_err(|error| error.to_string())?;
+    let mut files = parse_numstat(&output);
+    if truncated {
+        files.push(GitDiffFile {
+            path: "…（差异过大已截断）".to_string(),
+            added: 0,
+            removed: 0,
+            untracked: false,
+        });
+    }
+    // Untracked files never appear in `git diff`; list them so the panel does
+    // not understate what a lane produced.
+    if let Ok(untracked) = run_git(
+        target,
+        &["ls-files", "--others", "--exclude-standard"],
+        GIT_READ_DEADLINE,
+    ) {
+        for path in untracked.lines() {
+            let path = path.trim();
+            if path.is_empty() {
+                continue;
+            }
+            files.push(GitDiffFile {
+                path: path.to_string(),
+                added: 0,
+                removed: 0,
+                untracked: true,
+            });
+        }
+    }
+    let changed_files = files.len();
+    let added = files.iter().map(|file| file.added).sum();
+    let removed = files.iter().map(|file| file.removed).sum();
+    Ok(GitDiffStat {
+        files,
+        changed_files,
+        added,
+        removed,
+    })
+}
+
+/// The comparison panel reads a fan-out's base workspace while the app sits
+/// in one of that fan-out's worktrees, so the active-workspace check accepts
+/// the base workspace itself or a `.worktrees/<name>` child of it.
+fn require_active_workspace_or_worktree(
+    state: &crate::goose::BackendState,
+    workspace: &str,
+) -> Result<(), String> {
+    let Some(active) = state.active_workspace() else {
+        return Err("尚未确定活动工作区，拒绝访问工作区文件".to_string());
+    };
+    let expected = crate::workspace_trust::normalize_key(Path::new(&active));
+    let actual = crate::workspace_trust::normalize_key(Path::new(workspace));
+    if expected == actual {
+        return Ok(());
+    }
+    let worktrees = crate::workspace_trust::normalize_key(&Path::new(workspace).join(".worktrees"));
+    for separator in ['\\', '/'] {
+        let prefix = format!("{worktrees}{separator}");
+        if expected.starts_with(&prefix) {
+            return Ok(());
+        }
+    }
+    Err("工作区路径与当前活动工作区不一致".to_string())
+}
+
+/// Read-only change size of one app-managed worktree. The path must live
+/// under `<workspace>/.worktrees`; nothing outside it is ever read (FR-005).
+#[tauri::command]
+pub async fn workspace_git_worktree_diff_stat(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    path: String,
+    base: Option<String>,
+) -> Result<GitDiffStat, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace_or_worktree(&state, &workspace)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&workspace);
+        let target = worktree_child_target(root, &path, "读取")?;
+        git_worktree_diff_stat(&target, base.as_deref())
     })
     .await
     .map_err(|error| error.to_string())?
