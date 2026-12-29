@@ -204,14 +204,7 @@ fn is_native_executable(path: &Path, extensions: &[String]) -> bool {
 
 /// Drops the `\\?\` verbatim prefix so the path becomes a normal file URI.
 fn display_path(path: &Path) -> PathBuf {
-    let text = path.to_string_lossy();
-    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
-        PathBuf::from(format!(r"\\{rest}"))
-    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
-        PathBuf::from(rest)
-    } else {
-        path.to_path_buf()
-    }
+    crate::fsutil::plain_path(path)
 }
 
 fn file_uri(path: &Path) -> io::Result<String> {

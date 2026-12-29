@@ -786,3 +786,13 @@
 
 - **说明**：应用重启后 Rust 终端表清空，标签照旧清空（会话恢复仍为非目标）；本修复只针对同一司舵进程内前端重载/面板重挂载导致标签丢失但终端仍存活的情况。终端托管后端仍与用户终端共用 8 个名额（设计如此，不静默接管为标签）。
 - **git 状态**：本批改动本地提交，未 push；其他并行会话的改动未纳入。
+
+### 批次 42（终端 cwd 去 Windows verbatim 前缀，FR-014，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 终端提示符显示 `PS Microsoft.PowerShell.Core\FileSystem::\\?\G:\suishouji>` 并在窄面板折成两行；`?` 来自 Windows 逐字路径前缀 `\\?\` | P2 | 已修复 | 根因：`terminal.rs::validate_workspace` 用 `canonicalize()` 校验目录，Windows 返回 `\\?\G:\...`，该路径被原样作为 `CreateProcessW` 的 `lpCurrentDirectory`（`cwd_wide`）并在 `TerminalInfo.cwd` 中使用；PowerShell 无法把它识别为普通盘符路径，只能用提供程序全名显示。修复：`fsutil.rs` 新增共享 `plain_path(&Path) -> PathBuf`（`\\?\UNC\` → `\\`、`\\?\` → 去前缀、其余不变）；`terminal.rs::validate_workspace` 仍用 canonicalize 校验存在与目录属性后返回 `fsutil::plain_path(&root)`；`lsp.rs::display_path` 复用同一助手；前端 `TerminalPanel.tsx` 接管孤立终端时对 `orphan.cwd` 再走 `normalizeWorkspacePath` 兜底。规格 `integrated-terminal-tabs/PRODUCT.md` 新增 FR-014 与 AC-015、`TECH.md` 加「2026-12-29 修复（终端 cwd 去 verbatim 前缀，FR-014）」 |
+| 测试与验证 | — | 已通过 | `fsutil.rs` 新增 `plain_path_drops_the_windows_verbatim_prefix`（13 passed）；`terminal.rs` 新增 `workspace_cwd_drops_the_windows_verbatim_prefix`（1 passed）；`TerminalPanel.test.tsx` 接管测试中一个 `cwd` 带 `\\?\` 前缀并断言标签工作区为普通路径（36 passed）；`check-specs` ok (0 findings)、`check-doc-facts` ok。干净开发 worktree `G:\.siduo-dev` 完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1147 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2425 passed | 3 skipped**；e2e **62 passed（28.1s）**；patch compat **42/42 ok** |
+
+- **说明**：SSH 终端的 POSIX `cwd` 不受影响；应用重启后终端仍清空（非会话恢复）。
+- **git 状态**：本批改动本地提交，未 push；其他并行会话的改动未纳入。

@@ -43,6 +43,7 @@
 - **FR-011**：标签栏必须可用键盘操作：方向键在标签间移动焦点，`Delete` 不关闭标签（避免误触），关闭只通过关闭按钮或快捷键确认。
 - **FR-012**：`Ctrl+J` 仍打开终端面板并聚焦当前标签；`Ctrl+Shift+T` 新建标签（桌面端）。
 - **FR-013**：终端面板挂载读取 `terminal_list` 时，必须把 Rust 侧仍存在、但前端标签列表已丢失的非 `terminal-backend` 终端（本地 PowerShell 或 SSH）按原 id 接管为标签：本地标签使用 `PowerShell N` 单调编号，SSH 标签使用后端配置名，标签工作区取该终端的 `cwd`（缺失时回退当前工作区），运行/已退出状态照实显示；接管后已存在标签时不得再自动调用 `terminal_start`。`terminal-backend`（终端托管后端）条目不得接管为标签（仍计入 Rust 的终端上限）；只有 `terminal_list` 中没有任何可接管终端且标签列表为空时，才自动新建首个标签。
+- **FR-014**：终端子进程的工作目录（`CreateProcessW` 的 `cwd`）与 `TerminalInfo.cwd` 必须使用去掉 Windows verbatim 前缀（`\\?\`、`\\?\UNC\`）的普通路径；`canonicalize` 只用于校验工作区存在与目录属性。本地 PowerShell 的提示符必须显示普通盘符路径（如 `PS G:\suishouji>`）而不是 `PS Microsoft.PowerShell.Core\FileSystem::\\?\G:\suishouji>`；SSH 远程终端保持 POSIX 路径不变。
 - **NFR-001**：4 个标签同时运行时，单标签输入回显 p95 小于 150 ms，标签切换 p95 小于 100 ms。
 - **NFR-002**：每个标签最多保留 256 KB 输出；4 个标签时司舵自身（xterm 实例、缓冲与 DOM）的内存增量不超过 80 MB，PowerShell 子进程自身的内存基线不计入。
 - **NFR-003**：标签栏必须使用 `tablist`/`tab` 语义并提供 `aria-selected`；关闭按钮有可读标签。
@@ -67,6 +68,7 @@
 - **AC-012**（FR-010）：新建的每个标签进程都不含内部令牌；非法工作区启动被拒绝并给出错误。
 - **AC-013**（NFR-004、NFR-005、NFR-006）：新增文案中英成对且 `i18n.test.ts` 通过；未新增第三方依赖；构建入口 chunk 不含 xterm。
 - **AC-014**（FR-013）：模拟「Rust 侧已有 8 个运行中的本地终端、前端标签为空」：打开终端面板后出现 8 个标签、不调用 `terminal_start`、不报「终端数量已达上限」，且可对首个标签请求快照；孤立 SSH 终端接管后显示后端名并按 SSH 徽标渲染；`terminal-backend` 条目不产生标签，只有它且标签为空时仍按原逻辑自动新建/报错。
+- **AC-015**（FR-014）：`plain_path` 对 `\\?\C:\x` 返回 `C:\x`、对 `\\?\UNC\srv\share\x` 返回 `\\srv\share\x`、普通路径不变；`validate_workspace` 对存在的目录返回不含 `\\?\` 前缀且规范化后与原目录一致的路径；终端接管带 `\\?\` 前缀的旧 `cwd` 时标签工作区显示为普通路径。
 
 ## 成功标准
 

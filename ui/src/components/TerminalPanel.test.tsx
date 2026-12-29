@@ -441,7 +441,7 @@ describe("TerminalPanel", () => {
     const orphans = Array.from({ length: 8 }, (_, index) => ({
       ...info,
       id: `orphan-${index}`,
-      cwd: `C:\\work${index}`,
+      cwd: index === 0 ? `\\\\?\\C:\\work${index}` : `C:\\work${index}`,
     }));
     terminalList = orphans;
 
@@ -451,7 +451,7 @@ describe("TerminalPanel", () => {
     const tabs = useAppStore.getState().terminalTabs;
     expect(tabs.map((tab) => tab.id)).toEqual(orphans.map((item) => item.id));
     expect(tabs.map((tab) => tab.workspace)).toEqual(
-      orphans.map((item) => item.cwd),
+      orphans.map((_, index) => `C:\\work${index}`),
     );
     expect(new Set(tabs.map((tab) => tab.title)).size).toBe(8);
     for (const tab of tabs) {

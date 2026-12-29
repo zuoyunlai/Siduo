@@ -71,6 +71,12 @@
 - 修复：`ui/src/components/TerminalPanel.tsx` 挂载时读取 `terminal_list` 后，在剔除失效标签的同时把后端仍存在、但前端没有标签的非 `terminal-backend` 终端按 id 接管为标签（本地 `PowerShell N` 用 `tabCounter` 单调编号；SSH 用 `remoteProfileName(profileId)` 取名；工作区取 `cwd`，缺失回退当前工作区）。`terminal-backend` 条目跳过（由终端托管后端面板管理，但仍计入 Rust 上限）。接管后标签非空不再自动 `terminal_start`；活动标签仍按「不存在则取第一个」校正。
 - 测试：`ui/src/components/TerminalPanel.test.tsx` 新增 3 条（8 个孤立本地终端接管且不调用 `terminal_start`、孤立 SSH 按后端名接管、`terminal-backend` 不接管），既有 33 条保持不变（共 36 条）。
 
+## 2026-12-29 修复（终端 cwd 去 verbatim 前缀，FR-014）
+
+- 问题：`terminal.rs::validate_workspace` 调 `canonicalize()`，Windows 返回 `\\?\G:\...`；该路径被直接作为 `CreateProcessW` 的 `cwd`，PowerShell 的提示符因此显示 `PS Microsoft.PowerShell.Core\FileSystem::\\?\G:\suishouji>` 并在窄面板折行；`TerminalInfo.cwd` 也带该前缀。
+- 修复：`fsutil.rs` 新增共享 `plain_path(&Path) -> PathBuf`（`\\?\UNC\` → `\\`，`\\?\` → 去前缀，其余不变）；`terminal.rs::validate_workspace` 仍用 canonicalize 校验目录，返回 `fsutil::plain_path(&root)`；`lsp.rs::display_path` 复用同一助手。前端 `TerminalPanel.tsx` 的孤立终端接管对 `orphan.cwd` 再走 `normalizeWorkspacePath` 兜底。
+- 测试：`fsutil.rs` 单测 `plain_path_drops_the_windows_verbatim_prefix`；`terminal.rs` 单测 `workspace_cwd_drops_the_windows_verbatim_prefix`；`TerminalPanel.test.tsx` 接管测试中一个 `cwd` 带 `\\?\` 前缀，断言标签工作区为普通路径。
+
 ## 宪法检查
 
 - [x] I. 规格先行：多标签的边界、生命周期、隔离与验收标准已写入 PRODUCT。

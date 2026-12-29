@@ -11,6 +11,20 @@ pub(crate) fn fnv_hex(value: &str) -> String {
     format!("{hash:016x}")
 }
 
+/// Drops the Windows verbatim prefix (`\\?\` / `\\?\UNC\`) that
+/// `canonicalize` adds, so a path can be handed to other programs or shown to
+/// the user as a normal drive/UNC path. Plain paths pass through unchanged.
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// Reads a file with a hard byte cap enforced on the bytes actually consumed.
 /// A metadata pre-check alone is racy: the file can grow between `metadata` and
 /// `fs::read`, and `fs::read` pre-allocates the whole file. Returns `Missing`
@@ -304,6 +318,22 @@ mod tests {
             .flatten()
             .any(|entry| entry.file_name().to_string_lossy().ends_with(".tmp")));
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn plain_path_drops_the_windows_verbatim_prefix() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Users\me\work")),
+            PathBuf::from(r"C:\Users\me\work")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\work")),
+            PathBuf::from(r"\\server\share\work")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"C:\already\plain")),
+            PathBuf::from(r"C:\already\plain")
+        );
     }
 
     #[cfg(windows)]

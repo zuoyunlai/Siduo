@@ -248,7 +248,12 @@ fn validate_workspace(workspace: &str) -> Result<PathBuf, String> {
     if !root.is_dir() {
         return Err("工作区不是目录".to_string());
     }
-    Ok(root)
+    // `canonicalize` on Windows returns a verbatim path (`\\?\G:\...`). Passing
+    // that to CreateProcessW as the child's cwd makes PowerShell's prompt render
+    // the provider-qualified path (`PS Microsoft.PowerShell.Core\FileSystem::\\?\...`),
+    // and it also leaks into `TerminalInfo.cwd`. The canonical form is only
+    // needed for validation; the child and the UI get the plain path.
+    Ok(crate::fsutil::plain_path(&root))
 }
 
 fn powershell_command() -> (String, String) {
@@ -2130,6 +2135,30 @@ mod tests {
     fn rejects_invalid_workspaces() {
         assert!(validate_workspace("").is_err());
         assert!(validate_workspace("C:\\__siduo_missing_workspace__").is_err());
+    }
+
+    #[test]
+    fn workspace_cwd_drops_the_windows_verbatim_prefix() {
+        let dir = std::env::temp_dir().join(format!(
+            "siduo-terminal-plain-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let resolved = validate_workspace(dir.to_str().unwrap()).unwrap();
+        assert!(
+            !resolved.to_string_lossy().starts_with(r"\\?\"),
+            "cwd must be a plain path, got {}",
+            resolved.display()
+        );
+        assert_eq!(
+            resolved.canonicalize().unwrap(),
+            dir.canonicalize().unwrap()
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

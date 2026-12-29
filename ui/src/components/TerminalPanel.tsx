@@ -12,6 +12,7 @@ import { useShortcutBindings } from "../shortcuts/store";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 import { listBackends } from "../backendAdmin";
 import { localizeBackendMessage } from "../backendMessages";
+import { normalizeWorkspacePath } from "../workspace";
 
 export interface TerminalInfo {
   id: string;
@@ -365,7 +366,7 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
           state.addTerminalTab({
             id: orphan.id,
             title,
-            workspace: orphan.cwd || workspaceRef.current,
+            workspace: normalizeWorkspacePath(orphan.cwd) || workspaceRef.current,
           });
         }
         const remaining = useAppStore.getState().terminalTabs;
