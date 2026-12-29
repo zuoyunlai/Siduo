@@ -433,4 +433,48 @@ describe("multi-runtime connection pool", () => {
       ]),
     );
   });
+
+  it("drops a dead pooled runtime on backend://runtime and re-dials on next use", async () => {
+    const { store, connections } = harness();
+    await store.getState().init();
+    const threads = [
+      {
+        threadId: "p-beta",
+        backendId: "beta",
+        acpSessionId: "beta-session",
+        title: "Beta parent",
+      },
+    ];
+    const wake = (messageId: string) => ({
+      messageId,
+      parentThreadId: "p-beta",
+      kind: "wake",
+      body: "child done",
+      deliveryState: "pending",
+    });
+    await store.getState().deliverDelegationWakes([wake("w1")], threads);
+    const firstBeta = connections.find((conn) => conn.backendId === "beta");
+    const alpha = connections.find((conn) => conn.backendId === "alpha");
+    expect(firstBeta).toBeTruthy();
+
+    store.getState().applyRuntimeEvent({
+      backendId: "beta",
+      generation: 2,
+      incarnation: 1,
+      liveness: "exited",
+    });
+    expect(firstBeta?.closed).toBe(true);
+    expect(alpha?.closed).toBe(false);
+
+    await store.getState().deliverDelegationWakes([wake("w2")], threads);
+    const betaConnections = connections.filter((conn) => conn.backendId === "beta");
+    expect(betaConnections).toHaveLength(2);
+    expect(
+      betaConnections[1]?.prompts.some((entry) => entry.text.includes("child done")),
+    ).toBe(true);
+
+    // The active backend is driven by backend://changed, not this event.
+    store.getState().applyRuntimeEvent({ backendId: "alpha", liveness: "exited" });
+    expect(alpha?.closed).toBe(false);
+  });
 });

@@ -11,7 +11,11 @@ import {
   attentionTitleKey,
   type AttentionItem,
 } from "../state/attention";
-import { useAppStore, type BackendStatus } from "../state/store";
+import {
+  useAppStore,
+  type BackendRuntimeEvent,
+  type BackendStatus,
+} from "../state/store";
 import { applyThemeMode, loadThemeMode } from "../theme/mode";
 
 export function useLocalControlListener(): void {
@@ -161,18 +165,28 @@ export function useBackendStatusEvents(): void {
     void (async () => {
       const { listen } = await import("@tauri-apps/api/event");
       if (disposed) return;
-      const dispose = await listen<BackendStatus>(
+      const disposeStatus = await listen<BackendStatus>(
         "backend://changed",
         (event) => {
           useAppStore.getState().applyBackendStatus(event.payload);
         },
       );
+      const disposeRuntime = await listen<BackendRuntimeEvent>(
+        "backend://runtime",
+        (event) => {
+          useAppStore.getState().applyRuntimeEvent(event.payload);
+        },
+      );
       // The effect may have been disposed while `listen` was in flight.
       if (disposed) {
-        dispose();
+        disposeStatus();
+        disposeRuntime();
         return;
       }
-      unlisten = dispose;
+      unlisten = () => {
+        disposeStatus();
+        disposeRuntime();
+      };
     })();
     void invoke<BackendStatus>("backend_status")
       .then((status) => {

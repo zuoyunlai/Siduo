@@ -549,3 +549,16 @@
 ### 补充记录（2026-12-29）：`cargo deny check` 实测通过
 
 - 本机已安装 `cargo-deny 0.22.3`（`C:\Users\Zuoyunlai\.cargo\bin\cargo-deny.exe`），在 `apps/desktop/src-tauri` 按 CI 口径执行 `cargo deny check`：**exit 0**，`advisories ok, bans ok, licenses ok, sources ok`（仅有 `windows-targets` / `windows_targets` 等重复版本 warning，非失败）。此前各批次台账中“cargo-deny 本机未安装/未运行”的记录据此更新为已实测通过。
+
+### 批次 20（运行时事件与线程锁：`backend://runtime` 订阅、非活动后端连接清理、`claim_wake` 线程锁读，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 非活动后端运行时事件未订阅 / 断线不重连（完整审计 4.3 后台/资产） | P2 | 已修复并验证 | `ui/src/app/useAppEffects.ts` 的 `useBackendStatusEvents` 同时订阅 `backend://runtime`；`ui/src/state/store.ts` 新增 `BackendRuntimeEvent` 与 `applyRuntimeEvent`：活动后端事件忽略（仍由 `backend://changed` + 重连逻辑处理），池化非活动后端的 `exited` 事件调用 `handleClosedConnection` 清理协议缓存/运行中会话/未决请求、`markDiscarded` 并关闭失效连接，无连接时同样清缓存与会话，并清 `connectingByBackend`；下次委派唤醒/使用该后端时 `ensureFor` 重新 `backend_runtime_ensure` 并建立新连接。新增 `multiRuntime.test.ts` 用例（池化 beta 断开后重新 ensure 并建新连接、活动 alpha 不受影响；7 tests passed） |
+| `claim_wake` 的 `parent_exists` 未持线程库锁读取 `threads.json`（完整审计 4.3 后台/资产） | P2 | 已修复并验证 | `thread_store.rs` 新增 `with_locked_threads`（持 `threads.json` 文件锁读取并校验版本）；`orchestration.rs::claim_wake` 的 `parent_exists` 改用该锁内快照，不再未加锁读取线程索引；Rust 全量 1135 passed（既有 claim_wake/失联测试保持通过） |
+| `cargo deny check` 未运行 | — | 已实测通过 | 本机 `cargo-deny 0.22.3`，在 `apps/desktop/src-tauri` 按 CI 口径运行 `cargo deny check` exit 0（advisories/bans/licenses/sources 全 ok，仅重复版本 warning）；记录已单独提交 `e7769854` |
+| 规格 | — | 已更新 | `multi-backend/PRODUCT.md` FR-030/AC-039 追加线程锁语义、FR-032 追加 `backend://runtime` 订阅语义、新增 FR-037/AC-046；`multi-backend/TECH.md` 批次 20 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`（multiRuntime 7）、e2e `62 passed (27.7s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改补丁、未重建 sidecar；**非活动后端仅按需重建连接（不做后台自动重连）**——活动后端的实时重连仍由既有 `backend://changed` + 重连逻辑负责；**SFTP REALPATH 后按路径重开的 TOCTOU** 未处理（需协议层句柄约束）；**`bridge_policy` 仍为提示非 fail-closed**（外部后端无等价策略确认通路）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、`tool_delegate_task` 默认 isolation（FR-014 未规定委派子线程必须 worktree；默认独立 worktree 是扇出 FR-016/协作模板 FR-002 的语义，保持现状并在台账记录）、i18n 非 sink 中文（约 335 处）仍待后续。
+- **git 状态**：批次 20 改动在台账写入后本地提交（未 push）。

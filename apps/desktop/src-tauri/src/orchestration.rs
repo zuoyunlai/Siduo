@@ -1154,9 +1154,11 @@ pub fn claim_wake(
     }
     let now_epoch = now.parse::<u64>().unwrap_or(0);
     let parent_exists = |parent: &str| {
-        crate::thread_store::load(root)
-            .map(|file| file.threads.iter().any(|thread| thread.thread_id == parent))
-            .unwrap_or(false)
+        crate::thread_store::with_locked_threads(root, |file| {
+            file.threads.iter().any(|thread| thread.thread_id == parent)
+        })
+        .ok()
+        .unwrap_or(false)
     };
     mutate(root, |file| {
         let Some(index) = file.messages.iter().position(|message| {

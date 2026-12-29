@@ -226,6 +226,14 @@ export interface BackendStatus {
   reason?: string;
 }
 
+/** One `backend://runtime` event emitted when a pooled runtime exits. */
+export interface BackendRuntimeEvent {
+  backendId: string;
+  generation?: number;
+  incarnation?: number;
+  liveness?: string;
+}
+
 export interface Usage {
   used: number;
   size: number;
@@ -339,6 +347,7 @@ export interface AppState {
   init(): Promise<void>;
   resetBackend(): Promise<void>;
   applyBackendStatus(status: BackendStatus): void;
+  applyRuntimeEvent(event: BackendRuntimeEvent): void;
   /** Per-thread backend error attribution (P1 T014 / FR-006). */
   threadErrors: Record<string, string>;
   /** Discovery wizard modal visibility (P1 T018 / FR-009). */
@@ -2699,6 +2708,31 @@ function createState(
         const core = await import("@tauri-apps/api/core");
         await core.invoke("backend_runtime_stop", { profileId: backendId });
       }
+    },
+
+    applyRuntimeEvent(event) {
+      if (!event || typeof event.backendId !== "string") return;
+      const scope = event.backendId;
+      // The active backend's lifecycle is driven by `backend://changed` and the
+      // existing reconnect path; only pooled (non-active) runtimes are handled
+      // here. Non-exit updates need no cleanup.
+      if (!scope || scope === backendScope()) return;
+      if (event.liveness && event.liveness !== "exited") return;
+      const conn = pool.connections.get(scope);
+      if (conn) {
+        handleClosedConnection(scope, conn);
+        pool.markDiscarded(conn);
+        try {
+          conn.close();
+        } catch {
+          // The socket may already be closed when the runtime exits.
+        }
+      } else {
+        clearBackendProtocolCaches(scope);
+        clearBackendRunningSessions(scope);
+        cancelBackendRequests(scope);
+      }
+      pool.connectingByBackend.delete(scope);
     },
 
     ...createBackendResetActions({

@@ -159,6 +159,34 @@ pub fn load(root: &Path) -> Result<ThreadsFile, String> {
     }
 }
 
+/// Runs `run` under the `threads.json` file lock with the committed index, so a
+/// caller that already holds another store's lock can decide against a snapshot
+/// that no concurrent thread write can change underneath it.
+pub(crate) fn with_locked_threads<R>(
+    root: &Path,
+    run: impl FnOnce(&ThreadsFile) -> R,
+) -> Result<R, String> {
+    let path = threads_path(root);
+    crate::persist::with_file_locks(&[path.as_path()], || {
+        let file = match crate::persist::load_json::<ThreadsFile>(
+            &path,
+            MAX_THREADS_BYTES,
+            CORRUPT_PREFIX,
+        )? {
+            Some(file) if file.version == THREADS_VERSION => file,
+            Some(file) => {
+                return Err(format!(
+                    "{} 的版本 {} 不受支持",
+                    path.display(),
+                    file.version
+                ));
+            }
+            None => ThreadsFile::default(),
+        };
+        Ok(run(&file))
+    })
+}
+
 fn edit<R>(
     root: &Path,
     change: impl FnOnce(&mut ThreadsFile) -> Result<R, String>,
