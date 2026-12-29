@@ -252,6 +252,9 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
         ("POST", p) if p.starts_with("/api/prompts/") => {
             handle_prompts(&mut stream, &request, &state, p)
         }
+        ("POST", p) if p.starts_with("/api/agents/") => {
+            handle_agents(&mut stream, &request, &state, p)
+        }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -709,6 +712,104 @@ fn handle_prompts(stream: &mut TcpStream, request: &Request, state: &Arc<ServerS
             state
                 .log
                 .warn("prompts", &format!("prompts request failed: {error}"));
+            respond_json(stream, 400, &json!({"error": error}))
+        }
+    }
+}
+
+fn handle_agents(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "agents",
+            "rejected agents request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).to_string();
+    let body: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    let workspace = current_workspace(state);
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let parse_input = || -> Result<crate::claude_agents::NativeAgentInput, String> {
+        let raw_input = body
+            .get("input")
+            .cloned()
+            .ok_or_else(|| "缺少 input 字段".to_string())?;
+        serde_json::from_value::<crate::claude_agents::NativeAgentInput>(raw_input)
+            .map_err(|error| format!("代理输入无效：{error}"))
+    };
+    let result: Result<Value, String> = (|| match path {
+        "/api/agents/list" => {
+            serde_json::to_value(crate::claude_agents::list_in(&workspace, home.as_deref()))
+                .map_err(|error| error.to_string())
+        }
+        "/api/agents/create" => {
+            let input = parse_input()?;
+            crate::claude_agents::create_in(&workspace, home.as_deref(), &input)
+                .and_then(|agent| serde_json::to_value(agent).map_err(|error| error.to_string()))
+        }
+        "/api/agents/update" => {
+            let input = parse_input()?;
+            let global = body
+                .get("global")
+                .and_then(Value::as_bool)
+                .unwrap_or(input.global);
+            crate::claude_agents::update_in(
+                &workspace,
+                home.as_deref(),
+                &field("path"),
+                global,
+                &input,
+            )
+            .and_then(|agent| serde_json::to_value(agent).map_err(|error| error.to_string()))
+        }
+        "/api/agents/delete" => {
+            let global = body.get("global").and_then(Value::as_bool).unwrap_or(false);
+            crate::claude_agents::delete_in(&workspace, home.as_deref(), &field("path"), global)
+                .map(|()| json!(null))
+        }
+        _ => Err(format!("未知代理接口：{path}")),
+    })();
+    match result {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err(error) => {
+            state
+                .log
+                .warn("agents", &format!("agents request failed: {error}"));
             respond_json(stream, 400, &json!({"error": error}))
         }
     }

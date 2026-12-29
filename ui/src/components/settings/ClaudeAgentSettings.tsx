@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
 import { errorText as errorMessage } from "../../errors";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  createClaudeAgent,
+  deleteClaudeAgent,
+  listClaudeAgents,
+  updateClaudeAgent,
+} from "../../claudeAgents";
 import { Bot, Pencil, Plus, Trash2 } from "lucide-react";
-import { getPlatformCapabilities } from "../../platform/policy";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import { missingToolNames } from "../../toolCoverage";
@@ -63,13 +67,13 @@ export function ClaudeAgentSettings() {
   const [saving, setSaving] = useState(false);
 
   const reloadAgents = () => {
-    if (!workspace || !getPlatformCapabilities().desktop) {
+    if (!workspace) {
       setLoaded(true);
       return;
     }
     setLoaded(false);
     setError(null);
-    void invoke<ClaudeAgentInfo[]>("list_claude_agents", { workspace })
+    void listClaudeAgents(workspace)
       .then((list) => {
         setAgents(Array.isArray(list) ? list : []);
         setLoaded(true);
@@ -86,11 +90,6 @@ export function ClaudeAgentSettings() {
   // stays available on every backend; only the tool-coverage column below
   // depends on the active session (`listTools`, goose extension).
   useEffect(() => {
-    if (!getPlatformCapabilities().desktop) {
-      setLoaded(true);
-      setError(null);
-      return;
-    }
     if (!workspace) {
       setLoaded(true);
       setAgents([]);
@@ -145,15 +144,15 @@ export function ClaudeAgentSettings() {
     setError(null);
     try {
       if (editor.mode === "create") {
-        await invoke("native_agent_create", { workspace, input });
+        await createClaudeAgent(workspace, input);
         setMessage(t("已保存代理“{name}”", { name: trimmedName }));
       } else {
-        await invoke("native_agent_update", {
+        await updateClaudeAgent(
           workspace,
-          path: editor.path,
-          global: editor.global,
+          editor.path ?? "",
+          editor.global,
           input,
-        });
+        );
         setMessage(t("已保存代理“{name}”", { name: trimmedName }));
       }
       setEditor(null);
@@ -178,11 +177,7 @@ export function ClaudeAgentSettings() {
     }
     setError(null);
     try {
-      await invoke("native_agent_delete", {
-        workspace,
-        path: agent.path,
-        global: agent.global,
-      });
+      await deleteClaudeAgent(workspace, agent.path, agent.global);
       setMessage(t("已删除代理“{name}”", { name: agent.name }));
       reloadAgents();
     } catch (deleteError) {
@@ -233,7 +228,7 @@ export function ClaudeAgentSettings() {
         </p>
       </div>
 
-      {getPlatformCapabilities().desktop && workspace ? (
+      {workspace ? (
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
@@ -307,12 +302,6 @@ export function ClaudeAgentSettings() {
             </button>
           </div>
         </div>
-      ) : null}
-
-      {!getPlatformCapabilities().desktop ? (
-        <p className="text-sm text-muted-foreground">
-          {t("仅桌面版可读取代理定义。")}
-        </p>
       ) : null}
 
       {error ? (

@@ -1,6 +1,7 @@
 mod auth;
 mod backends;
 mod bridge;
+mod claude_agents;
 mod config;
 mod files;
 mod git;

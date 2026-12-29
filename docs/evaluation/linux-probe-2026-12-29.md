@@ -482,3 +482,11 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - HTTP（启动 token `3b44…`）：`/api/prompts/list` 未鉴权 401；带 token 200 返回 10 个模板；`evil.md` 400「不支持的提示词」；保存 `session_name.md` 后 customized=true，reset 后 customized=false 且恢复内置内容；`~/.config/goose/prompts/` 恢复为空目录。
   - 浏览器（ego）：设置导航 20 项（新增 提示词、关于）；提示词页显示「10 个模板」并可打开编辑框（值为内置 system.md 内容）；关于页显示 `司舵 0.6.1`、运行环境 0.6.1、后端契约版本 1.0.0，无「数据目录」行、无报错。
 - 仍未开放（12）：模型、工作区信任、定时计划、子代理、Agent、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。
+## 设置对等第四切片：子代理定义（2026-12-29）
+
+对应 `PRODUCT.md` FR-032 / AC-035；实现见 `TECH.md` §5.14。
+
+- 服务端新增 `apps/server/src/claude_agents.rs`（Cargo.toml 新增 `serde_yaml = "0.9"`，WSL 缓存已有 0.9.34）：`.claude/agents/*.md` 的 frontmatter 解析与保留式写入、项目覆盖同名全局、slug 文件名、重名校验、目录/普通文件/越界校验；`http.rs` 新增鉴权路由 `/api/agents/{list,create,update,delete}`。
+- 前端新增 `ui/src/claudeAgents.ts`（桌面 `invoke` / 浏览器 `serverRequest`）；`ClaudeAgentSettings.tsx` 去掉桌面门控；白名单追加 `subagents`，网页端设置共 21 个分区。
+- 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **42 单元 + 11 集成全过**；release 构建成功；Windows 服务端离线 40 单元 + 8 集成通过；UI 相关 15 用例通过 + `npm --prefix ui run build` 成功。HTTP：未鉴权 401、初始空列表、创建 `Demo Reviewer`、重名 400、更新、删除后文件清理。浏览器：子代理页新建 `Browser Test Agent` 成功、删除确认后卡片消失并显示「已删除代理“Browser Test Agent”」。
+- 仍未开放（11）：模型、工作区信任、定时计划、Agent、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。
