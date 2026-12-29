@@ -342,4 +342,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 ### 剩余（T023 未勾选）
 
 预设解析、发现向导、实时连接测试、WebSocket/SSH/终端托管后端、独立默认后端语义、网页端多后端并行扇出/协作模板/跨后端 handoff、切换后保留工作区与当前会话（当前整页重载）。
+
+## T023 增量：实时连接测试、预设与发现（2026-12-29）
+
+- 服务端 `backends.rs`：新增 9 个预设（goose、claude-code、codex、gemini、kimi、qwen-code、qoder、codebuddy、antigravity，与 UI `backendPresets.ts` 对齐）+ PATH 探测；`probe_presets()`、`discover()`（返回 `DiscoveredBackend` 形态与 `group` 分类）、`resolve_preset(id)`（缺依赖/未知返回 400）；`test(raw, workspace)` 对已确认指纹的 stdio 后端执行真实 `initialize` 握手（5 秒预算，返回 `live{agentName,agentVersion,protocolVersion,capabilities}`、`reason`、`elapsedMs`），未确认指纹仍只做静态检查。HTTP `test/discover/presets/probe/presets/resolve` 已接通。单测新增 `live_test_reads_agent_info_from_a_confirmed_stdio_backend`。
+- 自动化：WSL `cargo fmt --check`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **28 单元 + 11 集成全过**；Windows `cargo test --offline` 复跑结果见下；UI 本轮未改代码（`npm --prefix ui run build` 仍用上一轮产物）。
+- 实时服务（重启后启动 token `8cb5…`，数据目录保留 `goose-ext`）HTTP 验证：
+  - `GET /api/backends` → `activeId=bundled`，ids `["bundled","goose-ext"]`；
+  - `POST /api/backends/test`（`goose-ext` 带 `trustedHash`）→ `ok=true, confirmed=true, live={agentName:"goose", agentVersion:"1.64.0", protocolVersion:1, capabilities:{…}}, elapsedMs=258, reason=null`；
+  - `POST /api/backends/discover` → 9 项；`claude-code`/`codex` 为 `discovered`（服务器 PATH 上 `node`、`npx` 可用），其余 `not-found`；`presets/probe` → `node/npx` available=true，其余 false；`presets/resolve {"id":"goose"}` → 400 `{"error":"缺少依赖：goose"}`（本机未安装 goose CLI，符合预期）。
+- 浏览器实测（ego，设置 →「后端」→ 点 `goose (外部 stdio)` 的「测试连接」）：显示 **连接正常 · 耗时 258 毫秒 / 智能体：goose 1.64.0 / 协议版本 1**，无错误提示；凭据说明文案已为宿主中性版本。
+- 演示服务最终仍以 `bundled` 为活动后端，`goose-ext` 配置与 0600 凭据文件保留在 `/tmp/siduo-live-data`。
 - T016 宝塔真实环境反代验证仍待做。

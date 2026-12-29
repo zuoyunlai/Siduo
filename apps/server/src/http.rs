@@ -532,7 +532,7 @@ fn dispatch_backends(
             let profile = body
                 .get("profile")
                 .ok_or_else(|| bad("缺少 profile 字段".to_string()))?;
-            Ok(state.backends.test(profile))
+            Ok(state.backends.test(profile, &current_workspace(state)))
         }
         "/api/backends/env/set" => {
             let profile_id = backend_str(body, "profileId").map_err(bad)?;
@@ -570,11 +570,12 @@ fn dispatch_backends(
             let profile_id = backend_str(body, "profileId").map_err(bad)?;
             Ok(Value::Bool(state.backends.token_present(profile_id)))
         }
-        "/api/backends/discover" => Ok(json!([])),
-        "/api/backends/presets/probe" => Ok(json!([])),
-        "/api/backends/presets/resolve" => Err(bad(
-            "服务器模式当前不支持预设解析，请手动填写后端命令".to_string(),
-        )),
+        "/api/backends/discover" => Ok(state.backends.discover()),
+        "/api/backends/presets/probe" => Ok(state.backends.probe_presets()),
+        "/api/backends/presets/resolve" => {
+            let id = backend_str(body, "id").map_err(bad)?;
+            state.backends.resolve_preset(id).map_err(bad)
+        }
         "/api/backends/status" => Ok(state.backends.status_view()),
         _ => Err((404, format!("未知后端接口：{path}"))),
     }

@@ -5,6 +5,7 @@ use sha1::{Digest, Sha1};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
 pub const BUNDLED_ID: &str = "bundled";
@@ -147,6 +148,101 @@ pub struct BackendStore {
     bundled: PathBuf,
     log: Arc<LogSink>,
     inner: Mutex<Inner>,
+}
+
+struct Preset {
+    id: &'static str,
+    label: &'static str,
+    command: &'static str,
+    args: &'static [&'static str],
+    deps: &'static [&'static str],
+}
+
+const PRESETS: [Preset; 9] = [
+    Preset {
+        id: "goose",
+        label: "Goose ACP",
+        command: "goose",
+        args: &["acp"],
+        deps: &["goose"],
+    },
+    Preset {
+        id: "claude-code",
+        label: "Claude Code",
+        command: "npx",
+        args: &["-y", "@agentclientprotocol/claude-agent-acp@0.116.0"],
+        deps: &["node", "npx"],
+    },
+    Preset {
+        id: "codex",
+        label: "Codex",
+        command: "npx",
+        args: &["-y", "@agentclientprotocol/codex-acp@2.13.0"],
+        deps: &["node", "npx"],
+    },
+    Preset {
+        id: "gemini",
+        label: "Gemini CLI",
+        command: "gemini",
+        args: &["--acp"],
+        deps: &["gemini"],
+    },
+    Preset {
+        id: "kimi",
+        label: "Kimi Code CLI",
+        command: "kimi",
+        args: &["acp"],
+        deps: &["kimi"],
+    },
+    Preset {
+        id: "qwen-code",
+        label: "Qwen Code",
+        command: "qwen",
+        args: &["--acp"],
+        deps: &["qwen"],
+    },
+    Preset {
+        id: "qoder",
+        label: "Qoder CLI",
+        command: "qoder",
+        args: &["--acp"],
+        deps: &["qoder"],
+    },
+    Preset {
+        id: "codebuddy",
+        label: "CodeBuddy Code",
+        command: "codebuddy",
+        args: &["--acp"],
+        deps: &["codebuddy"],
+    },
+    Preset {
+        id: "antigravity",
+        label: "Antigravity CLI",
+        command: "agy",
+        args: &["acp"],
+        deps: &["agy"],
+    },
+];
+
+fn find_in_path(program: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let Some(path) = std::env::var_os("PATH") else {
+        return found;
+    };
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(program);
+        if candidate.is_file() {
+            found.push(candidate.to_string_lossy().to_string());
+        }
+        #[cfg(windows)]
+        for ext in ["exe", "cmd", "bat"] {
+            let with_ext = dir.join(format!("{program}.{ext}"));
+            if with_ext.is_file() {
+                found.push(with_ext.to_string_lossy().to_string());
+            }
+        }
+    }
+    found
 }
 
 fn lock_inner<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -433,7 +529,7 @@ impl BackendStore {
         self.set_active(id)
     }
 
-    pub fn test(&self, raw_profile: &Value) -> Value {
+    pub fn test(&self, raw_profile: &Value, workspace: &Path) -> Value {
         let parsed: Result<BackendProfile, _> = serde_json::from_value(raw_profile.clone());
         match parsed {
             Err(error) => json!({
@@ -454,17 +550,164 @@ impl BackendStore {
                     BackendTransport::Stdio { command, .. } => Some(command.clone()),
                     _ => None,
                 };
-                json!({
-                    "ok": problems.is_empty(),
-                    "problems": problems,
-                    "resolved": resolved,
-                    "hash": hash,
-                    "confirmed": confirmed,
-                    "live": null,
-                    "reason": "服务器模式当前仅执行静态检查",
-                })
+                if !problems.is_empty() {
+                    return json!({
+                        "ok": false,
+                        "problems": problems,
+                        "resolved": resolved,
+                        "hash": hash,
+                        "confirmed": confirmed,
+                    });
+                }
+                if !confirmed {
+                    return json!({
+                        "ok": true,
+                        "problems": problems,
+                        "resolved": resolved,
+                        "hash": hash,
+                        "confirmed": false,
+                        "reason": "仅执行静态检查（未确认指纹）",
+                    });
+                }
+                let stdio = matches!(profile.transport, BackendTransport::Stdio { .. });
+                if !stdio {
+                    return json!({
+                        "ok": true,
+                        "problems": problems,
+                        "resolved": resolved,
+                        "hash": hash,
+                        "confirmed": true,
+                    });
+                }
+                match self.launch_for_profile(&profile, workspace) {
+                    Err(error) => json!({
+                        "ok": false,
+                        "problems": [error],
+                        "resolved": resolved,
+                        "hash": hash,
+                        "confirmed": true,
+                    }),
+                    Ok(launch) => {
+                        let (live, reason, elapsed_ms) = probe_live(&launch);
+                        let ok = live.is_some();
+                        json!({
+                            "ok": ok,
+                            "problems": problems,
+                            "resolved": resolved,
+                            "hash": hash,
+                            "confirmed": true,
+                            "live": live,
+                            "reason": reason,
+                            "elapsedMs": elapsed_ms,
+                        })
+                    }
+                }
             }
         }
+    }
+
+    pub fn probe_presets(&self) -> Value {
+        let mut tokens: Vec<&str> = Vec::new();
+        for preset in &PRESETS {
+            for dep in preset.deps {
+                if !tokens.contains(dep) {
+                    tokens.push(dep);
+                }
+            }
+        }
+        Value::Array(
+            tokens
+                .into_iter()
+                .map(|token| {
+                    let resolved = find_in_path(token);
+                    json!({
+                        "token": token,
+                        "available": !resolved.is_empty(),
+                        "resolved": resolved,
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    pub fn discover(&self) -> Value {
+        let inner = lock_inner(&self.inner);
+        Value::Array(
+            PRESETS
+                .iter()
+                .map(|preset| {
+                    let deps: Vec<Value> = preset
+                        .deps
+                        .iter()
+                        .map(|token| {
+                            let resolved = find_in_path(token);
+                            json!({
+                                "token": token,
+                                "available": !resolved.is_empty(),
+                                "resolved": resolved,
+                            })
+                        })
+                        .collect();
+                    let available = deps.iter().all(|dep| dep["available"] == json!(true));
+                    let any = deps.iter().any(|dep| dep["available"] == json!(true));
+                    let configured = inner
+                        .file
+                        .profiles
+                        .iter()
+                        .any(|profile| profile.preset.as_deref() == Some(preset.id));
+                    let group = if configured {
+                        "configured"
+                    } else if available {
+                        "discovered"
+                    } else if any {
+                        "needs-dependency"
+                    } else {
+                        "not-found"
+                    };
+                    let resolved = if available {
+                        find_in_path(preset.command).into_iter().next()
+                    } else {
+                        None
+                    };
+                    json!({
+                        "presetId": preset.id,
+                        "label": preset.label,
+                        "command": preset.command,
+                        "args": preset.args,
+                        "available": available,
+                        "group": group,
+                        "resolved": resolved,
+                        "dependencies": deps,
+                        "minVersion": null,
+                        "surface": "structured",
+                        "authHint": null,
+                        "sourceUrl": null,
+                        "verified": {"status": "unverified"},
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    pub fn resolve_preset(&self, id: &str) -> Result<Value, String> {
+        let preset = PRESETS
+            .iter()
+            .find(|preset| preset.id == id)
+            .ok_or_else(|| format!("未知预设：{id}"))?;
+        let missing: Vec<&str> = preset
+            .deps
+            .iter()
+            .filter(|token| find_in_path(token).is_empty())
+            .copied()
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!("缺少依赖：{}", missing.join("、")));
+        }
+        let command = find_in_path(preset.command)
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("未找到命令：{}", preset.command))?;
+        Ok(json!({"command": command, "args": preset.args}))
     }
 
     pub fn set_env(&self, profile_id: &str, name: &str, value: &str) -> Result<(), String> {
@@ -589,12 +832,14 @@ impl BackendStore {
         requested: Option<&str>,
         workspace: &Path,
     ) -> Result<BackendLaunch, String> {
-        let inner = lock_inner(&self.inner);
-        let id = requested
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-            .unwrap_or_else(|| inner.file.active_id.clone());
+        let id = {
+            let inner = lock_inner(&self.inner);
+            requested
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| inner.file.active_id.clone())
+        };
         if id == BUNDLED_ID {
             return Ok(BackendLaunch {
                 id,
@@ -605,12 +850,25 @@ impl BackendStore {
                 envs: Vec::new(),
             });
         }
-        let profile = inner
-            .file
-            .profiles
-            .iter()
-            .find(|profile| profile.id == id)
-            .ok_or_else(|| format!("后端不存在：{id}"))?;
+        let profile = {
+            let inner = lock_inner(&self.inner);
+            inner
+                .file
+                .profiles
+                .iter()
+                .find(|profile| profile.id == id)
+                .cloned()
+                .ok_or_else(|| format!("后端不存在：{id}"))?
+        };
+        self.launch_for_profile(&profile, workspace)
+    }
+
+    fn launch_for_profile(
+        &self,
+        profile: &BackendProfile,
+        workspace: &Path,
+    ) -> Result<BackendLaunch, String> {
+        let inner = lock_inner(&self.inner);
         match &profile.transport {
             BackendTransport::Stdio {
                 command,
@@ -662,6 +920,124 @@ impl BackendStore {
             }
             _ => Err("服务器模式当前仅支持内置 goose 与外部 stdio ACP 后端".to_string()),
         }
+    }
+}
+
+/// Spawns the backend once, sends a single ACP `initialize` request and waits
+/// for its reply (5 s budget). The child is always killed before returning.
+fn probe_live(launch: &BackendLaunch) -> (Option<Value>, Option<String>, u64) {
+    use std::io::{BufRead, BufReader, Write};
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut command = Command::new(&launch.program);
+    command
+        .args(&launch.args)
+        .current_dir(&launch.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    if launch.env_clear {
+        command.env_clear();
+    }
+    for (name, value) in &launch.envs {
+        command.env(name, value);
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return (
+                None,
+                Some(format!("无法启动后端：{error}")),
+                start.elapsed().as_millis() as u64,
+            );
+        }
+    };
+    let initialize = json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {
+                "fs": {"readTextFile": false, "writeTextFile": false},
+                "terminal": false,
+                "elicitation": {"form": {}},
+            },
+            "clientInfo": {"name": "Siduo-serve", "version": env!("CARGO_PKG_VERSION")},
+        },
+    })
+    .to_string()
+        + "\n";
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(initialize.as_bytes());
+        let _ = stdin.flush();
+    }
+    let stdout = child.stdout.take();
+    let (tx, rx) = mpsc::channel::<String>();
+    let _reader = std::thread::spawn(move || {
+        if let Some(stdout) = stdout {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let budget = Duration::from_secs(5);
+    let mut result: Option<Value> = None;
+    let mut reason: Option<String> = None;
+    loop {
+        let remaining = budget
+            .checked_sub(start.elapsed())
+            .unwrap_or(Duration::ZERO);
+        match rx.recv_timeout(remaining) {
+            Ok(line) => {
+                let Ok(message) = serde_json::from_str::<Value>(&line) else {
+                    continue;
+                };
+                if message.get("id") != Some(&json!(1)) {
+                    continue;
+                }
+                if let Some(value) = message.get("result") {
+                    result = Some(value.clone());
+                } else if let Some(error) = message.get("error") {
+                    reason = Some(format!(
+                        "initialize 失败：{}",
+                        error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                    ));
+                }
+                break;
+            }
+            Err(_) => {
+                reason = Some("ACP initialize 探测超时或后端提前退出".to_string());
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    match result {
+        Some(res) => {
+            let info = res.get("agentInfo");
+            let live = json!({
+                "agentName": info.and_then(|value| value.get("name")).cloned().unwrap_or(Value::Null),
+                "agentVersion": info.and_then(|value| value.get("version")).cloned().unwrap_or(Value::Null),
+                "protocolVersion": res.get("protocolVersion").cloned().unwrap_or(Value::Null),
+                "capabilities": res.get("agentCapabilities").cloned().unwrap_or(Value::Null),
+            });
+            (Some(live), None, elapsed_ms)
+        }
+        None => (
+            None,
+            reason.or_else(|| Some("后端未返回 initialize 响应".to_string())),
+            elapsed_ms,
+        ),
     }
 }
 
@@ -782,12 +1158,42 @@ mod tests {
     #[test]
     fn test_view_is_static_and_hashes_the_profile() {
         let (store, dir) = store("test");
-        let view = store.test(&stdio_profile());
+        let view = store.test(&stdio_profile(), &dir);
         assert_eq!(view["ok"], true);
         assert_eq!(view["confirmed"], false);
         assert_eq!(view["hash"].as_str().map(str::len), Some(40));
-        let bad = store.test(&json!({"id":"x","name":"X","transport":{"kind":"bundled"}}));
+        let bad = store.test(
+            &json!({"id":"x","name":"X","transport":{"kind":"bundled"}}),
+            &dir,
+        );
         assert_eq!(bad["ok"], false);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn live_test_reads_agent_info_from_a_confirmed_stdio_backend() {
+        use std::os::unix::fs::PermissionsExt;
+        let (store, dir) = store("live");
+        let script = dir.join("fake-acp.sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nwhile IFS= read -r line; do\n  printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"name\":\"fake-agent\",\"version\":\"1.2\"},\"agentCapabilities\":{}}}'\ndone\n",
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut profile = stdio_profile();
+        profile["transport"]["command"] = json!(script.to_string_lossy());
+        let static_view = store.test(&profile, &dir);
+        let hash = static_view["hash"].as_str().unwrap().to_string();
+        profile["trustedHash"] = json!(hash);
+        let view = store.test(&profile, &dir);
+        assert_eq!(view["ok"], true, "view={view}");
+        assert_eq!(view["confirmed"], true);
+        assert_eq!(view["live"]["agentName"], "fake-agent");
+        assert_eq!(view["live"]["agentVersion"], "1.2");
+        assert_eq!(view["live"]["protocolVersion"], 1);
+        assert!(view["elapsedMs"].is_number());
         let _ = fs::remove_dir_all(&dir);
     }
 }
