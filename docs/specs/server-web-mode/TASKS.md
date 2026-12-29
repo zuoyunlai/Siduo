@@ -49,3 +49,7 @@
 - [ ] T026 [FR-010] **M4** 快照回滚、预览、符号索引/LSP：宿主命令抽取到共享 crate 或服务器等价实现，并在 `capabilities` 中声明
 - [ ] T027 [FR-010] **M5** 终端（Unix PTY）、技能/配方/MCP 管理、计划任务：补齐非 Windows 实现并开放对应设置分区与入口
 - [ ] T028 [FR-010] [NFR-001] **M6** 事件推送（任务进度/审批/终端输出 WS 事件流）、保护层对等（Linux patched sidecar 或桥层策略）与「桌面能力 ↔ 网页路由/测试」对等门禁
+
+### M3 Git 只读面板（已完成 2026-12-29）
+
+- [x] T029 [FR-022] 服务端 `apps/server/src/git.rs` 与 `/api/git/{status,log,diff}`（Bearer 鉴权、仅当前工作区、相对路径校验、500 文件/1 MiB 上限）；`capabilities.git=true`；前端新增 `gitAdmin.ts` 并把 `GitPanel.tsx` 分成桌面 invoke / 浏览器 HTTP，能力键 `git` 同步到 policy/runtimeConfig/ServerSettings；补 Rust 单测与 `gitAdmin.remote.test.ts`

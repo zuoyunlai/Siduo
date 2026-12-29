@@ -106,6 +106,14 @@
 - **T023 增量 2（2026-12-29，ws:// WebSocket 外部后端）**：`ws.rs` 把 `read_frame` 抽成带 `require_mask` 的内部实现，新增 `read_server_frame`（上游服务端帧可无掩码/带掩码）与 `write_masked_frame`（OsRng 生成 4 字节掩码，客户端帧）；`backends.rs`：`BackendTransport::WebSocket` 保存时校验 `ws://`/`wss://` URL 与 `tokenRef`，`select`/`launch` 只接受 `ws://`（`wss://` 返回「当前无 TLS 客户端」错误），`BackendLaunch` 增加 `websocket: Option<(url, token)>`（token 取自 `backend-secrets.json` 的 `token` 映射）；`bridge::run_acp_websocket(browser, url, token, log)` 手工完成上游握手（16 字节随机 Key、`Sec-WebSocket-Accept` 校验、可选 `Authorization: Bearer <token>`），两条线程分别转发 browser→upstream（掩码文本帧/关闭/ping→pong）与 upstream→browser（文本/分片重组/关闭/心跳），任一端关闭即 shutdown 另一端并 join；`http.rs` 的 `/acp` 在 `launch.websocket` 存在时走该桥。已知：无 TLS（`wss://` 不可用）、未做上游握手的代理环境变量支持、未新增上游 WS 集成测试（已用临时 Node `ws` 假上游做端到端手工验证：`initialize` 应答 `tag:"upstream-ws"`）。
 - **已知限制/后续（T023 保持未完成）**：`wss://` 上游（需 TLS 客户端）、SSH/终端托管后端未支持；服务器端 `select` 与 `set-default` 都写 `activeId`，无独立默认后端；网页端多后端并行扇出/协作模板/跨后端 handoff 未放开；切换后端采用整页重载（会回到初始工作区并清空当前会话视图）；外部后端不继承内置 goose 的工作区信任/命令策略/脱敏补丁（`siduo-serve` 已继承服务器环境变量用于 bundled）；发现向导只按 PATH 探测依赖、无版本门槛校验与认证提示。
 
+### 5.5 M3 第二切片：只读 Git 面板（FR-022，2026-12-29 已实现）
+
+- **服务端 `git.rs`（新增）**：`status(workspace)` 以 `git -C <ws> rev-parse --abbrev-ref HEAD` 取分支（失败为空串），`git status --porcelain=v1 -z` 解析为 `{branch, files[{path,indexStatus,worktreeStatus,untracked,conflicted}], truncated}`（最多 500 个文件，输出上限 8 MiB）；`log(workspace, limit)` 用 `git log --no-show-signature --max-count N --pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar --`（N 默认 30、clamp 1–100）解析为提交数组；`diff(workspace, path, staged)` 校验相对路径（拒绝空、`/` 开头、`-`、`..`/根/前缀组件），执行 `git diff --no-ext-diff --no-textconv --unified=3 [--cached] -- <path>`，超过 1 MiB 截断并附 `… diff truncated at 1048576 bytes`。所有 git 命令带 `GIT_TERMINAL_PROMPT=0`，cwd 由 `-C` 指定；当前实现未加桌面端的 30 秒读超时（切片限制）。
+- **HTTP `http.rs`**：`POST /api/git/status`、`/api/git/log`、`/api/git/diff`（Bearer 鉴权；未鉴权 401；仅作用于 `current_workspace(state)`，不接受客户端传 workspace）；`capabilities` 增补 `git: true`（`workspaceFiles`/`fileSearch` 仍 false）。
+- **前端**：新增 `ui/src/gitAdmin.ts`（`gitStatus/gitLog/gitDiff` 按 `isTauri()` 分派 `invoke` 或 `/api/git/*`，导出 `GitStatus/GitFileStatus/GitCommit` 类型）；`GitPanel.tsx` 改用这三个函数，能力门从 `desktop` 改为 `getPlatformCapabilities().git`（无能力时仍显示原「Git 面板仅在桌面端可用」提示），其余分组/diff 渲染不变；`platform/policy.ts`/`runtimeConfig.ts` 增 `git` 能力键；`ServerSettings` 能力清单显示「Git 面板」；i18n 新增「Git 面板」英文。网页端分支探测（App 的 `workspace_git_branch` 徽标）仍只在桌面执行，GitPanel 自身显示分支。
+- **测试**：`git.rs` 2 个单元测试（临时 git 仓库验证 status/log/diff 与非法路径拒绝；无 git 时跳过）；前端 `gitAdmin.remote.test.ts`（2 用例）。现有 GitPanel/RightDock 测试保持通过。
+- **限制/后续**：只读（无 stage/commit/checkout/分支切换）；仅当前工作区；无桌面端 30 秒超时与 64 KiB stderr 上限细节；文件树/读写/搜索仍待 M3 后续切片。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

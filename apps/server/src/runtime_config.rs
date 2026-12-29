@@ -201,6 +201,7 @@ pub fn capabilities() -> Value {
         "settings": true,
         "backends": true,
         "workspaceCreate": true,
+        "git": true,
         "workspaceFiles": false,
         "fileSearch": false,
         "notifications": false,

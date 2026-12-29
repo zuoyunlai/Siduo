@@ -16,6 +16,7 @@ const CAPABILITY_KEYS: Array<keyof PlatformCapabilities> = [
   "desktop",
   "settings",
   "backends",
+  "git",
   "workspaceCreate",
   "workspaceFiles",
   "fileSearch",

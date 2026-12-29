@@ -1,32 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { GitBranch, RefreshCw } from "lucide-react";
 import { REMOTE_UNAVAILABLE_TEXT, useT } from "../i18n";
 import { getPlatformCapabilities } from "../platform/policy";
 import { logError } from "../log";
 import { useAppStore } from "../state/store";
-
-interface GitFileStatus {
-  path: string;
-  indexStatus: string;
-  worktreeStatus: string;
-  untracked: boolean;
-  conflicted: boolean;
-}
-
-interface GitStatus {
-  branch: string;
-  files: GitFileStatus[];
-  truncated: boolean;
-}
-
-interface GitCommit {
-  hash: string;
-  shortHash: string;
-  subject: string;
-  author: string;
-  date: string;
-}
+import {
+  gitDiff,
+  gitLog,
+  gitStatus,
+  type GitCommit,
+  type GitStatus,
+} from "../gitAdmin";
 
 export function GitPanel({ workspace }: { workspace: string }) {
   const t = useT();
@@ -41,7 +25,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
-    if (!workspace || !getPlatformCapabilities().desktop) return;
+    if (!workspace || !getPlatformCapabilities().git) return;
     // The panel renders an empty state under a remote scope, but this effect-based
     // fetch is not gated by it, so a remount (or any caller that mounts the panel
     // outside the dock) still fired two commands the Rust side refuses (F-15).
@@ -50,8 +34,8 @@ export function GitPanel({ workspace }: { workspace: string }) {
     setError(null);
     try {
       const [nextStatus, nextLog] = await Promise.all([
-        invoke<GitStatus>("workspace_git_status", { workspace }),
-        invoke<GitCommit[]>("workspace_git_log", { workspace, limit: 30 }),
+        gitStatus(workspace),
+        gitLog(workspace, 30),
       ]);
       setStatus(nextStatus);
       setLog(nextLog);
@@ -75,11 +59,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
     setStaged(isStaged);
     setDiff(null);
     try {
-      const output = await invoke<string>("workspace_git_diff", {
-        workspace,
-        path,
-        staged: isStaged,
-      });
+      const output = await gitDiff(workspace, path, isStaged);
       setDiff(output);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
@@ -119,7 +99,7 @@ export function GitPanel({ workspace }: { workspace: string }) {
     },
   ].filter((group) => group.items.length > 0);
 
-  if (!getPlatformCapabilities().desktop) {
+  if (!getPlatformCapabilities().git) {
     return (
       <div className="flex min-h-0 flex-1 items-center justify-center p-6">
         <p role="status" className="text-sm text-muted-foreground">

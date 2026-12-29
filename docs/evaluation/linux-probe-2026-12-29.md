@@ -359,4 +359,21 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 代码：`ws.rs` 新增无掩码服务端帧读取 `read_server_frame` 与客户端掩码帧写出 `write_masked_frame`；`bridge.rs` 新增 `run_acp_websocket`（上游握手、`Sec-WebSocket-Accept` 校验、双向帧转发与 ping/pong/close/分片、任一端关闭即清理）；`backends.rs` 的 `WebSocket` transport 可保存并选择 `ws://`（`wss://` 可保存但选择/启动报「当前无 TLS 客户端」），`BackendLaunch.websocket` 携带 URL 与 `backend-secrets.json` 中的 token，握手时以 `Authorization: Bearer` 发送；`http.rs` 的 `/acp` 按 `launch.websocket` 走该桥。
 - 验证：WSL `cargo fmt -- --check`、`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **28 单元 + 11 集成全过**；Windows `cargo test --offline` → 26 单元 + 8 集成全过；release 构建成功。端到端手工验证（WSL，临时 Node `ws` 假上游监听 127.0.0.1:8799）：`save ws-demo (ws://127.0.0.1:8799/acp)` → `select ws-demo` → 浏览器侧 WS 连 `/acp` 发 `initialize` → 收到 `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"ws-upstream"},"tag":"upstream-ws"}}` → 切回 `bundled` 并删除 `ws-demo`，均为 200。上游为明文 `ws://`，未做 `wss://`（无 TLS 客户端）与上游 WS 集成测试（只有手工验证记录）。
 - 演示服务重启后的启动 token 为 `4af4…`；`/tmp/siduo-live-data` 中的 `goose-ext` 保留，活动后端 `bundled`。
+
+## M3 第二切片：网页端只读 Git 面板（2026-12-29）
+
+规格见 `PRODUCT.md` FR-022 / AC-025 / SC-009；实现见 `TECH.md` §5.5。
+
+- 服务端 `apps/server/src/git.rs`（新增）：`status`（`rev-parse --abbrev-ref HEAD` + `status --porcelain=v1 -z`，解析 `branch/files[{path,indexStatus,worktreeStatus,untracked,conflicted}]/truncated`，最多 500 文件）、`log`（`--no-show-signature --max-count N --pretty=format:%H%x1f%h%x1f%s%x1f%an%x1f%ar --`，limit 默认 30、范围 1–100）、`diff`（相对路径校验，`--no-ext-diff --no-textconv --unified=3 [--cached] -- <path>`，1 MiB 截断）；git 命令带 `GIT_TERMINAL_PROMPT=0`，cwd 用 `-C` 指定。2 个单元测试（临时 git 仓库；无 git 时跳过）。
+- 服务端 `http.rs`：`POST /api/git/{status,log,diff}`，先读体再鉴权（401），只作用于 `current_workspace(state)`；`capabilities` 增补 `git: true`；`main.rs` 注册 `mod git`。
+- 前端：新增 `ui/src/gitAdmin.ts`（类型与 `gitStatus/gitLog/gitDiff`，按宿主走 invoke 或 `/api/git/*`）；`GitPanel.tsx` 改用这些函数，能力门由 `desktop` 改为 `git`（无能力时提示不变）；`policy.ts`/`runtimeConfig.ts` 增加 `git` 能力键；`ServerSettings` 能力清单显示「Git 面板」（对应 i18n 英文条目已随并发提交 dcf9fa9a 进入 HEAD）；新增 `gitAdmin.remote.test.ts`。
+- 自动化：WSL `cargo fmt --check`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **30 单元 + 11 集成全过**；Windows `cargo test --offline` → 28 单元 + 8 集成全过；UI 全量 → **295 文件通过 / 1 skipped，2465 用例通过 / 3 skipped**；`npm --prefix ui run build` 成功；`check-specs` 0 findings。
+- HTTP 实测（WSL 实时服务，重启后的启动 token `3e9e…`；在 `--workspace /home/zuoyunlai/goose-spike/workspace` 里 `git init` 并提交 `git-demo.txt` 后追加 `world` 行）：
+  - `/config.json` → `capabilities.git=true`；
+  - `POST /api/git/status`（Bearer）→ `branch=master`，`files=[{path:"git-demo.txt", indexStatus:" ", worktreeStatus:"M", untracked:false, conflicted:false}]`；
+  - `POST /api/git/log {"limit":5}` → 首条 `{shortHash:"d83876b", subject:"初始化演示文件", author:"Demo", …}`；
+  - `POST /api/git/diff {"path":"git-demo.txt","staged":false}` → 200 且含 `+world`；
+  - `POST /api/git/diff {"path":"../x"}` → 400 `无效的文件路径`；未鉴权 `/api/git/status` → 401。
+- 浏览器实测（ego，打开新链接并点右栏「Git」页签）：显示 `master`、`1 个变更`、`未暂存 (1)`、`M git-demo.txt`、`最近提交 d83876b 初始化演示文件`，无「仅在桌面端可用」提示；点击 `git-demo.txt` 后显示 `diff --git … @@ -1 +1,2 @@ hello +world`。
+- 说明：演示 workspace 新增了 `.git`（本地演示用，不入仓库）；Git 面板为只读；App 的分支徽标探测仍仅桌面执行。
 - T016 宝塔真实环境反代验证仍待做。

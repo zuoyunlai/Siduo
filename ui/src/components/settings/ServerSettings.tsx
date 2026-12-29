@@ -9,6 +9,7 @@ import { parseRuntimeConfig, type RuntimeConfig } from "../../runtimeConfig";
 const CAPABILITY_LABELS: Array<[keyof PlatformCapabilities, string]> = [
   ["settings", "服务器设置"],
   ["backends", "多后端"],
+  ["git", "Git 面板"],
   ["workspaceCreate", "新建工作区"],
   ["workspaceFiles", "工作区文件"],
   ["fileSearch", "文件搜索"],

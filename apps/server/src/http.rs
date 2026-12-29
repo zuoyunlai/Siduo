@@ -244,6 +244,7 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
         ("POST", p) if p.starts_with("/api/backends/") => {
             handle_backends(&mut stream, &request, &state, p)
         }
+        ("POST", p) if p.starts_with("/api/git/") => handle_git(&mut stream, &request, &state, p),
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -494,6 +495,70 @@ fn handle_static(
         &served.body,
         head_only,
     );
+}
+
+fn handle_git(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state
+            .log
+            .warn("git", "rejected git request without a valid client token");
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).to_string();
+    let body: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    let workspace = current_workspace(state);
+    let result = match path {
+        "/api/git/status" => crate::git::status(&workspace),
+        "/api/git/log" => crate::git::log(&workspace, body.get("limit").and_then(Value::as_u64)),
+        "/api/git/diff" => {
+            let path = match body.get("path").and_then(Value::as_str) {
+                Some(path) => path,
+                None => {
+                    respond_json(stream, 400, &json!({"error": "缺少 path 字段"}));
+                    return;
+                }
+            };
+            let staged = body.get("staged").and_then(Value::as_bool).unwrap_or(false);
+            crate::git::diff(&workspace, path, staged)
+        }
+        _ => Err(format!("未知 Git 接口：{path}")),
+    };
+    match result {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err(error) => {
+            state
+                .log
+                .warn("git", &format!("git request failed: {error}"));
+            respond_json(stream, 400, &json!({"error": error}));
+        }
+    }
 }
 
 fn backend_str<'a>(body: &'a Value, key: &str) -> Result<&'a str, String> {
