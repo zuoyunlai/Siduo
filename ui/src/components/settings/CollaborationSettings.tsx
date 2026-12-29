@@ -4,7 +4,7 @@ import { useT } from "../../i18n";
 import { useFeature } from "../../features";
 import { useAppStore } from "../../state/store";
 import {
-  ROLE_LABEL_KEYS,
+  roleLabel,
   deleteCustomTemplate,
   loadCollaborationRuns,
   loadTemplates,
@@ -168,7 +168,7 @@ export function CollaborationSettings() {
                     className="flex flex-wrap items-center gap-2"
                   >
                     <span className="w-16 text-muted-foreground">
-                      {t(ROLE_LABEL_KEYS[stage.role])}
+                {roleLabel(stage.role)}
                     </span>
                     <span className="font-mono text-[11px]">
                       {stage.backendId}

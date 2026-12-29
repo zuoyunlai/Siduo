@@ -13,7 +13,7 @@ import {
 } from "../backendProfiles";
 import { useAppStore } from "../state/store";
 import {
-  ROLE_LABEL_KEYS,
+  roleLabel,
   loadTemplates,
   deleteCustomTemplate,
   saveCustomTemplate,
@@ -288,10 +288,10 @@ export function CollaborationDialog({
                 className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2"
               >
                 <span className="w-10 text-xs font-medium">
-                  {t(ROLE_LABEL_KEYS[stage.role])}
+                  {roleLabel(stage.role)}
                 </span>
                 <select
-                  aria-label={`${t(ROLE_LABEL_KEYS[stage.role])} ${t("后端")}`}
+                  aria-label={`${roleLabel(stage.role)} ${t("后端")}`}
                   value={backendIds[index] ?? ""}
                   onChange={(event) =>
                     setBackendIds((current) =>
@@ -310,7 +310,7 @@ export function CollaborationDialog({
                   ))}
                 </select>
                 <input
-                  aria-label={`${t(ROLE_LABEL_KEYS[stage.role])} ${t("模型（可选）")}`}
+                  aria-label={`${roleLabel(stage.role)} ${t("模型（可选）")}`}
                   value={models[index] ?? ""}
                   onChange={(event) =>
                     setModels((current) =>

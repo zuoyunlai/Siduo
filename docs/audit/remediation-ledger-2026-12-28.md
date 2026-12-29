@@ -668,3 +668,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 216 次均在 206 条基线内）；相关 UI 6 文件 266 tests passed；首轮 presubmit 发现缺 2 个 EN 条目后补齐并复跑通过。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 206 指纹 / 216 次按设计保留。
 - **git 状态**：批次 29 改动（9 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+
+### 批次 30（i18n 非 sink 基线再清偿 5 项，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 29 后余 206 指纹 / 216 次） | P2 | 再清偿 5 项（余 201 指纹 / 211 次） | `ui/src/collaboration.ts`：`ROLE_LABEL_KEYS` 表改为 `roleLabel()` 函数内 `translate()`（计划/执行/审查 3 项），`CollaborationDialog.tsx`、`CollaborationSettings.tsx` 与 `ui/src/state/store.ts`（导入及两处使用）改调该函数；`ui/src/app/useAppEffects.ts` 与 `ui/src/state/store.ts` 把模板表达式内的 `t()/translate()` 提到模板外（修复扫描器将表达式内中文误计入模板的两处命中，共 2 项）。`scripts/i18n-visible-baseline.json` 由 206 指纹 / 216 次降为 201 指纹 / 211 次（−5，只减不增）。zh-only 表、模型提示、中文键表与错误文本匹配保持不动 |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 201 指纹 / 211 次、非 sink 211 次；`backend-contract/TECH.md` 批次 30 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交的 Linux 移植改动；在隔离临时 worktree（`07e45af7` + 本批 8 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（25.6s）、patch compat 42/42 ok；其余 Node 门禁全过。首轮 presubmit 发现 `store.ts` 仍导入 `ROLE_LABEL_KEYS`（tsc 报错），改为 `roleLabel()` 后复跑通过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 211 次均在 201 条基线内）；相关 UI 5 文件 142 tests passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 201 指纹 / 211 次按设计保留（中文键表、zh-only 表、模型提示、错误文本匹配、受结构测试约束的标签表）。
+- **git 状态**：批次 30 改动（8 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

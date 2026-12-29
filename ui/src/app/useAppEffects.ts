@@ -119,9 +119,10 @@ export function useAttentionNotifications(attention: AttentionItem[]): void {
       notifiedAttention.current.add(item.id);
       if (focused) continue;
       const title = item.title || t(attentionTitleKey(item.kind));
+      const approvalLabel = t("需要审批");
       const body =
         item.kind === "permission"
-          ? `${t("需要审批")}：${title}`
+          ? `${approvalLabel}：${title}`
           : item.kind === "error"
             ? t("会话出错，请查看窗口")
             : t("回复已完成");

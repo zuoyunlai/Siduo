@@ -1,5 +1,6 @@
 import { createVersionedStorage } from "./settings/schema";
 import { isTrustedBackend, type BackendProfile } from "./backendProfiles";
+import { translate } from "./i18n";
 
 export type CollaborationRole = "plan" | "execute" | "review";
 export type CollaborationIsolation = "worktree" | "shared";
@@ -127,11 +128,16 @@ export const ROLE_PROMPTS: Record<CollaborationRole, string> = {
     "你是协作流程中的审查阶段。请对照任务与上一阶段的执行结果进行审查，指出问题、风险与建议；只审查，不要修改文件。\n\n任务：\n{task}\n\n{previous}",
 };
 
-export const ROLE_LABEL_KEYS: Record<CollaborationRole, string> = {
-  plan: "计划",
-  execute: "执行",
-  review: "审查",
-};
+export function roleLabel(role: CollaborationRole): string {
+  switch (role) {
+    case "plan":
+      return translate("计划");
+    case "execute":
+      return translate("执行");
+    case "review":
+      return translate("审查");
+  }
+}
 
 export function truncateForHandoff(
   text: string,

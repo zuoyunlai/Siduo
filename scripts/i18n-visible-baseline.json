@@ -34,10 +34,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/app/useAppEffects.ts|ts-literal|${}：${}",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端的{label}不能以 - 开头",
       "count": 1
     },
@@ -382,18 +378,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/collaboration.ts|ts-literal|审查",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/collaboration.ts|ts-literal|执行",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/collaboration.ts|ts-literal|计划",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/collaboration.ts|ts-literal|计划 → 执行 → 审查",
       "count": 1
     },
@@ -715,10 +699,6 @@
     },
     {
       "fingerprint": "ui/src/specs.ts|ts-literal|验收标准",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/store.ts|ts-literal|${} · ${}",
       "count": 1
     },
     {

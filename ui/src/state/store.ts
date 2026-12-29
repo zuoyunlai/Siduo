@@ -134,7 +134,7 @@ import {
 } from "../providers";
 import { saveBackendModels } from "../backendModels";
 import {
-  ROLE_LABEL_KEYS,
+  roleLabel,
   artifactsForStage,
   buildStagePrompt,
   buildStageArtifact,
@@ -2208,7 +2208,7 @@ function createState(
               : translate("SSH 远程");
       throw new Error(
         translate("阶段 {role} 的后端 {backend} 不可用：{reason}", {
-          role: translate(ROLE_LABEL_KEYS[issue.role]),
+          role: roleLabel(issue.role),
           backend: issue.backendId || translate("(未选择)"),
           reason,
         }),
@@ -2418,7 +2418,7 @@ function createState(
               workspace: stageWorkspace,
               workspaceScope: workspaceScopeForBackend(stageBackend),
               hostId: hostIdForBackend(stageBackend),
-              title: `${translate(input.template.name)} · ${translate(ROLE_LABEL_KEYS[stage.role])}`.slice(
+              title: `${translate(input.template.name)} · ${roleLabel(stage.role)}`.slice(
                 0,
                 200,
               ),
@@ -4860,7 +4860,8 @@ export function nextBranchName(
   sourceId: string,
   forkedId: string,
 ): string {
-  const prefix = `${sourceTitle} · ${translate("分支")} `;
+  const branchLabel = translate("分支");
+  const prefix = `${sourceTitle} · ${branchLabel} `;
   const used = new Set(
     sessions
       .filter(
