@@ -470,3 +470,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - HTTP（启动 token `7cf5…`）：`/api/logs/list` 200 `[{day:20816,name:"siduo-serve.log",size:57469}]`；`/api/logs/read` 200（310 字符尾部，含 `[INFO] [pair] issued a client token`）；未鉴权 401；`../etc/passwd.log` 400「无效的日志文件名」。
   - 浏览器（ego）：设置导航 18 项：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、技能、扩展、配方、工作流、集合包、应用、日志、诊断、本地指标；不显示 定时计划。逐个打开 技能（错误消失，只剩正文里正常的「不支持」字样）、配方（还没有配方）、扩展（默认扩展 4 个）、应用（clock 可预览/导出）、集合包（导出/导入，无 catalog 块）、日志（siduo-serve.log 56.5 KB 与内容）、诊断（「生成摘要」成功：`模型：openai / deepseek-flash linux · x86_64 · 扩展：tom, summon, Extension Manager, developer · CLI 0 · LLM 0 错误 没有错误`）均正常。
 - 仍未开放（14）：模型、工作区信任、定时计划、子代理、Agent、提示词、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对、关于——依赖桌面宿主命令/凭据存储/SSH/updater 或服务端尚未实现对应路由；团队资产模块桌面实现约 900 行，本轮未移植。
+## 设置对等第三切片：提示词与关于（2026-12-29）
+
+对应 `PRODUCT.md` FR-031 / AC-034；实现见 `TECH.md` §5.13。
+
+- 服务端新增 `apps/server/src/prompts.rs`：10 个内置提示词通过 `include_str!` 复用桌面 `apps/desktop/src-tauri/prompts/*.md`；覆盖目录为 `$XDG_CONFIG_HOME/goose/prompts` 或 `$HOME/.config/goose/prompts`（goose `Paths::config_dir()/prompts` 约定）；`list/save/reset`（名称白名单、≤1 MiB、幂等 reset）。`http.rs` 新增鉴权路由 `/api/prompts/{list,save,reset}`；`main.rs` 加 `mod prompts;`。
+- 前端新增 `ui/src/promptAdmin.ts`，`PromptSettings` 按宿主分流并去掉「浏览器模式无法编辑提示词」限制；关于页在网页端从 `/config.json` 读服务端版本、隐藏桌面专属路径诊断块；白名单追加 `prompts`、`about`，网页端设置共 20 个分区。
+- 验证：
+  - WSL `cargo fmt` / `clippy --all-targets -- -D warnings` exit 0；`cargo test` **40 单元 + 11 集成全过**；release 构建成功。
+  - UI 相关（SettingsDialog.server、SettingsDialog、PromptSettings、i18n）42 用例通过；`npm --prefix ui run build` 成功。
+  - HTTP（启动 token `3b44…`）：`/api/prompts/list` 未鉴权 401；带 token 200 返回 10 个模板；`evil.md` 400「不支持的提示词」；保存 `session_name.md` 后 customized=true，reset 后 customized=false 且恢复内置内容；`~/.config/goose/prompts/` 恢复为空目录。
+  - 浏览器（ego）：设置导航 20 项（新增 提示词、关于）；提示词页显示「10 个模板」并可打开编辑框（值为内置 system.md 内容）；关于页显示 `司舵 0.6.1`、运行环境 0.6.1、后端契约版本 1.0.0，无「数据目录」行、无报错。
+- 仍未开放（12）：模型、工作区信任、定时计划、子代理、Agent、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。

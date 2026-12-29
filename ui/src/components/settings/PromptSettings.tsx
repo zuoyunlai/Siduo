@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getPlatformCapabilities } from "../../platform/policy";
+import { listPrompts, resetPrompt, savePrompt } from "../../promptAdmin";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -26,7 +25,7 @@ export function PromptSettings() {
 
   async function load() {
     try {
-      const list = await invoke<PromptFile[]>("list_prompts");
+      const list = await listPrompts();
       setPrompts(Array.isArray(list) ? list : []);
     } catch (loadError) {
       setError(
@@ -36,7 +35,7 @@ export function PromptSettings() {
   }
 
   useEffect(() => {
-    if (getPlatformCapabilities().desktop) void load();
+    void load();
   }, []);
 
   function startEdit(prompt: PromptFile) {
@@ -65,10 +64,7 @@ export function PromptSettings() {
     setSaving(true);
     setError(null);
     try {
-      await invoke("save_prompt", {
-        name: selected.name,
-        content: draft,
-      });
+      await savePrompt(selected.name, draft);
       setMessage(t("已保存，重启应用后生效"));
       setSelected(null);
       await load();
@@ -86,7 +82,7 @@ export function PromptSettings() {
     setSaving(true);
     setError(null);
     try {
-      await invoke("reset_prompt", { name: selected.name });
+      await resetPrompt(selected.name);
       setMessage(t("已恢复内置提示词，重启应用后生效"));
       setSelected(null);
       await load();
@@ -115,9 +111,7 @@ export function PromptSettings() {
     setError(null);
     try {
       await Promise.all(
-        customized.map((prompt) =>
-          invoke("reset_prompt", { name: prompt.name }),
-        ),
+        customized.map((prompt) => resetPrompt(prompt.name)),
       );
       setMessage(t("已恢复内置提示词，重启应用后生效"));
       setSelected(null);
@@ -129,14 +123,6 @@ export function PromptSettings() {
     } finally {
       setSaving(false);
     }
-  }
-
-  if (!getPlatformCapabilities().desktop) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("浏览器模式无法编辑提示词，请在桌面端操作。")}
-      </p>
-    );
   }
 
   const filtered = prompts.filter((prompt) => {

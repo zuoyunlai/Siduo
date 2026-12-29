@@ -249,6 +249,9 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
             handle_files(&mut stream, &request, &state, p)
         }
         ("POST", p) if p.starts_with("/api/logs/") => handle_logs(&mut stream, &request, &state, p),
+        ("POST", p) if p.starts_with("/api/prompts/") => {
+            handle_prompts(&mut stream, &request, &state, p)
+        }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -638,6 +641,75 @@ fn handle_logs(stream: &mut TcpStream, request: &Request, state: &Arc<ServerStat
                 .log
                 .warn("logs", &format!("logs request failed: {error}"));
             respond_json(stream, 400, &json!({"error": error}));
+        }
+    }
+}
+
+fn handle_prompts(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "prompts",
+            "rejected prompts request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).to_string();
+    let body: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let result: Result<Value, String> = (|| {
+        let dir = crate::prompts::config_dir()?;
+        match path {
+            "/api/prompts/list" => {
+                serde_json::to_value(crate::prompts::list(&dir)).map_err(|error| error.to_string())
+            }
+            "/api/prompts/save" => {
+                crate::prompts::save(&dir, &field("name"), &field("content")).map(|()| json!(null))
+            }
+            "/api/prompts/reset" => {
+                crate::prompts::reset(&dir, &field("name")).map(|()| json!(null))
+            }
+            _ => Err(format!("未知提示词接口：{path}")),
+        }
+    })();
+    match result {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err(error) => {
+            state
+                .log
+                .warn("prompts", &format!("prompts request failed: {error}"));
+            respond_json(stream, 400, &json!({"error": error}))
         }
     }
 }

@@ -13,9 +13,16 @@ const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   isTauriMock: vi.fn(() => true),
 }));
 
+const { serverRequestMock } = vi.hoisted(() => ({
+  serverRequestMock: vi.fn(),
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: isTauriMock,
   invoke: invokeMock,
+}));
+vi.mock("../../serverClient", () => ({
+  serverRequest: (...args: unknown[]) => serverRequestMock(...args),
 }));
 
 import { PromptSettings } from "./PromptSettings";
@@ -36,6 +43,11 @@ describe("PromptSettings", () => {
     isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
     invokeMock.mockResolvedValue(prompts);
+    serverRequestMock.mockReset();
+    serverRequestMock.mockImplementation((path: string) => {
+      if (path === "/api/prompts/list") return Promise.resolve(prompts);
+      return Promise.resolve(undefined);
+    });
   });
 
   afterEach(() => {
@@ -43,15 +55,17 @@ describe("PromptSettings", () => {
     isTauriMock.mockReset();
   });
 
-  it("shows a desktop-only notice outside the desktop runtime", async () => {
+  it("loads prompts through the server in a browser host", async () => {
     isTauriMock.mockReturnValue(false);
 
     render(<PromptSettings />);
 
-    expect(
-      await screen.findByText("浏览器模式无法编辑提示词，请在桌面端操作。"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("summarize")).toBeInTheDocument();
+    expect(screen.getByText("3 个模板")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
+    expect(serverRequestMock).toHaveBeenCalledWith("/api/prompts/list", {
+      body: {},
+    });
   });
 
   it("lists every template with a count", async () => {

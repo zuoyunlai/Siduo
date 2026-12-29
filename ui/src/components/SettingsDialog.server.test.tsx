@@ -47,6 +47,8 @@ describe("SettingsDialog in server mode", () => {
       "日志",
       "集合包",
       "诊断",
+      "提示词",
+      "关于",
     ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }

@@ -308,6 +308,8 @@ export const SERVER_SETTINGS_SECTIONS: ReadonlySet<Section> = new Set<Section>([
   "logs",
   "bundles",
   "diagnostics",
+  "prompts",
+  "about",
 ]);
 
 const SECTION_KEY = "siduo.settingsSection";
@@ -627,7 +629,26 @@ function AboutSettings() {
   }
 
   useEffect(() => {
-    if (!getPlatformCapabilities().desktop) return;
+    if (!getPlatformCapabilities().desktop) {
+      // Browser hosts report the server's version from the public config.
+      let cancelled = false;
+      void fetch("/config.json", { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((config: { version?: unknown } | null) => {
+          if (
+            !cancelled &&
+            config &&
+            typeof config.version === "string" &&
+            config.version.trim()
+          ) {
+            setVersion(config.version.trim());
+          }
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
+    }
     void import("@tauri-apps/api/app")
       .then(({ getVersion }) => getVersion())
       .then((value) => setVersion(value))
@@ -794,6 +815,8 @@ function AboutSettings() {
               : ""}
           </span>
         </div>
+        {getPlatformCapabilities().desktop ? (
+        <>
         <div className="flex items-center justify-between gap-2">
           <span className="shrink-0">{t("数据目录")}</span>
           <span className="truncate text-right" title={diagnostics?.dataDir}>
@@ -871,6 +894,8 @@ function AboutSettings() {
         </div>
         <p>{t("Provider Key 保存在 Windows 凭据管理器。")}</p>
         <p>{t("保存后自动重连内置后端生效。")}</p>
+        </>
+        ) : null}
       </div>
       <div className="flex flex-wrap gap-4 text-sm">
         <a
