@@ -10,6 +10,7 @@ mod http;
 mod logging;
 mod logs;
 mod prompts;
+mod redaction;
 mod runtime_config;
 mod signals;
 mod static_files;
@@ -137,6 +138,11 @@ fn run(config: Config) -> Result<(), String> {
         percent_encode(&workspace_text)
     );
 
+    // Install the signal handlers before announcing the open URL: a client may
+    // send SIGTERM as soon as it reads that line, and the flag must already be
+    // observed by the accept loop.
+    signals::install();
+
     println!(
         "siduo-serve {} listening on {}",
         env!("CARGO_PKG_VERSION"),
@@ -156,7 +162,6 @@ fn run(config: Config) -> Result<(), String> {
         ),
     );
 
-    signals::install();
     listener
         .set_nonblocking(true)
         .map_err(|error| format!("无法设置非阻塞监听：{error}"))?;

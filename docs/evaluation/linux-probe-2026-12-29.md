@@ -506,3 +506,12 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 测试：`McpSettings.test.tsx` 补 `isTauri: () => true` 桌面宿主 mock；新增 `McpSettings.web.test.tsx`（网页宿主断言）。
 - 验证：UI 相关（SettingsDialog.server、McpSettings、McpSettings.web、i18n）24 用例通过；`npm --prefix ui run build` 成功；全量与 Windows 服务端结果见本轮回复。浏览器（ego）：设置 23 项（含 MCP 服务器）；MCP 页显示本地列表、无共享库块、有网页模式说明、无报错；页面内添加 `demo-mcp` 后提示「已添加，新建或重新打开会话后生效」并写入 `localStorage["siduo.mcpServers"]`；移除确认后列表为空、存储恢复 `[]`。
 - 仍未开放（9）：模型、工作区信任、定时计划、团队资产、Hooks、隐私、快照、远程工作区、远程配对。
+## 设置对等第七切片：隐私脱敏规则（2026-12-29）
+
+对应 `PRODUCT.md` FR-035 / AC-038；实现见 `TECH.md` §5.17。
+
+- 服务端新增 `apps/server/src/redaction.rs`（10 条内置规则同桌面、`~/.config/goose/redaction.yaml`、规则校验、预览、带缓存的内置+自定义规则）；`http.rs` 新增 `/api/redaction/{get,save,preview}`；`logging.rs` 的 `LogSink::redact` 接入规则脱敏。
+- 顺带修复：`main.rs` 的 `signals::install()` 提前到打印 `open:` URL 之前——集成测试 `sigterm_closes_the_listener_and_exits` 在看到该行后立刻发 SIGTERM，原先信号处理器未装会造成直接被杀（signal 15）或超时；修复后 3 次连续全过。
+- 前端新增 `ui/src/redactionAdmin.ts`；`PrivacySettings.tsx` 按宿主分流、隐藏桌面重启按钮、补网页端说明与提示文案（i18n 补 EN）；白名单追加 `privacy`（网页端 24 分区）。
+- 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **46 单元 + 11 集成连续 3 次全过**；release 构建成功。UI 相关（SettingsDialog.server、PrivacySettings、i18n）15 用例通过 + `npm --prefix ui run build` 成功。HTTP（启动 token `ae8b…`）：未鉴权 401；get 返回 `patterns:[]`、`builtin` 10 条；非法规则 400；保存/预览掩码正确；恢复空规则后 `redaction.yaml` 为 `patterns: []`。浏览器（ego）：设置 24 分区；隐私页显示规则路径、内置规则（10）、网页端说明，无重启按钮、无报错。
+- 仍未开放（8）：模型、工作区信任、定时计划、团队资产、Hooks、快照、远程工作区、远程配对。

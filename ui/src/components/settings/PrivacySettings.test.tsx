@@ -7,11 +7,18 @@ import {
 } from "@testing-library/react";
 import { renderWithShortcuts as render } from "../../test-utils";
 
+const { serverRequestMock } = vi.hoisted(() => ({
+  serverRequestMock: vi.fn(),
+}));
+
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
   isTauriMock: vi.fn(() => true),
 }));
 
+vi.mock("../../serverClient", () => ({
+  serverRequest: (...args: unknown[]) => serverRequestMock(...args),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: isTauriMock,
   invoke: invokeMock,
@@ -22,6 +29,13 @@ import { PrivacySettings } from "./PrivacySettings";
 describe("PrivacySettings", () => {
   beforeEach(() => {
     isTauriMock.mockReturnValue(true);
+    serverRequestMock.mockReset();
+    serverRequestMock.mockImplementation(async (path: string) => {
+      if (path === "/api/redaction/get") {
+        return { patterns: ["secret-[0-9]+"], builtin: [], path: "/root/.config/goose/redaction.yaml" };
+      }
+      return undefined;
+    });
     invokeMock.mockReset();
     invokeMock.mockImplementation((command: string) => {
       if (command === "get_redaction_rules") {
@@ -50,15 +64,25 @@ describe("PrivacySettings", () => {
     isTauriMock.mockReset();
   });
 
-  it("shows a desktop-only notice outside the desktop runtime", async () => {
+  it("edits rules through the server in a browser host", async () => {
     isTauriMock.mockReturnValue(false);
 
     render(<PrivacySettings />);
 
-    expect(
-      await screen.findByText("浏览器模式无法编辑脱敏规则，请在桌面端操作。"),
-    ).toBeInTheDocument();
+    const rules = await screen.findByLabelText("自定义脱敏规则");
+    expect(rules).toHaveValue("secret-[0-9]+");
     expect(invokeMock).not.toHaveBeenCalled();
+    expect(serverRequestMock).toHaveBeenCalledWith("/api/redaction/get", {
+      body: {},
+    });
+    expect(
+      screen.getByText(
+        "网页端：自定义规则保存后立即用于服务器日志脱敏；工具输出的脱敏仍以桌面端保护层为准。",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "重启后端以生效" }),
+    ).not.toBeInTheDocument();
   });
 
   it("loads, previews and saves custom rules", async () => {

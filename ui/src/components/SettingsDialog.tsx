@@ -313,6 +313,7 @@ export const SERVER_SETTINGS_SECTIONS: ReadonlySet<Section> = new Set<Section>([
   "subagents",
   "agent",
   "mcp",
+  "privacy",
 ]);
 
 const SECTION_KEY = "siduo.settingsSection";

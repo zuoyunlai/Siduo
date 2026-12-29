@@ -5,11 +5,8 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { Lock } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
-import {
-  parsePatterns,
-  patternsToText,
-  type RedactionInfo,
-} from "../../privacy";
+import { getRedactionRules, previewRedaction, saveRedactionRules } from "../../redactionAdmin";
+import { parsePatterns, patternsToText } from "../../privacy";
 
 export function PrivacySettings() {
   const t = useT();
@@ -23,8 +20,7 @@ export function PrivacySettings() {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!getPlatformCapabilities().desktop) return;
-    void invoke<RedactionInfo>("get_redaction_rules")
+    void getRedactionRules()
       .then((info) => {
         setRules(patternsToText(info.patterns));
         setBuiltin(info.builtin);
@@ -39,10 +35,7 @@ export function PrivacySettings() {
     setPreview(null);
     try {
       setPreview(
-        await invoke<string>("preview_redaction", {
-          text: testText,
-          patterns: parsePatterns(rules),
-        }),
+        await previewRedaction(testText, parsePatterns(rules)),
       );
     } catch (previewError) {
       setError(errorMessage(previewError));
@@ -56,13 +49,15 @@ export function PrivacySettings() {
     setError(null);
     setMessage(null);
     try {
-      const info = await invoke<RedactionInfo>("save_redaction_rules", {
-        patterns: parsePatterns(rules),
-      });
+      const info = await saveRedactionRules(parsePatterns(rules));
       setRules(patternsToText(info.patterns));
       setBuiltin(info.builtin);
       setPath(info.path);
-      setMessage(t("已保存；重启后端后生效"));
+      setMessage(
+        getPlatformCapabilities().desktop
+          ? t("已保存；重启后端后生效")
+          : t("已保存；服务器日志脱敏立即生效"),
+      );
     } catch (saveError) {
       setError(errorMessage(saveError));
     } finally {
@@ -89,13 +84,6 @@ export function PrivacySettings() {
     }
   }
 
-  if (!getPlatformCapabilities().desktop) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("浏览器模式无法编辑脱敏规则，请在桌面端操作。")}
-      </p>
-    );
-  }
 
   return (
     <div className="space-y-4 text-sm">
@@ -114,6 +102,11 @@ export function PrivacySettings() {
         ) : null}
       </div>
 
+      {!getPlatformCapabilities().desktop ? (
+        <p role="note" className="text-xs text-muted-foreground">
+          {t("网页端：自定义规则保存后立即用于服务器日志脱敏；工具输出的脱敏仍以桌面端保护层为准。")}
+        </p>
+      ) : null}
       <details className="rounded-md border border-border bg-background/60 p-3 text-xs">
         <summary className="cursor-pointer font-medium">
           {t("内置规则")}（{builtin.length}）
@@ -138,7 +131,9 @@ export function PrivacySettings() {
           className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
         />
         <span className="mt-1 block text-xs text-muted-foreground">
-          {t("一行一条正则；保存后重启后端生效。")}
+          {getPlatformCapabilities().desktop
+            ? t("一行一条正则；保存后重启后端生效。")
+            : t("一行一条正则；网页端保存后立即生效。")}
         </span>
       </label>
 
@@ -170,13 +165,15 @@ export function PrivacySettings() {
         >
           {t("保存规则")}
         </button>
-        <button
+        {getPlatformCapabilities().desktop ? (
+<button
           type="button"
-          onClick={() => void restart()}
-          className="rounded-md border border-border px-3 py-1.5 text-sm"
-        >
-          {t("重启后端以生效")}
-        </button>
+  onClick={() => void restart()}
+  className="rounded-md border border-border px-3 py-1.5 text-sm"
+>
+  {t("重启后端以生效")}
+</button>
+) : null}
       </div>
 
       {preview !== null ? (

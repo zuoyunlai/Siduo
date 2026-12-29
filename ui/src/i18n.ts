@@ -108,6 +108,9 @@ const EN: Record<string, string> = {
   "后端连接已断开：{reason}": "Backend connection closed: {reason}",
   "网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。":
     "Web mode: MCP settings are stored in this browser and apply only to the bundled goose backend.",
+  "网页端：自定义规则保存后立即用于服务器日志脱敏；工具输出的脱敏仍以桌面端保护层为准。": "Web: custom rules apply to server log redaction right away; tool-output redaction still follows the desktop protection layer.",
+  "已保存；服务器日志脱敏立即生效": "Saved; server log redaction takes effect immediately.",
+  "一行一条正则；网页端保存后立即生效。": "One pattern per line; saved changes take effect immediately in the web client.",
   "访问令牌已失效，请重新打开服务器启动时打印的访问链接": "Access token expired. Reopen the access link printed when the server started.",
   "编辑与写入": "Edit and write",
   "网页端当前为只读浏览，新建、重命名与删除不可用":

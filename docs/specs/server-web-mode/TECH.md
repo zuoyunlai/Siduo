@@ -203,6 +203,16 @@
 - **测试**：`McpSettings.test.tsx` 顶部补 `vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: vi.fn(async () => undefined) }))`（保留其桌面共享库断言）；新增 `McpSettings.web.test.tsx`（网页宿主：不渲染「MCP 注册与后端授权」、显示网页模式说明与「共享库未启用」文案）。
 - **验证**：UI 相关（SettingsDialog.server、McpSettings、McpSettings.web、i18n）24 用例通过；`npm --prefix ui run build` 成功；`node scripts/check-specs.mjs` 0 findings；Windows 服务端与 UI 全量结果见本轮回复。浏览器（ego）：设置 23 个分区（新增 MCP 服务器）；MCP 页显示本地列表、无共享库块、有网页模式说明、无报错；页面内添加 `demo-mcp` 成功并写入 `localStorage["siduo.mcpServers"]`，移除确认后列表为空。
 - **仍未开放（9）**：模型、工作区信任、定时计划、团队资产、Hooks、隐私、快照、远程工作区、远程配对。
+### 5.17 设置对等第七切片：隐私脱敏规则（FR-035，2026-12-29 已实现）
+
+- **服务端 `redaction.rs`**（`apps/server/Cargo.toml` 新增 `regex = "1.13.2"`，WSL 缓存已有）：`BUILTIN_PATTERNS` 与桌面 `redaction.rs` 的 10 条令牌正则一致；`rules_path()` 为 goose 配置目录（`crate::prompts::config_dir()`）下的 `redaction.yaml`；`normalize_patterns`（去空白、去重、≤50 条、每条 ≤500 字节、正则编译校验，错误文案与桌面一致）；`get`/`save`（YAML `{patterns:[...]}`，与桌面 `RedactionRules` 结构一致）/`preview`（文本 ≤100,000 字符，内置+规则逐个 `replace_all` 为等长 `*`）；`active_patterns()` 按文件大小/mtime 缓存内置+自定义规则，文件缺失或损坏回退内置；`redact_text` 供日志使用。单测 `builtin_and_custom_patterns_mask_text`、`rejects_invalid_rules`。
+- **日志接入**：`logging.rs` 的 `LogSink::redact` 在替换完已登记密钥后调用 `crate::redaction::redact_text(&output)`，服务器日志同时应用内置令牌规则与 `redaction.yaml` 自定义规则。
+- **HTTP**：`http.rs` 新增 `("POST", p) if p.starts_with("/api/redaction/")` → `handle_redaction`（鉴权、body 上限与 JSON 校验同 files）：`/api/redaction/get`、`/api/redaction/save`（`patterns`）、`/api/redaction/preview`（`text`、`patterns`）。
+- **信号竞态修复**：`main.rs` 的 `signals::install()` 从打印启动信息之后移到之前。集成测试 `websocket::sigterm_closes_the_listener_and_exits` 在看到 `open:` 行后立即 `kill -TERM`；原先信号处理器尚未安装，进程被直接杀死（ExitStatus signal 15）或错过（deadline 失败）。提前安装后 3 次连续运行均通过。
+- **前端**：新增 `ui/src/redactionAdmin.ts`（`getRedactionRules/saveRedactionRules/previewRedaction`：`isTauri()` 走桌面 `get_redaction_rules/save_redaction_rules/preview_redaction`，否则 `serverRequest("/api/redaction/…")`）；`PrivacySettings.tsx` 改用上述函数并移除「浏览器模式无法编辑脱敏规则」早期返回；「重启后端以生效」按钮仅桌面渲染；保存提示与「一行一条正则；…」提示在网页端改为对应文案（立即生效）；网页端新增说明「网页端：自定义规则保存后立即用于服务器日志脱敏；工具输出的脱敏仍以桌面端保护层为准。」（i18n 补 EN）。`SERVER_SETTINGS_SECTIONS` 追加 `privacy`；`PrivacySettings.test.tsx` 的「仅桌面」用例改为浏览器宿主用例并补 `serverRequest` mock。
+- **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **46 单元 + 11 集成连续 3 次全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、PrivacySettings、i18n）15 用例通过 + `npm --prefix ui run build` 成功。HTTP（启动 token `ae8b…`）：`/api/redaction/get` 未鉴权 401；带 token 返回 `patterns:[]`、`builtin` 10 条、`path=/home/zuoyunlai/.config/goose/redaction.yaml`；`["("]` 400「第 1 条规则无效：regex parse error…」；保存两条规则后 preview 输出掩码且不含原文；恢复空规则后 `redaction.yaml` 为 `patterns: []`。浏览器（ego）：设置 24 个分区（新增隐私）；隐私页显示规则文件路径、「内置规则（10）」、网页端说明与「一行一条正则；网页端保存后立即生效。」，无「重启后端以生效」按钮，无报错。
+- **说明**：工具输出经外部 goose-acp 的实时脱敏仍需保护层对等（M5/M6）；网页端日志脱敏已生效，页面文案已如实区分。
+- **仍未开放（8）**：模型、工作区信任、定时计划、团队资产、Hooks、快照、远程工作区、远程配对。
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

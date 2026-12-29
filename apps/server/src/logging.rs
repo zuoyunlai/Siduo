@@ -63,7 +63,7 @@ impl LogSink {
                 }
             }
         }
-        output
+        crate::redaction::redact_text(&output)
     }
 
     pub fn line(&self, level: &str, scope: &str, message: &str) {
