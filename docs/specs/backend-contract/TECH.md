@@ -54,6 +54,11 @@
 
 - `acp_bridge/ws_protocol.rs`：`ServerFrameRedactor::feed_inner` 与 `relay_server_frames_io` 对数据帧（opcode 0x0/0x1/0x2）的单帧载荷统一套用 `MAX_MESSAGE_BYTES`（16 MiB）上限，超过即返回 `websocket frame too large` 并释放缓冲；控制帧保留 64 MiB 帧保护。新增 `redactor_rejects_single_data_frame_above_message_cap`、`relay_rejects_single_data_frame_above_message_cap`。
 
+### 2026-12-29 批次 21（FR-022 非 sink 可见中文清偿）
+
+- `ui/src/state/store.ts`：`stopNotice`/`turnNotice` 提示、会话/分支默认标题（`新会话`/`会话`/`分支`）、错误兜底（`切换后端失败`/`阶段会话创建失败`/`阶段执行失败`/`并行线程创建失败`）、并行线程创建提示（占位符 `{count}`）、协作阶段标题与模板名改走 `translate()`；`ui/src/fanout.ts` 共享工作区警告经 `translate()`；`backendProfiles.ts` 的降级能力描述增加 `valueKey` 标记，`BackendSettings.tsx` 渲染时经 `t()`；`ModelSettings.tsx`/`FirstRunSetup.tsx` 供应商显示名经 `t()`；`CollaborationDialog.tsx`/`CollaborationSettings.tsx` 模板名经 `t()`；`attachments.ts`/`acp/transcript.ts` 附件默认名经 `translate()`；`i18n.ts` 补齐 14 条 EN 对照。中文键表（调用点 `t()`）、zh-only `theme/issues.ts`/`toolDescriptions.ts`、模型种子与提示词常量保持原状。
+
+
 
 
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）

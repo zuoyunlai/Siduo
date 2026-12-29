@@ -562,3 +562,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`（multiRuntime 7）、e2e `62 passed (27.7s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改补丁、未重建 sidecar；**非活动后端仅按需重建连接（不做后台自动重连）**——活动后端的实时重连仍由既有 `backend://changed` + 重连逻辑负责；**SFTP REALPATH 后按路径重开的 TOCTOU** 未处理（需协议层句柄约束）；**`bridge_policy` 仍为提示非 fail-closed**（外部后端无等价策略确认通路）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、`tool_delegate_task` 默认 isolation（FR-014 未规定委派子线程必须 worktree；默认独立 worktree 是扇出 FR-016/协作模板 FR-002 的语义，保持现状并在台账记录）、i18n 非 sink 中文（约 335 处）仍待后续。
 - **git 状态**：批次 20 改动在台账写入后本地提交（未 push）。
+
+### 批次 21（非 sink 可见中文清偿：提示/错误/标题/供应商名/附件名/协作模板名，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| `.ts` 非 sink 可见中文边界：子代理批次 16 记录“扫描器 sink 之外约 335 处中文字面量未动”（完整台账边界） | P2 | 已修复可见部分并登记剩余键表 | 实际未翻译的用户可见文案改走 `t()`/`translate()`：`ui/src/state/store.ts` 的 `stopNotice`/`turnNotice` 提示、会话/分支默认标题（新会话/会话/分支）、错误兜底（切换后端失败/阶段会话创建失败/阶段执行失败/并行线程创建失败）、并行线程创建提示（`{count}` 占位）、协作阶段标题与模板名；`ui/src/fanout.ts` 共享工作区警告；`ui/src/backendProfiles.ts` 降级能力描述加 `valueKey` 标记、`BackendSettings.tsx` 渲染经 `t()`；`ui/src/components/settings/ModelSettings.tsx` 与 `ui/src/components/onboarding/FirstRunSetup.tsx` 供应商显示名经 `t()`；`ui/src/components/CollaborationDialog.tsx` 与 `ui/src/components/settings/CollaborationSettings.tsx` 模板名经 `t()`；`ui/src/attachments.ts` 与 `ui/src/acp/transcript.ts` 附件默认名经 `translate()`；`ui/src/i18n.ts` 补 14 条 EN 对照（供应商名、附件默认名、共享警告、降级描述、并行提示、错误兜底、默认模板名）。经逐文件核对，剩余 `.ts` 中文字面量属于调用点 `t()`/`translate()` 消费的中文键表（`backendMessages.ts`/`shortcuts/defaults.ts`/`slashCommands.ts`/`specs.ts`/`backendProfiles.ts` 的 `labelKey` 等）、zh-only 本地化函数（`theme/issues.ts` 仅 `language === "zh"`、`toolDescriptions.ts` 仅 zh 表）或模型种子/提示词常量（`collaboration.ts` ROLE_PROMPTS、`handoffSeed.ts`/`continuation.ts` 种子头），不直接进入英文界面，保持原状并在 FR-022 明确边界；新增测试覆盖：`i18n.test.ts` 11 passed、完整 UI 单测通过 |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` 新增 FR-022/AC-026；`backend-contract/TECH.md` 批次 21 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (26.1s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改 Rust/补丁/未重建 sidecar；**i18n 扫描器仍只覆盖原 sink 字段**（本次修复的提示/返回/键表值不在扫描范围，靠人工审计与 FR-022 约束）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、SFTP REALPATH 后重开 TOCTOU、`bridge_policy` 提示非 fail-closed 仍待后续。
+- **git 状态**：批次 21 改动在台账写入后本地提交（未 push）。

@@ -57,6 +57,7 @@
 - **FR-019**（2026-12-28 修订）：`AcpConnection` 接口的会话与控制方法必须返回具体类型而不是 `unknown`：使用 SDK 已有响应类型（如 `ListSessionsResponse`、`NewSessionResponse`、`LoadSessionResponse`、`ResumeSessionResponse`、`ForkSessionResponse`、`SetSessionConfigOptionResponse`、`SetSessionModeResponse`/`DeleteSessionResponse` 等 SDK 提供者；SDK 未提供的方法可在 `ui/src/acp/connection.ts` 内定义最小响应类型）并在 `connectAcp` 实现中让 `controlRequest` 泛型返回该类型；store 与组件调用点移除不必要的 `as`/`unknown` 强转；测试 doubles 同步返回类型（不得靠放宽接口回到 unknown）。
 - **FR-020**（2026-12-28 修订）：深度契约握手必须由桥层为内置 goose 注入：桥转发内置 sidecar 的 `initialize` 响应时，按单一来源 `ui/src/backendContract.json`（`contractVersion` 与 `deepCapabilities[].id`）向 `result.agentCapabilities._meta.siduo.deepContract` 注入 `{version, capabilities}`，保留既有 `_meta`（如 `goose`）；外部后端（stdio/远程/直连）的响应不注入。内置 goose 不再用补丁声明该握手（删除 `0078-deep-contract-handshake.patch`）；`scripts/check-backend-contract.mjs` 校验桥注入以清单为单一来源。
 - **FR-021**（2026-12-29 修订）：宿主脱敏必须统一走同一引擎：`redact`/`redact_if_secret` 同时应用内置令牌正则、用户在 `redaction.yaml`（由 `get_redaction_rules`/`save_redaction_rules` 管理，最多 50 条、每条 ≤500 字符）配置的自定义正则，以及运行时登记的已解析密钥值（`register_secret`：MCP 凭据的 env/header 值与 OAuth `token`/`refresh`/`client_secret`；少于 8 字符或全为掩码/空白的值不登记）；日志、通知、本地控制事件、桥层出站帧、验收单/审查包与团队资产展示等所有调用脱敏的路径都必须继承这两类扩展；`redact_if_secret` 的快速路径在存在自定义规则或文本含已登记密钥时不得跳过脱敏；`redaction.yaml` 缺失/损坏/超过 256 KiB 时回退为仅内置规则且不阻断宿主；`save_redaction_rules` 后缓存立即失效，自定义规则修改无需重启即生效（同时按文件大小与修改时间刷新缓存）。
+- **FR-022**（2026-12-29 修订）：用户可见文案不得只在直接 sink 处走 `t()`/`translate()`：凡在界面上直接渲染的提示与通知（如回合结束提示、并行线程创建提示、共享工作区警告）、错误兜底、会话/分支默认标题、附件默认名、供应商显示名、后端详情行的能力描述与协作模板名，也必须经 `t()`/`translate()` 并补齐 EN 对照；以中文常量作为 i18n key 供调用点翻译的键表（`t(key)` 后再显示）、仅中文场景的本地化函数（按 `language === "zh"` 选择）与模型种子/提示词常量不在此列，但不得把键表或 zh-only 常量直接渲染到英文界面。
 
 ## 验收标准
 
@@ -90,6 +91,7 @@
 - **AC-023**（FR-019）：`AcpConnection` 中 `listSessions`/`listAllSessions`/`searchSessions`（及可行的 setMode/deleteSession/archive/rename/steer 等）声明为具体 SDK/最小响应类型，`connection.ts` 对应实现无 `Promise<unknown>`，调用点无新增 `as never`；`npm --prefix ui run build`（tsc -b）通过、全量 UI 单测通过；剩余仍为 `unknown` 的方法（如有）在台账列出原因。
 - **AC-024**（FR-020）：桥层对内置 sidecar 的 `initialize` 响应注入 `agentCapabilities._meta.siduo.deepContract`，其 version 与 capabilities 与 `ui/src/backendContract.json` 完全一致且保留既有 `_meta.goose`；对非 initialize 响应与外部后端响应不改写；不存在 0078 补丁；UI `readDeepContract` 仍能读取该握手；`node scripts/check-backend-contract.mjs` 通过且断言桥注入来源为清单。
 - **AC-025**（FR-021）：登记一个不匹配任何内置令牌模式的密钥值后，`redact`、`redact_if_secret`、`logging::format_line` 均把它掩码为等长 `*`，过短值不登记也不误伤普通文本；临时 `redaction.yaml` 写入自定义规则后 `redact` 与日志行立即掩码匹配文本且内置规则继续生效；`save_redaction_rules` 写入新规则后无需重启即生效；损坏的 YAML 回退为仅内置规则且 `redact` 仍正常；`redaction_settings` 现有测试保持通过。
+- **AC-026**（FR-022）：`stopNotice`/`turnNotice` 生成的提示经 `translate()`；`fanout` 的共享工作区警告经 `translate()`；后端详情降级能力描述通过 `valueKey` 经 `t()`；`ModelSettings`/`FirstRunSetup` 的供应商显示名与 `CollaborationDialog`/`CollaborationSettings` 的模板名经 `t()`；`attachments`/`acp/transcript` 的附件默认名经 `translate()`；上述新增 key 在 `ui/src/i18n.ts` 的 EN 表成对存在，`i18n.test.ts` 通过。
 
 ## 成功标准
 

@@ -261,7 +261,7 @@ export function CollaborationDialog({
             >
               {templates.map((item) => (
                 <option key={item.id} value={item.id}>
-                  {item.name}
+                  {t(item.name)}
                 </option>
               ))}
             </select>

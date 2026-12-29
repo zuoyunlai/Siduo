@@ -158,7 +158,12 @@ export type ResolvedPresetCommandView = {
  * value means the profile has nothing there and the dialog renders its own
  * localized placeholder, so no raw text is ever shown untranslated.
  */
-export type BackendTargetRow = { labelKey: string; value: string | null };
+export type BackendTargetRow = {
+  labelKey: string;
+  value: string | null;
+  /** The value itself is an i18n key (rendered through `t()`). */
+  valueKey?: boolean;
+};
 
 /**
  * Drops the parts of a URL that can carry a credential: the query/fragment
@@ -204,6 +209,7 @@ export function describeBackendTarget(
           {
             labelKey: "能力层级",
             value: "终端托管（降级）：不支持结构化审批卡/能力探测/工具卡",
+            valueKey: true,
           },
         ],
       };

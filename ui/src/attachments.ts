@@ -58,7 +58,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
     }
     return {
       id: nextId(),
-      name: file.name || "图片",
+      name: file.name || translate("图片"),
       mimeType: file.type,
       kind: "image",
       size: file.size,

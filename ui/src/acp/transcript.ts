@@ -175,7 +175,7 @@ function attachmentsFromContent(content: unknown): UserAttachment[] {
   ) {
     return [
       {
-        name: attachmentName(block.uri, "图片"),
+        name: attachmentName(block.uri, translate("图片")),
         kind: "image",
         mimeType: block.mimeType,
         dataUrl: `data:${block.mimeType};base64,${block.data}`,
@@ -191,7 +191,7 @@ function attachmentsFromContent(content: unknown): UserAttachment[] {
     if (typeof resource.text === "string") {
       return [
         {
-          name: attachmentName(resource.uri, "附件"),
+          name: attachmentName(resource.uri, translate("附件")),
           kind: "text",
           mimeType:
             typeof resource.mimeType === "string"
@@ -222,7 +222,7 @@ function replayResourceAttachment(text: string): UserAttachment | null {
   const match = /^--- Resource: (.+) ---\n([\s\S]*)\n---\n$/.exec(text);
   if (!match) return null;
   return {
-    name: attachmentName(match[1], "附件"),
+    name: attachmentName(match[1], translate("附件")),
     kind: "text",
     mimeType: "text/plain",
     text: match[2],

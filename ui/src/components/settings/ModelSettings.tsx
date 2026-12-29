@@ -477,7 +477,9 @@ export function ModelSettings() {
   async function remove(provider: ProviderSummary) {
     if (
       !(await confirmDialog({
-        title: t("删除模型供应商“{name}”？", { name: provider.displayName }),
+        title: t("删除模型供应商“{name}”？", {
+          name: t(provider.displayName),
+        }),
         confirmLabel: t("删除"),
         destructive: true,
       }))
@@ -972,7 +974,7 @@ export function ModelSettings() {
                   }`}
                 />
                 <span className="truncate text-sm font-medium">
-                  {provider.displayName}
+                  {t(provider.displayName)}
                 </span>
                 {!provider.builtin ? (
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -983,7 +985,7 @@ export function ModelSettings() {
               <span className="flex shrink-0 items-center gap-1">
                 <button
                   type="button"
-                  aria-label={t("编辑 {name}", { name: provider.displayName })}
+                  aria-label={t("编辑 {name}", { name: t(provider.displayName) })}
                   onClick={() => startEdit(provider)}
                   className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs"
                 >
@@ -993,7 +995,9 @@ export function ModelSettings() {
                 {!provider.builtin ? (
                   <button
                     type="button"
-                    aria-label={t("删除 {name}", { name: provider.displayName })}
+                    aria-label={t("删除 {name}", {
+                      name: t(provider.displayName),
+                    })}
                     onClick={() => void remove(provider)}
                     className="flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive"
                   >

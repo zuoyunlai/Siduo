@@ -150,7 +150,7 @@ export function CollaborationSettings() {
             <li key={run.id} className="rounded-md border border-border p-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs font-medium">
-                  {run.templateName} ·{" "}
+                  {t(run.templateName)} ·{" "}
                   {Date.parse(run.createdAt)
                     ? new Date(run.createdAt).toLocaleString()
                     : run.createdAt}

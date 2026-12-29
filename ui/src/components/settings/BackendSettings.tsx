@@ -255,7 +255,11 @@ export function BackendTrustDialog({
                   {t(row.labelKey)}
                 </dt>
                 <dd className="break-all whitespace-pre-wrap rounded-md border border-border bg-muted/40 px-2 py-1 font-mono text-xs">
-                  {row.value ?? t("（无）")}
+                  {row.value === null
+                    ? t("（无）")
+                    : row.valueKey
+                      ? t(row.value)
+                      : row.value}
                 </dd>
               </div>
             ))}

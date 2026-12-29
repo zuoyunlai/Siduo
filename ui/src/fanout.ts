@@ -98,7 +98,9 @@ export function planFanout(request: FanoutRequest): FanoutPlan {
       isolation: lane.isolation.kind,
     })),
     sharedWarning: shared
-      ? "已选择共享同一工作区：多个后端并行修改可能互相覆盖，请确认并发修改风险。"
+      ? translate(
+          "已选择共享同一工作区：多个后端并行修改可能互相覆盖，请确认并发修改风险。",
+        )
       : undefined,
   };
 }

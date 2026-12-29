@@ -2801,6 +2801,23 @@ const EN: Record<string, string> = {
   "恢复会话": "Restore chat",
   "导出会话": "Export chat",
   "重试上一条": "Retry last prompt",
+  "切换后端失败": "Failed to switch backend",
+  "阶段会话创建失败": "Failed to create the stage session",
+  "阶段执行失败": "Stage execution failed",
+  "并行线程创建失败": "Failed to create parallel threads",
+  "已创建并发送 {count} 个并行线程（各自独立 worktree）":
+    "Created and sent {count} parallel threads (each in its own worktree)",
+  "已选择共享同一工作区：多个后端并行修改可能互相覆盖，请确认并发修改风险。":
+    "Shared workspace selected: parallel edits from multiple backends may overwrite each other. Confirm the risk of concurrent edits.",
+  "终端托管（降级）：不支持结构化审批卡/能力探测/工具卡":
+    "Terminal-hosted (degraded): no structured approval cards, capability probing, or tool cards",
+  "图片": "Image",
+  "附件": "Attachment",
+  "通义千问": "Qwen",
+  "智谱 GLM": "Zhipu GLM",
+  "豆包（火山方舟）": "Doubao (Volcengine Ark)",
+  "MiniMax（编程套餐）": "MiniMax (Coding Plan)",
+  "计划 → 执行 → 审查": "Plan → Execute → Review",
 };
 
 /**

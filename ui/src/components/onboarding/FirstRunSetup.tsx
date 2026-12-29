@@ -247,7 +247,7 @@ export function FirstRunSetup({
               >
                 {providers.map((provider) => (
                   <option key={provider.id} value={provider.id}>
-                    {provider.displayName}
+                    {t(provider.displayName)}
                   </option>
                 ))}
               </select>

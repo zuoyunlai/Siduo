@@ -968,8 +968,9 @@ function createState(
 
   function stopNotice(response: unknown): string | null {
     const reason = (response as { stopReason?: string } | undefined)?.stopReason;
-    if (reason === "max_tokens") return "已达到输出上限，回复可能不完整";
-    if (reason === "cancelled") return "已停止生成";
+    if (reason === "max_tokens")
+      return translate("已达到输出上限，回复可能不完整");
+    if (reason === "cancelled") return translate("已停止生成");
     return null;
   }
 
@@ -978,7 +979,9 @@ function createState(
     const stop = stopNotice(response);
     if (stop) return stop;
     if (userId && turnWithoutTextReply(get().items, userId)) {
-      return "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。";
+      return translate(
+        "本轮没有文字回复：模型只进行了思考或工具调用。可展开「思考过程」查看，或发消息让它总结结果。",
+      );
     }
     return null;
   }
@@ -1519,7 +1522,7 @@ function createState(
         workspace: session?.cwd || get().workspace,
         workspaceScope: get().workspaceScope,
         hostId: hostIdForBackend(backendId),
-        title: session?.title?.trim() || "新会话",
+        title: session?.title?.trim() || translate("新会话"),
         relation: "main",
         isolation: { kind: "shared" },
         ...(handoff ? { handoff } : {}),
@@ -2330,7 +2333,9 @@ function createState(
           workspace: baseWorkspace,
           workspaceScope: workspaceScopeForBackend(firstBackend),
           hostId: hostIdForBackend(firstBackend),
-          title: translate("协作：{name}", { name: input.template.name }).slice(0, 200),
+          title: translate("协作：{name}", {
+            name: translate(input.template.name),
+          }).slice(0, 200),
           relation: "main",
           createdAt,
           updatedAt: createdAt,
@@ -2365,7 +2370,7 @@ function createState(
             await core.invoke("backend_select", { id: stageBackend });
             await get().resetBackend();
             if (get().status === "error" || get().error) {
-              throw new Error(get().error ?? "切换后端失败");
+      throw new Error(get().error ?? translate("切换后端失败"));
             }
           }
           let stageWorkspace = baseWorkspace;
@@ -2398,7 +2403,7 @@ function createState(
             nextNewSessionThreadId = null;
           }
           if (get().status === "error" || get().error) {
-            throw new Error(get().error ?? "阶段会话创建失败");
+      throw new Error(get().error ?? translate("阶段会话创建失败"));
           }
           const sessionId = get().currentId;
           if (!sessionId) throw new Error(translate("阶段会话未创建"));
@@ -2413,7 +2418,10 @@ function createState(
               workspace: stageWorkspace,
               workspaceScope: workspaceScopeForBackend(stageBackend),
               hostId: hostIdForBackend(stageBackend),
-              title: `${input.template.name} · ${ROLE_LABEL_KEYS[stage.role]}`.slice(0, 200),
+              title: `${translate(input.template.name)} · ${translate(ROLE_LABEL_KEYS[stage.role])}`.slice(
+                0,
+                200,
+              ),
               relation: "delegated",
               parentThreadId,
               isolation:
@@ -2506,7 +2514,7 @@ function createState(
             break;
           }
           if (get().status === "error" || get().error) {
-            throw new Error(get().error ?? "阶段执行失败");
+      throw new Error(get().error ?? translate("阶段执行失败"));
           }
           const assistant =
             lastAssistantOutput(get().items.slice(before)) ||
@@ -2983,7 +2991,7 @@ function createState(
                   source: handoff.sourceThreadId,
                 })
               : translate("有损接力")
-          : "新会话";
+          : translate("新会话");
         const threadId = await ensureThreadBinding(
           created.sessionId,
           { title: handoffTitle, cwd: requestWorkspace },
@@ -3434,7 +3442,7 @@ function createState(
                 nextNewSessionThreadId = null;
               }
               if (get().error) {
-                throw new Error(get().error ?? "并行线程创建失败");
+      throw new Error(get().error ?? translate("并行线程创建失败"));
               }
               const sessionId = get().currentId;
               if (sessionId) {
@@ -3468,7 +3476,9 @@ function createState(
         set({
           notice: plan.sharedWarning
             ? plan.sharedWarning
-            : `已创建并发送 ${created.length} 个并行线程（各自独立 worktree）`,
+            : translate("已创建并发送 {count} 个并行线程（各自独立 worktree）", {
+                count: created.length,
+              }),
           error: null,
         });
         if (created.length > 0) recordCollaborationTasks(created.length);
@@ -3884,7 +3894,7 @@ function createState(
           (session) => session.sessionId === currentId,
         );
         const name = nextBranchName(
-          source?.title ?? "会话",
+          source?.title ?? translate("会话"),
           get().sessions,
           currentId,
           forked.sessionId,
@@ -4850,7 +4860,7 @@ export function nextBranchName(
   sourceId: string,
   forkedId: string,
 ): string {
-  const prefix = `${sourceTitle} · 分支 `;
+  const prefix = `${sourceTitle} · ${translate("分支")} `;
   const used = new Set(
     sessions
       .filter(
