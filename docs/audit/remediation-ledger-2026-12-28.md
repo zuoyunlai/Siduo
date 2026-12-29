@@ -694,3 +694,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 193 次均在 183 条基线内）；`theme/issues.test.ts`、`i18n.test.ts`、`ThemeSettings.test.tsx` 20 tests passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 183 指纹 / 193 次按设计保留。
 - **git 状态**：批次 31 改动（5 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+
+### 批次 32（zh-only 描述表改用 translate，清偿 37 项，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 31 后余 183 指纹 / 193 次） | P2 | 再清偿 37 项（余 146 指纹 / 156 次） | `ui/src/extensions.ts`：14 条官方扩展描述表改为 `(language) => translate("...", undefined, language)`，`extensionKindLabel` 的内置/平台改直接 `translate()`（共 16 项）；`ui/src/slashCommands.ts`：14 条内置命令描述表同改；`ui/src/toolDescriptions.ts`：7 条内置工具描述表同改。三处仍只在 `language === "zh"` 分支查表，英文返回后端原始 description，行为不变。`ui/src/i18n.ts` 补齐 32 个缺失 EN 条目（另 5 个已存在）。`scripts/i18n-visible-baseline.json` 由 183 指纹 / 193 次降为 146 指纹 / 156 次（−37，只减不增） |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 146 指纹 / 156 次、非 sink 156 次；`backend-contract/TECH.md` 批次 32 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交的 Linux 移植/服务端改动；在隔离临时 worktree（`26ab7006` + 本批 7 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（28.3s）、patch compat 42/42 ok；其余 Node 门禁全过。首次运行在中途被环境重启打断（日志止于 e2e），重跑完整通过；临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 156 次均在 146 条基线内）；相关 UI 6 文件（extensions/slashCommands/toolDescriptions/i18n/ExtensionSettings/Composer）80 tests passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 146 指纹 / 156 次按设计保留。
+- **git 状态**：批次 32 改动（7 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

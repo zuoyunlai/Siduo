@@ -406,70 +406,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|使用 tree-sitter 分析代码结构：目录概览、文件详情、符号调用图",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|内置",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|加载知识并将任务委派给子代理",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|启用待办清单，让 goose 跟踪正在做的事",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|启用扩展管理工具，用于发现、启用和停用扩展",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|在使用过程中教会 goose 你的偏好",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|在单次调用中加载文件或目录并获取模型摘要",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|平台",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|搜索历史对话并加载会话摘要，作为上下文记忆",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|无需开发者背景即可使用的通用电脑控制工具",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|编写和编辑文件，并执行 shell 命令",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|访问交互式教程和指南",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|通过 GOOSE_MOIM_MESSAGE_TEXT 等环境变量在每轮对话中注入自定义上下文",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|通过代码执行调用扩展工具，节省 token",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|通过对话创建和管理自定义应用；应用由 HTML/CSS/JavaScript 构成，在沙箱窗口中运行",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/extensions.ts|ts-literal|通过界面生成扩展自动查看你的数据",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/handoffSeed.ts|ts-literal|[有损接力种子]",
       "count": 1
     },
@@ -598,62 +534,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|切换权限预设",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|列出可用命令",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|列出可用提示词，可按扩展过滤",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|列出已安装的技能与其他可用来源",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|压缩会话历史",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|在右侧开启临时侧边对话；/side 问题 可直接提问",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|执行提示词，或用 --info 查看详情",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|新建会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|显示会话状态：会话 ID、模型、提供商、模式和 token 用量",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|检查司舵配置是否正常",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|清空会话历史",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|设定完成前必须达成的目标，用 /goal off 清除",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|设定持续追求的目标，直到达到最大轮数，用 /grind off 清除",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/slashCommands.ts|ts-literal|选择本会话使用的模型",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/specs.ts|ts-literal|不变量",
       "count": 1
     },
@@ -703,34 +583,6 @@
     },
     {
       "fingerprint": "ui/src/state/store.ts|ts-literal|不在选项",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|以树形列出目录及行数，遍历时遵循 .gitignore。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|分析代码结构：目录概览、文件详情或符号调用图。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|在当前目录执行 shell 命令，返回 stdout 和 stderr；超长输出会写入临时文件。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|按标题读取 Markdown 的单个章节，避免读取整个文件。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|按精确且唯一的匹配替换文件中的文本；替换内容留空表示删除。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|新建文件或覆盖已有文件，必要时自动创建父目录。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/toolDescriptions.ts|ts-literal|读取本地路径或 http(s) 地址中的图片（PNG、JPEG、GIF、WebP）以供查看。",
       "count": 1
     }
   ]
