@@ -50,6 +50,11 @@
 - `secrets.rs`：``get_mcp_secret`` 与 ``get_mcp_oauth``（token/refresh/client_secret）读到的值登记进脱敏已知密钥；``mcp_secrets.rs`` 注入时再登记。日志、通知、本地控制事件、桥层帧、验收单与团队资产均经 ``redact``/``redact_if_secret`` 自动继承。
 - 测试：``registered_secret_is_masked_even_without_a_token_pattern``、``custom_rules_apply_to_redact_and_reload_after_save``（含日志行与内置规则继续生效、损坏回退），以及既有 ``redaction_settings``/``mcp_secrets``/``secrets`` 测试保持通过。
 
+### 2026-12-29 批次 19（FR-013 单帧上限与分片上限统一）
+
+- `acp_bridge/ws_protocol.rs`：`ServerFrameRedactor::feed_inner` 与 `relay_server_frames_io` 对数据帧（opcode 0x0/0x1/0x2）的单帧载荷统一套用 `MAX_MESSAGE_BYTES`（16 MiB）上限，超过即返回 `websocket frame too large` 并释放缓冲；控制帧保留 64 MiB 帧保护。新增 `redactor_rejects_single_data_frame_above_message_cap`、`relay_rejects_single_data_frame_above_message_cap`。
+
+
 
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 

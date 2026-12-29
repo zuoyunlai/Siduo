@@ -70,6 +70,33 @@ fn stats_map() -> &'static Mutex<BTreeMap<String, BTreeMap<String, MethodEntry>>
     STATS.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
+fn persist_lock() -> &'static Mutex<()> {
+    static PERSIST: OnceLock<Mutex<()>> = OnceLock::new();
+    PERSIST.get_or_init(|| Mutex::new(()))
+}
+
+/// Persists a fresh snapshot of the in-memory aggregate without holding the
+/// stats map lock during disk I/O. `persist_lock` serializes writers so an
+/// earlier snapshot can never overwrite a newer one.
+fn persist_stats(root: &Path) -> Result<(), String> {
+    let _guard = persist_lock()
+        .lock()
+        .map_err(|_| "审计统计持久化锁不可用".to_string())?;
+    let file = {
+        let map = stats_map()
+            .lock()
+            .map_err(|_| "审计统计不可用".to_string())?;
+        AuditFile {
+            version: AUDIT_VERSION,
+            backends: stats_to_rows(&map),
+        }
+    };
+    let path = audit_path(root);
+    crate::persist::with_file_locks(&[path.as_path()], || {
+        crate::persist::save_json_unlocked(&path, &file, AUDIT_MAX_BYTES)
+    })
+}
+
 /// Sanitizes an identifier so only a bounded, log-safe token is ever stored or
 /// written to the log channel.
 pub fn sanitize_token(value: &str, max_len: usize) -> String {
@@ -147,16 +174,10 @@ fn record_method_inner(root: Option<&Path>, backend_id: &str, method: &str, at: 
             .or_default();
         entry.count = entry.count.saturating_add(1);
         entry.last_at = at;
-        if let Some(root) = root {
-            let file = AuditFile {
-                version: AUDIT_VERSION,
-                backends: stats_to_rows(&map),
-            };
-            if let Err(error) =
-                crate::persist::save_json(&root.join(AUDIT_FILE), &file, AUDIT_MAX_BYTES)
-            {
-                persist_error = Some(error);
-            }
+    }
+    if let Some(root) = root {
+        if let Err(error) = persist_stats(root) {
+            persist_error = Some(error);
         }
     }
     if let Some(error) = persist_error {
@@ -326,5 +347,43 @@ mod tests {
         assert_eq!(sanitize_token("", 64), "unknown");
         let long = "a".repeat(200);
         assert_eq!(sanitize_token(&long, MAX_METHOD_LEN).len(), MAX_METHOD_LEN);
+    }
+
+    #[test]
+    fn concurrent_persisted_records_keep_the_full_total() {
+        use std::fs;
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "siduo-audit-concurrent-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let backend = format!("z-audit-concurrent-{stamp}");
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"session/prompt"}"#;
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let root = root.clone();
+                let backend = backend.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..25 {
+                        record_line_persisted(&root, &backend, line);
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let loaded = load_persisted(&root).unwrap();
+        let row = loaded
+            .iter()
+            .find(|row| row.backend_id == sanitize_token(&backend, MAX_BACKEND_LEN))
+            .expect("concurrent backend row persisted");
+        assert_eq!(row.total, 200);
+        fs::remove_dir_all(root).ok();
     }
 }

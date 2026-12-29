@@ -205,7 +205,11 @@ impl ServerFrameRedactor {
                 }
                 short => short as u64,
             };
-            if payload_len > MAX_FRAME {
+            // Data frames share the 16 MiB message budget with fragmented
+            // messages; a single frame cannot exceed it either, so 32
+            // connections cannot each buffer a 64 MiB frame at once.
+            let data_frame = matches!(opcode, 0x0..=0x2);
+            if payload_len > MAX_FRAME || (data_frame && payload_len > MAX_MESSAGE_BYTES as u64) {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "websocket frame too large",
@@ -577,15 +581,16 @@ fn relay_server_frames_io<R: Read, W: Write>(
             }
             value => value as u64,
         };
-        if payload_len > MAX_FRAME {
+        let opcode = first[0] & 0x0f;
+        let fin = first[0] & 0x80 != 0;
+        let data_frame = matches!(opcode, 0x0..=0x2);
+        if payload_len > MAX_FRAME || (data_frame && payload_len > MAX_MESSAGE_BYTES as u64) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "websocket frame too large",
             ));
         }
 
-        let opcode = first[0] & 0x0f;
-        let fin = first[0] & 0x80 != 0;
         match opcode {
             0x1 => {
                 if fragmented.is_some() {
@@ -1447,6 +1452,35 @@ mod tests {
         assert!(redactor.text.is_empty());
         assert!(redactor.pending.is_empty());
         assert!(redactor.fragmented.is_none());
+    }
+
+    #[test]
+    fn redactor_rejects_single_data_frame_above_message_cap() {
+        let oversized = (MAX_MESSAGE_BYTES as u64) + 1;
+        let mut header = vec![0x81, 127];
+        header.extend_from_slice(&oversized.to_be_bytes());
+        let mut redactor = ServerFrameRedactor::new();
+        let error = redactor.feed(&header).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("frame too large"), "{error}");
+        assert!(redactor.pending.is_empty());
+        assert!(redactor.text.is_empty());
+        assert!(redactor.fragmented.is_none());
+
+        // Small control frames are unaffected.
+        let ping = server_frame(0x9, true, &[b'x'; 8]);
+        assert_eq!(redactor.feed(&ping).unwrap(), vec![ping]);
+    }
+
+    #[test]
+    fn relay_rejects_single_data_frame_above_message_cap() {
+        let oversized = (MAX_MESSAGE_BYTES as u64) + 1;
+        let mut header = vec![0x81, 127];
+        header.extend_from_slice(&oversized.to_be_bytes());
+        let (_, result) = run_relay(header, None, None);
+        let error = result.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error.to_string().contains("frame too large"), "{error}");
     }
 
     #[test]

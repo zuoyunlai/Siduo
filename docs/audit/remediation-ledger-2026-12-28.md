@@ -535,3 +535,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1132 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2413 tests passed / 3 skipped（2416）`、e2e `62 passed (30.4s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改补丁、未重建 sidecar；**SFTP REALPATH 后按路径重开的 TOCTOU**（`remote_fs.rs` 仍先 REALPATH 后 OPEN，完全消除需协议层句柄约束，留待后续）；**`bridge_policy` 仍为提示非 fail-closed**（模块文档说明外部后端无等价策略确认通路，误报会剥夺用户批准权，维持现状）；**桥热路径**每客户端消息在锁内重写审计 JSON、64MiB 整帧 ×32 连接上限未在本批处理；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、`tool_delegate_task` 默认 isolation 与规格一致性仍待后续。
 - **git 状态**：批次 18 改动在台账写入后本地提交（未 push）。
+### 批次 19（桥热路径 P2：审计统计持久化锁范围 + 单帧数据上限统一 16 MiB，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 桥热路径：每条客户端消息在全局锁内整份重写 audit JSON（完整审计 4.3 桥热路径） | P2 | 已修复并验证 | `audit.rs`：`record_method_inner` 在 `stats_map` 锁内只更新 `count`/`last_at` 并立即释放；新增 `persist_lock()` + `persist_stats(root)`——在独立持久化锁下取最新内存快照（期间仅短暂持统计锁），再用 `with_file_locks` + `save_json_unlocked` 原子写盘（不在统计锁内序列化/写盘，也不再额外读旧文件），写者串行保证旧快照不会覆盖新计数；新增 `concurrent_persisted_records_keep_the_full_total`（8 线程 × 25 次写同一后端 → 重新加载总数 200）。既有 `record_line_*`/`persisted_stats_survive_reload_without_storing_secrets` 保持通过 |
+| 64MiB 整帧 × 32 连接内存放大（完整审计 4.3 桥热路径） | P2 | 已修复并验证 | `acp_bridge/ws_protocol.rs`：`ServerFrameRedactor::feed_inner` 与 `relay_server_frames_io` 对数据帧（opcode 0x0/0x1/0x2）的单帧载荷统一套用 `MAX_MESSAGE_BYTES`（16 MiB）上限（与分片消息共用同一预算），超限返回 `websocket frame too large` 并释放缓冲；控制帧保留既有 64 MiB 帧保护。32 连接最坏单帧缓冲由 2 GiB 降到 512 MiB。新增 `redactor_rejects_single_data_frame_above_message_cap`、`relay_rejects_single_data_frame_above_message_cap` |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-013/AC-017 追加单帧上限；`multi-backend/PRODUCT.md` FR-017/AC-017 追加审计持久化锁范围与并发总量断言；两份 TECH 批次 19 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2413 tests passed / 3 skipped（2416）`、e2e `62 passed (26.7s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改补丁、未重建 sidecar；**SFTP REALPATH 后按路径重开的 TOCTOU** 未处理（需协议层句柄约束）；**`bridge_policy` 仍为提示非 fail-closed**（外部后端无等价策略确认通路，维持现状）；**非活动后端 `backend://runtime` 事件订阅与断线重连**未处理（`runtime_monitor.rs` 已发事件，UI 仅监听 `backend://changed`）；`claim_wake` 的 `parent_exists` 读 `thread_store` 仍在编排锁闭包内但未持线程库锁；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、`tool_delegate_task` 默认 isolation 与规格一致性、i18n 非 sink 中文（约 335 处）仍待后续。
+- **git 状态**：批次 19 改动在台账写入后本地提交（未 push）。
