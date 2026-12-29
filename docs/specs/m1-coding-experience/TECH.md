@@ -92,6 +92,7 @@
 - `PermissionDialog.test.tsx`、`ConnectionBanner.test.tsx`：审批详情与断线横幅（FR-006、FR-007）。
 - `ui/e2e/m1.spec.ts`：diff 路径与工作区栏（SC-001）。
 - `ui/src/toolTitle.test.ts`、`ui/src/components/ToolActionIcon.test.tsx`、`ui/src/components/ToolCallCard.test.tsx`：动作判定、图标与语义色映射、未知动作无图标（FR-012、AC-017）。
+- e2e 现状（2026-12-29 实测，非本次改动引入）：`npm --prefix ui run test:e2e` 在本机为 **44 passed / 19 failed**；失败集中在命令面板、设置、主题导入、外部后端与 multi-backend 规格，页面出现「Method not found」横幅（e2e 的 `desktop-ipc.ts` mock 未实现应用当前调用的方法），与工具卡渲染无关。A/B 证据：在干净 worktree 上检出本次改动之前的提交 `7e788d89` 复跑，全量 e2e 同为 **44 passed / 19 failed**；把 `ToolCallCard.tsx` 单独回退到改动前版本后重跑同批失败用例，失败形态完全一致。结论：这批 e2e 失败是 main 上的既有回归（最后一次全绿记录见 `docs/audit/remediation-ledger-2026-12-28.md` 批次 17 的 e2e 62 passed），本次 FR-012 改动未新增任何 e2e 回归；该既有回归不在本规格范围内，需另开条目处理。
 
 ## 回滚
 
