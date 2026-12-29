@@ -104,6 +104,7 @@ const EN: Record<string, string> = {
     "The server returned an unrecognized workspace path.",
   "服务端能力": "Server capabilities",
   "多后端": "Multiple backends",
+  "Git 面板": "Git panel",
   "服务器模式不支持终端托管后端":
     "Terminal-hosted backends are not supported in server mode",
   "这里只保存变量名；变量值保存在本机凭据存储，保存后无法再读回。":
@@ -497,6 +498,8 @@ const EN: Record<string, string> = {
   "读取": "Read",
   "移动": "Move",
   "搜索": "Search",
+  "列出": "List",
+  "写入": "Write",
   "执行": "Run",
   "思考": "Think",
   "网络请求": "Network",

@@ -391,4 +391,33 @@ describe("ToolCallCard", () => {
     expect(screen.getByText("读取 src/index.ts")).toBeInTheDocument();
     dispose();
   });
+
+  it("marks the tool action with an icon and a semantic colour", () => {
+    const { container } = render(
+      <ToolCallCard
+        title="shell"
+        status="completed"
+        toolName="shell"
+        rawInput={{ command: "npm test" }}
+      />,
+    );
+
+    const marker = container.querySelector("[title]");
+    expect(marker).not.toBeNull();
+    expect(marker?.className).toContain("text-info");
+    expect(marker?.querySelector("svg")).not.toBeNull();
+  });
+
+  it("renders no action icon for tools it cannot classify", () => {
+    const { container } = render(
+      <ToolCallCard
+        title="custom"
+        status="completed"
+        toolName="custom_thing"
+      />,
+    );
+
+    expect(container.querySelector("[title]")).toBeNull();
+    expect(container.querySelector("svg")).toBeNull();
+  });
 });

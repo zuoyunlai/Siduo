@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { localizedToolTitle } from "./toolTitle";
+import { localizedToolTitle, toolActionOf } from "./toolTitle";
 
 describe("localizedToolTitle", () => {
   it("localizes goose tools from the tool name and raw input", () => {
@@ -114,5 +114,38 @@ describe("localizedToolTitle", () => {
     expect(label.startsWith("执行 xxx")).toBe(true);
     expect(label.endsWith("…")).toBe(true);
     expect(label.length).toBeLessThan(70);
+  });
+});
+
+describe("toolActionOf", () => {
+  it("classifies by tool name and ignores the backend namespace", () => {
+    expect(
+      toolActionOf({ title: "x", toolName: "developer__read_file" }),
+    ).toBe("read");
+    expect(toolActionOf({ title: "x", toolName: "shell" })).toBe("execute");
+    expect(toolActionOf({ title: "x", toolName: "apply_patch" })).toBe("edit");
+    expect(toolActionOf({ title: "x", toolName: "write_file" })).toBe("write");
+    expect(toolActionOf({ title: "x", toolName: "delete_file" })).toBe("delete");
+    expect(toolActionOf({ title: "x", toolName: "move_file" })).toBe("move");
+    expect(toolActionOf({ title: "x", toolName: "ls" })).toBe("list");
+    expect(toolActionOf({ title: "x", toolName: "grep" })).toBe("search");
+    expect(toolActionOf({ title: "x", toolName: "web_fetch" })).toBe("fetch");
+    expect(toolActionOf({ title: "x", toolName: "thinking" })).toBe("think");
+    expect(toolActionOf({ title: "x", toolName: "switch_mode" })).toBe(
+      "switch_mode",
+    );
+  });
+
+  it("falls back to the ACP tool kind when the tool name is unknown", () => {
+    expect(
+      toolActionOf({ title: "x", toolName: "custom_thing", toolKind: "read" }),
+    ).toBe("read");
+  });
+
+  it("returns undefined for tools it cannot classify", () => {
+    expect(
+      toolActionOf({ title: "x", toolName: "custom_thing" }),
+    ).toBeUndefined();
+    expect(toolActionOf({ title: "x" })).toBeUndefined();
   });
 });

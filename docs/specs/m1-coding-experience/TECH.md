@@ -53,6 +53,16 @@
 - 工作区切换在生成中直接返回；成功时清空会话相关状态并按新目录刷新列表（FR-001）。
 - 未选方案：客户端直接读写磁盘；这会把路径校验分散到界面层，无法统一保证工作区约束。
 
+### 2026-12-29 工具卡动作图标与语义色（FR-012）
+
+- `ui/src/toolTitle.ts`：导出 `ToolAction` 类型与 `toolActionOf(source)`（复用既有 `actionFor` 判定口径，`localizedToolTitle` 行为不变）；动作来源仍是工具名（去前缀小写）→ ACP `toolKind` 的既有顺序。
+- 新增 `ui/src/components/ToolActionIcon.tsx`：一张「动作 → 图标 + 语义 class + tooltip 文案键」的映射表（读取 `FileText`/`text-info`、编辑 `Pencil`/`text-warning`、写入 `FilePlus`/`text-success`、删除 `Trash2`/`text-destructive`、移动 `ArrowRightLeft`/`text-muted-foreground`、列出 `FolderOpen`/`text-muted-foreground`、搜索 `Search`/`text-info`、执行 `Terminal`/`text-info`、访问 `Globe`/`text-info`、思考 `Atom`/`text-primary`、切换模式 `Repeat`/`text-muted-foreground`）；组件接收动作，未知动作返回 `null`。
+- `ui/src/components/ToolCallCard.tsx`：摘要行标题前插入 `<ToolActionIcon action={toolActionOf(...)} />`；图标 `aria-hidden`（装饰性），tooltip 走 `t()`，标题文字仍是唯一语义载体；工具卡标题本地化开关关闭时图标照常显示。
+- 颜色只用主题语义令牌（`text-info` / `text-success` / `text-warning` / `text-destructive` / `text-primary` / `text-muted-foreground`），不写死 hex、不新增主题令牌；明暗模式与调色板由 `styles.css` 的 `--info/--success/--warning/--destructive` 统一供给，暖色系调色板只覆盖 `--primary/--destructive` 等，语义色仍走根值。
+- `ui/src/i18n.ts`：补 `写入` / `列出` 两条 EN 对照（其余动作文案沿用既有键）。
+- 测试：`ui/src/toolTitle.test.ts`（动作判定：工具名优先、`toolKind` 兜底、未知返回 `undefined`）、`ui/src/components/ToolActionIcon.test.tsx`（11 个动作的图标与语义 class、tooltip 中英文、未知动作不渲染）、`ui/src/components/ToolCallCard.test.tsx`（卡片带图标 / 未知工具不带图标）。
+- 未选方案：新增紫色等主题令牌以复刻参考截图的紫色原子图标——那要改主题模型与导入校验，收益不抵成本，思考类改用主题主色。
+
 ## 宪法检查
 
 - [x] I. 规格先行：工作区、项目树、预览、diff 与审批详情已写入 PRODUCT。
@@ -62,6 +72,7 @@
 - [x] V. 许可证与来源：未复制外部源码。
 - [x] VI. 界面与文案：新增文案走 `t()`，中英文成对。
 - [x] VII. 简单优先与可回滚：复用现有组件；移除文件标签与 diff 渲染即可回退。
+- [x] VI-2（FR-012）：动作图标复用既有 `toolTitle` 判定与 `lucide-react`，不新增依赖与主题令牌，tooltip 走 `t()`。
 
 **结论**：无违反。
 
@@ -70,6 +81,7 @@
 - Windows junction 与符号链接的行为需要真机验证。
 - 行差在超大文件上耗时，必须靠行数上限兜底。
 - 工作区切换与流式回合的竞态要由禁用规则兜住。
+- 语义色在不同调色板下的对比度依赖主题令牌本身；新增颜色必须只用既有语义令牌，不允许引入写死色值。
 
 ## 测试
 
@@ -79,15 +91,19 @@
 - `ui/src/diff/lines.test.ts`、`acp/transcript.test.ts`、`DiffView.test.tsx`、`FilePreview.test.tsx`：行差、diff 收集与渲染（FR-004、NFR-002）。
 - `PermissionDialog.test.tsx`、`ConnectionBanner.test.tsx`：审批详情与断线横幅（FR-006、FR-007）。
 - `ui/e2e/m1.spec.ts`：diff 路径与工作区栏（SC-001）。
+- `ui/src/toolTitle.test.ts`、`ui/src/components/ToolActionIcon.test.tsx`、`ui/src/components/ToolCallCard.test.tsx`：动作判定、图标与语义色映射、未知动作无图标（FR-012、AC-017）。
 
 ## 回滚
 
 - 移除文件标签与预览面板即可回到仅会话列表。
 - diff 渲染可退回纯文本输出；不影响聊天主流程。
 - 工作区选择可退回 bootstrap 默认目录。
+- 工具卡动作图标：移除 `ToolCallCard` 摘要行里的 `<ToolActionIcon ... />` 一行即可回到纯文字标题，不影响其它渲染。
 
 ## 复杂度跟踪
 
 为把 5,000+ 行 store.ts 中的运行时状态从 UI 动作闭包里分离，新增 ui/src/state/runtime/ 下四个服务类（ConnectionPool、TurnRuntime、SessionLoader、ReconnectController），让连接生命周期、回合代际、会话加载与重连调度可独立单测、状态归属清晰。更简单的做法（继续留在 createState 闭包里 / 引入事件总线 / 注入几十个逐项回调）已验证不可取：闭包导致测试只能整店启动且改动易回归，事件总线会改变现有消息时序，逐项回调把耦合原样搬到接口上。因此采用服务类各持自有状态、以较小 host 接口接收外部动作。
 
 2026-12-29 批次 16 仅新增测试文件、`docs/evaluation/` 记录与 `ui/package.json` 的 `test:perf` 脚本（无新依赖、无新源码目录），并给既有 `Composer` 外包一层 `memo`、给 `ChatPane` 的 `send`/缺省 `onChange` 稳定引用；未引入虚拟列表或其他新抽象。更重的方案（全量窗口虚拟化）已按基线暂缓，因其会波及查找/滚动/工具卡展开且当前实测为线性、memo 已阻止旧消息重解析；触发条件记录在 `docs/evaluation/long-session-baseline-2026-12-29.md`。基准以 `--mode perf` 单独运行，不进入默认测试集。
+
+2026-12-29 的工具卡动作图标（FR-012）只新增一个映射表组件与一次调用点接入，无新依赖、无新主题令牌、无新抽象层；没有做「用户可自定义图标/颜色映射」，因为没有用户可见需求支撑这类配置项（宪法 VII）。

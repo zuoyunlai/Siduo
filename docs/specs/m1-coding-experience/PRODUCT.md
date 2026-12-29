@@ -44,6 +44,8 @@
 
 - **FR-011**（2026-12-28 修订）：核心运行时必须从 `store.ts` 闭包抽成可独立测试的服务类：`ui/src/state/runtime/` 提供 `ConnectionPool`（按后端连接池与拨号/初始化重试，`connections`/`connectingByBackend`/`bootstrap`/`closedSignal`/`connectEpoch`/丢弃与 flusher）、`TurnRuntime`（`activeRunBySession`/`promptGenerations`/`runningSessions`/`pendingSteerMessages`/`failedSessions` 与回合代际、运行投影）、`SessionLoader`（会话列表加载、打开中登记、重放捕获集合）与 `ReconnectController`（重连定时/尝试/重启/中断标记与作用域）；`store.ts` 的 `createState` 通过这四个服务实例化并持有运行时状态，不再自行定义对应 Map/定时器/epoch 变量；行为与对外 store API 不变（不引入事件总线，不改变现有消息时序/状态投影）。
 - **NFR-005**（2026-12-29 修订）：长会话聊天列表必须有可复跑的渲染性能基线，且流式更新不得让无关组件重渲染：`ChatPane` 在最后一条助手消息文本增长（生成新的 `items` 数组、旧 item 引用保持不变）时，仅最后一条 `MessageBubble` 重渲染，`ToolCallCard` 与旧消息的 `MessageBubble` 不重渲染，旧消息的 Markdown 块不重新解析；`Composer` 在草稿、历史、最后用户消息、流式状态等 props 未变时不因 `items` 流式增长而重渲染，相关 props 变化时必须正常更新。全量列表窗口虚拟化暂缓，触发条件与复评方案记录在 `docs/evaluation/long-session-baseline-2026-12-29.md`；重型性能基准不进入默认测试集，需单独运行。
+- **FR-012**（2026-12-29 新增）：聊天中的工具调用卡片必须按工具动作显示一个动作图标，并按动作类别使用语义色。动作分类沿用既有标题判定口径（读取 / 编辑 / 写入 / 删除 / 移动 / 列出 / 搜索 / 执行 / 访问 / 思考 / 切换模式）；每类动作对应固定图标，颜色只允许取主题语义令牌（`info` / `success` / `warning` / `destructive` / `primary` / `muted-foreground`），随明暗模式与调色板变化；无法判定动作的工具不显示图标（不猜、不按标题文本猜测）；图标为装饰性元素（`aria-hidden`），卡片标题文字仍是唯一语义载体，图标 tooltip 走 `t()` 并有英文对照；工具卡标题本地化开关关闭时图标仍显示。
+- **NFR-006**（2026-12-29 新增）：不新增运行时依赖（图标取自既有 `lucide-react`）；不写死颜色值、不新增主题令牌；新增图标不得改变工具卡的 memo 与渲染计数行为，也不得改变展开折叠、审批按钮、outcome 徽标与工具结果扩展点的既有语义。
 ## 验收标准
 
 - **AC-001**（FR-001）：在工作区 A 创建会话后切换到工作区 B，当前会话清空且列表按 B 重新拉取；生成中切换无效。
@@ -63,11 +65,13 @@
 
 - **AC-015**（FR-011）：四个运行时服务各有单测覆盖关键状态转移（连接池复用与代际丢弃、重试预算、回合代际过期/运行集合同步、会话加载 epoch 失效与会话打开登记、重连取消/中断标记/作用域代际）；`store.ts` 不再声明 `connections`/`connectingByBackend`/`reconnectTimer`/`promptGenerations` 等运行时闭包状态；UI 全量单测与 build 通过，既有 store 行为测试不改断言。
 - **AC-016**（NFR-005）：`npm --prefix ui run test:perf` 在 N=200/1000/2000 夹具上断言：流式 20 次更新每次仅重新解析 1 个 Markdown 块且仅最后一条气泡渲染、工具卡 0 次渲染、旧消息 DOM 节点复用；追加新助手消息仅解析新消息的块。默认测试集 `ui/src/components/ChatPane.renderCount.test.tsx` 断言流式更新与追加助手消息不重渲染 Composer 与旧气泡、追加用户消息时 Composer 正常重渲染一次；真实测量数字与虚拟化决定见 `docs/evaluation/long-session-baseline-2026-12-29.md`。
+- **AC-017**（FR-012、NFR-006）：渲染测试断言 `read` 类工具显示文件图标且带 `text-info`、`shell`/`execute` 类显示终端图标且带 `text-info`、`write` 类显示写入图标且带 `text-success`、补丁/替换类显示编辑图标且带 `text-warning`、`delete` 类显示删除图标且带 `text-destructive`、`think` 类显示原子图标且带 `text-primary`；工具名与 `toolKind` 都无法判定时卡片不渲染任何动作图标；英文界面下图标 tooltip 为英文；`npm --prefix ui test -- --run` 与 `npm --prefix ui run build` 全绿，新增运行时依赖 0 个。
 ## 成功标准
 
 - **SC-001**：M1 端到端用例至少 2 条（diff 可见、工作区栏显示目录名）通过。
 - **SC-002**：路径穿越、符号链接循环、超大 diff、生成中切换四类风险各有至少 1 条测试。
 - **SC-003**：新增运行时依赖 0 个。
+- **SC-004**：动作 → 图标映射的单测覆盖 11 个动作与 1 个未知动作（合计 ≥12 例）；图标渲染不新增任何运行时依赖（0 个）。
 
 ## 不变量
 

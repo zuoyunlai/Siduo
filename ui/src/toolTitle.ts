@@ -9,7 +9,7 @@ export interface ToolTitleSource {
   toolKind?: string;
 }
 
-type ToolAction =
+export type ToolAction =
   | "read"
   | "edit"
   | "write"
@@ -107,7 +107,14 @@ function bareToolName(toolName: string): string {
   return last.trim().toLowerCase().replace(/[-\s]+/g, "_");
 }
 
-function actionFor(source: ToolTitleSource): ToolAction | undefined {
+/**
+ * Classify a tool call into a coarse action, so the UI can label it and pick a
+ * matching icon. Tool name wins over the ACP `toolKind`; unknown tools stay
+ * undefined instead of being guessed from free-form text.
+ */
+export function toolActionOf(
+  source: ToolTitleSource,
+): ToolAction | undefined {
   if (source.toolName) {
     const action = TOOL_NAME_ACTIONS[bareToolName(source.toolName)];
     if (action) return action;
@@ -193,12 +200,12 @@ export function localizedToolTitle(
 ): string {
   if (lang !== "zh") return source.title;
   if (!source.title.trim()) {
-    const action = actionFor(source);
+    const action = toolActionOf(source);
     if (!action) return source.title;
     return renderAction(action, detailFor(action, source.rawInput));
   }
   if (CJK_PATTERN.test(source.title)) return source.title;
-  const action = actionFor(source);
+  const action = toolActionOf(source);
   if (!action) return source.title;
   return renderAction(action, detailFor(action, source.rawInput));
 }

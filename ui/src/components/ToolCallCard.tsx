@@ -10,9 +10,10 @@ import { useFeature } from "../features";
 import { useAppStore } from "../state/store";
 import { languageFromToolTitle } from "../highlight";
 import { useToolCallTitlesEnabled } from "../preferences";
-import { localizedToolTitle } from "../toolTitle";
+import { localizedToolTitle, toolActionOf } from "../toolTitle";
 import { detectLocalPreviewUrl } from "../preview";
 import { HighlightedCode } from "./HighlightedCode";
+import { ToolActionIcon } from "./ToolActionIcon";
 import {
   ToolResultSlot,
   TOOL_RESULT_AFTER_OUTPUT,
@@ -93,6 +94,13 @@ function ToolCallCardComponent({
         language,
       )
     : title;
+  const action = toolActionOf({
+    title,
+    toolName,
+    extensionName,
+    rawInput,
+    toolKind,
+  });
   const previewTarget = output ? detectLocalPreviewUrl(output) : null;
   const longOutput = output
     ? output.split("\n").length > 16 || output.length > 1200
@@ -148,6 +156,7 @@ function ToolCallCardComponent({
       open={autoDenied || defaultOpen ? true : undefined}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
+        <ToolActionIcon action={action} />
         <span className="min-w-0 flex-1 truncate font-medium">{shownTitle}</span>
         <span className="shrink-0 text-xs text-muted-foreground">
           {t(STATUS_LABEL[status] ?? status)}
