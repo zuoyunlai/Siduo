@@ -6,6 +6,7 @@ mod files;
 mod git;
 mod http;
 mod logging;
+mod logs;
 mod runtime_config;
 mod signals;
 mod static_files;

@@ -145,11 +145,11 @@
 
 ### 5.10 设置对等第一切片：网页端共享客户端设置（FR-028，2026-12-29 已实现）
 
-- **分区白名单**：`SettingsDialog.tsx` 新增导出常量 `SERVER_SETTINGS_SECTIONS: ReadonlySet<Section>` = `server/backends/general/theme/keyboard/chat/features/autonomy/workflows/metrics/collaboration`。服务器宿主（`!getPlatformCapabilities().desktop`）只过滤掉不在白名单内的分区；`collaboration` 在两种宿主都由 `useFeature("MultiBackend")` 统一门控（原桌面分支的该判断提到 if/else 之外）。桌面端其余逻辑不变（仍隐藏 `server`，按既有特性隐藏 `backends`/`remote-workspace`）。
+- **分区白名单**：`SettingsDialog.tsx` 新增导出常量 `SERVER_SETTINGS_SECTIONS: ReadonlySet<Section>`，第一切片为 `server/backends/general/theme/keyboard/chat/features/autonomy/workflows/metrics/collaboration`；第二切片（§5.12）追加 `recipes/skills/extensions/apps/bundles/diagnostics/logs`，当前共 18 项（含 collaboration）。服务器宿主（`!getPlatformCapabilities().desktop`）只过滤掉不在白名单内的分区；`collaboration` 在两种宿主都由 `useFeature("MultiBackend")` 统一门控（原桌面分支的该判断提到 if/else 之外）。桌面端其余逻辑不变（仍隐藏 `server`，按既有特性隐藏 `backends`/`remote-workspace`）。
 - **为何这些分区能在网页端工作**：`GeneralSettings` 的窗口尺寸逻辑有 `desktop` 守卫（浏览器直接 return）；`ThemeSettings`/`KeyboardSettings` 只用浏览器存储与主题状态；`ChatSettings` 的语音相关命令有 `desktop` 守卫并在网页端显示「语音输入设置仅在桌面端可用」，其余偏好为本地存储；`FeatureSettings` 的 `syncFeatureFlagsToBackend()` 在非 Tauri 时空操作，开关本地生效；`AutonomySettings` 通过 ACP 会话的 `listTools`/`setToolPermissions`/模式接口工作；`WorkflowSettings` 的定义与运行记录以 localStorage 为准（`workflowStore` 的 `read_app_store/write_app_store` 失败被 catch 并回退 localStorage）；`MetricsPanel` 读本地 `localStorage` 指标；`CollaborationSettings` 走 store 的协作动作与本地模板/运行记录。
 - **命令面板**：`App.tsx` 的 `SETTINGS_SECTIONS.filter(...)` 在非桌面宿主改为 `SERVER_SETTINGS_SECTIONS.has(section.id)`，与对话框一致。
-- **测试与验证**：`SettingsDialog.server.test.tsx` 改为断言 10 个明确分区可见（含协作模板默认开启）、`模型/技能/远程配对` 不可见；实测服务器模式设置导航为 11 项：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、工作流、本地指标；逐个点击后端/主题/通用/聊天/功能开关/工具权限/工作流/本地指标/服务器均显示内容且无「操作失败/unauthorized/TypeError」。
-- **限制**：依赖桌面宿主命令的分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断、扩展、Hooks、Agent、子代理、集合包、团队资产、应用、隐私、关于）仍保持隐藏，等待各自服务端路由（M4–M6）；网页端功能开关只影响当前浏览器本地，不写服务器 `config.json.features`。
+- **测试与验证**：`SettingsDialog.server.test.tsx` 改为断言第一切片的明确分区可见（含协作模板默认开启）、`模型/远程配对` 不可见；实测服务器模式设置导航为 11 项：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、工作流、本地指标；逐个点击后端/主题/通用/聊天/功能开关/工具权限/工作流/本地指标/服务器均显示内容且无「操作失败/unauthorized/TypeError」。第二切片后的 18 项与实测见 §5.12。
+- **限制**：第二切片后仍隐藏的分区为 模型、工作区信任、定时计划（goose-acp 1.64.0 不支持 schedules/list）、子代理、Agent、提示词、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对、关于；网页端功能开关只影响当前浏览器本地，不写服务器 `config.json.features`。
 
 ### 5.11 配对会话跨重启保持与失效提示（FR-029，2026-12-29 已实现）
 
@@ -157,6 +157,20 @@
 - **前端 401 提示**：`serverClient.ts` 的 `serverRequest` 在 `response.status === 401` 时抛出 `translate("访问令牌已失效，请重新打开服务器启动时打印的访问链接")`（i18n 英文同步），其他状态仍保留服务端 `error` 文案。`ui/src/serverClient.test.ts` 新增两条用例（401 可操作提示、400 保留原错误）。
 - **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **36 单元 + 11 集成全过**（新增 `client_tokens_survive_a_restart_and_oldest_are_evicted`：重启后旧配对 token 仍有效、超容量淘汰最旧、损坏文件回退空表）；`cargo build --release` 成功。HTTP 实测：配对 L1 得到 C1 → 重启（启动 token 变为 L2）→ C1 调 `GET /api/backends` 仍 200（`activeId=defaultId=bundled`，profiles `bundled/claude-code/codex/goose-ext`），伪造 token 401；`clients.json` 权限 `-rw-------`（180 字节，3 个 token）。浏览器实测：第二次重启后在同一标签页打开**不带 token 的地址** `http://172.27.253.236:8792/?again=1`，页面自动连上，设置仍有 11 个分区，后端页无 `unauthorized`。
 - **安全说明**：客户端 token 现与后端凭据同放在服务器数据目录（0600），有效期跨越服务重启，直到被淘汰或文件删除；启动 token 仍每次启动新生成、只印在启动 URL 中、不落盘（启动时同样通过 `log.add_secret` 登记脱敏）。
+
+### 5.12 设置对等第二切片：日志接口与 ACP 扩展型设置分区（FR-030，2026-12-29 已实现）
+
+- **服务端 `logs.rs`**（新增 `mod logs;`）：`LogFile { name, size, day }`（camelCase）；`list(data_dir)` 读 `<data-dir>/logs` 下以 `.log` 结尾的普通文件（目录缺失返回空数组），按修改日（mtime/86400）倒序、名称升序；`read(data_dir, name, max_bytes)` 只接受纯文件名（非空、≤200、无 `/` `\`、无 `..`、以 `.log` 结尾），读取尾部 `max_bytes`（≤1,000,000，超过从第一个完整行开始），非法名报「无效的日志文件名」；`clear(data_dir)` 对每个文件以写+截断方式清空（保留 LogSink 已打开的追加句柄，下一次写入仍落在同一路径）。单测 `lists_reads_and_clears_logs`（列表/尾部读/非法名/截断后继续写）与 `missing_logs_directory_is_empty`。
+- **HTTP 路由**：`http.rs` 在鉴权路由匹配新增 `("POST", p) if p.starts_with("/api/logs/")` → `handle_logs`（与 files 相同：先按 Content-Length 读完 body、Host/Origin 栅栏、Bearer 校验、64KB 上限、401 `{"error":"unauthorized"}`）；`/api/logs/list`、`/api/logs/read`（`name`、`maxBytes` 可选）、`/api/logs/clear`。
+- **前端日志传输**：`ui/src/logs.ts` 改为 `isTauri()` 时走桌面 `list_logs/read_log/clear_logs`，否则 `serverRequest("/api/logs/…", { body: … })`；`LogSettings.tsx` 移除「诊断日志仅在桌面端可用」门控与 `getPlatformCapabilities` 依赖，两宿主都自动刷新加载。
+- **ACP 扩展型分区开放**：goose-acp 1.64.0 的 `initialize` 声明 `agentCapabilities._meta.goose`（`recipeParameterScopes` 标记），因此 `useCapability` 对 recipes/skills/extensions/apps/diagnostics 等 goose 扩展返回 `on`，store 的 `listRecipes/saveRecipe/listSkills/listExtensions/listApps/exportApp/getDiagnostics` 在非 Tauri 宿主走 `conn.*`（ACP `_goose/unstable/*` 方法）而不是桌面宿主库。`SERVER_SETTINGS_SECTIONS` 追加 `recipes/skills/extensions/apps/bundles/diagnostics/logs`。
+- **网页端 UI 守卫**：
+  - `SkillSettings.tsx`：`LibrarySettings`（技能投影矩阵，直接 `invoke("library_list"/"library_plan")`，桌面文件系统语义）与「测试触发」块（`start_skill_probe`/`stop_skill_probe` 是桌面命令）仅在 `getPlatformCapabilities().desktop` 时渲染；`fetchCollection` 原已有桌面守卫。
+  - `BundleSettings.tsx`：「从 catalog 导入」块（`fetch_remote_text` 是桌面命令）仅在桌面渲染；本地导出/导入走 store（ACP skills/recipes 导出导入），桌面/网页一致。
+  - `DiagnosticsSettings.tsx`：导出诊断包在网页端用 `Blob` + `<a download>` 下载 `siduo-diagnostics-<stamp>.json`，桌面仍走 `save_file_as`；`AuditUsagePanel` 在非 Tauri 时早退（原来就有）。
+- **定时计划暂不开放**：实测网页端定时计划页报「当前后端不支持定时计划」——goose-acp 1.64.0 未实现 `_goose/unstable/schedules/list`（`safeRequest` 报 unsupported，`gooseAction` 抛本地化错误），故 `schedules` 保留隐藏，待服务端自带调度或 goose-acp 支持后再开放（补引擎侧计划任务）。
+- **测试与验证**：WSL `cargo fmt` / `clippy --all-targets -- -D warnings` exit 0；`cargo test` **38 单元 + 11 集成全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、LogSettings、SkillSettings、BundleSettings、DiagnosticsSettings、i18n）各轮通过，全量 297 文件 2479 用例通过、`npm --prefix ui run build` 成功；Windows 服务端 36 单元 + 8 集成通过。HTTP（启动 token `7cf5…`）：`/api/logs/list` 200 返回 `[{day:20816,name:"siduo-serve.log",size:57469}]`、`/api/logs/read` 200（310 字符尾部）、未鉴权 401、`../etc/passwd.log` 400「无效的日志文件名」。浏览器（ego）：设置导航 18 项（服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、技能、扩展、配方、工作流、集合包、应用、日志、诊断、本地指标）；逐个打开 技能/配方/扩展/应用/集合包/日志/诊断 无报错（技能页报错在隐藏 LibrarySettings 后消失）；集合包显示导出/导入（无 catalog 块）；诊断显示「后端契约版本：1.0.0」，点「生成摘要」成功显示 `模型：openai / deepseek-flash linux · x86_64 · 扩展：tom, summon, Extension Manager, developer · CLI 0 · LLM 0 错误 没有错误`。
+- **仍未开放（14）**：模型、工作区信任、定时计划、子代理、Agent、提示词、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对、关于。原因：依赖桌面宿主命令（模型/凭据、工作区信任、提示词覆盖、团队资产与 MCP 注册表、Hooks 原生注册、隐私规则后端重载、文件快照、SSH 远程工作区、配对/本地控制、updater 与桌面诊断）或服务端尚未实现对应路由；属于 M4–M6 后续。
 
 ### 6. 部署形态（NFR-005、AC-016）
 

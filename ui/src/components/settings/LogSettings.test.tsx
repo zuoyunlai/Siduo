@@ -13,9 +13,17 @@ const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   isTauriMock: vi.fn(() => true),
 }));
 
+const { serverRequestMock } = vi.hoisted(() => ({
+  serverRequestMock: vi.fn<(path: string, init?: unknown) => Promise<unknown>>(),
+}));
+
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: isTauriMock,
   invoke: invokeMock,
+}));
+vi.mock("../../serverClient", () => ({
+  serverRequest: (path: string, init?: unknown) =>
+    serverRequestMock(path, init),
 }));
 
 import { LogSettings } from "./LogSettings";
@@ -24,6 +32,21 @@ describe("LogSettings", () => {
   beforeEach(() => {
     isTauriMock.mockReturnValue(true);
     invokeMock.mockReset();
+    serverRequestMock.mockReset();
+    serverRequestMock.mockImplementation((path: string) => {
+      if (path === "/api/logs/list") {
+        return Promise.resolve([
+          { name: "siduo-serve.log", size: 1234, day: 20365 },
+        ]);
+      }
+      if (path === "/api/logs/read") {
+        return Promise.resolve("server log content");
+      }
+      if (path === "/api/logs/clear") {
+        return Promise.resolve(1);
+      }
+      return Promise.resolve(undefined);
+    });
     invokeMock.mockImplementation((command: string, args?: unknown) => {
       if (command === "list_logs") {
         return Promise.resolve([
@@ -47,15 +70,17 @@ describe("LogSettings", () => {
     isTauriMock.mockReset();
   });
 
-  it("shows a desktop-only notice outside the desktop runtime", async () => {
+  it("lists and reads server logs in a browser host", async () => {
     isTauriMock.mockReturnValue(false);
 
     render(<LogSettings />);
 
-    expect(
-      await screen.findByText("诊断日志仅在桌面端可用"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("siduo-serve.log")).toBeInTheDocument();
+    expect(await screen.findByText("server log content")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
+    expect(serverRequestMock).toHaveBeenCalledWith("/api/logs/list", {
+      body: {},
+    });
   });
 
   it("lists logs and previews the newest", async () => {

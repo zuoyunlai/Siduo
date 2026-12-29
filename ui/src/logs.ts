@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { serverRequest } from "./serverClient";
 
 export interface LogFile {
   name: string;
@@ -7,15 +8,21 @@ export interface LogFile {
 }
 
 export function listLogs(): Promise<LogFile[]> {
-  return invoke<LogFile[]>("list_logs");
+  return isTauri()
+    ? invoke<LogFile[]>("list_logs")
+    : serverRequest<LogFile[]>("/api/logs/list", { body: {} });
 }
 
 export function readLog(name: string, maxBytes = 200_000): Promise<string> {
-  return invoke<string>("read_log", { name, maxBytes });
+  return isTauri()
+    ? invoke<string>("read_log", { name, maxBytes })
+    : serverRequest<string>("/api/logs/read", { body: { name, maxBytes } });
 }
 
 export function clearLogs(): Promise<number> {
-  return invoke<number>("clear_logs");
+  return isTauri()
+    ? invoke<number>("clear_logs")
+    : serverRequest<number>("/api/logs/clear", { body: {} });
 }
 
 export function formatLogSize(size: number): string {

@@ -806,7 +806,7 @@ export function SkillSettings() {
                 ? ` · ${t("较原文 +{delta} tokens", { delta: tokenDelta })}`
                 : ` · ${t("较原文 {delta} tokens", { delta: tokenDelta })}`}
         </p>
-        {!externalNativeMode ? (
+        {!externalNativeMode && getPlatformCapabilities().desktop ? (
         <div className="rounded-md border border-border p-3 text-xs">
           <p className="font-medium">{t("测试触发")}</p>
           <label className="mt-2 block">
@@ -964,7 +964,9 @@ export function SkillSettings() {
 
   return (
     <div className="space-y-4">
-      {sharedLibrary ? <LibrarySettings workspace={workspace ?? ""} /> : null}
+        {sharedLibrary && getPlatformCapabilities().desktop ? (
+          <LibrarySettings workspace={workspace ?? ""} />
+        ) : null}
       <div className="flex items-start justify-between gap-2">
         <div>
           <h3 className="flex items-center gap-2 text-sm font-medium">

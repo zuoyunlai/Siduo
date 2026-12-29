@@ -57,6 +57,7 @@
 - **FR-026**（M3 第六切片：网页端图片预览）：`/api/files/meta` 对 `png/jpg/jpeg/gif/webp/bmp/svg/ico/avif` 返回 `kind:"image"` 与对应 MIME；新增 `POST /api/files/image`（`relative`，文件 ≤ 20 MB，要求有效客户端 token 且位于当前工作区内，图片格式不符返回 400），返回 `data:<mime>;base64,...` 字符串。网页端预览器据此对图片文件显示图片（`<img src="data:...">`），桌面端仍走 `read_workspace_image`。
 - **FR-028**（设置对等第一切片：网页端共享客户端设置）：服务器模式下设置对话框除「服务器」「后端」外，还显示不依赖桌面宿主命令的分区：通用、主题、快捷键、聊天、功能开关、工具权限（ACP 会话）、工作流（localStorage）、本地指标，以及开启多后端特性时的协作模板；其余依赖桌面宿主命令的分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断等）继续隐藏，等待各自服务端路由（FR-010、M4–M6）。命令面板中的设置入口与对话框分区集合一致。桌面端分区不变。
 - **FR-029**（M1 收尾：配对会话跨重启保持与失效提示）：`POST /pair` 签发的客户端 token 必须持久化到服务器数据目录的 `clients.json`（Unix 上 0600，结构 `{version:1, tokens:[...]}`），服务重启后已配对浏览器无需重新打开访问链接即可继续访问；客户端 token 数量上限沿用 `max_clients`（128），超出时淘汰最旧 token。启动 token 仍每次启动重新生成且不持久化。对携带失效 token 的 API 请求（401）前端必须提示可操作信息「访问令牌已失效，请重新打开服务器启动时打印的访问链接」而不是裸 `unauthorized`。
+- **FR-030**（设置对等第二切片：日志接口与 ACP 扩展型设置分区）：服务器必须提供鉴权日志接口 `POST /api/logs/list`（列出 `<data-dir>/logs` 下 `.log` 文件，返回 `{name,size,day}`，按修改日与名称排序）、`/api/logs/read`（`name` 仅接受纯文件名、无路径分隔符、不含 `..`、以 `.log` 结尾；`maxBytes` 上限 1,000,000，返回尾部并从完整行开始）、`/api/logs/clear`（截断每个日志文件，保持正在写入的句柄有效）；全部要求有效客户端 token，非法文件名返回 400。网页端设置分区在其上再开放：技能、扩展、配方、集合包、应用、日志、诊断（共 18 个分区：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、技能、扩展、配方、工作流、集合包、应用、日志、诊断、本地指标）；其中技能/扩展/配方/集合包/应用/诊断通过 ACP goose 扩展（`_meta.goose` 标记）工作：技能的桌面专属「技能投影矩阵」与「测试触发」在网页端隐藏；集合包的「从 catalog 导入」远程拉取在网页端隐藏；诊断报告导出在网页端改为浏览器下载。定时计划因 goose-acp 1.64.0 不支持 `_goose/unstable/schedules/list` 暂不在网页端开放；模型、工作区信任、子代理、Agent、提示词、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对、关于仍隐藏。
 - **NFR-001**：安全：默认不得以明文非回环监听启动；启动 token 与客户端 token 随机熵 ≥ 128 位并用常量时间比较；日志不得出现启动 token、客户端 token、API Key；静态与配置响应必须带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。
 - **NFR-002**：兼容：Windows 桌面端行为与构建不变（现有测试保持全部通过）；新增的 `siduo-serve` 在 Linux（Ubuntu）上编译、测试通过且不依赖 Tauri/WebKit/GTK。
 - **NFR-003**：依赖与许可：不复制 AGPL/GPL/商业许可代码；上游 `goose-acp` 的版本与许可证记录在第三方声明；不新增补丁、不新增异步运行时依赖。
@@ -96,8 +97,9 @@
 - **AC-028**（FR-025）：`/api/git/branch` 返回当前分支、`/api/git/branches` 返回 `{current, branches}`（含新建的 `web-branch`）、`/api/git/checkout {"branch":"web-branch"}` 后 `branch` 返回 `web-branch` 并可切回；`checkout` 对 `--force` 返回 400「分支名不合法」；未鉴权返回 401；浏览器打开会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，切换后控件显示 `web-branch` 并能切回 `master`。
 - **AC-029**（FR-026）：`meta` 对 `demo.png` 返回 `kind=image`、`mime=image/png`；`/api/files/image` 返回以 `data:image/png;base64,` 开头的字符串，对 `.md` 或越界路径返回 400；浏览器打开工作区中的 `demo.png` 后页面出现 `alt="demo.png"` 且 `src` 以 `data:image/png;base64,` 开头的 `<img>`，无报错。
 - **AC-030**（FR-027）：`GET /api/backends` 返回 `defaultId`（初始等于 `activeId`）；`set-default goose-ext` 返回 `activeId=bundled, defaultId=goose-ext`；再 `set-default bundled` 返回两者均为 `bundled`；`select` 仅改 `activeId`；重启后 `activeId` 等于 `defaultId`；网页端切换后端重载后工作区仍为切换前工作区（`sessionStorage["siduo.bootstrap"].cwd` 被更新）。
-- **AC-031**（FR-028）：浏览器界面在服务器模式打开设置对话框时列出 服务器/通用/主题/快捷键/后端/功能开关/聊天/协作模板/工具权限/工作流/本地指标，不列出 模型/技能/远程配对；点击主题、通用、聊天、功能开关、工具权限、工作流、本地指标均能显示内容且无报错；命令面板包含相同的设置分区；桌面端设置分区列表保持不变。
+- **AC-031**（FR-028）：浏览器界面在服务器模式打开设置对话框时列出 服务器/通用/主题/快捷键/后端/功能开关/聊天/协作模板/工具权限/工作流/本地指标，不列出 模型/远程配对（FR-030 追加的分区见 AC-033）；点击主题、通用、聊天、功能开关、工具权限、工作流、本地指标均能显示内容且无报错；命令面板包含相同的设置分区；桌面端设置分区列表保持不变。
 - **AC-032**（FR-029）：`POST /pair` 配对成功并获得客户端 token C；重启服务（启动 token 改变）后，携带 C 的 `GET /api/backends` 仍返回 200 且 profiles/activeId 正常，伪造 token 返回 401；`clients.json` 在 Unix 上权限为 0600；浏览器在同一标签页以不带 token 的地址重新打开后仍能连接并加载后端列表；401 的 API 调用显示「访问令牌已失效，请重新打开服务器启动时打印的访问链接」。
+- **AC-033**（FR-030）：`/api/logs/list` 未鉴权返回 401；带 token 返回 `siduo-serve.log`；`/api/logs/read` 返回日志尾部，非法名（如 `../etc/passwd.log`）返回 400「无效的日志文件名」；浏览器设置显示 18 个分区、不显示「定时计划」；逐个打开 技能/配方/扩展/应用/集合包/日志/诊断 无报错；诊断点击「生成摘要」产出含模型/系统/扩展/错误字段的报告。
 
 ## 成功标准
 

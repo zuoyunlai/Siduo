@@ -40,6 +40,13 @@ describe("SettingsDialog in server mode", () => {
       "工具权限",
       "工作流",
       "本地指标",
+      "配方",
+      "技能",
+      "扩展",
+      "应用",
+      "日志",
+      "集合包",
+      "诊断",
     ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }
@@ -48,10 +55,10 @@ describe("SettingsDialog in server mode", () => {
       screen.queryByRole("button", { name: "模型" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "技能" }),
+      screen.queryByRole("button", { name: "远程配对" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "远程配对" }),
+      screen.queryByRole("button", { name: "定时计划" }),
     ).not.toBeInTheDocument();
     expect(await screen.findByText("服务器模式")).toBeInTheDocument();
   });

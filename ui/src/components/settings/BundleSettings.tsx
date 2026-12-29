@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { errorText as errorMessage } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { Package, Upload } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { skillPageDisabled } from "../../nativeSkills";
@@ -290,6 +291,7 @@ export function BundleSettings() {
         </button>
       </div>
 
+      {getPlatformCapabilities().desktop ? (
       <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
         <p className="text-sm font-medium">{t("从 catalog 导入")}</p>
         <div className="flex gap-2">
@@ -339,6 +341,7 @@ export function BundleSettings() {
           </ul>
         ) : null}
       </div>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-sm text-destructive">

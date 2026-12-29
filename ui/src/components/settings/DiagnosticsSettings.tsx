@@ -9,6 +9,7 @@ import { allFeatureFlags } from "../../features";
 import { getLocalMetrics } from "../../metrics";
 import { buildDiagnosticsExport } from "../../diagnosticsExport";
 import { CONTRACT_VERSION, contractSnapshot, readDeepContract } from "../../backendContract";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
 import { backendLabel } from "../../backendProfiles";
@@ -131,6 +132,19 @@ export function DiagnosticsSettings() {
         .toISOString()
         .slice(0, 19)
         .replace(/[:T]/g, "-");
+      if (!getPlatformCapabilities().desktop) {
+        // Browser hosts have no native save dialog: hand the JSON to the
+        // browser's download path instead.
+        const blob = new Blob([content], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `siduo-diagnostics-${stamp}.json`;
+        link.click();
+        URL.revokeObjectURL(url);
+        setExportedPath(`siduo-diagnostics-${stamp}.json`);
+        return;
+      }
       const path = await invoke<string | null>("save_file_as", {
         defaultName: `siduo-diagnostics-${stamp}.json`,
         content,

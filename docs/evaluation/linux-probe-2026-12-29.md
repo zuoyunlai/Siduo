@@ -455,3 +455,18 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - HTTP：配对 L1→C1；重启（L1→L2）后 C1 调 `GET /api/backends` 仍 200（active/default 均为 bundled，profiles bundled/claude-code/codex/goose-ext）；伪造 token 401；`clients.json` 权限 `-rw-------`（180 字节、3 个 token）。
   - 浏览器（ego）：新链接打开后设置导航出现 11 项；逐个点击 后端/主题/通用/聊天/功能开关/工具权限/工作流/本地指标/服务器 均正常显示、无「操作失败/unauthorized/TypeError」；再重启服务后用**不带 token 的地址** `?again=1` 在同一标签页重新打开，页面自动连上、设置 11 项仍在、后端页无报错。
 - 说明：依赖桌面宿主命令的设置分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断等）仍未在网页端开放；网页端功能开关只影响当前浏览器本地，不写服务器 config。启动 token 仍每次重启变化并打印在启动 URL；已配对客户端 token 跨重启有效（0600 存储），直到被淘汰或删除。
+## 设置对等第二切片：日志接口与 ACP 扩展型设置分区（2026-12-29）
+
+对应 `PRODUCT.md` FR-030 / AC-033；实现见 `TECH.md` §5.12。
+
+- 服务端新增 `apps/server/src/logs.rs`：`list/read/clear`（`.log` 文件、纯文件名校验、尾部读取 ≤1 MB、截断清空保持 LogSink 句柄有效）；`main.rs` 加 `mod logs;`；`http.rs` 新增鉴权路由 `/api/logs/{list,read,clear}`（`handle_logs`）。
+- 前端：`logs.ts` 按 `isTauri()` 在桌面命令与 `serverRequest("/api/logs/*")` 间分流；`LogSettings.tsx` 去掉「仅桌面」门控；`SERVER_SETTINGS_SECTIONS` 追加 `recipes/skills/extensions/apps/bundles/diagnostics/logs`（共 18 项）。
+- 网页端守卫：`SkillSettings` 的 `LibrarySettings`（技能投影矩阵）与「测试触发」只在桌面渲染；`BundleSettings` 的「从 catalog 导入」只在桌面渲染；`DiagnosticsSettings.exportPackage` 在网页端用 Blob `<a download>` 下载 JSON。
+- 定时计划：实测报「当前后端不支持定时计划」——goose-acp 1.64.0 未实现 `_goose/unstable/schedules/list`，`schedules` 保留隐藏并在规格/TECH 中记录原因。
+- 验证：
+  - WSL `cargo fmt` / `clippy --all-targets -- -D warnings` exit 0；`cargo test` **38 单元 + 11 集成全过**；`cargo build --release` 成功。
+  - Windows 服务端 `cargo test --offline` 36 单元 + 8 集成通过；`node scripts/check-specs.mjs` 0 findings。
+  - UI：相关测试多轮通过（含 LogSettings 改为服务端用例、SettingsDialog.server 断言 18 分区）；全量 **297 文件 2479 用例通过（3 skipped）**；`npm --prefix ui run build` 成功。
+  - HTTP（启动 token `7cf5…`）：`/api/logs/list` 200 `[{day:20816,name:"siduo-serve.log",size:57469}]`；`/api/logs/read` 200（310 字符尾部，含 `[INFO] [pair] issued a client token`）；未鉴权 401；`../etc/passwd.log` 400「无效的日志文件名」。
+  - 浏览器（ego）：设置导航 18 项：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、技能、扩展、配方、工作流、集合包、应用、日志、诊断、本地指标；不显示 定时计划。逐个打开 技能（错误消失，只剩正文里正常的「不支持」字样）、配方（还没有配方）、扩展（默认扩展 4 个）、应用（clock 可预览/导出）、集合包（导出/导入，无 catalog 块）、日志（siduo-serve.log 56.5 KB 与内容）、诊断（「生成摘要」成功：`模型：openai / deepseek-flash linux · x86_64 · 扩展：tom, summon, Extension Manager, developer · CLI 0 · LLM 0 错误 没有错误`）均正常。
+- 仍未开放（14）：模型、工作区信任、定时计划、子代理、Agent、提示词、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对、关于——依赖桌面宿主命令/凭据存储/SSH/updater 或服务端尚未实现对应路由；团队资产模块桌面实现约 900 行，本轮未移植。

@@ -301,6 +301,13 @@ export const SERVER_SETTINGS_SECTIONS: ReadonlySet<Section> = new Set<Section>([
   "workflows",
   "metrics",
   "collaboration",
+  "recipes",
+  "skills",
+  "extensions",
+  "apps",
+  "logs",
+  "bundles",
+  "diagnostics",
 ]);
 
 const SECTION_KEY = "siduo.settingsSection";
