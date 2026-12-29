@@ -474,30 +474,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/errors.ts|ts-literal|本轮处理失败，请稍后重试。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/errors.ts|ts-literal|模型服务请求过于频繁（被限流），请稍后重试。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/errors.ts|ts-literal|模型服务额度不足，请确认服务商账户余额后重新发送。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/errors.ts|ts-literal|网络连接异常，请检查网络后重试。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/errors.ts|ts-literal|输入超出模型上下文上限，请压缩上下文或减少附件后重试。",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/errors.ts|ts-literal|需要登录模型服务商，请检查设置中的 API Key 与账户状态后重试。",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/extensions.ts|ts-literal|使用 tree-sitter 分析代码结构：目录概览、文件详情、符号调用图",
       "count": 1
     },
@@ -570,38 +546,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/messageEstimates.ts|ts-literal|助手消息",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/messageEstimates.ts|ts-literal|工具调用",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/messageEstimates.ts|ts-literal|思考",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/messageEstimates.ts|ts-literal|用户消息",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/messageEstimates.ts|ts-literal|错误",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providerReload.ts|ts-literal|配置已更新并重新连接内置后端",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providerReload.ts|ts-literal|配置已更新；将在下次使用 goose（内置）时生效",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/providerReload.ts|ts-literal|配置已更新；当前回合或审批结束后自动重连生效",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/providers.ts|ts-literal|MiniMax（编程套餐）",
       "count": 1
     },
@@ -651,50 +595,6 @@
     },
     {
       "fingerprint": "ui/src/providers.ts|ts-literal|长上下文与工具调用待评测",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|任务名称不能为空",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|任务名称不能以句点或空格结尾",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|任务名称不能使用 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9 等保留名称",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|任务名称不能包含 < > : \" / \\\\ | ? * 或控制字符",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周一",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周三",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周二",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周五",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周六",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周四",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/schedules.ts|ts-literal|每周日",
       "count": 1
     },
     {
@@ -763,22 +663,6 @@
     },
     {
       "fingerprint": "ui/src/shortcuts/defaults.ts|ts-literal|重命名会话",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/skillLayers.ts|ts-literal|全局",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/skillLayers.ts|ts-literal|内置",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/skillLayers.ts|ts-literal|工作区",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/skillLayers.ts|ts-literal|插件",
       "count": 1
     },
     {
@@ -886,22 +770,6 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/state/attention.ts|ts-literal|会话出错",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/attention.ts|ts-literal|会话已完成",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/attention.ts|ts-literal|工具调用",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/state/attention.ts|ts-literal|需要补充信息",
-      "count": 1
-    },
-    {
       "fingerprint": "ui/src/state/store.ts|ts-literal|${} · ${}",
       "count": 1
     },
@@ -964,58 +832,6 @@
     {
       "fingerprint": "ui/src/state/storeCatalog.ts|ts-literal|配方",
       "count": 7
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|函数",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|变量",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|宏",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|实现",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|常量",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|接口",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|方法",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|枚举",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|模块",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|类",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|类型",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|结构体",
-      "count": 1
-    },
-    {
-      "fingerprint": "ui/src/symbols.ts|ts-literal|静态",
-      "count": 1
     },
     {
       "fingerprint": "ui/src/theme/issues.ts|ts-literal|${} 不允许使用",

@@ -1,4 +1,5 @@
 import { useAppStore } from "./state/store";
+import { translate } from "./i18n";
 
 export type ProviderReloadOutcome =
   | { status: "applied" | "deferred" | "skipped" }
@@ -25,10 +26,10 @@ export function providerReloadMessageKey(
 ): string {
   switch (status) {
     case "applied":
-      return "配置已更新并重新连接内置后端";
+      return translate("配置已更新并重新连接内置后端");
     case "deferred":
-      return "配置已更新；当前回合或审批结束后自动重连生效";
+      return translate("配置已更新；当前回合或审批结束后自动重连生效");
     default:
-      return "配置已更新；将在下次使用 goose（内置）时生效";
+      return translate("配置已更新；将在下次使用 goose（内置）时生效");
   }
 }

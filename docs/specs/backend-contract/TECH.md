@@ -66,6 +66,10 @@
 
 - `scripts/check-i18n-visible.mjs`：新增 `scanTsLiterals`（词法扫描 `.ts` 字符串/模板字面量，排除 `t()`/`translate()` 直接参数、`SINK_FIELDS` 赋值与 `new Error` 重复命中），`scanRepository` 同时返回 `tsLiteralHits`，`runCheck`/`--write-baseline` 将 sink 与非 sink 命中统一纳入只减不增基线；新增 `ts-literal` 类型。`scripts/i18n-visible-baseline.json` 记录当前遗留 279 指纹 / 316 次（调用点 `t()` 消费的键表、zh-only 本地化表、模型种子/提示词常量），任何新增未包裹中文都会失败。测试：新增非 sink 夹具与基线只减不增用例，`node --test scripts/check-i18n-visible.test.mjs` 17 passed；真实仓库 `.tsx` 0 命中、`.ts` 0 sink、316 次非 sink 在基线内。
 
+### 2026-12-29 批次 28（FR-017 非 sink 基线清偿 46 条）
+
+- 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）；zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）、模型提示常量，以及会被持久化后再由 `t()` 渲染的 `continuationSupport.reason` 保留键语义未动。
+
 
 
 

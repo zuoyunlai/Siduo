@@ -24,16 +24,6 @@ export interface RunScheduleResult {
 
 const INVALID_NAME_CHARS = /[<>:"/\\|?*\u0000-\u001f]/;
 const RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
-const WEEKDAY_KEYS = [
-  "每周日",
-  "每周一",
-  "每周二",
-  "每周三",
-  "每周四",
-  "每周五",
-  "每周六",
-] as const;
-
 export type Translate = (
   text: string,
   params?: Record<string, string | number>,
@@ -74,7 +64,7 @@ export function describeCron(cron: string, t: Translate): string {
   if (dom === "*" && dow === "1-5") return t("工作日 {time}", { time });
   if (dom === "*" && /^[0-7]$/.test(dow)) {
     return t("{day} {time}", {
-      day: t(WEEKDAY_KEYS[Number(dow) % 7]),
+      day: weekdayLabel(Number(dow) % 7, t),
       time,
     });
   }
@@ -84,14 +74,37 @@ export function describeCron(cron: string, t: Translate): string {
   return "";
 }
 
-export function scheduleNameError(name: string): string | null {
-  if (!name) return "任务名称不能为空";
-  if (INVALID_NAME_CHARS.test(name)) {
-    return '任务名称不能包含 < > : " / \\ | ? * 或控制字符';
+function weekdayLabel(index: number, t: Translate): string {
+  switch (index) {
+    case 0:
+      return t("每周日");
+    case 1:
+      return t("每周一");
+    case 2:
+      return t("每周二");
+    case 3:
+      return t("每周三");
+    case 4:
+      return t("每周四");
+    case 5:
+      return t("每周五");
+    case 6:
+      return t("每周六");
+    default:
+      return "";
   }
-  if (/[. ]$/.test(name)) return "任务名称不能以句点或空格结尾";
+}
+
+export function scheduleNameError(name: string): string | null {
+  if (!name) return translate("任务名称不能为空");
+  if (INVALID_NAME_CHARS.test(name)) {
+    return translate('任务名称不能包含 < > : " / \\ | ? * 或控制字符');
+  }
+  if (/[. ]$/.test(name)) return translate("任务名称不能以句点或空格结尾");
   if (RESERVED_NAME.test(name)) {
-    return "任务名称不能使用 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9 等保留名称";
+    return translate(
+      "任务名称不能使用 CON、PRN、AUX、NUL、COM1–COM9、LPT1–LPT9 等保留名称",
+    );
   }
   return null;
 }

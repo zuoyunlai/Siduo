@@ -6,13 +6,25 @@ export interface MessageEstimate {
   tokens: number;
 }
 
-const KIND_LABELS = new Map<string, string>([
-  ["user", "用户消息"],
-  ["assistant", "助手消息"],
-  ["tool", "工具调用"],
-  ["thought", "思考"],
-  ["error", "错误"],
-]);
+function kindLabel(
+  kind: string,
+  translate: (key: string) => string,
+): string {
+  switch (kind) {
+    case "user":
+      return translate("用户消息");
+    case "assistant":
+      return translate("助手消息");
+    case "tool":
+      return translate("工具调用");
+    case "thought":
+      return translate("思考");
+    case "error":
+      return translate("错误");
+    default:
+      return kind;
+  }
+}
 
 const MAX_ESTIMATES = 50;
 
@@ -28,7 +40,7 @@ export function estimateMessages(
     if (!text.trim()) continue;
     index += 1;
     estimates.push({
-      label: `${index}. ${translate(KIND_LABELS.get(item.kind) ?? item.kind)}`,
+      label: `${index}. ${kindLabel(item.kind, translate)}`,
       tokens: Math.ceil(text.length / 4),
     });
   }

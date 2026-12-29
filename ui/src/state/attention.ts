@@ -121,10 +121,10 @@ export function markAllAttentionRead(items: AttentionItem[]): AttentionItem[] {
 }
 
 export function attentionTitleKey(kind: AttentionKind): string {
-  if (kind === "permission") return "工具调用";
-  if (kind === "elicitation") return "需要补充信息";
-  if (kind === "error") return "会话出错";
-  return "会话已完成";
+  if (kind === "permission") return translate("工具调用");
+  if (kind === "elicitation") return translate("需要补充信息");
+  if (kind === "error") return translate("会话出错");
+  return translate("会话已完成");
 }
 
 export function removeAttentionItem(

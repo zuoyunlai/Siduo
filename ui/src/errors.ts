@@ -1,15 +1,5 @@
 import { translate } from "./i18n";
 
-const CREDITS_EXHAUSTED_COPY =
-  "模型服务额度不足，请确认服务商账户余额后重新发送。";
-const AUTH_REQUIRED_COPY =
-  "需要登录模型服务商，请检查设置中的 API Key 与账户状态后重试。";
-const RATE_LIMIT_COPY = "模型服务请求过于频繁（被限流），请稍后重试。";
-const CONTEXT_LIMIT_COPY =
-  "输入超出模型上下文上限，请压缩上下文或减少附件后重试。";
-const NETWORK_ERROR_COPY = "网络连接异常，请检查网络后重试。";
-const TURN_FAILED_COPY = "本轮处理失败，请稍后重试。";
-
 function errorData(error: unknown): unknown {
   return error instanceof Error ? (error as { data?: unknown }).data : undefined;
 }
@@ -46,22 +36,22 @@ export function errorMessage(error: unknown): string {
   // The engine forwards provider errors verbatim in English; show Chinese
   // hints for the recognizable cases instead of stacking the raw JSON reason.
   if (isCreditsExhausted(data, message)) {
-    return translate(CREDITS_EXHAUSTED_COPY);
+    return translate("模型服务额度不足，请确认服务商账户余额后重新发送。");
   }
   if (isAuthRequired(message)) {
-    return translate(AUTH_REQUIRED_COPY);
+    return translate("需要登录模型服务商，请检查设置中的 API Key 与账户状态后重试。");
   }
   if (/rate limit|too many requests/i.test(message)) {
-    return translate(RATE_LIMIT_COPY);
+    return translate("模型服务请求过于频繁（被限流），请稍后重试。");
   }
   if (/maximum context|context length|context window|too many tokens/i.test(message)) {
-    return translate(CONTEXT_LIMIT_COPY);
+    return translate("输入超出模型上下文上限，请压缩上下文或减少附件后重试。");
   }
   if (/network error|connection (refused|reset)|ECONNREFUSED|timed out/i.test(message)) {
-    return translate(NETWORK_ERROR_COPY);
+    return translate("网络连接异常，请检查网络后重试。");
   }
   if (isTurnFailed(data)) {
-    return message.trim() || translate(TURN_FAILED_COPY);
+    return message.trim() || translate("本轮处理失败，请稍后重试。");
   }
   if (data === undefined || data === null || data === "") {
     return message;

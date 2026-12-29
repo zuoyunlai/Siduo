@@ -1,4 +1,5 @@
 import type { SkillEntry } from "./skills";
+import { translate } from "./i18n";
 
 export type SkillLayer = "project" | "plugin" | "global" | "builtin";
 
@@ -22,12 +23,12 @@ export function skillLayer(entry: SkillEntry): SkillLayer {
 export function skillLayerKey(layer: SkillLayer): string {
   switch (layer) {
     case "project":
-      return "工作区";
+      return translate("工作区");
     case "plugin":
-      return "插件";
+      return translate("插件");
     case "global":
-      return "全局";
+      return translate("全局");
     case "builtin":
-      return "内置";
+      return translate("内置");
   }
 }

@@ -642,3 +642,16 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（28.0s）、patch compat 42/42 ok；其余 Node 门禁全过。定向：`siduo_mcp::` 26 passed、`workspace::` 58 passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 非 sink 基线 279 指纹 / 316 次待逐步清偿。
 - **git 状态**：批次 27 改动（4 文件 + 台账）本地提交，未 push；工作区中外部并发会话生成的 `linux-probe` 两个未跟踪文件未纳入提交。
+
+
+### 批次 28（i18n 非 sink 基线清偿 46 条，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线待逐步清偿（批次 24 记录：279 指纹 / 316 次） | P2 | 已清偿 46 条（余 233 指纹 / 270 次） | 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验，星期改为函数内 t() 避免模块级冻结）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）。**未动**：zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）与模型提示常量；`continuationSupport.reason` 因会被存入 store 后由组件 `t()` 渲染，保留中文键语义以避免语言切换冻结 |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 基线计数更新为 233 指纹 / 270 次、非 sink 270 次；`backend-contract/TECH.md` 批次 28 注记 |
+
+- **验证（完整 presubmit 实测）**：工作区因外部并发会话新增的 `save_dialog_unix.rs`/`terminal_unix.rs` 与现有文件重复注册命令，主工作区 `check-workspace-guards` 失败（与本批无关）；为不触碰对方工作，另建临时 git worktree（`0e6459fd` + 本批 10 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（23.9s）、patch compat 42/42 ok；其余 Node 门禁全过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 270 次均在 233 条基线内）；扫描器测试 17 passed；受影响 UI 9 文件 85 tests passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 233 指纹 / 270 次按设计保留。
+- **git 状态**：批次 28 改动（8 UI/基线 + 2 规格 + 台账）本地提交，未 push；外部并发会话的 Linux 移植改动与 `linux-probe` 未纳入提交。
