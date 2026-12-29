@@ -1142,7 +1142,9 @@ export function BackendSettings(): ReactElement {
   }, []);
 
   const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
-  const defaultId = list?.defaultId ?? activeId;
+  // Desktop keeps default == active and never sends defaultId; only the
+  // server mode has an independent default worth badge-ing or disabling.
+  const defaultId = list?.defaultId;
   const profiles = list?.profiles ?? [];
   // The bundled goose backend comes back in the same list flagged `builtin:`;
   // its own card is rendered apart from the editable user profiles.
@@ -1506,7 +1508,7 @@ export function BackendSettings(): ReactElement {
                   </button>
                   <button
                     type="button"
-                    disabled={busy !== null}
+                    disabled={busy !== null || builtinId === defaultId}
                     onClick={() => void makeDefault(builtinId)}
                     className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground disabled:opacity-50"
                   >
