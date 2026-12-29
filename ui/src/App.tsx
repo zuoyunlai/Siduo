@@ -61,6 +61,7 @@ import {
 } from "./components/ConfirmDialog";
 import {
   SettingsDialog,
+  SERVER_SETTINGS_SECTIONS,
   SETTINGS_SECTIONS,
   type Section,
 } from "./components/SettingsDialog";
@@ -2132,7 +2133,7 @@ useHostScheduleListener();
     ...SETTINGS_SECTIONS.filter((section) =>
       platform.desktop
         ? section.id !== "server"
-        : section.id === "server" || section.id === "backends",
+        : SERVER_SETTINGS_SECTIONS.has(section.id),
     ).map((section) => ({
       id: `settings.${section.id}`,
       title: t("设置：{label}", { label: t(section.label) }),

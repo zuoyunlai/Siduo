@@ -96,7 +96,11 @@ fn run(config: Config) -> Result<(), String> {
         log.clone(),
     ));
     let state = Arc::new(http::ServerState {
-        auth: Auth::new(launch_token.clone(), 128),
+        auth: Auth::with_store(
+            launch_token.clone(),
+            128,
+            config.data_dir.join("clients.json"),
+        ),
         fence,
         runtime: Mutex::new(runtime),
         log: log.clone(),

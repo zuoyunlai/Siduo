@@ -283,6 +283,26 @@ const SECTIONS = [
 export const SETTINGS_SECTIONS: Array<{ id: Section; label: string }> =
   SECTIONS.map(({ id, label }) => ({ id, label }));
 
+/**
+ * Sections a web host can serve: the server-only pages plus the settings that
+ * live in browser storage or travel over the ACP session. Sections that still
+ * need desktop host commands stay hidden until their server routes exist
+ * (M4–M6).
+ */
+export const SERVER_SETTINGS_SECTIONS: ReadonlySet<Section> = new Set<Section>([
+  "server",
+  "backends",
+  "general",
+  "theme",
+  "keyboard",
+  "chat",
+  "features",
+  "autonomy",
+  "workflows",
+  "metrics",
+  "collaboration",
+]);
+
 const SECTION_KEY = "siduo.settingsSection";
 
 const sectionStorage = createVersionedStorage<Section>({
@@ -368,11 +388,10 @@ export function SettingsDialog({
   const hiddenSections = new Set<string>();
   const serverHost = !getPlatformCapabilities().desktop;
   if (serverHost) {
-    // The web host exposes the sections whose server routes exist so far:
-    // "server" (M1) and "backends" (M2). Other sections come online milestone
-    // by milestone.
+    // The web host opens the shared client-local settings and the ones the
+    // ACP session already serves; desktop-host-command pages stay hidden.
     for (const item of SECTIONS) {
-      if (item.id !== "server" && item.id !== "backends") {
+      if (!SERVER_SETTINGS_SECTIONS.has(item.id)) {
         hiddenSections.add(item.id);
       }
     }
@@ -380,8 +399,8 @@ export function SettingsDialog({
     hiddenSections.add("server");
     if (!externalBackends && !terminalBackend) hiddenSections.add("backends");
     if (!remoteWorkspace) hiddenSections.add("remote-workspace");
-    if (!multiBackend) hiddenSections.add("collaboration");
   }
+  if (!multiBackend) hiddenSections.add("collaboration");
   const sections = SECTIONS.filter((item) => !hiddenSections.has(item.id));
   const activeSection: Section =
     hiddenSections.has(section) ? (serverHost ? "server" : "features") : section;

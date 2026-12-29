@@ -26,20 +26,33 @@ describe("SettingsDialog in server mode", () => {
     window.localStorage.clear();
   });
 
-  it("shows only the server section on the web host", async () => {
+  it("shows the server sections plus the shared client-side settings", async () => {
     render(<SettingsDialog open onClose={() => {}} />);
 
-    expect(
-      screen.getByRole("button", { name: "服务器" }),
-    ).toBeInTheDocument();
+    for (const name of [
+      "服务器",
+      "后端",
+      "通用",
+      "主题",
+      "快捷键",
+      "聊天",
+      "功能开关",
+      "工具权限",
+      "工作流",
+      "本地指标",
+    ]) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    }
+    // Desktop-host-command sections stay hidden until their server routes exist.
     expect(
       screen.queryByRole("button", { name: "模型" }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "通用" }),
+      screen.queryByRole("button", { name: "技能" }),
     ).not.toBeInTheDocument();
     expect(
-      await screen.findByText("服务器模式"),
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "远程配对" }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText("服务器模式")).toBeInTheDocument();
   });
 });

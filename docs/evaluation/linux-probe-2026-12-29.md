@@ -438,3 +438,20 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **35 单元 + 11 集成全过**；UI 相关 4 文件 78 用例通过；`npm --prefix ui run build` 成功；演示服务（启动 token `c033…`）`GET /api/backends` → `activeId=bundled, defaultId=bundled`；`set-default goose-ext` → `activeId=bundled, defaultId=goose-ext`；`set-default bundled` → 两者 `bundled`。本轮未做浏览器端切换后会话恢复实测（仅编译/单测与 HTTP 实测）。
 - 说明：用户要求「一次全部做完」，但 M4–M6（快照/符号索引、终端/技能/MCP/计划、事件推送与保护层对等）以及 `wss://`/SSH/终端后端/网页并行扇出等仍是大工程，本轮只完成上述可验证的 M2 收尾，不虚构完成。
 - T016 宝塔真实环境反代验证仍待做。
+
+## 设置对等第一切片与配对会话跨重启保持（2026-12-29）
+
+对应 `PRODUCT.md` FR-028/FR-029、AC-031/AC-032；实现见 `TECH.md` §5.10/§5.11。
+
+- 现象（用户截图）：网页端设置只有「服务器」「后端」两项，而桌面端有很多设置分区；同时网页端「后端」页显示红色 `后端操作失败：unauthorized`。
+- 根因：`SettingsDialog.tsx` 在服务器宿主硬编码只显示 `server`/`backends`（M1/M2 阶段故意为之）；`Auth.client_tokens` 只在内存（`HashSet`），服务每次重启 `siduo-serve` 都会使已配对浏览器的 sessionStorage token 失效，而 `serverRequest` 直接回显服务器 `unauthorized`。
+- 改动：
+  - `SettingsDialog.tsx` 新增 `SERVER_SETTINGS_SECTIONS`（server/backends/general/theme/keyboard/chat/features/autonomy/workflows/metrics/collaboration）；服务器宿主按白名单显示，`collaboration` 统一按 `multiBackend` 门控；`App.tsx` 命令面板使用同一集合。
+  - `auth.rs`：客户端 token 改为持久化 `clients.json`（`{version:1, tokens:[...]}`，Unix 0600），`Auth::with_store` 启动恢复，超 `max_clients`（128）淘汰最旧；`main.rs` 传 `config.data_dir.join("clients.json")`；新增单测覆盖重启保持、淘汰最旧、损坏文件回退。
+  - `serverClient.ts`：401 改为可操作提示「访问令牌已失效，请重新打开服务器启动时打印的访问链接」并补 i18n。
+- 验证：
+  - WSL `cargo fmt` / `clippy --all-targets -- -D warnings` exit 0；`cargo test` **36 单元 + 11 集成全过**；release 构建成功。
+  - UI 相关 6 文件 44 用例通过、`npm --prefix ui run build` 成功。
+  - HTTP：配对 L1→C1；重启（L1→L2）后 C1 调 `GET /api/backends` 仍 200（active/default 均为 bundled，profiles bundled/claude-code/codex/goose-ext）；伪造 token 401；`clients.json` 权限 `-rw-------`（180 字节、3 个 token）。
+  - 浏览器（ego）：新链接打开后设置导航出现 11 项；逐个点击 后端/主题/通用/聊天/功能开关/工具权限/工作流/本地指标/服务器 均正常显示、无「操作失败/unauthorized/TypeError」；再重启服务后用**不带 token 的地址** `?again=1` 在同一标签页重新打开，页面自动连上、设置 11 项仍在、后端页无报错。
+- 说明：依赖桌面宿主命令的设置分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断等）仍未在网页端开放；网页端功能开关只影响当前浏览器本地，不写服务器 config。启动 token 仍每次重启变化并打印在启动 URL；已配对客户端 token 跨重启有效（0600 存储），直到被淘汰或删除。

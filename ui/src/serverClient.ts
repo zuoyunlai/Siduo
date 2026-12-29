@@ -63,6 +63,11 @@ export async function serverRequest<T>(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401) {
+      throw new Error(
+        translate("访问令牌已失效，请重新打开服务器启动时打印的访问链接"),
+      );
+    }
     const message =
       payload &&
       typeof payload === "object" &&

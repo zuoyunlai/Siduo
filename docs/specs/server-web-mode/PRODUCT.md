@@ -55,6 +55,8 @@
 - **FR-024**（M3 第四切片：网页端文件写操作）：服务器必须提供 `POST /api/files/create`（`relative` + `isDir`，父目录须存在、目标不得已存在，创建目录或空文件）、`/api/files/write`（`relative` + `content` 字符串，≤ 8 MiB，已有目标不得是目录或越界，父目录须存在）、`/api/files/rename`（`from` + `to`，不得重命名工作区根、目标不得已存在）、`/api/files/delete`（`relative`，不得删除工作区根；目录递归删除），全部要求有效客户端 token 且仅作用于当前工作区，相对路径校验与防符号链接逃逸规则同 FR-023。`capabilities.workspaceWrite` 为 true。网页端据此启用文件树的新建文件/文件夹、重命名、删除，以及预览编辑器的「编辑/保存」；当宿主 `workspaceWrite` 为 false 或处于远程工作区时保持只读并显示提示。桌面端行为不变。
 - **FR-025**（M3 第五切片：网页端查看与切换 Git 分支）：服务器必须提供 `POST /api/git/branch`（返回当前分支名，非 git 仓库返回 null）、`/api/git/branches`（返回 `{current, branches}`，来自 `rev-parse --abbrev-ref HEAD` 与 `for-each-ref --format=%(refname:short) refs/heads`）、`/api/git/checkout`（`branch` 字段；仅接受 `[A-Za-z0-9._/-]`、≤255 字符、非 `-` 开头、不含 `..`/`@{`、不以 `/` 或 `.lock` 结尾的分支名，执行 `git checkout <branch>`，失败返回 git stderr）；全部要求有效客户端 token 且仅作用于当前工作区。`capabilities.git` 已为 true。网页端在打开会话时显示与桌面相同的分支切换控件（BranchChip），可列出、筛选并切换分支；桌面端行为不变。
 - **FR-026**（M3 第六切片：网页端图片预览）：`/api/files/meta` 对 `png/jpg/jpeg/gif/webp/bmp/svg/ico/avif` 返回 `kind:"image"` 与对应 MIME；新增 `POST /api/files/image`（`relative`，文件 ≤ 20 MB，要求有效客户端 token 且位于当前工作区内，图片格式不符返回 400），返回 `data:<mime>;base64,...` 字符串。网页端预览器据此对图片文件显示图片（`<img src="data:...">`），桌面端仍走 `read_workspace_image`。
+- **FR-028**（设置对等第一切片：网页端共享客户端设置）：服务器模式下设置对话框除「服务器」「后端」外，还显示不依赖桌面宿主命令的分区：通用、主题、快捷键、聊天、功能开关、工具权限（ACP 会话）、工作流（localStorage）、本地指标，以及开启多后端特性时的协作模板；其余依赖桌面宿主命令的分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断等）继续隐藏，等待各自服务端路由（FR-010、M4–M6）。命令面板中的设置入口与对话框分区集合一致。桌面端分区不变。
+- **FR-029**（M1 收尾：配对会话跨重启保持与失效提示）：`POST /pair` 签发的客户端 token 必须持久化到服务器数据目录的 `clients.json`（Unix 上 0600，结构 `{version:1, tokens:[...]}`），服务重启后已配对浏览器无需重新打开访问链接即可继续访问；客户端 token 数量上限沿用 `max_clients`（128），超出时淘汰最旧 token。启动 token 仍每次启动重新生成且不持久化。对携带失效 token 的 API 请求（401）前端必须提示可操作信息「访问令牌已失效，请重新打开服务器启动时打印的访问链接」而不是裸 `unauthorized`。
 - **NFR-001**：安全：默认不得以明文非回环监听启动；启动 token 与客户端 token 随机熵 ≥ 128 位并用常量时间比较；日志不得出现启动 token、客户端 token、API Key；静态与配置响应必须带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。
 - **NFR-002**：兼容：Windows 桌面端行为与构建不变（现有测试保持全部通过）；新增的 `siduo-serve` 在 Linux（Ubuntu）上编译、测试通过且不依赖 Tauri/WebKit/GTK。
 - **NFR-003**：依赖与许可：不复制 AGPL/GPL/商业许可代码；上游 `goose-acp` 的版本与许可证记录在第三方声明；不新增补丁、不新增异步运行时依赖。
@@ -94,6 +96,8 @@
 - **AC-028**（FR-025）：`/api/git/branch` 返回当前分支、`/api/git/branches` 返回 `{current, branches}`（含新建的 `web-branch`）、`/api/git/checkout {"branch":"web-branch"}` 后 `branch` 返回 `web-branch` 并可切回；`checkout` 对 `--force` 返回 400「分支名不合法」；未鉴权返回 401；浏览器打开会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，切换后控件显示 `web-branch` 并能切回 `master`。
 - **AC-029**（FR-026）：`meta` 对 `demo.png` 返回 `kind=image`、`mime=image/png`；`/api/files/image` 返回以 `data:image/png;base64,` 开头的字符串，对 `.md` 或越界路径返回 400；浏览器打开工作区中的 `demo.png` 后页面出现 `alt="demo.png"` 且 `src` 以 `data:image/png;base64,` 开头的 `<img>`，无报错。
 - **AC-030**（FR-027）：`GET /api/backends` 返回 `defaultId`（初始等于 `activeId`）；`set-default goose-ext` 返回 `activeId=bundled, defaultId=goose-ext`；再 `set-default bundled` 返回两者均为 `bundled`；`select` 仅改 `activeId`；重启后 `activeId` 等于 `defaultId`；网页端切换后端重载后工作区仍为切换前工作区（`sessionStorage["siduo.bootstrap"].cwd` 被更新）。
+- **AC-031**（FR-028）：浏览器界面在服务器模式打开设置对话框时列出 服务器/通用/主题/快捷键/后端/功能开关/聊天/协作模板/工具权限/工作流/本地指标，不列出 模型/技能/远程配对；点击主题、通用、聊天、功能开关、工具权限、工作流、本地指标均能显示内容且无报错；命令面板包含相同的设置分区；桌面端设置分区列表保持不变。
+- **AC-032**（FR-029）：`POST /pair` 配对成功并获得客户端 token C；重启服务（启动 token 改变）后，携带 C 的 `GET /api/backends` 仍返回 200 且 profiles/activeId 正常，伪造 token 返回 401；`clients.json` 在 Unix 上权限为 0600；浏览器在同一标签页以不带 token 的地址重新打开后仍能连接并加载后端列表；401 的 API 调用显示「访问令牌已失效，请重新打开服务器启动时打印的访问链接」。
 
 ## 成功标准
 

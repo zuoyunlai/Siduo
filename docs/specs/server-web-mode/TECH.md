@@ -143,6 +143,21 @@
 - **验证**：WSL `cargo fmt`/`clippy -D warnings` exit 0；`cargo test` 35 单元 + 11 集成全过；UI 相关（`BackendSettings`/`backendAdmin.remote`/`i18n`/`useBackendList`）78 用例通过；`npm --prefix ui run build` 成功；演示服务（启动 token `c033…`）`GET /api/backends` 初始 `activeId=defaultId=bundled`；`set-default goose-ext` → `activeId=bundled, defaultId=goose-ext`；`set-default bundled` → 两者均 `bundled`。
 - **限制**：切换后端仍是整页重载（只是保留工作区与会话记录）；「新线程默认后端」在服务器上等同于启动/重载后新 `activeId`，不改变已建立连接的旧会话后端；发现向导版本门槛、`wss://`、SSH/终端后端、网页端并行扇出/协作模板/跨后端 handoff 仍未做。
 
+### 5.10 设置对等第一切片：网页端共享客户端设置（FR-028，2026-12-29 已实现）
+
+- **分区白名单**：`SettingsDialog.tsx` 新增导出常量 `SERVER_SETTINGS_SECTIONS: ReadonlySet<Section>` = `server/backends/general/theme/keyboard/chat/features/autonomy/workflows/metrics/collaboration`。服务器宿主（`!getPlatformCapabilities().desktop`）只过滤掉不在白名单内的分区；`collaboration` 在两种宿主都由 `useFeature("MultiBackend")` 统一门控（原桌面分支的该判断提到 if/else 之外）。桌面端其余逻辑不变（仍隐藏 `server`，按既有特性隐藏 `backends`/`remote-workspace`）。
+- **为何这些分区能在网页端工作**：`GeneralSettings` 的窗口尺寸逻辑有 `desktop` 守卫（浏览器直接 return）；`ThemeSettings`/`KeyboardSettings` 只用浏览器存储与主题状态；`ChatSettings` 的语音相关命令有 `desktop` 守卫并在网页端显示「语音输入设置仅在桌面端可用」，其余偏好为本地存储；`FeatureSettings` 的 `syncFeatureFlagsToBackend()` 在非 Tauri 时空操作，开关本地生效；`AutonomySettings` 通过 ACP 会话的 `listTools`/`setToolPermissions`/模式接口工作；`WorkflowSettings` 的定义与运行记录以 localStorage 为准（`workflowStore` 的 `read_app_store/write_app_store` 失败被 catch 并回退 localStorage）；`MetricsPanel` 读本地 `localStorage` 指标；`CollaborationSettings` 走 store 的协作动作与本地模板/运行记录。
+- **命令面板**：`App.tsx` 的 `SETTINGS_SECTIONS.filter(...)` 在非桌面宿主改为 `SERVER_SETTINGS_SECTIONS.has(section.id)`，与对话框一致。
+- **测试与验证**：`SettingsDialog.server.test.tsx` 改为断言 10 个明确分区可见（含协作模板默认开启）、`模型/技能/远程配对` 不可见；实测服务器模式设置导航为 11 项：服务器、通用、主题、快捷键、后端、功能开关、聊天、协作模板、工具权限、工作流、本地指标；逐个点击后端/主题/通用/聊天/功能开关/工具权限/工作流/本地指标/服务器均显示内容且无「操作失败/unauthorized/TypeError」。
+- **限制**：依赖桌面宿主命令的分区（模型、技能、MCP、提示词、配方、快照、定时计划、远程配对、远程工作区、日志、诊断、扩展、Hooks、Agent、子代理、集合包、团队资产、应用、隐私、关于）仍保持隐藏，等待各自服务端路由（M4–M6）；网页端功能开关只影响当前浏览器本地，不写服务器 `config.json.features`。
+
+### 5.11 配对会话跨重启保持与失效提示（FR-029，2026-12-29 已实现）
+
+- **服务端 `auth.rs`**：`client_tokens` 从 `HashSet<String>` 改为 `VecDeque<String>`（保序，便于淘汰最旧）；`Auth` 增加 `store_path: Option<PathBuf>`；新增 `Auth::with_store(launch_token, max_clients, store_path)`，启动时读取 `clients.json`（只接受 64 位十六进制 token、去重、超出 `max_clients` 取最后 N 个；文件缺失/损坏则从空表开始，不阻塞启动）。`issue_client_token` 在容量已满时 `pop_front` 淘汰最旧 token 再追加，成功后把 `{version:1, tokens:[...]}` 写入文件（Unix 上 `chmod 0600`；失败只记 warning 不阻断配对）。启动 token 仍每次启动由 `generate_token()` 新生成，不持久化也不被旧 token 替代。`Auth::new` 仅测试使用，标 `#[cfg(test)]`。`main.rs` 改用 `Auth::with_store(launch_token, 128, config.data_dir.join("clients.json"))`。
+- **前端 401 提示**：`serverClient.ts` 的 `serverRequest` 在 `response.status === 401` 时抛出 `translate("访问令牌已失效，请重新打开服务器启动时打印的访问链接")`（i18n 英文同步），其他状态仍保留服务端 `error` 文案。`ui/src/serverClient.test.ts` 新增两条用例（401 可操作提示、400 保留原错误）。
+- **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **36 单元 + 11 集成全过**（新增 `client_tokens_survive_a_restart_and_oldest_are_evicted`：重启后旧配对 token 仍有效、超容量淘汰最旧、损坏文件回退空表）；`cargo build --release` 成功。HTTP 实测：配对 L1 得到 C1 → 重启（启动 token 变为 L2）→ C1 调 `GET /api/backends` 仍 200（`activeId=defaultId=bundled`，profiles `bundled/claude-code/codex/goose-ext`），伪造 token 401；`clients.json` 权限 `-rw-------`（180 字节，3 个 token）。浏览器实测：第二次重启后在同一标签页打开**不带 token 的地址** `http://172.27.253.236:8792/?again=1`，页面自动连上，设置仍有 11 个分区，后端页无 `unauthorized`。
+- **安全说明**：客户端 token 现与后端凭据同放在服务器数据目录（0600），有效期跨越服务重启，直到被淘汰或文件删除；启动 token 仍每次启动新生成、只印在启动 URL 中、不落盘（启动时同样通过 `log.add_secret` 登记脱敏）。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

@@ -106,6 +106,7 @@ const EN: Record<string, string> = {
   "多后端": "Multiple backends",
   "Git 面板": "Git panel",
   "后端连接已断开：{reason}": "Backend connection closed: {reason}",
+  "访问令牌已失效，请重新打开服务器启动时打印的访问链接": "Access token expired. Reopen the access link printed when the server started.",
   "编辑与写入": "Edit and write",
   "网页端当前为只读浏览，新建、重命名与删除不可用":
     "The web client is currently browse-only: creating, renaming and deleting are unavailable.",
