@@ -281,7 +281,6 @@ function SessionRulerComponent({
           total: ticks.length,
         })}
       </span>
-      <div aria-hidden="true" className="absolute inset-y-0 left-1 w-px bg-border/60" />
       {ticks.map((tick) => (
         <button
           key={tick.id}

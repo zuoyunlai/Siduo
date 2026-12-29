@@ -104,7 +104,7 @@ describe("SessionRuler", () => {
     const ruler = screen.getByTestId("session-ruler");
     const ticks = ticksOf();
     expect(ticks.length).toBeLessThanOrEqual(150);
-    expect(ruler.querySelectorAll("*").length).toBeLessThanOrEqual(154);
+    expect(ruler.querySelectorAll("*").length).toBeLessThanOrEqual(153);
 
     const positions = ticks.map((tick) =>
       Number.parseFloat((tick.style.top ?? "0").replace("%", "")),

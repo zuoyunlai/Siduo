@@ -62,7 +62,7 @@
 
 - `ui/src/components/SessionRuler.test.tsx`：不可滚动时不渲染（AC-001）；刻度与有刻度的消息一一对应、用户刻度样式不同、思考/工具项无刻度、抽样上限与节点预算（AC-002）；滚动后定位标记比例正确且零重渲染（Profiler）（AC-003）；点刻度触发 `scrollIntoView`（AC-004）；悬停后刻度变长且出现类型 + 序号 + 摘要浮层、移开恢复（AC-005）；键盘 ↑/↓/Home/End 跳转与朗读区文本（AC-006）；切换会话后刻度重新对齐（AC-007）。
 - `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs`：全绿（AC-008）。
-- `npm --prefix ui run test:perf`：复跑 N=2000 无新增失败；该夹具跑在 jsdom（无布局引擎，`scrollHeight`/`clientHeight` 恒为 0），刻度条在其中不渲染，因此 PERF_ROW 的 `domNodes` 与「不挂刻度条」完全一致（3956 / 19702 / 39356，两次 A/B 实测相同）；真实浏览器的刻度节点数由「刻度簇跨度 / 9px 节距」与 ≤154 的单测断言兜底（SC-001、SC-004）。
+- `npm --prefix ui run test:perf`：复跑 N=2000 无新增失败；该夹具跑在 jsdom（无布局引擎，`scrollHeight`/`clientHeight` 恒为 0），刻度条在其中不渲染，因此 PERF_ROW 的 `domNodes` 与「不挂刻度条」完全一致（3956 / 19702 / 39356，两次 A/B 实测相同）；真实浏览器的刻度节点数由「刻度簇跨度 / 9px 节距」与 ≤153 的单测断言兜底（SC-001、SC-004）。
 
 ## 回滚
 
