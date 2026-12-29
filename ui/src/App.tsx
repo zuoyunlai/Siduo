@@ -91,7 +91,7 @@ import {
   syncFeatureFlagsToBackend,
   useFeature,
 } from "./features";
-import { usePlatformCapabilities } from "./platform/policy";
+import { getPlatformCapabilities, usePlatformCapabilities } from "./platform/policy";
 import { closePreview, openPreview } from "./preview";
 import { planUndo, restoreOverwritten, undoSnapshot } from "./snapshots";
 import { sessionToHtml } from "./exportHtml";
@@ -117,6 +117,7 @@ import {
 } from "./projects";
 import { visibleProviderOptions } from "./providers";
 import { searchWorkspaceFiles, writeWorkspaceFile } from "./fileAdmin";
+import { gitBranch as fetchGitBranch } from "./gitAdmin";
 import type { DirEntry, DirListing } from "./workspace";
 import {
   BUNDLED_BACKEND_ID,
@@ -1040,12 +1041,12 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
   }
 
   useEffect(() => {
-    if (!isTauri() || !workspace) {
+    if (!getPlatformCapabilities().git || !workspace) {
       setGitBranch(null);
       return;
     }
     let cancelled = false;
-    void invoke<string | null>("workspace_git_branch", { workspace })
+    void fetchGitBranch(workspace)
       .then((branch) => {
         if (!cancelled) setGitBranch(branch);
       })

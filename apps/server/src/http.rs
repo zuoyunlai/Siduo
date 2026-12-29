@@ -626,6 +626,12 @@ fn handle_git(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState
             let staged = body.get("staged").and_then(Value::as_bool).unwrap_or(false);
             crate::git::diff(&workspace, path, staged)
         }
+        "/api/git/branch" => crate::git::branch(&workspace),
+        "/api/git/branches" => crate::git::branches(&workspace),
+        "/api/git/checkout" => match body.get("branch").and_then(Value::as_str) {
+            Some(branch) => crate::git::checkout(&workspace, branch),
+            None => Err("缺少 branch 字段".to_string()),
+        },
         _ => Err(format!("未知 Git 接口：{path}")),
     };
     match result {

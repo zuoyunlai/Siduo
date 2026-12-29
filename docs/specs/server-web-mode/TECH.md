@@ -123,6 +123,12 @@
 - **限制/后续**：只读（新建/重命名/删除/保存未开放）；仅文本/Markdown 预览（图片、音视频、HTML 预览未支持）；`attachMention`（把文件作为上下文附加）与 `searchMentions` 仍仅桌面执行；文件树刷新为 5 秒轮询而非推送；搜索仅文件名、无内容搜索与符号索引。
 - **T030 增量（2026-12-29，文件写操作）**：`files.rs` 新增 `create_entry`（父目录 `ensure_parent_within` 规范化并校验在根内；`create_dir`/`create_new(true)`；已存在报错）、`rename_entry`（源 `resolve_within`、目标父目录在根内、不得覆盖已存在、不得重命名根）、`delete_entry`（不得删除根，目录 `remove_dir_all`）、`write_text`（≤8 MiB、目标不得是目录、已有文件 canonical 校验仍在根内）；`http.rs` 新增 `/api/files/create|write|rename|delete`（Bearer 鉴权、仅当前工作区、`content` 必须为字符串）；`capabilities.workspaceWrite=true`。前端 `fileAdmin.ts` 新增 `writeWorkspaceFile/createWorkspaceEntry/renameWorkspaceEntry/deleteWorkspaceEntry`；`WorkspaceTree` 的新建/重命名/删除改用这些函数，写锁定条件变为 `isRemote || (browserHost() && !capabilities.workspaceWrite)`；`FilePreview` 的「编辑」按钮同一条件；`App.saveFile` 改用 `writeWorkspaceFile`；`policy/runtimeConfig/ServerSettings` 增加 `workspaceWrite` 能力键与「编辑与写入」文案。单测新增 `creates_renames_writes_and_deletes_inside_the_workspace`（33 单元 + 11 集成）。
 
+### 5.7 Git 分支查看与切换（FR-025，2026-12-29 已实现）
+
+- **服务端 `git.rs`**：`branch()`（`rev-parse --abbrev-ref HEAD`，失败返回 `null`）、`branches()`（`{current, branches}`，`for-each-ref --format=%(refname:short) refs/heads`；非 git 仓库返回 400「当前工作区不是 git 仓库」）、`checkout(branch)`（`valid_branch_name`：非空、≤255、无首尾空白、不以 `-`/`/` 开头、不以 `/` 或 `.lock` 结尾、不含 `..`/`@{`、仅 `[A-Za-z0-9._/-]`；执行 `git checkout <branch>`，失败返回 stderr）；单测 `lists_branches_and_switches_them`（建 `feature` 分支、列出、切换、拒 `--force` 与不存在分支）→ 34 单元 + 11 集成。`http.rs` 的 `dispatch_git` 增加 `/api/git/branch|branches|checkout`（`checkout` 缺 `branch` 字段返回 400；未鉴权 401）。
+- **前端**：`gitAdmin.ts` 新增 `gitBranch/gitBranches/gitCheckout`（桌面 `workspace_git_branch/workspace_git_branches/workspace_git_checkout`，浏览器 `/api/git/*`）；`BranchChip.tsx` 改用 `gitBranches/gitCheckout`；`App.tsx` 的分支探测 effect 条件由 `isTauri()` 改为 `getPlatformCapabilities().git` 并调用 `gitBranch`，使网页端打开会话后出现分支控件；`BranchChip.test.tsx` 的 tauri mock 补 `isTauri: () => true`。
+- **验证**：HTTP（启动 token `7eb3…`）`branch` 200 `master` → `branches` 返回 `{branches:["master","web-branch"], current:"master"}` → `checkout web-branch` 后 `branch`=`web-branch` → 切回 `master`；`checkout --force` 400「分支名不合法」；未鉴权 401。浏览器打开一个会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，选 `web-branch` 后控件变为 `web-branch`，再切回 `master`。
+
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

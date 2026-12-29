@@ -1,14 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../errors";
-import { invoke } from "@tauri-apps/api/core";
+import { gitBranches, gitCheckout } from "../gitAdmin";
 import { Check, GitBranch, Search } from "lucide-react";
 import { useT } from "../i18n";
 import { usePopoverHoverDismiss } from "../hooks/usePopoverHoverDismiss";
-
-interface GitBranches {
-  current: string;
-  branches: string[];
-}
 
 export interface BranchChipProps {
   workspace: string;
@@ -51,7 +46,7 @@ export function BranchChip({
     let cancelled = false;
     setLoading(true);
     setQuery("");
-    void invoke<GitBranches>("workspace_git_branches", { workspace })
+    void gitBranches(workspace)
       .then((result) => {
         if (cancelled) return;
         setBranches(result.branches);
@@ -77,7 +72,7 @@ export function BranchChip({
     }
     setSwitching(next);
     try {
-      await invoke("workspace_git_checkout", { workspace, branch: next });
+      await gitCheckout(workspace, next);
       setCurrent(next);
       setOpen(false);
       onSwitched?.(next);

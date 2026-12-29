@@ -409,4 +409,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
   - 前端：新增 `ui/src/acp/closeReason.ts`（记录/清除/读取最近 close reason）；`connection.ts` 在**创建 SDK 客户端之前**给 socket 注册 close 监听记录 `CloseEvent.reason`（此顺序是修复关键：SDK 的监听先注册会先 reject，导致先前版本 reason 尚未写入就生成了错误文案），open 时清除；`errors.ts` 的 `errorText/errorMessage` 将 `ACP connection closed` 映射为 `后端连接已断开：{reason}`。
 - 验证：WSL `cargo fmt`/`cargo clippy --all-targets -- -D warnings` exit 0、`cargo test` 33 单元 + 11 集成全过；UI `errors.test.ts`/`i18n.test.ts`/`acp/connection.test.ts` 70 用例通过。服务端实测（新建命令不存在的 `bad-cmd` 并设为活动后端）：Node WS 客户端收到 `close code=1011 reason=后端启动失败：No such file or directory (os error 2)`；浏览器打开页面重试耗尽后横幅显示 `后端连接已断开：后端启动失败：No such file or directory (os error 2)`（不再出现笼统的 `ACP connection closed`）。随后切回 `bundled` 并删除 `bad-cmd`，最终 profiles 为 `bundled / claude-code / codex / goose-ext`，activeId=`bundled`。
 - 说明：本轮 `npm --prefix ui run build`（tsc -b）被并发会话新增的 `ui/src/components/tmpRulerPreview.test.tsx` 类型错误（`__dirname`/`process` 未声明）阻塞，改用 `npx vite build` 直接生成 `ui/dist`（`index-DfRZ2tUG.js`）用于实测；未改动其他会话文件。启动 token 改为 `10ff…`。
+
+## M3 第五切片：Git 分支查看与切换（2026-12-29）
+
+规格见 `PRODUCT.md` FR-025 / AC-028；实现见 `TECH.md` §5.7。
+
+- 服务端 `git.rs` 新增 `branch()` / `branches()` / `checkout()`：分支名校验（`[A-Za-z0-9._/-]`、≤255、非 `-`/`/` 开头、不以 `/` 或 `.lock` 结尾、无 `..`/`@{`）；`git checkout <branch>` 失败透传 stderr；`http.rs` 新增 `/api/git/branch|branches|checkout`（鉴权、当前工作区）。
+- 前端 `gitAdmin.ts` 新增 `gitBranch/gitBranches/gitCheckout`；`BranchChip.tsx` 改用之；`App.tsx` 的分支探测改由 `getPlatformCapabilities().git` 门控并调用 `gitBranch`，网页端打开会话后即可见分支控件；`BranchChip.test.tsx` mock 补 `isTauri: () => true`。
+- 验证：WSL `cargo fmt` / `clippy -D warnings` exit 0；`cargo test` → **34 单元 + 11 集成全过**；UI 相关测试（`gitAdmin.remote`/`BranchChip`/`GitPanel`/`i18n`）17 用例通过；`npm --prefix ui run build` 本轮成功（并发会话已移除 `tmpRulerPreview.test.tsx` 的类型问题）。
+- HTTP 实测（重启后的启动 token `7eb3…`，演示仓库先在 `master` 上创建了 `web-branch`）：`branch` 200 `master`；`branches` 200 `{branches:["master","web-branch"], current:"master"}`；`checkout web-branch` 200 后 `branch`=`web-branch`；`checkout master` 200；`checkout --force` 400「分支名不合法」；未鉴权 `branches` 401。
+- 浏览器实测（ego）：打开会话后出现分支控件（`title="master"`），点击弹出列表 `master`/`web-branch`；选择 `web-branch` 后控件标题变 `web-branch`；再选回 `master` 后控件恢复 `master`（演示仓库最终留在 `master`，`web-branch` 分支保留供演示）。
+- 说明：Git 的 stage/commit/fetch/push 仍未在网页端提供（桌面 GitPanel 同样只读）；分支切换会真实执行 `git checkout`（有未提交冲突时会把 git 错误显示出来）。
 - T016 宝塔真实环境反代验证仍待做。

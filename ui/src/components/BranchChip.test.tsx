@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
   invoke: (...args: unknown[]) => mocks.invoke(...(args as [string, unknown?])),
 }));
 
