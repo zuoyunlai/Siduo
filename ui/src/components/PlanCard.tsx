@@ -47,6 +47,7 @@ export function PlanCard({ item }: { item: PlanItem }) {
   return (
     <section
       data-item-id={item.id}
+      data-item-kind="plan"
       aria-label={t("执行计划")}
       className="my-2 rounded-xl border border-border/80 bg-card/70 px-3.5 py-2.5 text-sm shadow-sm"
     >

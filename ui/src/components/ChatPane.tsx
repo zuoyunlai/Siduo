@@ -36,6 +36,7 @@ import type {
 import { DiffView } from "./DiffView";
 import { MessageBubble } from "./MessageBubble";
 import { ToolCallCard } from "./ToolCallCard";
+import { SessionRuler } from "./SessionRuler";
 
 export interface ChatPaneProps {
   items?: TranscriptItem[];
@@ -235,6 +236,7 @@ export function ChatPane({
   const degraded = useMemo(() => degradationReason(items), [items]);
   const turn = useMemo(() => turnDiffs(items), [items]);
   const listRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const [pinned, setPinned] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
@@ -413,6 +415,11 @@ export function ChatPane({
         </div>
       ) : null}
       <div className="relative min-h-0 min-w-0 flex-1">
+        <SessionRuler
+          listRef={listRef}
+          contentRef={contentRef}
+          measureKey={`${items.length}:${items[0]?.id ?? ""}`}
+        />
         <div
           ref={listRef}
           data-testid="message-list"
@@ -420,6 +427,7 @@ export function ChatPane({
           className="app-scroll h-full w-full overflow-x-hidden overflow-y-auto"
         >
           <div
+            ref={contentRef}
             className="mx-auto flex w-full flex-col gap-4 p-5"
             style={
               contentWidth ? { maxWidth: `${contentWidth}px` } : undefined

@@ -510,6 +510,13 @@ const EN: Record<string, string> = {
   "切换模式": "Switch mode",
   "其他": "Other",
   "需要审批": "Approval required",
+  "会话位置": "Session position",
+  "第 {current} / {total} 条": "Message {current} of {total}",
+  "拖动可定位会话位置": "Drag to jump through the conversation",
+  "你的消息": "Your message",
+  "助手回复": "Assistant reply",
+  "错误消息": "Error message",
+  "消息": "Message",
 
   "重命名会话": "Rename chat",
   "会话名称": "Chat name",

@@ -152,6 +152,7 @@ function ToolCallCardComponent({
   return (
     <details
       data-item-id={itemId}
+      data-item-kind="tool"
       className="rounded-xl border border-border/70 bg-card text-sm shadow-[var(--shadow-raised)]"
       open={autoDenied || defaultOpen ? true : undefined}
     >

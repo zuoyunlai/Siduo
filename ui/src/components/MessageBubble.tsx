@@ -249,6 +249,7 @@ function MessageBubbleComponent({
         role="separator"
         aria-label={t(item.text)}
         data-item-id={item.id}
+        data-item-kind="notice"
         className="my-1 flex items-center gap-2 text-[11px] text-muted-foreground"
       >
         <span className="h-px flex-1 bg-border" />
@@ -263,6 +264,7 @@ function MessageBubbleComponent({
       <div
         role="alert"
         data-item-id={item.id}
+        data-item-kind="error"
         className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
       >
         {text}
@@ -279,6 +281,7 @@ function MessageBubbleComponent({
       return (
       <div
         data-item-id={item.id}
+        data-item-kind="thought"
         className="border-l-2 border-border pl-3 whitespace-pre-wrap text-xs italic text-muted-foreground"
       >
           {text}
@@ -286,7 +289,11 @@ function MessageBubbleComponent({
       );
     }
     return (
-      <details data-item-id={item.id} className="text-xs text-muted-foreground">
+      <details
+        data-item-id={item.id}
+        data-item-kind="thought"
+        className="text-xs text-muted-foreground"
+      >
         <summary className="cursor-pointer select-none italic">
           {t("思考过程")}
         </summary>
@@ -302,6 +309,7 @@ function MessageBubbleComponent({
     return (
       <div
         data-item-id={item.id}
+        data-item-kind="user"
         className="group flex max-w-[80%] flex-col items-end gap-0.5 self-end"
       >
         {attachments.length > 0 ? (
@@ -368,6 +376,7 @@ function MessageBubbleComponent({
   return (
     <div
       data-item-id={item.id}
+      data-item-kind="assistant"
       className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start"
     >
       <div className="min-w-0 break-words rounded-2xl rounded-bl-md border border-border/60 bg-card px-3.5 py-2.5 text-sm text-foreground shadow-[var(--shadow-raised)]">

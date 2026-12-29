@@ -98,6 +98,7 @@
 | `session-title-language/` | 已实现 | 自动生成的会话标题跟随用户消息语言，技术标识符保持原样 |
 | `brand-rename/` | 已实现 | 品牌更名司舵（Siduo）：全量标识更名、舵轮图标与仓库改名 |
 | `server-web-mode/` | 草稿 | Ubuntu 无头服务器模式与网页面板（浏览器对话 MVP；宝塔反代 + HTTPS） |
+| `chat-session-ruler/` | 已实现 | 聊天主栏左侧的会话位置刻度条：等距消息刻度、当前定位刻度、悬停摘要与键盘跳转 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 
