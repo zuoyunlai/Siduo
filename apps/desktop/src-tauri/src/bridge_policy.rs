@@ -2,12 +2,13 @@
 //!
 //! The bridge sees every `session/request_permission` request from external
 //! backends, which do not inherit Siduo's goose command policy. This module
-//! adds a non-blocking warning annotation under `params._meta.siduo.bridgePolicy`
-//! when a shell tool call matches a conservative built-in high-risk command
-//! pattern. It never answers the request and never changes the user's options;
-//! blocking was deliberately not enabled first because external backends have
-//! no equivalent policy-confirmation path and a false positive would remove the
-//! user's ability to approve a legitimate command.
+//! adds a warning annotation under `params._meta.siduo.bridgePolicy` when a
+//! shell tool call matches a conservative built-in high-risk command pattern,
+//! and removes `allow_always` options so a flagged command can only be approved
+//! once at a time. It never answers the request, adds options or fakes a
+//! selection; fully automatic denial was deliberately not enabled because
+//! external backends have no equivalent policy-confirmation path and a false
+//! positive would remove the user's ability to approve a legitimate command.
 
 use serde_json::{json, Value};
 
@@ -164,6 +165,20 @@ pub fn annotate_permission_request(text: &str) -> Option<String> {
             "matched": matched,
         }),
     );
+    // Fail closed on persistent approval: a flagged command may still be
+    // approved per request (`allow_once`), but never remembered as always
+    // allowed. Reject options stay untouched.
+    if let Some(options) = value
+        .get_mut("params")
+        .and_then(|params| params.get_mut("options"))
+        .and_then(Value::as_array_mut)
+    {
+        options.retain(|option| {
+            let kind = option.get("kind").and_then(Value::as_str);
+            let option_id = option.get("optionId").and_then(Value::as_str);
+            kind != Some("allow_always") && option_id != Some("allow_always")
+        });
+    }
     serde_json::to_string(&value).ok()
 }
 
@@ -203,7 +218,11 @@ mod tests {
                     "kind": "execute",
                     "rawInput": { "command": "git push --force origin main" }
                 },
-                "options": [{ "optionId": "allow_once", "name": "Allow", "kind": "allow_once" }]
+                "options": [
+                    { "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" },
+                    { "optionId": "allow_always", "name": "Always allow", "kind": "allow_always" },
+                    { "optionId": "reject_once", "name": "Reject", "kind": "reject_once" }
+                ]
             }
         })
         .to_string();
@@ -216,6 +235,13 @@ mod tests {
             parsed["params"]["_meta"]["siduo"]["threadId"], "th-1",
             "existing siduo metadata must survive"
         );
+        let options: Vec<&str> = parsed["params"]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|option| option["kind"].as_str())
+            .collect();
+        assert_eq!(options, vec!["allow_once", "reject_once"]);
         // Idempotent: an already annotated request is not changed again.
         assert!(annotate_permission_request(&annotated).is_none());
     }

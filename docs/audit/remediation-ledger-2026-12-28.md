@@ -584,3 +584,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (26.4s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改 UI/补丁/未重建 sidecar；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732；ADR 明确只能迁桥层/上游化/删除被取代补丁，本批评估无低风险捷径）、D4 401 反应式刷新（FR-034 文档边界）、`bridge_policy` 提示非 fail-closed（外部后端无等价策略确认通路）仍待后续；SFTP 残余竞态见上。
 - **git 状态**：批次 22 改动在台账写入后本地提交（未 push）。
+
+### 批次 23（bridge_policy 持久批准 fail-closed：高危命令移除 allow_always，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| `bridge_policy` 只是提示不是 fail-closed（完整审计 4.3 安全纵深） | P2 | 已按可执行口径修复（持久批准 fail-closed）；完全自动 deny 记为文档边界 | `apps/desktop/src-tauri/src/bridge_policy.rs`：`annotate_permission_request` 在命中高危命令模式写入 `params._meta.siduo.bridgePolicy` 警告的同时，过滤 `params.options` 中 `kind` 或 `optionId` 为 `allow_always` 的持久允许项，只保留逐次批准（`allow_once`）与拒绝选项；不自动替用户拒绝合法请求、不伪造选择；安全命令请求选项不变。模块文档与 `payload_policy.rs` 注释同步为“警告 + 持久批准关闭”。测试 `annotates_high_risk_shell_requests_without_removing_existing_meta` 断言选项仅剩 `["allow_once", "reject_once"]`、`_meta` 保留与幂等；`bridge_policy` 2 passed、`payload_policy` 4 passed。**边界**：完全自动 deny/fail-closed 不启用——外部后端没有等价策略确认通路，误报会剥夺用户批准合法命令的能力（FR-023/AC-027 记录） |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` 新增 FR-023/AC-027；`backend-contract/TECH.md` 批次 23 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (31.1s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改 UI/补丁/未重建 sidecar；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、i18n 扫描器仍只覆盖原 sink 字段（批次 21 FR-022 记录实际可见文案已清偿）仍待后续。
+- **git 状态**：批次 23 改动在台账写入后本地提交（未 push）。
