@@ -336,6 +336,38 @@ export function TerminalPanel({ workspace }: { workspace: string }) {
         for (const tab of state.terminalTabs) {
           if (!known.has(tab.id)) state.removeTerminalTab(tab.id);
         }
+        // Adopt terminals that still live in the Rust registry but lost their
+        // tab (WebView reload / panel remount): otherwise they keep occupying
+        // the 8-slot cap while the panel shows no tab to close them.
+        // Terminal-hosted backends share the cap but are managed outside this
+        // panel and must never be adopted here.
+        const tabIds = new Set(
+          useAppStore.getState().terminalTabs.map((tab) => tab.id),
+        );
+        const orphans = infos
+          .filter(
+            (item) =>
+              (item.kind ?? "local") !== "terminal-backend" &&
+              !tabIds.has(item.id),
+          )
+          .sort((left, right) => left.id.localeCompare(right.id));
+        for (const orphan of orphans) {
+          if (cancelled) return;
+          const kind = orphan.kind ?? "local";
+          let title: string;
+          if (kind === "ssh") {
+            const profileId = orphan.profileId ?? "";
+            title = profileId ? await remoteProfileName(profileId) : t("SSH");
+          } else {
+            tabCounter += 1;
+            title = `PowerShell ${tabCounter}`;
+          }
+          state.addTerminalTab({
+            id: orphan.id,
+            title,
+            workspace: orphan.cwd || workspaceRef.current,
+          });
+        }
         const remaining = useAppStore.getState().terminalTabs;
         if (remaining.length === 0) {
           await createTab(workspaceRef.current);

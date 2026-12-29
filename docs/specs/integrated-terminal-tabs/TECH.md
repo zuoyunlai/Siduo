@@ -65,6 +65,12 @@
 - 真实键盘冒烟：终端面板聚焦后按 `Ctrl+Shift+T`，标签数 2→3（新增 PowerShell 12），对应 PowerShell 子进程 +1。
 - 需求清单已于 2026-12-09 评审勾选，PRODUCT 状态改为已实现。
 
+## 2026-12-29 修复（孤立终端接管，FR-013）
+
+- 问题：Rust `TerminalState` 的 8 个终端名额跨前端重载保留，而前端 `terminalTabs` 只在内存（Zustand 初始 `[]`）；WebView 重载或面板重挂载后旧终端仍在运行却没有标签可关，`createTab` 被 Rust 上限拒绝，界面显示「终端启动失败：终端数量已达上限」。
+- 修复：`ui/src/components/TerminalPanel.tsx` 挂载时读取 `terminal_list` 后，在剔除失效标签的同时把后端仍存在、但前端没有标签的非 `terminal-backend` 终端按 id 接管为标签（本地 `PowerShell N` 用 `tabCounter` 单调编号；SSH 用 `remoteProfileName(profileId)` 取名；工作区取 `cwd`，缺失回退当前工作区）。`terminal-backend` 条目跳过（由终端托管后端面板管理，但仍计入 Rust 上限）。接管后标签非空不再自动 `terminal_start`；活动标签仍按「不存在则取第一个」校正。
+- 测试：`ui/src/components/TerminalPanel.test.tsx` 新增 3 条（8 个孤立本地终端接管且不调用 `terminal_start`、孤立 SSH 按后端名接管、`terminal-backend` 不接管），既有 33 条保持不变（共 36 条）。
+
 ## 宪法检查
 
 - [x] I. 规格先行：多标签的边界、生命周期、隔离与验收标准已写入 PRODUCT。

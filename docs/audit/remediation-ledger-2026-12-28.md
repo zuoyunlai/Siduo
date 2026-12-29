@@ -776,3 +776,13 @@
 - **验证**：主库定向 `npm --prefix ui test -- --run src/state/multiBackendSwitch.test.ts src/state/multiRuntime.test.ts src/state/store.test.ts` **144 passed**（3 files）；主库 `npm --prefix ui run build` 通过；`node scripts/check-specs.mjs` ok (0 findings)、`node scripts/check-doc-facts.mjs` ok。干净开发 worktree `G:\.siduo-dev` 完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2422 tests passed | 3 skipped**、e2e **62 passed**、patch compat **42/42 ok**。
 - **备注**：主库当前 HEAD 含其他并行会话的扇出批次 38/39 与服务器模式提交，其 `Cargo.toml` 新增 `keyring` 的 `linux-native` 特性使 `linux-keyutils` 不在本机离线 vendor（`G:\.siduo-vendor2`）中，主库离线 Cargo 无法解析；本机网络也不通 crates.io。完整 presubmit 在干净开发 worktree `G:\.siduo-dev`（基线 8a98b6c6 + 本人批次 35–37/40 改动，Cargo 锁未含该非 Windows 依赖）运行。
 - **git 状态**：本批改动本地提交，未 push；其他并行会话的扇出/服务器改动未纳入。
+
+### 批次 41（终端面板接管孤立终端，FR-013，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 终端面板显示「终端启动失败：终端数量已达上限」（Rust `MAX_TERMINALS=8`），但界面没有标签页：实测运行中的 `siduo-desktop`(PID 9672) 下仍有 8 个 21:32–21:44 启动的 PowerShell 终端存活，而前端 `terminalTabs` 在 WebView 重载/面板重挂载后丢失（只在内存、不持久化），旧终端仍占满 8 个名额且界面不可见、无法关闭 | P2 | 已修复 | `ui/src/components/TerminalPanel.tsx` 挂载读取 `terminal_list` 后，在剔除失效标签的同时将后端仍存在、但前端没有标签的非 `terminal-backend` 终端按原 id 接管为标签：本地用 `PowerShell N`（`tabCounter` 单调递增），SSH 用 `remoteProfileName(profileId)` 取名，工作区取 `cwd`（缺失回退当前工作区）；运行/已退出状态照实显示；`terminal-backend`（终端托管后端）条目跳过（由终端托管面板管理、仍计入 Rust 上限）；接管后标签非空不再自动 `terminal_start`，活动标签沿用「不存在则取第一个」校正。规格 `integrated-terminal-tabs/PRODUCT.md` 新增 FR-013 与 AC-014、非目标澄清；`TECH.md` 加「2026-12-29 修复（孤立终端接管，FR-013）」；`TerminalPanel.test.tsx` 新增 3 条（8 个孤立本地终端接管不调用 `terminal_start`、孤立 SSH 按后端名接管、`terminal-backend` 不接管） |
+| 验证 | — | 已通过 | 主库定向 `npm --prefix ui test -- --run src/components/TerminalPanel.test.tsx` **36 passed**（1 file）；`node scripts/check-specs.mjs` ok (0 findings)、`check-doc-facts` ok。干净开发 worktree `G:\.siduo-dev` 完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2425 passed | 3 skipped**；e2e **62 passed（28.8s）**；patch compat **42/42 ok** |
+
+- **说明**：应用重启后 Rust 终端表清空，标签照旧清空（会话恢复仍为非目标）；本修复只针对同一司舵进程内前端重载/面板重挂载导致标签丢失但终端仍存活的情况。终端托管后端仍与用户终端共用 8 个名额（设计如此，不静默接管为标签）。
+- **git 状态**：本批改动本地提交，未 push；其他并行会话的改动未纳入。

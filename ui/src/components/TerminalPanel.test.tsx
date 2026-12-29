@@ -437,6 +437,75 @@ describe("TerminalPanel", () => {
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
   });
 
+  it("adopts terminals still alive in the backend after the tab list was lost", async () => {
+    const orphans = Array.from({ length: 8 }, (_, index) => ({
+      ...info,
+      id: `orphan-${index}`,
+      cwd: `C:\\work${index}`,
+    }));
+    terminalList = orphans;
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(8));
+    const tabs = useAppStore.getState().terminalTabs;
+    expect(tabs.map((tab) => tab.id)).toEqual(orphans.map((item) => item.id));
+    expect(tabs.map((tab) => tab.workspace)).toEqual(
+      orphans.map((item) => item.cwd),
+    );
+    expect(new Set(tabs.map((tab) => tab.title)).size).toBe(8);
+    for (const tab of tabs) {
+      expect(tab.title).toMatch(/^PowerShell \d+$/);
+    }
+    expect(
+      invokeMock.mock.calls.filter(([command]) => command === "terminal_start"),
+    ).toHaveLength(0);
+    expect(screen.queryByText(/终端数量已达上限/)).not.toBeInTheDocument();
+    await waitFor(() => expect(snapshotIds()).toContain("orphan-0"));
+  });
+
+  it("adopts an orphan SSH terminal under its backend name", async () => {
+    terminalList = [{ ...sshInfo, id: "ssh-orphan" }];
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(screen.getByRole("tab")).toHaveTextContent("SSH");
+    expect(screen.getByRole("tab")).toHaveTextContent("Production");
+    expect(useAppStore.getState().terminalTabs[0]).toMatchObject({
+      id: "ssh-orphan",
+      title: "Production",
+      workspace: "/srv/app",
+    });
+    expect(
+      invokeMock.mock.calls.filter(
+        ([command]) =>
+          command === "terminal_start" || command === "terminal_start_ssh",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("never adopts terminal-hosted backend entries as tabs", async () => {
+    terminalList = [
+      {
+        ...info,
+        id: "backend-1",
+        kind: "terminal-backend",
+        profileId: "cli-agent",
+      },
+    ];
+
+    renderPanel(<TerminalPanel workspace={WORKSPACE} />);
+
+    await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
+    expect(useAppStore.getState().terminalTabs.map((tab) => tab.id)).toEqual([
+      "term-1",
+    ]);
+    expect(invokeMock).toHaveBeenCalledWith("terminal_start", {
+      workspace: WORKSPACE,
+    });
+  });
+
   it("marks tabs with independent exit codes", async () => {
     renderPanel(<TerminalPanel workspace={WORKSPACE} />);
     await waitFor(() => expect(screen.getAllByRole("tab")).toHaveLength(1));
