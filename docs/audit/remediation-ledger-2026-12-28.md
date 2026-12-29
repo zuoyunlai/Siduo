@@ -754,3 +754,14 @@
 
 - **验证（完整 presubmit 实测）**：干净开发 worktree 运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（26.0s）、patch compat 42/42 ok。定向：`adapter_facts::` 3 passed、`native_skills::` 15 passed。开发版已重建重启（`siduo-desktop.exe` PID 52728，响应正常）。
 - **git 状态**：本批改动本地提交，未 push；主工作区外部并发改动未纳入。
+
+### 批次 37（技能页调用口径文案更正 + 技能体检按规则聚合，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 技能页把「本地未记录到显式技能工具调用」显示成「从未使用」，易被误读为技能坏了或被模型忽略；`技能体检 121 项待关注` 把 121 条规则命中逐条平铺，用户不清楚用途且噪音大 | P2 | 已修复 | 1）调用口径文案如实化：摘要改为「共 {total} 个技能，{unused} 个未记录调用」，筛选按钮「只看未记录」，空态「所有技能都有调用记录」，行徽标改为「本会话调用 {count} 次」「本地累计 {count} 次」，并在列表上方加口径说明「调用记录仅来自本机司舵会话中的技能工具调用，不回溯历史或其他客户端。」；计数逻辑与 `siduo.skillUsage.v1` 存储不变。2）技能体检改为按规则聚合：`skills.ts` 新增纯函数 `groupSkillHealth`（按 level+message+params 聚合、技能名去重、错误在前、同级别按技能数降序）；体检区表头显示「{count} 项待关注（涉及 {skills} 个技能）」，问题按规则合并为可展开行（默认折叠，展开列出技能名），并注明「体检只给编写建议，不修改也不阻止加载技能；全局或第三方技能同样参与检查，可忽略无关提示。」。同步 i18n.ts 中英文（替换旧键）、skills.test.ts（分组/去重/参数分组/排序）与 SkillSettings.test.tsx（分组、展开、涉及技能数、口径文案、筛选与空态） |
+| 规格 | — | 已更新 | `skill-health/PRODUCT.md` 新增 FR-006/FR-007 与 AC-009/AC-010、修订 FR-001；`skill-health/TECH.md` 记录 `groupSkillHealth` 与体检渲染；`skill-feedback/PRODUCT.md` 新增 FR-006 与 AC-007；`skill-feedback/TECH.md` 同步文案口径与测试说明 |
+
+- **验证（定向 + 完整 presubmit 实测）**：主库定向 `npm --prefix ui test -- --run src/skills.test.ts src/components/settings/SkillSettings.test.tsx src/i18n.test.ts` **72 passed**（skills 19、i18n 11、SkillSettings 42）；`node scripts/check-specs.mjs` ok (0 findings)。干净开发 worktree `G:\.siduo-dev` 运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2420 tests passed | 3 skipped**、e2e **62 passed（24.9s）**、patch compat **42/42 ok**。
+- **说明**：本次仅改 UI 文案与体检展示分组，不改技能加载、保存、计数逻辑与 `siduo.skillUsage.v1` 存储；技能体检的第三方技能仍参与检查（未静默豁免），通过分组和说明降低噪音。
+- **git 状态**：本批改动本地提交，未 push；主工作区外部并发改动未纳入。

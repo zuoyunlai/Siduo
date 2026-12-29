@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   estimateSkillTokens,
   filterUserInvocableCommands,
+  groupSkillHealth,
   lintSkill,
   skillHealth,
   skillFieldSupport,
@@ -164,6 +165,62 @@ describe("skillHealth", () => {
       new Set(["Read"]),
     ).find((issue) => issue.message === "工具不可用：{names}");
     expect(withTools?.params?.names).toBe("missing_tool");
+  });
+
+  it("groups issues by rule, dedupes skills and sorts errors first", () => {
+    const grouped = groupSkillHealth([
+      {
+        skill: "b-skill",
+        level: "warning",
+        message: "描述建议以“当…时使用”开头，写清触发条件",
+      },
+      {
+        skill: "a-skill",
+        level: "warning",
+        message: "描述建议以“当…时使用”开头，写清触发条件",
+      },
+      {
+        skill: "a-skill",
+        level: "warning",
+        message: "技能内容较长，建议拆分到支持文件",
+      },
+      {
+        skill: "c-skill",
+        level: "error",
+        message: "技能内容不能为空",
+      },
+    ]);
+
+    expect(grouped.map((group) => [group.level, group.message, group.skills])).toEqual([
+      ["error", "技能内容不能为空", ["c-skill"]],
+      [
+        "warning",
+        "描述建议以“当…时使用”开头，写清触发条件",
+        ["b-skill", "a-skill"],
+      ],
+      ["warning", "技能内容较长，建议拆分到支持文件", ["a-skill"]],
+    ]);
+  });
+
+  it("keeps parameterized tool issues in separate groups", () => {
+    const grouped = groupSkillHealth([
+      {
+        skill: "a-skill",
+        level: "warning",
+        message: "工具不可用：{names}",
+        params: { names: "missing_tool" },
+      },
+      {
+        skill: "b-skill",
+        level: "warning",
+        message: "工具不可用：{names}",
+        params: { names: "other_tool" },
+      },
+    ]);
+
+    expect(grouped).toHaveLength(2);
+    expect(grouped.map((group) => group.skills)).toEqual([["a-skill"], ["b-skill"]]);
+    expect(grouped[0].params).toEqual({ names: "missing_tool" });
   });
 });
 

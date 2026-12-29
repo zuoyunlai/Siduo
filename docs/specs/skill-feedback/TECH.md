@@ -5,7 +5,7 @@
 ## 现状代码
 
 - `ui/src/skillUsage.ts`：从 transcript 中识别 `load_skill`/`skill` 工具命中（`skillUsage`）。
-- `ui/src/skillUsageStore.ts`：`siduo.skillUsage.v1`（localStorage）保存 `{ counts, seen }`，只表示加载次数；`SkillSettings.tsx` 在列表行显示「本会话触发」与「累计」。
+- `ui/src/skillUsageStore.ts`：`siduo.skillUsage.v1`（localStorage）保存 `{ counts, seen }`，只表示司舵本地会话中显式技能工具调用的加载次数；`SkillSettings.tsx` 在列表行显示「本会话调用」与「本地累计」。
 - `ui/src/settings/schema.ts`：`createVersionedStorage` 提供带版本号的本地存储信封与解析回退。
 - `ui/src/components/settings/SkillSettings.tsx`：技能列表渲染与交互入口。
 
@@ -18,6 +18,7 @@
   - `skillOutcomeStats(map, name)`：返回 `{ total, useful, partial, failed, successRate, lastAt }`；`total === 0` 时 `successRate` 为 `null`。
 - `SkillSettings.tsx`：挂载时加载反馈；每个技能行显示统计与三个反馈按钮（`type="button"`，可键盘访问，`aria-label` 带技能名）；点击调用 `recordSkillOutcome` 并 `setFeedback` 刷新。
 - 与加载次数完全分离：不读取也不改写 `siduo.skillUsage.v1`（FR-002）。
+- 调用计数文案按 FR-006 如实表述：摘要改为「共 {total} 个技能，{unused} 个未记录调用」，筛选按钮为「只看未记录」，空态为「所有技能都有调用记录」，列表行徽标为「本会话调用 {count} 次」与「本地累计 {count} 次」，并显示口径说明；不改动 `skillUsageStore` 的计数与存储逻辑。
 - 不新增 Tauri 命令、Rust 代码、依赖或后台服务（NFR-001）。
 - 未选方案：把反馈写进 `SKILL.md` frontmatter——会改动用户技能正文并触碰技能锁，且不适合跨设备/只读技能，本轮拒绝。
 
@@ -39,7 +40,7 @@
 ## 测试
 
 - `ui/src/skillFeedback.test.ts`：三结果计数与有效率、持久化重载、损坏/非法字段清洗、空名忽略、与旧 `siduo.skillUsage.v1` 并存不覆盖、存储只含预期字段（AC-001、AC-002、AC-004、AC-005）。
-- `ui/src/components/settings/SkillSettings.test.tsx`：无结果文案、点击有用/没帮上后的统计与百分比、刷新后仍显示（AC-001、AC-003）。
+- `ui/src/components/settings/SkillSettings.test.tsx`：无结果文案、点击有用/没帮上后的统计与百分比、刷新后仍显示；调用计数摘要/筛选/空态/口径说明文案（AC-001、AC-003、AC-007）。
 - 门禁：`npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs`。
 
 ## 回滚

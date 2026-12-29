@@ -199,6 +199,48 @@ export function skillHealth(
   return issues;
 }
 
+export interface SkillHealthGroup {
+  /** Stable key for the rule (level + message + params). */
+  key: string;
+  level: SkillLintLevel;
+  message: string;
+  params?: Record<string, string | number>;
+  /** Distinct skill names that hit this rule. */
+  skills: string[];
+}
+
+/**
+ * Groups the read-only health issues by lint rule so the settings panel can
+ * show each rule once with a count and list the affected skills on demand.
+ * Errors sort before warnings; within a level, the most widespread rule first.
+ */
+export function groupSkillHealth(
+  issues: SkillHealthIssue[],
+): SkillHealthGroup[] {
+  const groups = new Map<string, SkillHealthGroup>();
+  for (const issue of issues) {
+    const key = `${issue.level}\u0000${issue.message}\u0000${JSON.stringify(issue.params ?? null)}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        level: issue.level,
+        message: issue.message,
+        ...(issue.params ? { params: issue.params } : {}),
+        skills: [],
+      };
+      groups.set(key, group);
+    }
+    if (!group.skills.includes(issue.skill)) {
+      group.skills.push(issue.skill);
+    }
+  }
+  return [...groups.values()].sort((left, right) => {
+    if (left.level !== right.level) return left.level === "error" ? -1 : 1;
+    return right.skills.length - left.skills.length;
+  });
+}
+
 export interface SkillMeta {
   userInvocable: boolean;
   modelInvocable: boolean;

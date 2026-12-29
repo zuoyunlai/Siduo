@@ -857,9 +857,73 @@ describe("SkillSettings", () => {
     await screen.findByText("long-skill");
 
     const health = screen.getByLabelText("技能体检");
+    expect(health).toHaveTextContent("1 项待关注（涉及 1 个技能）");
     expect(health).toHaveTextContent("技能内容较长");
-    expect(health).toHaveTextContent("long-skill：");
-    expect(health).not.toHaveTextContent("clean-skill：");
+    expect(health).not.toHaveTextContent("long-skill");
+    fireEvent.click(screen.getByRole("button", { name: /技能内容较长/ }));
+    expect(health).toHaveTextContent("long-skill");
+    expect(health).not.toHaveTextContent("clean-skill");
+  });
+
+  it("groups health issues by rule and lists affected skills on demand", async () => {
+    const first = {
+      ...projectSkill,
+      name: "a-skill",
+      description: "整理文本",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\a",
+    };
+    const second = {
+      ...projectSkill,
+      name: "b-skill",
+      description: "整理文本",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\b",
+    };
+    const clean = {
+      ...projectSkill,
+      name: "c-skill",
+      description: "当需要整理文本时使用。",
+      content: "整理文本并输出结果。",
+      path: "G:\\work\\.agents\\skills\\c",
+    };
+    storeState.listSkills.mockResolvedValue([first, second, clean]);
+    storeState.listSkillLayers.mockResolvedValue([first, second, clean]);
+
+    render(<SkillSettings />);
+    await screen.findByText("a-skill");
+
+    const health = screen.getByLabelText("技能体检");
+    expect(health).toHaveTextContent("2 项待关注（涉及 2 个技能）");
+    expect(health).toHaveTextContent("× 2");
+    expect(health).toHaveTextContent(
+      "体检只给编写建议，不修改也不阻止加载技能；全局或第三方技能同样参与检查，可忽略无关提示。",
+    );
+    expect(health).not.toHaveTextContent("a-skill");
+    fireEvent.click(screen.getByRole("button", { name: /描述建议以/ }));
+    expect(health).toHaveTextContent("a-skill、b-skill");
+    expect(health).not.toHaveTextContent("c-skill");
+  });
+
+  it("counts each affected skill once across rules", async () => {
+    const both = {
+      ...projectSkill,
+      name: "both-skill",
+      description: "整理文本",
+      content: `${"行\n".repeat(301)}调用 bash。`,
+      path: "G:\\work\\.agents\\skills\\both",
+    };
+    storeState.listSkills.mockResolvedValue([both]);
+    storeState.listSkillLayers.mockResolvedValue([both]);
+
+    render(<SkillSettings />);
+    await screen.findByText("both-skill");
+
+    const health = screen.getByLabelText("技能体检");
+    expect(health).toHaveTextContent("3 项待关注（涉及 1 个技能）");
+    expect(health).toHaveTextContent("× 1");
+    fireEvent.click(screen.getByRole("button", { name: /内容较长/ }));
+    expect(health).toHaveTextContent("both-skill");
   });
 
   it("reports a passing skill health check", async () => {
@@ -947,6 +1011,44 @@ describe("SkillSettings", () => {
     expect(screen.getByLabelText("技能体检")).not.toHaveTextContent(
       "shadow-skill",
     );
+  });
+
+  it("labels local call records without claiming skills were never used", async () => {
+    localStorage.setItem(
+      "siduo.skillUsage.v1",
+      JSON.stringify({ counts: { 代码审查: 2 }, seen: ["call-1"] }),
+    );
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    expect(screen.getByText("共 2 个技能，1 个未记录调用")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "调用记录仅来自本机司舵会话中的技能工具调用，不回溯历史或其他客户端。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/从未使用/)).not.toBeInTheDocument();
+    expect(screen.getByText("本地累计 2 次")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未记录" }));
+    expect(screen.getByRole("button", { name: "显示全部" })).toBeInTheDocument();
+    expect(screen.queryByText("代码审查")).not.toBeInTheDocument();
+    expect(screen.getByText("项目约定")).toBeInTheDocument();
+  });
+
+  it("shows the empty state when every skill has a recorded call", async () => {
+    localStorage.setItem(
+      "siduo.skillUsage.v1",
+      JSON.stringify({
+        counts: { 代码审查: 1, 项目约定: 1 },
+        seen: ["call-1", "call-2"],
+      }),
+    );
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "只看未记录" }));
+    expect(screen.getByText("所有技能都有调用记录")).toBeInTheDocument();
   });
 
   it("shows estimated tokens and the delta in the editor", async () => {

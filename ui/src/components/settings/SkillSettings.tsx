@@ -26,6 +26,7 @@ import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
 import {
   estimateSkillTokens,
+  groupSkillHealth,
   lintSkill,
   skillHealth,
   skillMeta,
@@ -100,6 +101,9 @@ export function SkillSettings() {
   );
   const [toolNames, setToolNames] = useState<Set<string> | null>(null);
   const [unusedOnly, setUnusedOnly] = useState(false);
+  const [expandedHealth, setExpandedHealth] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   useEffect(() => {
     setUsageTotals(loadSkillUsage());
@@ -944,6 +948,19 @@ export function SkillSettings() {
     (entry) => entry.properties?.shadowed === true,
   );
   const healthIssues = skillHealth(skills, toolNames);
+  const healthGroups = groupSkillHealth(healthIssues);
+  const healthSkillCount = new Set(
+    healthIssues.map((issue) => issue.skill),
+  ).size;
+
+  function toggleHealthGroup(key: string) {
+    setExpandedHealth((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
 
   return (
     <div className="space-y-4">
@@ -1062,20 +1079,27 @@ export function SkillSettings() {
       </div>
 
       {skills.length > 0 ? (
-        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-          <span>
-            {t("共 {total} 个技能，{unused} 个从未使用", {
-              total: skills.length,
-              unused: unusedCount,
-            })}
-          </span>
-          <button
-            type="button"
-            onClick={() => setUnusedOnly((value) => !value)}
-            className="rounded-md border border-border px-2 py-1"
-          >
-            {unusedOnly ? t("显示全部") : t("只看未使用")}
-          </button>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+            <span>
+              {t("共 {total} 个技能，{unused} 个未记录调用", {
+                total: skills.length,
+                unused: unusedCount,
+              })}
+            </span>
+            <button
+              type="button"
+              onClick={() => setUnusedOnly((value) => !value)}
+              className="rounded-md border border-border px-2 py-1"
+            >
+              {unusedOnly ? t("显示全部") : t("只看未记录")}
+            </button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {t(
+              "调用记录仅来自本机司舵会话中的技能工具调用，不回溯历史或其他客户端。",
+            )}
+          </p>
         </div>
       ) : null}
 
@@ -1098,22 +1122,45 @@ export function SkillSettings() {
             >
               {healthIssues.length === 0
                 ? t("未发现需要关注的技能")
-                : t("{count} 项待关注", { count: healthIssues.length })}
+                : t("{count} 项待关注（涉及 {skills} 个技能）", {
+                    count: healthIssues.length,
+                    skills: healthSkillCount,
+                  })}
             </span>
           </p>
           {healthIssues.length > 0 ? (
-            <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
-              {healthIssues.map((issue, index) => (
-                <li
-                  key={`${issue.skill}-${issue.message}-${index}`}
-                  className={
-                    issue.level === "error" ? "text-destructive" : undefined
-                  }
-                >
-                  {issue.skill}：{t(issue.message, issue.params)}
-                </li>
-              ))}
-            </ul>
+            <>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {t(
+                  "体检只给编写建议，不修改也不阻止加载技能；全局或第三方技能同样参与检查，可忽略无关提示。",
+                )}
+              </p>
+              <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
+                {healthGroups.map((group) => {
+                  const expanded = expandedHealth.has(group.key);
+                  return (
+                    <li
+                      key={group.key}
+                      className={
+                        group.level === "error" ? "text-destructive" : undefined
+                      }
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={expanded}
+                        onClick={() => toggleHealthGroup(group.key)}
+                        className="w-full text-left"
+                      >
+                        {t(group.message, group.params)} × {group.skills.length}
+                      </button>
+                      {expanded ? (
+                        <p className="mt-0.5 pl-2">{group.skills.join("、")}</p>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
           ) : null}
         </div>
       ) : null}
@@ -1125,7 +1172,7 @@ export function SkillSettings() {
           {query.trim()
             ? t("未找到技能")
             : unusedOnly
-              ? t("所有技能都至少用过一次")
+              ? t("所有技能都有调用记录")
               : t("还没有技能。")}
         </p>
       ) : (
@@ -1186,14 +1233,14 @@ export function SkillSettings() {
                   ) : null}
                   {(usageCounts.get(skill.name) ?? 0) > 0 ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {t("本会话触发 {count} 次", {
+                      {t("本会话调用 {count} 次", {
                         count: usageCounts.get(skill.name) ?? 0,
                       })}
                     </span>
                   ) : null}
                   {totalFor(usageTotals, skill.name) > 0 ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      {t("累计 {count} 次", {
+                      {t("本地累计 {count} 次", {
                         count: totalFor(usageTotals, skill.name),
                       })}
                     </span>
