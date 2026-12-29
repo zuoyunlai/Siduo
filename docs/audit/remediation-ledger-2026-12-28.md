@@ -546,3 +546,6 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2413 tests passed / 3 skipped（2416）`、e2e `62 passed (26.7s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改补丁、未重建 sidecar；**SFTP REALPATH 后按路径重开的 TOCTOU** 未处理（需协议层句柄约束）；**`bridge_policy` 仍为提示非 fail-closed**（外部后端无等价策略确认通路，维持现状）；**非活动后端 `backend://runtime` 事件订阅与断线重连**未处理（`runtime_monitor.rs` 已发事件，UI 仅监听 `backend://changed`）；`claim_wake` 的 `parent_exists` 读 `thread_store` 仍在编排锁闭包内但未持线程库锁；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、`tool_delegate_task` 默认 isolation 与规格一致性、i18n 非 sink 中文（约 335 处）仍待后续。
 - **git 状态**：批次 19 改动在台账写入后本地提交（未 push）。
+### 补充记录（2026-12-29）：`cargo deny check` 实测通过
+
+- 本机已安装 `cargo-deny 0.22.3`（`C:\Users\Zuoyunlai\.cargo\bin\cargo-deny.exe`），在 `apps/desktop/src-tauri` 按 CI 口径执行 `cargo deny check`：**exit 0**，`advisories ok, bans ok, licenses ok, sources ok`（仅有 `windows-targets` / `windows_targets` 等重复版本 warning，非失败）。此前各批次台账中“cargo-deny 本机未安装/未运行”的记录据此更新为已实测通过。
