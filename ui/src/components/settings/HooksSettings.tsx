@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { getPlatformCapabilities } from "../../platform/policy";
+import {
+  addHook as addHookRequest,
+  deleteHook as deleteHookRequest,
+  listHooks,
+  type HookInfo,
+} from "../../hooksAdmin";
 import { logError } from "../../log";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
@@ -11,15 +15,6 @@ import {
   hookEventFired,
   hookEventKnown,
 } from "../../hookEvents";
-
-interface HookInfo {
-  source: string;
-  event: string;
-  matcher?: string;
-  kind: string;
-  detail: string;
-  command?: string | null;
-}
 
 export function HooksSettings() {
   const t = useT();
@@ -34,13 +29,13 @@ export function HooksSettings() {
   const [message, setMessage] = useState<string | null>(null);
 
   const reloadHooks = () => {
-    if (!getPlatformCapabilities().desktop || !workspace) {
+    if (!workspace) {
       setLoaded(true);
       setError(null);
       return;
     }
     setError(null);
-    void invoke<HookInfo[]>("list_hooks", { workspace })
+    void listHooks(workspace)
       .then((entries) => {
         setHooks(Array.isArray(entries) ? entries : []);
       })
@@ -57,7 +52,7 @@ export function HooksSettings() {
   };
 
   useEffect(() => {
-    if (!getPlatformCapabilities().desktop || !workspace) {
+    if (!workspace) {
       setLoaded(true);
       setError(null);
       return;
@@ -76,12 +71,12 @@ export function HooksSettings() {
     setError(null);
     setMessage(null);
     try {
-      await invoke("native_hook_add", {
+      await addHookRequest(
         workspace,
         event,
-        matcher: matcher.trim() ? matcher.trim() : null,
-        command: command.trim(),
-      });
+        matcher.trim() ? matcher.trim() : null,
+        command.trim(),
+      );
       setMessage(t("已添加 Hook"));
       setCommand("");
       reloadHooks();
@@ -97,12 +92,12 @@ export function HooksSettings() {
     setError(null);
     setMessage(null);
     try {
-      await invoke("native_hook_delete", {
+      await deleteHookRequest(
         workspace,
-        event: hook.event,
-        matcher: hook.matcher?.trim() ? hook.matcher.trim() : null,
-        command: hook.command,
-      });
+        hook.event,
+        hook.matcher?.trim() ? hook.matcher.trim() : null,
+        hook.command,
+      );
       setMessage(t("已删除 Hook"));
       reloadHooks();
     } catch (deleteError) {
@@ -112,13 +107,6 @@ export function HooksSettings() {
     }
   }
 
-  if (!getPlatformCapabilities().desktop) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("Hooks 列表仅桌面端可用；配置文件位于项目的 .claude 目录。")}
-      </p>
-    );
-  }
 
   return (
     <div className="space-y-4 text-sm">
@@ -147,7 +135,7 @@ export function HooksSettings() {
         <p className="text-xs text-muted-foreground">{message}</p>
       ) : null}
 
-      {getPlatformCapabilities().desktop && workspace ? (
+      {workspace ? (
         <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
           <p className="text-xs font-medium">{t("添加项目 Hook")}</p>
           <div className="flex flex-wrap gap-2">

@@ -53,6 +53,7 @@ describe("SettingsDialog in server mode", () => {
       "Agent",
       "MCP 服务器",
       "隐私",
+      "Hooks",
     ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }

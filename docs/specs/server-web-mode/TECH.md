@@ -213,6 +213,14 @@
 - **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **46 单元 + 11 集成连续 3 次全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、PrivacySettings、i18n）15 用例通过 + `npm --prefix ui run build` 成功。HTTP（启动 token `ae8b…`）：`/api/redaction/get` 未鉴权 401；带 token 返回 `patterns:[]`、`builtin` 10 条、`path=/home/zuoyunlai/.config/goose/redaction.yaml`；`["("]` 400「第 1 条规则无效：regex parse error…」；保存两条规则后 preview 输出掩码且不含原文；恢复空规则后 `redaction.yaml` 为 `patterns: []`。浏览器（ego）：设置 24 个分区（新增隐私）；隐私页显示规则文件路径、「内置规则（10）」、网页端说明与「一行一条正则；网页端保存后立即生效。」，无「重启后端以生效」按钮，无报错。
 - **说明**：工具输出经外部 goose-acp 的实时脱敏仍需保护层对等（M5/M6）；网页端日志脱敏已生效，页面文案已如实区分。
 - **仍未开放（8）**：模型、工作区信任、定时计划、团队资产、Hooks、快照、远程工作区、远程配对。
+### 5.18 设置对等第八切片：Hooks（FR-036，2026-12-29 已实现）
+
+- **服务端 `hooks.rs`**：`HookInfo { source, event, matcher, kind, detail, command }`（camelCase）；`hook_paths(workspace, home)` 读 `workspace/.claude/settings.json`（来源「项目」）、`workspace/.claude/settings.local.json`（「项目（本地）」）与 `$HOME/.claude/settings.json`（「用户」）；`collect_from_file` 展开 `hooks.<event>[].hooks[]` 的 action（command/http/mcp_tool/prompt/agent），`detail` 截断 160 字符加 `…`，`command` 保留全文；结果按来源/事件/detail 排序。`validate_hook_fields` 同桌面规则（事件 1–64 位 ASCII 字母数字/下划线；matcher ≤512 字符无控制符；command 非空 ≤4096 字符无控制符）；`add_hook_to_value`/`delete_hook_from_value` 与桌面同构（同 event+matcher 复用规则追加 action；删除空 action 后移除空规则）；`ensure_claude_dir` 拒绝 `.claude` 为符号链接或逃出工作区；`read_settings` 要求 `settings.json` 为工作区内普通文件且 ≤1 MB；单测 `collects_hooks_from_project_and_user_settings`、`adds_and_deletes_project_hooks_preserving_other_settings`、`rejects_invalid_fields_and_non_file_settings`。
+- **HTTP**：`http.rs` 新增 `("POST", p) if p.starts_with("/api/hooks/")` → `handle_hooks`（鉴权、body 上限与 JSON 校验同 files；workspace 取 `current_workspace(state)`，home 取 `$HOME`）：`/api/hooks/list`、`/add`（`event`、`matcher`、`command`）、`/delete`（同字段，返回 bool）。
+- **前端**：新增 `ui/src/hooksAdmin.ts`（`listHooks/addHook/deleteHook`：`isTauri()` 走桌面 `list_hooks/native_hook_add/native_hook_delete`，否则 `serverRequest("/api/hooks/…")`）；`HooksSettings.tsx` 改用上述函数、去除桌面门控与「Hooks 列表仅桌面端可用」提示；组件内的 `addHook` 与导入函数重名，导入用 `addHook as addHookRequest` 别名。白名单追加 `hooks`。
+- **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **49 单元 + 11 集成全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、HooksSettings、i18n）15 用例通过；`npm --prefix ui run build` 成功。HTTP（启动 token `e1a9…`）：未鉴权 401；初始 `[]`；`bad event` 400「Hook 事件名无效」；空命令 400「Hook 命令无效」；添加 `PreToolUse/Bash/echo siduo-demo` 200，list 含该项目 Hook；delete 返回 `true` 后 list 为空。浏览器（ego）：设置 25 个分区（新增 Hooks），Hooks 页显示「添加项目 Hook」与「Claude Code 定义了 36 个事件，司舵当前触发 32 个」，无桌面提示、无报错。测试留下的 `.claude/settings.json` 已删除（演示工作区 `.claude` 恢复仅含 agents 目录）。
+- **限制**：插件 `hooks/hooks.json` 未在网页端扫描（页面说明仍提到插件来源）；Hooks 仅对会触发 Claude hooks 的后端（Claude Code）有意义，内置 goose 后端不执行 .claude hooks。
+- **仍未开放（7）**：模型、工作区信任、定时计划、团队资产、快照、远程工作区、远程配对。
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

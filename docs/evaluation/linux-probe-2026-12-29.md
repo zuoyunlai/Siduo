@@ -515,3 +515,12 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 前端新增 `ui/src/redactionAdmin.ts`；`PrivacySettings.tsx` 按宿主分流、隐藏桌面重启按钮、补网页端说明与提示文案（i18n 补 EN）；白名单追加 `privacy`（网页端 24 分区）。
 - 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **46 单元 + 11 集成连续 3 次全过**；release 构建成功。UI 相关（SettingsDialog.server、PrivacySettings、i18n）15 用例通过 + `npm --prefix ui run build` 成功。HTTP（启动 token `ae8b…`）：未鉴权 401；get 返回 `patterns:[]`、`builtin` 10 条；非法规则 400；保存/预览掩码正确；恢复空规则后 `redaction.yaml` 为 `patterns: []`。浏览器（ego）：设置 24 分区；隐私页显示规则路径、内置规则（10）、网页端说明，无重启按钮、无报错。
 - 仍未开放（8）：模型、工作区信任、定时计划、团队资产、Hooks、快照、远程工作区、远程配对。
+## 设置对等第八切片：Hooks（2026-12-29）
+
+对应 `PRODUCT.md` FR-036 / AC-039；实现见 `TECH.md` §5.18。
+
+- 服务端新增 `apps/server/src/hooks.rs`：读取项目/本地/用户三处 `settings.json` 的 `hooks`，事件校验、合并式增删项目 Hook、`.claude` 符号链接/越界与 1 MB 校验；`http.rs` 新增 `/api/hooks/{list,add,delete}`（鉴权）。
+- 前端新增 `ui/src/hooksAdmin.ts` 按宿主分流；`HooksSettings.tsx` 去掉桌面门控；白名单追加 `hooks`（网页端 25 分区）。
+- 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **49 单元 + 11 集成全过**；release 构建成功；UI 相关 15 用例通过 + `npm --prefix ui run build` 成功；Windows 服务端与 UI 全量结果见本轮回复。HTTP：未鉴权 401；初始 `[]`；非法事件/空命令 400；添加 `PreToolUse/Bash/echo siduo-demo` 后列出；删除返回 true 后为空。浏览器（ego）：设置 25 分区；Hooks 页显示「添加项目 Hook」与 36 事件/32 触发统计，无桌面提示、无报错。
+- 限制：插件 `hooks/hooks.json` 未在网页端扫描；Hooks 仅对 Claude Code 这类会触发 Claude hooks 的后端有意义（内置 goose 不执行 .claude hooks）。
+- 仍未开放（7）：模型、工作区信任、定时计划、团队资产、快照、远程工作区、远程配对。

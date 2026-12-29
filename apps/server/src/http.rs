@@ -261,6 +261,9 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
         ("POST", p) if p.starts_with("/api/redaction/") => {
             handle_redaction(&mut stream, &request, &state, p)
         }
+        ("POST", p) if p.starts_with("/api/hooks/") => {
+            handle_hooks(&mut stream, &request, &state, p)
+        }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -956,6 +959,81 @@ fn handle_redaction(
             state
                 .log
                 .warn("redaction", &format!("redaction request failed: {error}"));
+            respond_json(stream, 400, &json!({"error": error}))
+        }
+    }
+}
+
+fn handle_hooks(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body_bytes = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body_bytes).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "hooks",
+            "rejected hooks request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = String::from_utf8_lossy(&body_bytes).to_string();
+    let body: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    let field = |key: &str| {
+        body.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let workspace = current_workspace(state);
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    let result: Result<Value, String> = match path {
+        "/api/hooks/list" => {
+            serde_json::to_value(crate::hooks::collect(&workspace, home.as_deref()))
+                .map_err(|error| error.to_string())
+        }
+        "/api/hooks/add" => {
+            let matcher = body.get("matcher").and_then(Value::as_str);
+            crate::hooks::add(&workspace, &field("event"), matcher, &field("command"))
+                .map(|()| json!(null))
+        }
+        "/api/hooks/delete" => {
+            let matcher = body.get("matcher").and_then(Value::as_str);
+            crate::hooks::delete(&workspace, &field("event"), matcher, &field("command"))
+                .map(|removed| json!(removed))
+        }
+        _ => Err(format!("未知 Hook 接口：{path}")),
+    };
+    match result {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err(error) => {
+            state
+                .log
+                .warn("hooks", &format!("hooks request failed: {error}"));
             respond_json(stream, 400, &json!({"error": error}))
         }
     }
