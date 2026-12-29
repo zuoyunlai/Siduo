@@ -3301,10 +3301,27 @@ function createState(
       }
       try {
         await ensureBackendKinds();
+        const requestedShared = get().fanoutSharedWorkspace;
+        // FR-016: default fan-out isolates each backend in its own worktree,
+        // which needs a local git repository. A brand-new (non-git) project
+        // must not abort with "无法创建工作树": probe with the existing
+        // read-only worktree listing and fall back to a shared workspace with
+        // an explicit notice instead.
+        let fallbackToShared = false;
+        if (!requestedShared && isTauri()) {
+          try {
+            const core = await import("@tauri-apps/api/core");
+            await core.invoke<string[]>("workspace_git_worktrees", {
+              workspace: get().workspace,
+            });
+          } catch {
+            fallbackToShared = true;
+          }
+        }
         const plan = planFanout({
           backends,
           workspace: get().workspace,
-          sharedWorkspace: get().fanoutSharedWorkspace,
+          sharedWorkspace: requestedShared || fallbackToShared,
           fanoutId: uniqueId("fanout"),
         });
         const created: FanoutLane[] = [];
@@ -3474,11 +3491,15 @@ function createState(
           }
         }
         set({
-          notice: plan.sharedWarning
-            ? plan.sharedWarning
-            : translate("已创建并发送 {count} 个并行线程（各自独立 worktree）", {
-                count: created.length,
-              }),
+          notice: fallbackToShared
+            ? translate(
+                "当前工作区没有可用的 git 仓库，无法创建独立 worktree；并行线程已共享同一工作区，请注意并发修改风险。",
+              )
+            : plan.sharedWarning
+              ? plan.sharedWarning
+              : translate("已创建并发送 {count} 个并行线程（各自独立 worktree）", {
+                  count: created.length,
+                }),
           error: null,
         });
         if (created.length > 0) recordCollaborationTasks(created.length);

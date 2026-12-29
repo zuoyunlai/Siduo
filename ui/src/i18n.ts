@@ -2814,6 +2814,8 @@ const EN: Record<string, string> = {
     "Created and sent {count} parallel threads (each in its own worktree)",
   "已选择共享同一工作区：多个后端并行修改可能互相覆盖，请确认并发修改风险。":
     "Shared workspace selected: parallel edits from multiple backends may overwrite each other. Confirm the risk of concurrent edits.",
+  "当前工作区没有可用的 git 仓库，无法创建独立 worktree；并行线程已共享同一工作区，请注意并发修改风险。":
+    "No usable git repository in this workspace, so independent worktrees could not be created. Parallel threads share the same workspace — beware of concurrent edits overwriting each other.",
   "终端托管（降级）：不支持结构化审批卡/能力探测/工具卡":
     "Terminal-hosted (degraded): no structured approval cards, capability probing, or tool cards",
   "图片": "Image",

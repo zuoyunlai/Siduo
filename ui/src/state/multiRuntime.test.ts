@@ -135,6 +135,7 @@ function commands(name: string): unknown[][] {
 
 describe("multi-runtime connection pool", () => {
   let threads: Array<Record<string, unknown>>;
+  let gitWorkspace: boolean;
 
   afterEach(() => {
     setFeatureEnabled("MultiBackend", false);
@@ -144,6 +145,7 @@ describe("multi-runtime connection pool", () => {
     window.localStorage.clear();
     setFeatureEnabled("MultiBackend", true);
     threads = [];
+    gitWorkspace = true;
     invokeMock.mockReset();
     invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
       const command = String(callArgs[0]);
@@ -166,6 +168,13 @@ describe("multi-runtime connection pool", () => {
         }
         case "workspace_git_worktree_create":
           return `${String(args?.workspace)}\\.worktrees\\${String(args?.name)}`;
+        case "workspace_git_worktrees":
+          if (!gitWorkspace) {
+            throw new Error(
+              "fatal: not a git repository (or any of the parent directories): .git",
+            );
+          }
+          return [String(args?.workspace)];
         case "mcp_registry_list":
           return { version: 1, entries: [] };
         case "mcp_grants_list":
@@ -255,6 +264,39 @@ describe("multi-runtime connection pool", () => {
     expect(threads.map((thread) => thread.backendId).sort()).toEqual(["alpha", "beta"]);
     expect(threads.every((thread) => Boolean(thread.acpSessionId))).toBe(true);
     expect(commands("workspace_git_worktree_create")).toHaveLength(2);
+  });
+
+  it("fans out in the shared workspace when the project is not a git repository", async () => {
+    const { store, forBackend } = harness();
+    await store.getState().init();
+    store.setState({ workspace: "C:\\work", workspaceScope: "local" });
+    gitWorkspace = false;
+    const lanes = await store.getState().submitFanout(
+      [
+        { backendId: "alpha", name: "Alpha" },
+        { backendId: "beta", name: "Beta" },
+      ],
+      "Fix the tests",
+    );
+    expect(lanes).toHaveLength(2);
+    expect(lanes.every((lane) => lane.isolation.kind === "shared")).toBe(true);
+    expect(lanes.every((lane) => lane.workspace === "C:\\work")).toBe(true);
+    expect(commands("workspace_git_worktree_create")).toHaveLength(0);
+    expect(store.getState().error).toBeNull();
+    expect(store.getState().notice).toContain("git");
+    expect(store.getState().notice).toContain("并发修改风险");
+    expect(
+      threads.every(
+        (thread) =>
+          (thread.isolation as { kind?: string } | undefined)?.kind === "shared",
+      ),
+    ).toBe(true);
+    const alpha = forBackend("alpha");
+    const beta = forBackend("beta");
+    await vi.waitFor(() => {
+      expect(alpha?.prompts.some((entry) => entry.text.includes("Fix the tests"))).toBe(true);
+      expect(beta?.prompts.some((entry) => entry.text.includes("Fix the tests"))).toBe(true);
+    });
   });
 
   it("stops one pooled runtime without closing or disturbing the active backend", async () => {
