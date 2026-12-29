@@ -221,6 +221,19 @@
 - **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **49 单元 + 11 集成全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、HooksSettings、i18n）15 用例通过；`npm --prefix ui run build` 成功。HTTP（启动 token `e1a9…`）：未鉴权 401；初始 `[]`；`bad event` 400「Hook 事件名无效」；空命令 400「Hook 命令无效」；添加 `PreToolUse/Bash/echo siduo-demo` 200，list 含该项目 Hook；delete 返回 `true` 后 list 为空。浏览器（ego）：设置 25 个分区（新增 Hooks），Hooks 页显示「添加项目 Hook」与「Claude Code 定义了 36 个事件，司舵当前触发 32 个」，无桌面提示、无报错。测试留下的 `.claude/settings.json` 已删除（演示工作区 `.claude` 恢复仅含 agents 目录）。
 - **限制**：插件 `hooks/hooks.json` 未在网页端扫描（页面说明仍提到插件来源）；Hooks 仅对会触发 Claude hooks 的后端（Claude Code）有意义，内置 goose 后端不执行 .claude hooks。
 - **仍未开放（7）**：模型、工作区信任、定时计划、团队资产、快照、远程工作区、远程配对。
+### 5.19 剩余 7 个设置分区的评估结论（2026-12-29，暂不开放）
+
+网页端设置现开放 25 个分区；以下 7 个按规格与宿主能力评估后暂不开放，未做假实现：
+
+- **模型（models）**：`PRODUCT.md` FR-013 规定 provider/model 与 API Key 等后端配置只能来自服务器本机环境或后端配置文件，不得由网页端传入或写入。桌面 `ModelSettings` 依赖宿主凭据库（`list_model_providers`/`save_model_provider`/`set_model_provider_key` 等 Tauri 命令与 keyring），与 FR-013 冲突，保持隐藏。
+- **工作区信任（workspace）**：桌面 `workspace_trust.rs`（691 行）是桌面宿主对「项目可控指令/技能/hooks/插件/MCP」加载前的本地信任门；服务端没有信任门概念（工作区由服务器运维者通过 `--workspace`/`--workspaces-root` 指定），`list_workspace_trust`/`workspace_trust_status`/`set_workspace_trust` 无对应服务端语义，保持隐藏。
+- **定时计划（schedules）**：实测 goose-acp 1.64.0 的 `initialize` 未提供 `_goose/unstable/schedules/list` 等调度方法，网页端打开该页会得到「当前后端不支持定时计划」；服务端没有自带调度器，保持隐藏（待服务端调度或 goose-acp 支持后开放）。
+- **团队资产（team-assets）**：桌面 `team_assets.rs`（899 行）导出/导入 `.siduo/` 下 `command_rules.yaml`、`library/skills`、`recipes`、`context` 与本地宿主 MCP 注册表条目的非秘密结构；服务端没有桌面宿主 MCP 注册表（网页端只有浏览器本地 MCP 列表），完整语义无法对等移植，保持隐藏。
+- **快照（snapshots）**：桌面 `snapshots.rs`（1732 行）+ `snapshot_maintenance.rs` 实现每轮对话前后的文件快照、回滚与清理；`ui/src/snapshots.ts` 的所有入口在 `!isTauri()` 时直接返回空/no-op，服务端不产生或保存快照，`snapshot_usage`/`snapshot_prune` 无数据可展示，保持隐藏。
+- **远程工作区（remote-workspace）**：桌面 `remote_ssh.rs`（2203 行）通过 SSH 连接远端工作区并在远端起后端；服务端只支持本机工作区（`--workspace`/`--workspaces-root`），无 SSH 远程工作区实现，保持隐藏。
+- **远程配对（pairing）**：桌面 `pairing.rs`（1915 行）管理桌面端的远程配对客户端与本地控制；服务端采用独立的启动 token + `POST /pair` 客户端 token 模型（`clients.json` 持久化），页面语义不适用，保持隐藏。
+
+结论：以上 7 项要么与既有规格（FR-013）冲突，要么依赖服务端尚不存在的子系统（调度器、宿主 MCP 注册表、文件快照、SSH 远程工作区、桌面信任门/配对），需要单独立项实现，不属于本轮可安全开放的范围。
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

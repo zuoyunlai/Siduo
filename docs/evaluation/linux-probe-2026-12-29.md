@@ -524,3 +524,14 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **49 单元 + 11 集成全过**；release 构建成功；UI 相关 15 用例通过 + `npm --prefix ui run build` 成功；Windows 服务端与 UI 全量结果见本轮回复。HTTP：未鉴权 401；初始 `[]`；非法事件/空命令 400；添加 `PreToolUse/Bash/echo siduo-demo` 后列出；删除返回 true 后为空。浏览器（ego）：设置 25 分区；Hooks 页显示「添加项目 Hook」与 36 事件/32 触发统计，无桌面提示、无报错。
 - 限制：插件 `hooks/hooks.json` 未在网页端扫描；Hooks 仅对 Claude Code 这类会触发 Claude hooks 的后端有意义（内置 goose 不执行 .claude hooks）。
 - 仍未开放（7）：模型、工作区信任、定时计划、团队资产、快照、远程工作区、远程配对。
+## 剩余设置分区的评估结论（2026-12-29）
+
+本轮完成隐私（FR-035，提交 eee237bb）与 Hooks（FR-036，提交 eb06e803）。网页端设置现开放 25 个分区。剩余 7 个分区经评估暂不开放，原因见 `TECH.md` §5.19：
+
+- 模型：与 `PRODUCT.md` FR-013（provider/model/API Key 只来自服务器本机环境或后端配置）冲突，保持隐藏。
+- 工作区信任：桌面宿主本地信任门语义，服务端无对应机制。
+- 定时计划：goose-acp 1.64.0 未实现调度扩展方法，打开会报「当前后端不支持定时计划」。
+- 团队资产：依赖桌面宿主 MCP 注册表，服务端无对应物。
+- 快照：服务端不产生/保存文件快照，桌面快照模块 1732 行，入口在非 Tauri 时 no-op。
+- 远程工作区：依赖 SSH 远程执行（桌面 remote_ssh.rs 2203 行），服务端只支持本机工作区。
+- 远程配对：桌面配对/本地控制（pairing.rs 1915 行），服务端使用独立 token 配对模型，语义不适用。
