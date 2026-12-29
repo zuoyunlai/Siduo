@@ -187,6 +187,19 @@ pub fn write_close(writer: &mut impl Write, code: u16) -> io::Result<()> {
     write_frame(writer, 0x8, &code.to_be_bytes())
 }
 
+/// Close frame carrying a UTF-8 reason (RFC 6455 caps the payload at 125
+/// bytes, so the reason is truncated to at most 120 bytes on a char boundary).
+pub fn write_close_with_reason(writer: &mut impl Write, code: u16, reason: &str) -> io::Result<()> {
+    let mut payload = Vec::with_capacity(2 + reason.len().min(120));
+    payload.extend_from_slice(&code.to_be_bytes());
+    let mut end = reason.len().min(120);
+    while end > 0 && !reason.is_char_boundary(end) {
+        end -= 1;
+    }
+    payload.extend_from_slice(&reason.as_bytes()[..end]);
+    write_frame(writer, 0x8, &payload)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

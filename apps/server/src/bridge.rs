@@ -1,6 +1,6 @@
 use crate::logging::LogSink;
 use crate::ws;
-use crate::ws::{read_frame, write_close, write_frame, write_text};
+use crate::ws::{read_frame, write_close, write_close_with_reason, write_frame, write_text};
 use base64::Engine as _;
 use std::io::{BufReader, Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -27,6 +27,12 @@ fn send_close(writer: &Arc<Mutex<TcpStream>>, code: u16) -> std::io::Result<()> 
 fn close_socket(writer: &Arc<Mutex<TcpStream>>) {
     if let Ok(guard) = writer.lock() {
         let _ = guard.shutdown(Shutdown::Both);
+    }
+}
+
+fn close_with_reason(writer: &Arc<Mutex<TcpStream>>, log: &LogSink, reason: &str) {
+    if let Ok(mut guard) = writer.lock() {
+        let _ = write_close_with_reason(&mut *guard, 1011, &log.redact(reason));
     }
 }
 
@@ -67,7 +73,7 @@ pub fn run_acp_session_with(
                 "acp",
                 &format!("无法启动 ACP 后端 {}：{error}", launch.program.display()),
             );
-            let _ = send_close(&writer, 1011);
+            close_with_reason(&writer, &log, &format!("后端启动失败：{error}"));
             close_socket(&writer);
             return;
         }
@@ -76,10 +82,12 @@ pub fn run_acp_session_with(
     let mut stdin: Option<ChildStdin> = child.stdin.take();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
+    let last_stderr: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
 
     // Child stdout → WebSocket text frames (one JSON line per frame).
     let out_writer = writer.clone();
     let out_log = log.clone();
+    let out_stderr = last_stderr.clone();
     let out_thread = thread::spawn(move || {
         let Some(stdout) = stdout else {
             return;
@@ -118,12 +126,22 @@ pub fn run_acp_session_with(
                 Err(_) => break,
             }
         }
-        let _ = send_close(&out_writer, 1000);
+        let tail = out_stderr
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .filter(|line| !line.is_empty());
+        if let Some(tail) = tail {
+            close_with_reason(&out_writer, &out_log, &format!("后端已退出：{tail}"));
+        } else {
+            let _ = send_close(&out_writer, 1000);
+        }
         close_socket(&out_writer);
     });
 
     // Child stderr → log only (scrubbed by the log sink), never to the browser.
     let err_log = log.clone();
+    let err_slot = last_stderr.clone();
     let err_thread = thread::spawn(move || {
         let Some(stderr) = stderr else {
             return;
@@ -148,7 +166,11 @@ pub fn run_acp_session_with(
                             line.truncate(2048);
                         }
                         let text = String::from_utf8_lossy(&line).into_owned();
-                        err_log.warn("goose-acp", &text);
+                        let redacted = err_log.redact(&text);
+                        if let Ok(mut slot) = err_slot.lock() {
+                            *slot = Some(redacted.clone());
+                        }
+                        err_log.warn("goose-acp", &redacted);
                     }
                     if pending.len() > 64 * 1024 {
                         pending.clear();
@@ -247,7 +269,7 @@ pub fn run_acp_websocket(
 
     let reject = |browser: &mut TcpStream, log: &LogSink, message: &str| {
         log.warn("acp", message);
-        let _ = ws::write_close(browser, 1011);
+        let _ = ws::write_close_with_reason(browser, 1011, message);
     };
     let Some(rest) = url.strip_prefix("ws://") else {
         reject(&mut browser, &log, "unsupported upstream WebSocket scheme");

@@ -1,4 +1,11 @@
 import { translate } from "./i18n";
+import { getAcpCloseReason } from "./acp/closeReason";
+
+function withCloseReason(message: string): string {
+  if (!message.includes("ACP connection closed")) return message;
+  const reason = getAcpCloseReason();
+  return reason ? translate("后端连接已断开：{reason}", { reason }) : message;
+}
 
 function errorData(error: unknown): unknown {
   return error instanceof Error ? (error as { data?: unknown }).data : undefined;
@@ -27,11 +34,13 @@ function isTurnFailed(data: unknown): boolean {
 }
 
 export function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+  return withCloseReason(error instanceof Error ? error.message : String(error));
 }
 
 export function errorMessage(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error);
+  const message = withCloseReason(
+    error instanceof Error ? error.message : String(error),
+  );
   const data = errorData(error);
   // The engine forwards provider errors verbatim in English; show Chinese
   // hints for the recognizable cases instead of stacking the raw JSON reason.

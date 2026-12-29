@@ -1,4 +1,5 @@
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
+import { clearAcpCloseReason, setAcpCloseReason } from "./closeReason";
 import type {
   ContentBlock,
   CreateElicitationRequest,
@@ -398,7 +399,10 @@ async function openSocket(
           if (signal.aborted) onAbort();
           else signal.addEventListener("abort", onAbort, { once: true });
         }
-        socket?.addEventListener("open", () => settle());
+        socket?.addEventListener("open", () => {
+          clearAcpCloseReason();
+          settle();
+        });
         socket?.addEventListener("error", () => settle(new Error("websocket error")));
         socket?.addEventListener("close", () =>
           settle(new Error("websocket closed before open")),
@@ -447,6 +451,13 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     options.connectAttempts ?? DEFAULT_CONNECT_ATTEMPTS,
     options.signal,
   );
+
+  // Registered before the SDK client so the close reason is recorded
+  // before the SDK rejects its pending requests with ACP connection closed.
+  socket.addEventListener("close", (event) => {
+    const reason = (event as CloseEvent).reason;
+    if (reason) setAcpCloseReason(reason);
+  });
 
   const stream = createWebSocketStream(socket);
 

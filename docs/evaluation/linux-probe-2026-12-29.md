@@ -398,4 +398,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - HTTP 实测（重启后的启动 token `2bd7…`）：`create web-new.txt` 200 → `write "created from web\n"` 200 → `read` 返回内容 → `rename` 200 → `delete` 200；`create ../escape.txt` 400「路径必须位于工作区内」；未鉴权 `write` 401。
 - 浏览器实测（ego，`--workspace /home/zuoyunlai/goose-spike/workspace`）：右栏「文件」打开 `git-demo.txt` → 「编辑」按钮可用（`disabled=false`）→ 进入编辑态文本框显示 `hello\nworld\n` → 改为 `hello\nworld\nedited-from-web\n` → 点「保存」→ WSL 磁盘文件内容为 3 行（28 字节，含 `edited-from-web`）。
 - 说明：演示文件 `git-demo.txt` 现为 `hello/world/edited-from-web`；图片/音视频/HTML 预览、mention 附加、内容搜索仍待后续切片。
+
+## 事故与改进：后端启动失败原因透传（2026-12-29）
+
+- 现象：用户截图显示页面红色横幅 `ACP connection closed`，无法新建会话。
+- 根因：活动后端被用户在发现向导/后端页切换为预设 `claude-code`（`npx -y @agentclientprotocol/claude-agent-acp@0.116.0`），WSL 中 `~/.npm/_npx/3a1d2eddb26211ba/package.json` 缺失导致 npx 启动即退出 → 子进程死亡 → WS 断开 → 页面仅显示 SDK 的笼统 `ACP connection closed`（同时保存了 `codex` 预设）。处置：把活动后端切回 `bundled`，验证 `initialize` 返回 `protocolVersion: 1`；删除损坏的 npx 缓存目录 `~/.npm/_npx/3a1d2eddb26211ba`（下次使用时会重新下载，是否可下载取决于网络）；`claude-code`/`codex` 两个预设保留但当前不可用，可在「设置 → 后端」删除。
+- 改进（本次提交）：
+  - `apps/server/src/ws.rs`：新增 `write_close_with_reason(code, reason)`（reason UTF-8 截断到 ≤120 字节）。
+  - `apps/server/src/bridge.rs`：子进程启动失败改为发送 close 1011 + `后端启动失败：<error>`；stderr 线程记录最后一行（脱敏）；stdout 结束时若存在 stderr 尾行则发送 `后端已退出：<tail>`（否则维持 1000）；WebSocket 上游桥的拒绝也带 reason。
+  - 前端：新增 `ui/src/acp/closeReason.ts`（记录/清除/读取最近 close reason）；`connection.ts` 在**创建 SDK 客户端之前**给 socket 注册 close 监听记录 `CloseEvent.reason`（此顺序是修复关键：SDK 的监听先注册会先 reject，导致先前版本 reason 尚未写入就生成了错误文案），open 时清除；`errors.ts` 的 `errorText/errorMessage` 将 `ACP connection closed` 映射为 `后端连接已断开：{reason}`。
+- 验证：WSL `cargo fmt`/`cargo clippy --all-targets -- -D warnings` exit 0、`cargo test` 33 单元 + 11 集成全过；UI `errors.test.ts`/`i18n.test.ts`/`acp/connection.test.ts` 70 用例通过。服务端实测（新建命令不存在的 `bad-cmd` 并设为活动后端）：Node WS 客户端收到 `close code=1011 reason=后端启动失败：No such file or directory (os error 2)`；浏览器打开页面重试耗尽后横幅显示 `后端连接已断开：后端启动失败：No such file or directory (os error 2)`（不再出现笼统的 `ACP connection closed`）。随后切回 `bundled` 并删除 `bad-cmd`，最终 profiles 为 `bundled / claude-code / codex / goose-ext`，activeId=`bundled`。
+- 说明：本轮 `npm --prefix ui run build`（tsc -b）被并发会话新增的 `ui/src/components/tmpRulerPreview.test.tsx` 类型错误（`__dirname`/`process` 未声明）阻塞，改用 `npx vite build` 直接生成 `ui/dist`（`index-DfRZ2tUG.js`）用于实测；未改动其他会话文件。启动 token 改为 `10ff…`。
 - T016 宝塔真实环境反代验证仍待做。
