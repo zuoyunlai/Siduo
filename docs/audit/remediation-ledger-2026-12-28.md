@@ -681,3 +681,16 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 211 次均在 201 条基线内）；相关 UI 5 文件 142 tests passed。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 201 指纹 / 211 次按设计保留（中文键表、zh-only 表、模型提示、错误文本匹配、受结构测试约束的标签表）。
 - **git 状态**：批次 30 改动（8 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+
+### 批次 31（主题校验消息改用 translate，清偿 18 项，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 非 sink 基线（批次 30 后余 201 指纹 / 211 次） | P2 | 再清偿 18 项（余 183 指纹 / 193 次） | `ui/src/theme/issues.ts`：18 条校验消息的格式化从模板字符串改为 `translate("...", { subject }, language)`（显式传入 `language`；中文格式化仍只在 zh 分支执行，英文路径原样返回后端英文消息，测试断言不变）；`ui/src/i18n.ts` 为 18 个键补齐 EN 条目（含 `{subject}` 占位）。`scripts/i18n-visible-baseline.json` 由 201 指纹 / 211 次降为 183 指纹 / 193 次（−18，只减不增） |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 计数更新为 183 指纹 / 193 次、非 sink 193 次；`backend-contract/TECH.md` 批次 31 注记 |
+
+- **验证（完整 presubmit 实测）**：主工作区仍含外部并发会话未提交的 Linux 移植改动；在隔离临时 worktree（`78da07d5` + 本批 5 文件 diff）运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（25.1s）、patch compat 42/42 ok；其余 Node 门禁全过。临时 worktree 已清理，主工作区 node_modules 完好。
+- **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 193 次均在 183 条基线内）；`theme/issues.test.ts`、`i18n.test.ts`、`ThemeSettings.test.tsx` 20 tests passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 183 指纹 / 193 次按设计保留。
+- **git 状态**：批次 31 改动（5 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。

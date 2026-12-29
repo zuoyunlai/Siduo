@@ -70,6 +70,10 @@
 
 - 把在渲染/调用时求值的错误文案与标签改为在函数返回处直接 `translate()`/`t()`：`ui/src/errors.ts`（6 条提示）、`ui/src/providerReload.ts`（3 条重载提示）、`ui/src/messageEstimates.ts`（5 条消息类型标签，经传入的 translate）、`ui/src/symbols.ts`（13 条符号类型标签）、`ui/src/skillLayers.ts`（4 条层标签）、`ui/src/schedules.ts`（7 条星期 + 4 条名称校验）、`ui/src/state/attention.ts`（4 条标题）。`scripts/i18n-visible-baseline.json` 由 279 指纹 / 316 次降为 233 指纹 / 270 次（−46，只减不增）；zh-only 本地化表（`toolDescriptions`/`extensions`/`slashCommands`/`providers`/`theme/issues`/`backendMessages`）、模型提示常量，以及会被持久化后再由 `t()` 渲染的 `continuationSupport.reason` 保留键语义未动。
 
+### 2026-12-29 批次 31（FR-017 主题校验消息改用 translate，清偿 18 项）
+
+- `ui/src/theme/issues.ts`：18 条校验消息的格式化从模板字符串改为 `translate("...", { subject }, language)`（显式传入 `language`，中文格式化仍只在 zh 分支执行，英文路径原样返回后端英文消息）；`ui/src/i18n.ts` 为 18 个键补齐 EN 条目（含 `{subject}` 占位）。`scripts/i18n-visible-baseline.json` 由 201 指纹 / 211 次降为 183 指纹 / 193 次（−18，只减不增）。
+
 ### 2026-12-29 批次 30（FR-017 非 sink 基线再清偿 5 项）
 
 - `ui/src/collaboration.ts`：`ROLE_LABEL_KEYS` 表改为 `roleLabel()` 函数内 `translate()`（计划/执行/审查 3 项），`CollaborationDialog.tsx`/`CollaborationSettings.tsx` 改调该函数；`ui/src/app/useAppEffects.ts` 与 `ui/src/state/store.ts` 把模板表达式内的 `t()/translate()` 提到模板外（修复扫描器将表达式内中文误计入模板的两处命中，共 2 项）。`scripts/i18n-visible-baseline.json` 由 206 指纹 / 216 次降为 201 指纹 / 211 次（−5，只减不增）。

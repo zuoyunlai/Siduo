@@ -50,7 +50,7 @@
 
 - **FR-016**（2026-12-28 修订）：能力探针表必须有界并随运行时生命周期清理：同一后端记录新 generation 的探针时删除该后端旧 generation 的探针条目（不得误删同 generation 其它能力探针）；提供 `resetCapabilityProbesFor(backendId)` 只清指定后端，并在后端连接关闭（`handleClosedConnection`）与 `resetBackend` 时调用；其它前端仍按 generation/incarnation fencing。
 
-- **FR-017**（2026-12-29 修订）：i18n 门禁必须覆盖未走 `t()`/`translate()` 的中文：`scripts/check-i18n-visible.mjs` 扫描 `ui/src` 非测试 `.tsx` 的 JSX 文本节点与可见属性（`title`/`aria-label`/`placeholder`/`label`/`alt`/`description`/`confirmLabel`/`cancelLabel` 等），`.tsx` 可见中文零白名单；扫描非测试 `.ts` 中所有中文字符串/模板字面量——包括原有可见落点（`error`/`notice`/`suggestion`/`message`/`description`/`title`/`label`/`summary`/`detail`/`text` 赋值与 `new Error(...)`）与任意非 sink 位置（键表、常量等），排除 `t()`/`translate()` 直接参数与注释；历史遗留以版本化基线（`scripts/i18n-visible-baseline.json`，按指纹记录，只减不增）允许——当前 `.ts` sink 命中为 0，基线仅保留调用点 `t()`/`translate()` 消费的中文键表、仅中文场景本地化表与模型种子/提示词常量（201 指纹 / 211 次）；新增未包裹中文必须失败（exit 1）；`t()`/`translate()` 包裹的文案及其 EN 表由既有 `i18n.test.ts` 校验。
+- **FR-017**（2026-12-29 修订）：i18n 门禁必须覆盖未走 `t()`/`translate()` 的中文：`scripts/check-i18n-visible.mjs` 扫描 `ui/src` 非测试 `.tsx` 的 JSX 文本节点与可见属性（`title`/`aria-label`/`placeholder`/`label`/`alt`/`description`/`confirmLabel`/`cancelLabel` 等），`.tsx` 可见中文零白名单；扫描非测试 `.ts` 中所有中文字符串/模板字面量——包括原有可见落点（`error`/`notice`/`suggestion`/`message`/`description`/`title`/`label`/`summary`/`detail`/`text` 赋值与 `new Error(...)`）与任意非 sink 位置（键表、常量等），排除 `t()`/`translate()` 直接参数与注释；历史遗留以版本化基线（`scripts/i18n-visible-baseline.json`，按指纹记录，只减不增）允许——当前 `.ts` sink 命中为 0，基线仅保留调用点 `t()`/`translate()` 消费的中文键表、仅中文场景本地化表与模型种子/提示词常量（183 指纹 / 193 次）；新增未包裹中文必须失败（exit 1）；`t()`/`translate()` 包裹的文案及其 EN 表由既有 `i18n.test.ts` 校验。
 
 - **FR-018**（2026-12-28 修订）：e2e 必须覆盖 Host 资产与扩展入口及 session/resume：`ui/e2e/` 新增基于 mocked desktop IPC + fake-agent 的用例，覆盖 host-apps（列表/导入/导出/删除）、host-recipes（列表/保存/删除）、host-schedules（列表/保存/暂停/立即执行并确认）、host-agents（列表/新建/编辑/删除）、host-hooks（列表/添加/删除）与扩展页只读列表；`fake-agent.mjs` 支持仅声明 `sessionCapabilities.resume` 的模式并实现 `session/resume`，e2e 验证打开已有会话走 `session/resume`（无回放、保留本地视图）且 `session/load` 能力后端仍走 load。
 
@@ -85,7 +85,7 @@
 
 - **AC-020**（FR-016）：先给 backend a 的 gen 1 记录探针再在 gen 2 记录探针后，a 的 gen 1 条目被清除而 gen 2 其他能力探针保留；backend b 的条目不受影响；`resetCapabilityProbesFor("a")` 只清 a；模拟连接关闭/后端重置后该后端探针不再影响新运行，且现有 fencing 测试保持通过。
 
-- **AC-021**（FR-017）：扫描器对夹具中的 JSX 文本/可见属性、TS sink 与非 sink 字面量未走 `t()` 中文报错、`t("中文")`/`translate(...)` 不报错、白名单内旧条目放行、新增条目失败、基线只减不增；`node scripts/check-i18n-visible.mjs` 在当前仓库通过（`.tsx` 0 命中；`.ts` 0 sink、非 sink 211 次均在 201 条基线内），`node --test scripts/check-i18n-visible.test.mjs` 17 passed；改动 `.tsx` 或 `.ts` 新增未包裹中文即失败。
+- **AC-021**（FR-017）：扫描器对夹具中的 JSX 文本/可见属性、TS sink 与非 sink 字面量未走 `t()` 中文报错、`t("中文")`/`translate(...)` 不报错、白名单内旧条目放行、新增条目失败、基线只减不增；`node scripts/check-i18n-visible.mjs` 在当前仓库通过（`.tsx` 0 命中；`.ts` 0 sink、非 sink 193 次均在 183 条基线内），`node --test scripts/check-i18n-visible.test.mjs` 17 passed；改动 `.tsx` 或 `.ts` 新增未包裹中文即失败。
 
 - **AC-022**（FR-018）：新增 e2e 用例在 Chrome + fake-agent 下通过（或按环境限制记录未运行原因）；host 资产各入口通过 mocked IPC 完成对应 CRUD 往返并断言命令参数；扩展页只读展示授权 MCP；resume-only fake agent 下打开已有会话调用 `session/resume` 且不调用 `session/load`，`loadSession` 为 true 的默认 fake agent 仍走 `session/load`。
 
