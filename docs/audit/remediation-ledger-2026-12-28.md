@@ -745,3 +745,12 @@
 - **开发版验证**：重建并重启开发版（`siduo-desktop.exe` PID 37932，窗口「Suishouji 修订确认 — 司舵」，内置 sidecar PID 39404），已通过 CDP 调用 `backend_discover` 确认 antigravity 出现在发现列表且 resolved 为 `C:\Users\Zuoyunlai\AppData\Local\Microsoft\WinGet\Links\agy.exe`。
 - **残余边界**：Antigravity 仅完成 ACP initialize 握手，未跑完整对话回合；未加入 adapter_facts（原生技能目录未核实），其技能目录不投影。E1 补丁行数预算等既有边界不变。
 - **git 状态**：本批改动本地提交，未 push；主工作区外部并发会话改动未纳入。
+
+### 批次 36（Antigravity 原生技能目录接入，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 用户询问 Antigravity 是否不支持扩展与技能 | 问答/功能补齐 | 已接入技能目录 | Antigravity 自身支持技能与扩展：官方文档（https://antigravity.google/docs/skills/）规定工作区 `.agents/skills/`（兼容 `.agent/skills/`）、个人 `~/.gemini/config/skills/`（次选 `~/.agents/skills/`），插件通过 `agy plugin import/list/install`、MCP 通过 `agy mcp`；本机 1.6.4 二进制也包含 `.gemini/config/skills` 与 `.agents/skills`。司舵此前缺少的是 `adapter_facts.rs::ADAPTER_FACTS` 的 Antigravity 行，导致原生技能页/Library 范围不识别该后端。新增 `antigravity` 行：display_name `Antigravity CLI`、project_dir `.agents/skills`、global_dir `.gemini/config/skills`、projection 为空（Library 投影目标暂不启用）；`native_skills.rs::host_skill_targets` 随之派生。更新 `adapter_facts`/`native_skills` 测试与 `multi-backend` FR-035/TECH 批次36。司舵「扩展管理」页仍是 goose 专属（外部后端不实现 goose 扩展协议），Antigravity 的插件/MCP 由 `agy` 自身管理；司舵 MCP 资产可按授予注入（受 ACP mcpCapabilities 约束，Antigravity 声明 http:true） |
+
+- **验证（完整 presubmit 实测）**：干净开发 worktree 运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（26.0s）、patch compat 42/42 ok。定向：`adapter_facts::` 3 passed、`native_skills::` 15 passed。开发版已重建重启（`siduo-desktop.exe` PID 52728，响应正常）。
+- **git 状态**：本批改动本地提交，未 push；主工作区外部并发改动未纳入。

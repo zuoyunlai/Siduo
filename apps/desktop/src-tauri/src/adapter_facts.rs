@@ -30,7 +30,7 @@ pub struct AdapterFact {
 
 /// Ordered so the derived projection targets keep `.agents/skills` before
 /// `.claude/skills` (the established projection plan order).
-pub const ADAPTER_FACTS: [AdapterFact; 8] = [
+pub const ADAPTER_FACTS: [AdapterFact; 9] = [
     AdapterFact {
         preset: "goose",
         display_name: "goose",
@@ -93,6 +93,13 @@ pub const ADAPTER_FACTS: [AdapterFact; 8] = [
         global_dir: ".codebuddy/skills",
         projection: None,
     },
+    AdapterFact {
+        preset: "antigravity",
+        display_name: "Antigravity CLI",
+        project_dir: ".agents/skills",
+        global_dir: ".gemini/config/skills",
+        projection: None,
+    },
 ];
 
 /// Looks up one preset's Host adapter facts.
@@ -118,6 +125,7 @@ mod tests {
                 "kimi",
                 "qoder",
                 "codebuddy",
+                "antigravity",
             ]
         );
         for fact in ADAPTER_FACTS {
@@ -131,6 +139,11 @@ mod tests {
         assert_eq!(fact("goose").unwrap().project_dir, ".agents/skills");
         assert_eq!(fact("goose").unwrap().global_dir, ".agents/skills");
         assert_eq!(fact("qwen-code").unwrap().display_name, "Qwen Code");
+        assert_eq!(fact("antigravity").unwrap().project_dir, ".agents/skills");
+        assert_eq!(
+            fact("antigravity").unwrap().global_dir,
+            ".gemini/config/skills"
+        );
         assert!(fact("unknown-preset").is_none());
     }
 

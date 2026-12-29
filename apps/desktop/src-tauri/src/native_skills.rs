@@ -1223,6 +1223,10 @@ mod tests {
             host_skill_targets("codebuddy"),
             Some((".codebuddy/skills", ".codebuddy/skills"))
         );
+        assert_eq!(
+            host_skill_targets("antigravity"),
+            Some((".agents/skills", ".gemini/config/skills"))
+        );
         assert_eq!(host_skill_targets("unknown-preset"), None);
     }
 

@@ -33,6 +33,10 @@
 - 2026-12-29 批次 26（FR-023 编排裁剪悬空引用）：`orchestration.rs::prune_file` 在裁剪 messages/gates/tasks/dispatches 时记录本次实际删除的 `task_id`/`dispatch_id`，随后 `retain` 掉引用这些被删实体（本次裁剪）的消息与决策门；对从未存在的 id 的既有语义不变。悬空清除同样置 `removed_any` 并推进 `pruned_at_revision`，旧游标走 reset。测试 `prune_drops_messages_and_gates_with_dangling_references`。
 - 2026-12-29 批次 27（FR-014 委派子线程 worktree 隔离）：`siduo_mcp.rs::tool_delegate_task` 新增 `isolation` 参数（`worktree` 默认 / `shared`）；本地父线程且父工作区为 git 仓库时先经 `workspace_trust::is_trusted(context.root/goose-home)` 校验信任，再用 `workspace::create_worktree_in` 创建独立 worktree 并写入子线程 `workspace`/`isolation: Worktree`；非 git 工作区默认回退 shared，显式 worktree 报错；未信任仓库 fail-closed；线程或任务落盘失败时经 `remove_worktree_in` 清理工作树与分支。`workspace_git_worktree_create` 复用 `create_worktree_in`。测试 `delegate_task_defaults_to_independent_worktrees_in_trusted_git_workspace`、`delegate_task_isolation_requires_git_and_honors_shared_opt_out`。
 
+### 2026-12-29 批次 36（FR-035 Antigravity 原生技能目录）
+
+- `adapter_facts.rs::ADAPTER_FACTS` 新增 `antigravity` 行：display_name `Antigravity CLI`、project_dir `.agents/skills`、global_dir `.gemini/config/skills`、projection 为空（Library 投影目标暂不启用）；`native_skills.rs::host_skill_targets("antigravity")` 随之派生，原生技能页可读写其项目/全局技能目录。依据：Antigravity 官方 Agent skills 文档（工作区 `.agents/skills/`，个人 `~/.gemini/config/skills/`）与本机 1.6.4 二进制含 `.gemini/config/skills` 字符串。`library.rs` 的已验证投影目标仍只有 goose（shared）与 claude-code。
+
 ### 2026-12-28 批次 6（FR-035 适配器事实表单真源）
 
 - 新增 Rust 单一适配器/预设事实表（`adapter_facts.rs` 或 `native_skills.rs` 顶层导出），包含预设展示名、项目/全局技能目录与 Library 投影目标；`native_skills.rs::host_skill_targets`、`library.rs::VERIFIED_TARGETS` 由该表派生/校验一致。
