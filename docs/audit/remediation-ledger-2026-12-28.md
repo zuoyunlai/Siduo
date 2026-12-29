@@ -765,3 +765,14 @@
 - **验证（定向 + 完整 presubmit 实测）**：主库定向 `npm --prefix ui test -- --run src/skills.test.ts src/components/settings/SkillSettings.test.tsx src/i18n.test.ts` **72 passed**（skills 19、i18n 11、SkillSettings 42）；`node scripts/check-specs.mjs` ok (0 findings)。干净开发 worktree `G:\.siduo-dev` 运行完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2420 tests passed | 3 skipped**、e2e **62 passed（24.9s）**、patch compat **42/42 ok**。
 - **说明**：本次仅改 UI 文案与体检展示分组，不改技能加载、保存、计数逻辑与 `siduo.skillUsage.v1` 存储；技能体检的第三方技能仍参与检查（未静默豁免），通过分组和说明降低噪音。
 - **git 状态**：本批改动本地提交，未 push；主工作区外部并发改动未纳入。
+
+### 批次 40（跨后端会话号路由防护，FR-038，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 在 Claude Code 后端（`activeId=claude-code`）下报 `--resume requires a valid session ID or session title`（传入 `20261227_2`）；`threads.json` 出现 `backendId=claude-code` 却绑定 goose 会话号（`20261227_2`、`20261229_15`）的两条错误线程记录 `t-10487b084447de7c`、`t-155ce68a0d7f0f76` | P2 | 已修复 | 根因：goose 数字会话号被当前（Claude Code）连接 `session/load`，Claude Code 适配器把它传给 `claude -p --resume` 后拒绝；`ensureThreadBinding` 又据此在 claude-code 下写入错误绑定。修复：`ui/src/state/store.ts` 新增 `sessionOwnerBackend(sessionId, activeBackendId)`，`openSession` 在加载前检查——当会话号不在活动后端 `sessions` 列表、且 `threads.json` 中已由另一后端绑定该 `acpSessionId` 时，先 `backend_select(拥有者后端)` + `resetBackend()` 再在拥有者后端打开（不向当前连接发起 load、不新建当前后端的绑定）；会话号同时出现在当前后端会话列表时按当前后端处理（允许合法同名）；读 `threads.json` 失败按原逻辑。同步清理本机 `threads.json` 两条错误绑定（备份于 `G:\.siduo-tmp-b34\threads-before-b40.json`，73 → 71 条；清理后 claude-code 下已无 goose 风格会话号） |
+| 规格与测试 | — | 已更新 | `multi-backend/PRODUCT.md` 新增 FR-038 与 AC-047；`multi-backend/TECH.md` 新增「2026-12-29 批次 40（FR-038 跨后端会话号路由）」说明；`ui/src/state/multiBackendSwitch.test.ts` 新增两条回归（外部后端拥有会话号时 auto-switch 且不在当前后端 load/绑定；当前后端也列出的同名会话留在当前后端），并在测试连接记录 `loadSession` 调用 |
+
+- **验证**：主库定向 `npm --prefix ui test -- --run src/state/multiBackendSwitch.test.ts src/state/multiRuntime.test.ts src/state/store.test.ts` **144 passed**（3 files）；主库 `npm --prefix ui run build` 通过；`node scripts/check-specs.mjs` ok (0 findings)、`node scripts/check-doc-facts.mjs` ok。干净开发 worktree `G:\.siduo-dev` 完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2422 tests passed | 3 skipped**、e2e **62 passed**、patch compat **42/42 ok**。
+- **备注**：主库当前 HEAD 含其他并行会话的扇出批次 38/39 与服务器模式提交，其 `Cargo.toml` 新增 `keyring` 的 `linux-native` 特性使 `linux-keyutils` 不在本机离线 vendor（`G:\.siduo-vendor2`）中，主库离线 Cargo 无法解析；本机网络也不通 crates.io。完整 presubmit 在干净开发 worktree `G:\.siduo-dev`（基线 8a98b6c6 + 本人批次 35–37/40 改动，Cargo 锁未含该非 Windows 依赖）运行。
+- **git 状态**：本批改动本地提交，未 push；其他并行会话的扇出/服务器改动未纳入。

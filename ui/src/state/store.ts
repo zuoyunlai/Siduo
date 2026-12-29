@@ -1564,6 +1564,36 @@ function createState(
     }
   }
 
+  /**
+   * The backend a session id already belongs to in `threads.json`, when that is
+   * not the active one. A foreign id must not be loaded on the active
+   * connection (Claude Code would pass goose's date-counter id to
+   * `claude -p --resume`) nor bound to the active backend again.
+   */
+  async function sessionOwnerBackend(
+    sessionId: string,
+    activeBackendId: string,
+  ): Promise<string | null> {
+    if (!isTauri()) return null;
+    try {
+      const file = await listThreads();
+      const ownedHere = file.threads.some(
+        (thread) =>
+          thread.acpSessionId === sessionId &&
+          thread.backendId === activeBackendId,
+      );
+      if (ownedHere) return null;
+      const foreign = file.threads.find(
+        (thread) =>
+          thread.acpSessionId === sessionId &&
+          thread.backendId !== activeBackendId,
+      );
+      return foreign?.backendId ?? null;
+    } catch {
+      return null;
+    }
+  }
+
   async function settleDelegationTurn(
     sessionId: string,
     reason: string,
@@ -4340,6 +4370,25 @@ function createState(
     async openSession(id: string) {
       const active = activeConnection();
       if (active) pool.flush(active);
+      // A session id can belong to another backend: goose's date-counter ids
+      // and Claude's UUIDs do not overlap. Opening such an id on the active
+      // connection would fail (or worse, bind the id to the wrong backend in
+      // `threads.json`), so route it to the backend that already owns it.
+      if (isTauri() && !get().sessions.some((session) => session.sessionId === id)) {
+        const owner = await sessionOwnerBackend(id, backendScope());
+        if (owner && owner !== backendScope()) {
+          try {
+            const core = await import("@tauri-apps/api/core");
+            await core.invoke("backend_select", { id: owner });
+            await get().resetBackend();
+            if (get().status === "error" || get().error) return;
+            if (get().currentId !== id) await get().openSession(id);
+          } catch (error) {
+            set({ error: errorMessage(error) });
+          }
+          return;
+        }
+      }
       if (get().currentId === id && get().status === "streaming") return;
       if (get().sideChat && get().currentId !== id) void get().closeSideChat();
       const key = scopedKey(id);

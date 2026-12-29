@@ -33,6 +33,7 @@ class PoolConnection implements AcpConnection {
   closed = false;
   sessions = 0;
   sessionList: Array<Record<string, unknown>> = [];
+  loadCalls: string[] = [];
   private updateHandler = (_notification: SessionNotification) => {};
   private permissionHandler:
     | ((
@@ -117,7 +118,8 @@ class PoolConnection implements AcpConnection {
         this.fixedSessionId ?? `${this.backendId}-session-${this.sessions}`,
     } as never;
   }
-  async loadSession() {
+  async loadSession(sessionId: string) {
+    this.loadCalls.push(sessionId);
     return {} as never;
   }
   async forkSession() {
@@ -291,6 +293,76 @@ describe("multi-backend active switch", () => {
       sourceThreadId: "source-thread",
       sourceTitle: "Source thread",
     });
+  });
+
+  it("opens a session bound to another backend on that backend instead of loading it here", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    beta.sessionList = [{ sessionId: "20261227_2", cwd: "C:\\work" }];
+    threads.push({
+      threadId: "t-beta-owner",
+      backendId: "beta",
+      acpSessionId: "20261227_2",
+      workspace: "C:\\work",
+      workspaceScope: "local",
+      hostId: "local",
+      title: "Beta session",
+      relation: "main",
+      isolation: { kind: "shared" },
+      createdAt: "2026-12-27T18:28:47.000Z",
+      updatedAt: "2026-12-27T18:28:47.000Z",
+    });
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({ sessions: [] });
+
+    await store.getState().openSession("20261227_2");
+
+    expect(activeId).toBe("beta");
+    expect(alpha.loadCalls).toEqual([]);
+    expect(beta.loadCalls).toEqual(["20261227_2"]);
+    expect(store.getState().currentId).toBe("20261227_2");
+    const bound = invokeMock.mock.calls
+      .filter(([command]) => command === "thread_upsert")
+      .map(([, args]) => (args as { thread: Record<string, unknown> }).thread)
+      .filter((thread) => thread.acpSessionId === "20261227_2");
+    expect(bound.some((thread) => thread.backendId === "alpha")).toBe(false);
+    expect(bound.every((thread) => thread.backendId === "beta")).toBe(true);
+  });
+
+  it("keeps a session that the active backend also lists on the active backend", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    alpha.sessionList = [{ sessionId: "shared-id", cwd: "C:\\work" }];
+    threads.push({
+      threadId: "t-beta-owner",
+      backendId: "beta",
+      acpSessionId: "shared-id",
+      workspace: "C:\\work",
+      workspaceScope: "local",
+      hostId: "local",
+      title: "Beta session",
+      relation: "main",
+      isolation: { kind: "shared" },
+      createdAt: "2026-12-27T18:28:47.000Z",
+      updatedAt: "2026-12-27T18:28:47.000Z",
+    });
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.setState({ sessions: [{ sessionId: "shared-id", cwd: "C:\\work" }] });
+
+    await store.getState().openSession("shared-id");
+
+    expect(activeId).toBe("alpha");
+    expect(alpha.loadCalls).toEqual(["shared-id"]);
+    expect(beta.loadCalls).toEqual([]);
+    expect(store.getState().currentId).toBe("shared-id");
   });
 
   it("creates a new session on the selected default backend without closing pooled connections", async () => {
