@@ -573,3 +573,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1135 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (26.1s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改 Rust/补丁/未重建 sidecar；**i18n 扫描器仍只覆盖原 sink 字段**（本次修复的提示/返回/键表值不在扫描范围，靠人工审计与 FR-022 约束）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、SFTP REALPATH 后重开 TOCTOU、`bridge_policy` 提示非 fail-closed 仍待后续。
 - **git 状态**：批次 21 改动在台账写入后本地提交（未 push）。
+
+### 批次 22（SFTP TOCTOU 收窄：OPEN/OPENDIR 后复核 REALPATH，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| SFTP REALPATH 后按路径重开的 TOCTOU（完整审计 4.3 安全纵深） | P2 | 已缓解并验证（残余风险记录） | `apps/desktop/src-tauri/src/remote_fs.rs`：新增 `verify_after_open`（同一规范目标放行；目标变化或复核失败返回明确错误）；`ChannelIO::open_verified` 在 `read_text` 的 OPEN 后再次 `resolve_via_server` 复核，失败由 `fetch_text` 固定 CLOSE 释放句柄且不发出 READ；`read_dir` 在 OPENDIR 后复核，不一致/失败立即 `close(&handle)` 并返回错误且不发出 READDIR。测试：`verify_after_open_accepts_same_target_and_refuses_changes`、`read_dir_rechecks_realpath_after_opendir_and_closes_on_change`（脚本化 SFTP 服务端按 REALPATH→OPENDIR→REALPATH→CLOSE 应答，断言请求数 4 且无 READDIR）；`remote_fs::tests` 46 passed。**残余风险**：SFTP v3 无原子 openat/NOFOLLOW，复核只能收窄 REALPATH→OPEN 窗口，攻击者在复核后再次切换仍可能生效；完全消除需服务端 chroot/挂载等目录约束，已写入 `remote-workspace/TECH.md` 风险边界 |
+| 规格 | — | 已更新 | `remote-workspace/PRODUCT.md` FR-007/AC-007 追加复核语义与残余风险；`remote-workspace/TECH.md` 批次 22 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (26.4s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改 UI/补丁/未重建 sidecar；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732；ADR 明确只能迁桥层/上游化/删除被取代补丁，本批评估无低风险捷径）、D4 401 反应式刷新（FR-034 文档边界）、`bridge_policy` 提示非 fail-closed（外部后端无等价策略确认通路）仍待后续；SFTP 残余竞态见上。
+- **git 状态**：批次 22 改动在台账写入后本地提交（未 push）。

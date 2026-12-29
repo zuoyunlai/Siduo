@@ -128,6 +128,7 @@ enum Upstream {
 - 选型：复用系统 `ssh` 的 SFTP 子系统，即 `ssh -T -F none ... -s <user>@<host> sftp`。认证、agent、known_hosts 与阶段 A 完全一致，司舵不读取、不解析、不复制私钥。
 - `RemoteFs` 只实现 SFTP v3 的只读子集：`list`、`read_text`、`stat`、`realpath`。如果引入 SFTP 协议库，该库只能处理已建立的 stdin/stdout 流，不得自行做 SSH 认证或读取密钥。
 - 接口：`list(relative)`、`read_text(relative, max_bytes)`、`stat(relative)`；路径先做 POSIX 规范化，拒绝 `..`、绝对路径越界和 NUL；用 SFTP `realpath` 解析符号链接后再次检查是否位于远程根内。
+- 2026-12-29 批次 22（TOCTOU 收窄）：`SftpChannel::read_text` 在 OPEN 后、`read_dir` 在 OPENDIR 后通过 `verify_after_open` 再次 `resolve_via_server` 复核目标一致；不一致或复核失败立即关闭句柄并拒绝（不发出 READ/READDIR）；`open_verified` 失败路径由 `fetch_text` 的固定 CLOSE 路径释放句柄。测试 `verify_after_open_accepts_same_target_and_refuses_changes`、`read_dir_rechecks_realpath_after_opendir_and_closes_on_change`（请求序列 REALPATH→OPENDIR→REALPATH→CLOSE，无 READDIR）。**残余风险**：SFTP v3 无原子 openat/NOFOLLOW，攻击者在复核后再次切换仍可能生效；完全消除需服务端 chroot/挂载等目录约束，保留为已知边界。
 - 限额沿用 `workspace.rs` 的语义：目录 500 条、文本 200 KB、图片 20 MB；每次操作 5 秒超时。
 - 只读：不暴露写、删除、重命名。写入留给后续规格。
 - 未选方案：`russh`/`russh-sftp` 需要自己读取或解密 `identityFile`，与 NFR-001 冲突，且 Windows 上 agent 使用命名管道而非 `SSH_AUTH_SOCK`；`ssh host -- find/cat` 解析输出在空格/换行路径上不可靠且容易注入；`sftp.exe` 批处理模式解析同样脆弱。

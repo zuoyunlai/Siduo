@@ -312,6 +312,17 @@ impl SftpChannel {
             Reply::Status(status) => return Err(status.to_string()),
             other => return Err(self.unusable(format!("OPENDIR: unexpected reply {other:?}"))),
         };
+        // A component swapped to a symlink between REALPATH and OPENDIR means
+        // the handle may point outside the granted root: re-check before any
+        // READDIR and close the handle on refusal.
+        if let Err(error) = verify_after_open(
+            &target,
+            self.resolve_via_server(path),
+            "远程目录在打开前发生变化，已拒绝列出",
+        ) {
+            let _ = self.close(&handle);
+            return Err(error);
+        }
 
         // The page supplier is a statement-scoped closure, so `self` is free
         // again for the close below.
@@ -342,7 +353,7 @@ impl SftpChannel {
         let io = ChannelIO::new(self);
         let outcome = fetch_text(
             &io.stat(&target)?,
-            &mut || io.open(&target),
+            &mut || io.open_verified(path, &target),
             &mut |offset, len| io.read_at(offset, len),
             &mut || io.close(),
         );
@@ -854,6 +865,19 @@ impl ChannelIO<'_> {
         Ok(())
     }
 
+    /// Opens `expected` and re-resolves the requested path afterwards: if a
+    /// symlink swap moved the path before OPEN, the handle may address a file
+    /// outside the granted root, so the caller must refuse. The handle stays
+    /// stored and `fetch_text` closes it on every exit path.
+    fn open_verified(&self, requested: &str, expected: &str) -> Result<(), String> {
+        self.open(expected)?;
+        verify_after_open(
+            expected,
+            self.channel.borrow_mut().resolve_via_server(requested),
+            "远程路径在打开前发生变化，已拒绝读取",
+        )
+    }
+
     fn read_at(&self, offset: u64, len: u32) -> Result<Vec<u8>, String> {
         let handle = self.handle.borrow().clone();
         if handle.is_empty() {
@@ -871,6 +895,22 @@ impl ChannelIO<'_> {
             return Ok(());
         }
         self.channel.borrow_mut().close(&handle)
+    }
+}
+
+/// After OPEN/OPENDIR the requested path must still resolve to the canonical
+/// target the operation was prepared for. This narrows the REALPATH→OPEN
+/// TOCTOU window (SFTP v3 has no atomic *at/NOFOLLOW open); a changed target or
+/// a failed re-resolution refuses the operation before any bytes are read.
+fn verify_after_open(
+    expected: &str,
+    current: Result<String, String>,
+    refusal: &str,
+) -> Result<(), String> {
+    match current {
+        Ok(resolved) if resolved == expected => Ok(()),
+        Ok(_) => Err(refusal.to_string()),
+        Err(error) => Err(error),
     }
 }
 
@@ -2138,6 +2178,122 @@ mod tests {
             op_deadline: None,
         };
         (channel, dir)
+    }
+
+    fn name_reply(id: u32, target: &str) -> Vec<u8> {
+        let mut packet = vec![SSH_FXP_NAME];
+        packet.extend_from_slice(&body(id, &name_list(&[(target, "")])));
+        frame(&packet)
+    }
+
+    fn handle_reply(id: u32, handle: &[u8]) -> Vec<u8> {
+        let mut rest = Vec::new();
+        rest.extend_from_slice(&(handle.len() as u32).to_be_bytes());
+        rest.extend_from_slice(handle);
+        let mut packet = vec![SSH_FXP_HANDLE];
+        packet.extend_from_slice(&body(id, &rest));
+        frame(&packet)
+    }
+
+    fn status_ok_reply(id: u32) -> Vec<u8> {
+        let mut packet = vec![SSH_FXP_STATUS];
+        packet.extend_from_slice(&status_body(id, 0, ""));
+        frame(&packet)
+    }
+
+    /// A stand-in server that answers successive requests with the given
+    /// pre-framed packets in order, then stays quiet.
+    fn scripted_channel(replies: &[Vec<u8>]) -> (SftpChannel, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "siduo-remote-fs-script-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after 1970")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).expect("script directory");
+        let mut script = String::new();
+        for (index, reply) in replies.iter().enumerate() {
+            let name = format!("reply-{index}.bin");
+            std::fs::write(dir.join(&name), reply).expect("write scripted reply");
+            if index > 0 {
+                script.push_str(" & ");
+            }
+            script.push_str(&format!("type {name}"));
+        }
+        script.push_str(" & ping -n 30 127.0.0.1 >nul 2>&1");
+        let mut command = crate::platform::quiet_command("cmd.exe");
+        command
+            .current_dir(&dir)
+            .args(["/C", script.as_str()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().expect("fake ssh.exe");
+        let channel = SftpChannel {
+            stdin: child.stdin.take(),
+            stdout: child.stdout.take(),
+            stderr: child.stderr.take(),
+            child,
+            root: "/srv/app".to_string(),
+            next_id: 0,
+            closed: false,
+            poison: None,
+            stderr_tail: String::new(),
+            op_deadline: None,
+        };
+        (channel, dir)
+    }
+
+    #[test]
+    fn verify_after_open_accepts_same_target_and_refuses_changes() {
+        assert_eq!(
+            verify_after_open(
+                "/srv/app/a.txt",
+                Ok("/srv/app/a.txt".to_string()),
+                "changed"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            verify_after_open(
+                "/srv/app/a.txt",
+                Ok("/srv/app/b.txt".to_string()),
+                "changed"
+            )
+            .unwrap_err(),
+            "changed"
+        );
+        assert_eq!(
+            verify_after_open(
+                "/srv/app/a.txt",
+                Err("resolves outside the remote workspace".to_string()),
+                "changed"
+            )
+            .unwrap_err(),
+            "resolves outside the remote workspace"
+        );
+    }
+
+    #[test]
+    fn read_dir_rechecks_realpath_after_opendir_and_closes_on_change() {
+        let replies = vec![
+            name_reply(0, "/srv/app/dir"),
+            handle_reply(1, b"h1"),
+            name_reply(2, "/srv/app/other"),
+            status_ok_reply(3),
+        ];
+        let (mut channel, dir) = scripted_channel(&replies);
+        let error = channel
+            .read_dir("dir", MAX_DIR_ENTRIES)
+            .expect_err("a target changed before OPENDIR must be refused");
+        assert!(error.contains("发生变化"), "{error}");
+        // REALPATH, OPENDIR, re-REALPATH, CLOSE — no READDIR went out.
+        assert_eq!(channel.next_id, 4);
+        assert!(!channel.is_poisoned());
+        channel.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Runs one command entry point against a server that answers its REALPATH
