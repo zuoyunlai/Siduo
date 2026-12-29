@@ -595,3 +595,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (31.1s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改 UI/补丁/未重建 sidecar；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）、i18n 扫描器仍只覆盖原 sink 字段（批次 21 FR-022 记录实际可见文案已清偿）仍待后续。
 - **git 状态**：批次 23 改动在台账写入后本地提交（未 push）。
+
+### 批次 24（i18n 扫描器扩展到 `.ts` 全部中文字面量，非 sink 遗留进只减不增基线，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| i18n 扫描器只覆盖 sink 字段（批次 16/21 记录的边界） | P2 | 已修复 | `scripts/check-i18n-visible.mjs` 新增 `scanTsLiterals`：词法扫描 `.ts` 中所有中文字符串/模板字面量，排除 `t()`/`translate()` 直接参数、`SINK_FIELDS` 赋值与 `new Error` 重复命中（`ts-literal` 类型）；`scanRepository` 增加 `tsLiteralHits`，`runCheck`/`--write-baseline` 把 sink 与非 sink 统一纳入只减不增基线；`scripts/i18n-visible-baseline.json` 生成当前遗留 279 指纹 / 316 次（键表、zh-only 本地化表、模型种子/提示词常量），任何新增未包裹中文都会失败；`.tsx` 仍零白名单（JSX/可见属性）。测试：新增非 sink 夹具与基线只减不增用例，`node --test scripts/check-i18n-visible.test.mjs` 17 passed；真实仓库 `.tsx` 0 命中、`.ts` 0 sink、非 sink 316 次均在基线内 |
+| 规格 | — | 已更新 | `backend-contract/PRODUCT.md` FR-017/AC-021 改写为 `.ts` 全部字面量覆盖与基线口径；`backend-contract/TECH.md` 批次 24 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (32.5s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改 Rust/UI 源码/补丁/未重建 sidecar；基线中保留的是调用点 `t()`/`translate()` 消费的中文键表、zh-only 本地化表与模型种子/提示词常量（只减不增）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）仍待后续。
+- **git 状态**：批次 24 改动在台账写入后本地提交（未 push）。

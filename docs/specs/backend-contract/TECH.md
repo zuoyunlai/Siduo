@@ -62,6 +62,11 @@
 
 - `apps/desktop/src-tauri/src/bridge_policy.rs`：`annotate_permission_request` 在高危命令匹配时除写入 `_meta.siduo.bridgePolicy` 外，过滤 `params.options` 中 `kind`/`optionId` 为 `allow_always` 的持久允许项，只保留逐次批准/拒绝选项；`payload_policy.rs` 与模块文档同步为“警告 + 持久批准关闭”；测试覆盖选项过滤、安全请求不变、幂等与 `_meta` 保留。完全自动 deny 仍为文档边界（外部后端无等价策略确认通路、误报会剥夺用户批准权）。
 
+### 2026-12-29 批次 24（FR-017 扫描器覆盖 .ts 全部字面量）
+
+- `scripts/check-i18n-visible.mjs`：新增 `scanTsLiterals`（词法扫描 `.ts` 字符串/模板字面量，排除 `t()`/`translate()` 直接参数、`SINK_FIELDS` 赋值与 `new Error` 重复命中），`scanRepository` 同时返回 `tsLiteralHits`，`runCheck`/`--write-baseline` 将 sink 与非 sink 命中统一纳入只减不增基线；新增 `ts-literal` 类型。`scripts/i18n-visible-baseline.json` 记录当前遗留 279 指纹 / 316 次（调用点 `t()` 消费的键表、zh-only 本地化表、模型种子/提示词常量），任何新增未包裹中文都会失败。测试：新增非 sink 夹具与基线只减不增用例，`node --test scripts/check-i18n-visible.test.mjs` 17 passed；真实仓库 `.tsx` 0 命中、`.ts` 0 sink、316 次非 sink 在基线内。
+
+
 
 
 

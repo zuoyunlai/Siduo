@@ -429,6 +429,150 @@ export function scanTs(file, content) {
   return hits;
 }
 
+/**
+ * Lexical token stream for `.ts` (comments skipped, strings/templates kept
+ * whole) used by the all-literal scan below. No dependency; template
+ * expressions are kept inside the token and normalized later.
+ */
+function tsTokens(code) {
+  const tokens = [];
+  let i = 0;
+  while (i < code.length) {
+    const c = code[i];
+    const d = code[i + 1];
+    if (c === "/" && d === "/") {
+      while (i < code.length && code[i] !== "\n") i += 1;
+      continue;
+    }
+    if (c === "/" && d === "*") {
+      i += 2;
+      while (i < code.length && !(code[i] === "*" && code[i + 1] === "/")) i += 1;
+      i += 2;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const start = i;
+      let j = i + 1;
+      let value = "";
+      while (j < code.length && code[j] !== c && code[j] !== "\n") {
+        if (code[j] === "\\") {
+          value += code[j] + (code[j + 1] ?? "");
+          j += 2;
+          continue;
+        }
+        value += code[j];
+        j += 1;
+      }
+      if (j < code.length && code[j] === c) {
+        tokens.push({ type: "string", value, idx: start });
+        i = j + 1;
+        continue;
+      }
+      i += 1;
+      continue;
+    }
+    if (c === "`") {
+      const start = i;
+      let j = i + 1;
+      let value = "";
+      while (j < code.length) {
+        if (code[j] === "\\") {
+          value += code[j] + (code[j + 1] ?? "");
+          j += 2;
+          continue;
+        }
+        if (code[j] === "`") break;
+        if (code[j] === "$" && code[j + 1] === "{") {
+          let depth = 1;
+          let k = j + 2;
+          let expr = "${";
+          while (k < code.length && depth > 0) {
+            const ch = code[k];
+            if (ch === "{") depth += 1;
+            else if (ch === "}") {
+              depth -= 1;
+              if (depth === 0) {
+                expr += ch;
+                k += 1;
+                break;
+              }
+            }
+            expr += ch;
+            k += 1;
+          }
+          value += expr;
+          j = k;
+          continue;
+        }
+        value += code[j];
+        j += 1;
+      }
+      if (j < code.length && code[j] === "`") {
+        tokens.push({ type: "string", value, idx: start });
+        i = j + 1;
+        continue;
+      }
+      i = code.length;
+      continue;
+    }
+    if (/[A-Za-z_$]/.test(c)) {
+      const start = i;
+      while (i < code.length && /[A-Za-z0-9_$]/.test(code[i])) i += 1;
+      tokens.push({ type: "ident", value: code.slice(start, i), idx: start });
+      continue;
+    }
+    if (!/\s/.test(c)) tokens.push({ type: "punct", value: c, idx: i });
+    i += 1;
+  }
+  return tokens;
+}
+
+/**
+ * Scan every Chinese string/template literal in a `.ts` file that is not a
+ * direct `t()`/`translate()` argument and not already a sink/`new Error` hit.
+ * Covers non-sink key tables and zh-only constants; existing legacy occurrences
+ * live in the shrink-only baseline, so any new unwrapped literal fails.
+ */
+export function scanTsLiterals(file, content) {
+  const hits = [];
+  const tokens = tsTokens(content);
+  for (let k = 0; k < tokens.length; k += 1) {
+    const tok = tokens[k];
+    if (tok.type !== "string" || !CJK.test(tok.value)) continue;
+    const prev = tokens[k - 1];
+    const prev2 = tokens[k - 2];
+    const prev3 = tokens[k - 3];
+    if (
+      prev?.type === "punct" &&
+      prev.value === "(" &&
+      prev2?.type === "ident" &&
+      (prev2.value === "t" || prev2.value === "translate")
+    ) {
+      continue;
+    }
+    if (
+      prev?.type === "punct" &&
+      prev.value === ":" &&
+      prev2?.type === "ident" &&
+      SINK_FIELDS.includes(prev2.value)
+    ) {
+      continue;
+    }
+    if (
+      prev?.type === "punct" &&
+      prev.value === "(" &&
+      prev2?.type === "ident" &&
+      prev2.value === "Error" &&
+      prev3?.type === "ident" &&
+      prev3.value === "new"
+    ) {
+      continue;
+    }
+    hits.push(makeHit(file, lineAt(content, tok.idx), "ts-literal", tok.value));
+  }
+  return hits;
+}
+
 function walkSourceFiles(dir, out = []) {
   if (!existsSync(dir)) return out;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -452,6 +596,7 @@ export function scanRepository(repoRoot) {
   const files = walkSourceFiles(sourceRoot).sort();
   const tsxHits = [];
   const tsHits = [];
+  const tsLiteralHits = [];
   for (const full of files) {
     const content = readFileSync(full, "utf8");
     const rel = normalizePath(relative(repoRoot, full));
@@ -459,6 +604,7 @@ export function scanRepository(repoRoot) {
       tsxHits.push(...scanTsx(rel, content));
     } else {
       tsHits.push(...scanTs(rel, content));
+      tsLiteralHits.push(...scanTsLiterals(rel, content));
     }
   }
   const sortHits = (hits) =>
@@ -471,7 +617,8 @@ export function scanRepository(repoRoot) {
     );
   sortHits(tsxHits);
   sortHits(tsHits);
-  return { filesScanned: files.length, tsxHits, tsHits };
+  sortHits(tsLiteralHits);
+  return { filesScanned: files.length, tsxHits, tsHits, tsLiteralHits };
 }
 
 export function buildBaselineEntries(tsHits, existingEntries = []) {
@@ -560,7 +707,8 @@ export function runCheck({
   baselinePath = join(repoRoot, BASELINE_FILE),
   writeBaseline = false,
 } = {}) {
-  const { filesScanned, tsxHits, tsHits } = scanRepository(repoRoot);
+  const { filesScanned, tsxHits, tsHits, tsLiteralHits } = scanRepository(repoRoot);
+  const allTsHits = [...tsHits, ...tsLiteralHits];
 
   if (writeBaseline) {
     if (tsxHits.length > 0) {
@@ -569,6 +717,7 @@ export function runCheck({
         filesScanned,
         tsxHits,
         tsHits,
+        tsLiteralHits,
         findings: tsxHits.map((hit) => ({ ...hit, reason: "tsx" })),
         errors: [
           "refusing to write baseline: .tsx has visible Chinese hits (no whitelist)",
@@ -584,13 +733,14 @@ export function runCheck({
         existingEntries = [];
       }
     }
-    const entries = buildBaselineEntries(tsHits, existingEntries);
+    const entries = buildBaselineEntries(allTsHits, existingEntries);
     writeBaselineFile(baselinePath, entries);
     return {
       exitCode: 0,
       filesScanned,
       tsxHits,
       tsHits,
+      tsLiteralHits,
       findings: [],
       errors: [],
       entries,
@@ -607,6 +757,7 @@ export function runCheck({
       filesScanned,
       tsxHits,
       tsHits,
+      tsLiteralHits,
       findings: tsxHits.map((hit) => ({ ...hit, reason: "tsx" })),
       errors: [error instanceof Error ? error.message : String(error)],
       wroteBaseline: false,
@@ -617,7 +768,7 @@ export function runCheck({
     baseline.entries.map((entry) => [entry.fingerprint, entry.count]),
   );
   const groups = new Map();
-  for (const hit of tsHits) {
+  for (const hit of allTsHits) {
     const list = groups.get(hit.fingerprint) ?? [];
     list.push(hit);
     groups.set(hit.fingerprint, list);
@@ -652,6 +803,7 @@ export function runCheck({
     filesScanned,
     tsxHits,
     tsHits,
+    tsLiteralHits,
     findings,
     errors: [],
     baselineEntries: baseline.entries.length,
@@ -682,7 +834,7 @@ function main(argv) {
   }
   if (writeBaseline && result.wroteBaseline) {
     console.log(
-      `check-i18n-visible: wrote ${BASELINE_FILE} with ${result.entries.length} fingerprints (${result.tsHits.length} .ts occurrences); .tsx hits: ${result.tsxHits.length}`,
+      `check-i18n-visible: wrote ${BASELINE_FILE} with ${result.entries.length} fingerprints (${result.tsHits.length + result.tsLiteralHits.length} .ts occurrences); .tsx hits: ${result.tsxHits.length}`,
     );
   }
   if (result.exitCode !== 0) {
@@ -709,7 +861,7 @@ function main(argv) {
   }
   if (!writeBaseline && result.exitCode === 0) {
     console.log(
-      `check-i18n-visible: OK — .tsx hits 0 (${result.filesScanned} files scanned); .ts ${result.tsHits.length} occurrences within baseline (${result.baselineEntries} entries, ${result.baselinedOccurrences} matched)`,
+      `check-i18n-visible: OK — .tsx hits 0 (${result.filesScanned} files scanned); .ts ${result.tsHits.length + result.tsLiteralHits.length} occurrences within baseline (${result.baselineEntries} entries, ${result.baselinedOccurrences} matched)`,
     );
   }
   process.exitCode = result.exitCode;

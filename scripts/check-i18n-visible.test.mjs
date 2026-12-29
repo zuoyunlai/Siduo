@@ -19,6 +19,7 @@ import {
   runCheck,
   scanRepository,
   scanTs,
+  scanTsLiterals,
   scanTsx,
 } from "./check-i18n-visible.mjs";
 
@@ -126,6 +127,51 @@ test("flags new Error with Chinese literal and exempts new Error(t())", () => {
   assert.equal(hits[0].line, 1);
   assert.equal(hits[1].text, "操作 ${name} 失败");
   assert.equal(hits[1].line, 3);
+});
+
+test("flags any unwrapped Chinese literal in .ts including non-sink key tables", () => {
+  const hits = scanTsLiterals(
+    "ui/src/sample.ts",
+    [
+      'const label = "未翻译标签";',
+      'const ok = t("已翻译");',
+      'const ok2 = translate(`已翻译 ${value}`);',
+      'const table = { labelKey: "键表" };',
+      "const pattern = /^[\\u4e00-\\u9fff]+$/;",
+    ].join("\n"),
+  );
+  assert.deepEqual(
+    hits.map((hit) => [hit.type, hit.text]),
+    [
+      ["ts-literal", "未翻译标签"],
+      ["ts-literal", "键表"],
+    ],
+  );
+});
+
+test("non-sink .ts literals use the shrink-only baseline too", (t) => {
+  const root = makeFixture(
+    t,
+    { "ui/src/a.ts": 'export const label = "旧键表";\n' },
+    baselineOf([
+      {
+        fingerprint: fingerprintOf("ui/src/a.ts", "ts-literal", "旧键表"),
+        count: 1,
+      },
+    ]),
+  );
+  const old = runCheck({ repoRoot: root });
+  assert.equal(old.exitCode, 0);
+  assert.equal(old.baselinedOccurrences, 1);
+  writeFileSync(
+    join(root, "ui/src/a.ts"),
+    'export const label = "旧键表";\nexport const extra = "新增中文";\n',
+    "utf8",
+  );
+  const added = runCheck({ repoRoot: root });
+  assert.equal(added.exitCode, 1);
+  assert.equal(added.findings[0].type, "ts-literal");
+  assert.equal(added.findings[0].text, "新增中文");
 });
 
 test("skips comments and translated template expressions", () => {
@@ -296,15 +342,17 @@ test("the real repository passes the visible Chinese check", () => {
     (sum, entry) => sum + entry.count,
     0,
   );
-  assert.ok(scan.tsHits.length <= allowedOccurrences);
+  const totalTs = scan.tsHits.length + scan.tsLiteralHits.length;
+  assert.ok(totalTs <= allowedOccurrences);
+  assert.equal(scan.tsHits.length, 0);
+  assert.ok(scan.tsLiteralHits.length > 0);
 
   const result = runCheck({ repoRoot: REPO_ROOT });
   assert.equal(result.exitCode, 0);
   assert.equal(result.tsxHits.length, 0);
   assert.equal(result.findings.length, 0);
-  assert.equal(result.baselinedOccurrences, scan.tsHits.length);
-  assert.equal(scan.tsHits.length, 0);
-  assert.equal(result.baselineEntries, 0);
+  assert.equal(result.baselinedOccurrences, totalTs);
+  assert.equal(result.baselineEntries, baseline.entries.length);
 });
 
 test("buildBaselineEntries is sorted and preserves counts", () => {
