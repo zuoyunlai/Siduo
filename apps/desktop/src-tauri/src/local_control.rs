@@ -265,9 +265,12 @@ impl EventLog {
             })
             .take(limit)
             .collect();
+        // The cursor advances only to the last event actually returned, so a
+        // truncated page never makes the next poll skip the remaining events.
+        let seq = events.last().map(|event| event.seq).unwrap_or(current);
         json!({
             "schema": EVENT_SCHEMA,
-            "seq": current,
+            "seq": seq,
             "events": events,
             "resync": false,
         })
@@ -1272,6 +1275,32 @@ mod tests {
         assert_eq!(events.len(), 1);
         assert_eq!(events[0]["seq"], 3);
         assert_eq!(events[0]["type"], "turn.end");
+    }
+
+    #[test]
+    fn events_poll_seq_tracks_last_returned_event_when_truncated() {
+        let mut log = EventLog::default();
+        log.push("turn.start", Some("s1".to_string()), json!({}))
+            .unwrap();
+        log.push("tool.start", Some("s1".to_string()), json!({}))
+            .unwrap();
+        log.push("turn.end", Some("s1".to_string()), json!({}))
+            .unwrap();
+
+        let first = log.poll(&json!({ "after": 0, "limit": 2 }));
+        let first_events = first["events"].as_array().unwrap();
+        assert_eq!(first_events.len(), 2);
+        assert_eq!(first["seq"], 2);
+
+        let rest = log.poll(&json!({ "after": 2, "limit": 2 }));
+        let rest_events = rest["events"].as_array().unwrap();
+        assert_eq!(rest_events.len(), 1);
+        assert_eq!(rest_events[0]["seq"], 3);
+        assert_eq!(rest["seq"], 3);
+
+        let none = log.poll(&json!({ "after": 3, "limit": 2 }));
+        assert!(none["events"].as_array().unwrap().is_empty());
+        assert_eq!(none["seq"], 3);
     }
 
     #[test]

@@ -14,6 +14,7 @@
 
 - `EventLog` 使用 `VecDeque` 保存最近 2000 条事件，`next_seq` 单调递增；溢出时淘汰最旧事件。
 - `poll` 根据 `after` 计算是否发生溢出：请求序号早于最旧事件时返回 `resync: true`，客户端从当前 `seq` 重新同步。
+- 2026-12-29 批次 17：分页返回的 `seq` 是最后一条实际返回事件的 `seq`（无事件时为当前最新序号），因此 `limit` 截断后客户端以该 `seq` 作为下一次 `after` 不会跳过剩余事件（`events_poll_seq_tracks_last_returned_event_when_truncated` 覆盖）。
 - 事件数据在入队前递归脱敏并检查 4096 字节上限；超过上限直接拒绝。
 - `local_control_publish` 是 Tauri 命令，前端通过 `publishLocalEvent` 调用；失败不抛出到聊天。
 - `events.poll` 走本地控制方法表，因此自动继承只读模式与 group 过滤。
@@ -40,7 +41,7 @@
 
 ## 测试
 
-- Rust：`events_poll_*`、`rejects_unknown_event_kinds_and_oversized_data`、只读/group 过滤。
+- Rust：`events_poll_*`（含 `events_poll_seq_tracks_last_returned_event_when_truncated`）、`rejects_unknown_event_kinds_and_oversized_data`、只读/group 过滤。
 - 前端：`ui/src/localEvents.test.ts`；store 中的发布调用由现有会话测试覆盖。
 - CLI：`scripts/siduoctl.ps1` 的事件轮询与 `resync` 提示。
 - 完整 presubmit：Rust 265、前端 907、e2e 24、patch 兼容 53 项通过。

@@ -17,7 +17,7 @@
 
 | Provider | 模型 | read | edit | recover | 备注 |
 |----------|------|------|------|---------|------|
-| DeepSeek | deepseek-chat | ✅ 2s | ✅ 7s | ✅ 4s | 3/3，单轮；日志见 `m2-runs/deepseek-*.log` |
+| DeepSeek | deepseek-chat | ✅ 2s | ✅ 7s | ✅ 4s | 3/3，单轮；日志见 `m2-runs/deepseek-*.log`（仅本地，不入库） |
 | MiniMax | MiniMax-M4 | ✅ | ✅ | ✅ | 3/3；桌面端 approve 模式手动批准 `node`；会话 `20261204_52` |
 | 通义千问 | qwen-max | — | — | — | SKIP：缺 `DASHSCOPE_API_KEY` |
 | 智谱 GLM | glm-4.5 | ⚠️ | ⚠️ | ⚠️ | Key 有效（bigmodel 与 Z.AI 均识别），但账户余额/资源包为 0（code 1113，重试仍 429） |

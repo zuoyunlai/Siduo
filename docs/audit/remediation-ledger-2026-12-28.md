@@ -509,3 +509,19 @@
 - **测试**（子代理实测，`CARGO_TARGET_DIR=G:\Siduo\.p0-target` 运行后清理）：`cargo test ... siduo_mcp --offline` → `19 passed; 0 failed`；`cargo test ... thread_store --offline` → `7 passed; 0 failed`。新增回归：`delegate_task_rejects_existing_child_thread_id_without_mutating_it`、`delegate_task_rejects_reused_child_id_and_compensates_failed_task`、`insert_is_insert_only_and_rejects_duplicate_ids`、`concurrent_insert_same_id_succeeds_once`。
 - **已知边界**：`create_dispatched_task` 失败时 `orchestration.json` 的全局 `revision` 仍会自增（`mutate` 既有语义），新增测试断言任务/派发/消息/门禁集合不变而非整文件 revision 不变；`insert` 成功到任务落盘之间进程崩溃仍可能留下孤立子线程（崩溃窗口已比“覆盖受害者线程”大幅收窄，后续可把两次写并入同一锁域彻底消除）。
 - **状态**：已修复并验证。
+
+### 批次 17（剩余 P2 收口：编排门裁剪 / reset 游标 / failed 结果 / 事件分页 / 桥 Origin / m2-runs 清索引，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 编排 gates 无上限不裁剪（完整审计 4.3） | P2 | 已修复并验证 | `orchestration.rs::prune_file` 增加 `MAX_GATES = 100`：超限时先移除最旧已解决决策门，仍超限再移除最旧未解决门；裁剪设置 `removed_any` 推进 `pruned_at_revision`；新增测试 `gates_are_capped_and_reset_carries_pruned_at_revision`（5 个已解决 + 110 个未解决 → 保留 100，已解决全部移除、最新未解决保留，旧 `since` 触发 reset） |
+| `changes_since` reset 载荷缺 `prunedAtRevision`，UI reset 保留旧值（完整审计 4.3） | P2 | 已修复并验证 | `OrchestrationChanges` 新增 `pruned_at_revision`（camelCase `prunedAtRevision`），reset 与增量分支都填充；UI `orchestrationSubscription.ts` 的 `OrchestrationChanges` 加字段，reset 采用 `changes.prunedAtRevision ?? current.prunedAtRevision`、增量取新旧最大值（不回退）；`orchestrationSubscription.test.ts` 新增用例（reset 采用 8、增量更新到 10、旧值不回退，5 passed） |
+| `worker_done failed` 丢弃 result 文本（完整审计 4.3 续跑） | P2 | 已修复并验证 | `complete_dispatch_with_wake` 的 `DispatchOutcome::Failed` 分支同样写入 `task.result = result`（与成功一致保留，唤醒正文已携带结果）；新增 `failed_worker_done_keeps_result_text` 覆盖失败结果保留与重放返回首次结果（orchestration 23 passed） |
+| `events.poll` 分页截断仍返回当前 `seq` 导致客户端跳过事件（完整审计 4.3 续跑） | P2 | 已修复并验证 | `local_control.rs::EventLog::poll` 返回的 `seq` 改为最后一条实际返回事件的 `seq`（无匹配事件时仍为当前最新序号）；新增 `events_poll_seq_tracks_last_returned_event_when_truncated`（3 条事件 limit=2：第一次 seq=2，第二次 after=2 取到第 3 条且 seq=3，无事件 seq=3）；local_control 22 passed |
+| 回环 ACP 桥不校验 Origin（完整审计 4.3 安全纵深） | P2 | 已修复并验证 | `acp_bridge.rs::handle_client` 在升级校验后、票据授权前新增 `origin_headers_allowed`：`Origin` 仅允许 Tauri WebView 源（`tauri://localhost`、`http://tauri.localhost`、`https://tauri.localhost`）与本机回环 http(s) 源（`localhost`/`127.0.0.1`/`[::1]`，可带端口，拒绝 userinfo），其他来源返回 403；不带 Origin 的本机客户端仍按票据授权；新增 `origin_policy_accepts_tauri_and_loopback_only` 与 `bridge_rejects_foreign_origin_before_relaying`（伪造来源 403、Tauri 源 101 并关闭转发、上游 head 不含 Origin；acp_bridge 70 passed / 3 ignored） |
+| `docs/evaluation/m2-runs/*.log` 评估转录仍入库（完整审计 4.3 产品一致性） | P2 | 已修复 | 6 个已入库日志自索引清出（`git rm --cached`，本地文件保留且已被 `.gitignore` 的 `docs/evaluation/**/m2-runs/` 忽略）；`docs/evaluation/m2-matrix.md` 注明日志“仅本地，不入库”；`git ls-files docs/evaluation/m2-runs` 为 0 |
+
+- **规格**：`multi-backend/PRODUCT.md` FR-023/FR-027 追加，新增 FR-036/AC-045（桥 Origin），AC-031/AC-036 追加断言；`local-control-events/PRODUCT.md` FR-001/AC-001 分页游标语义；`multi-backend/TECH.md` 批次 17、`local-control-events/TECH.md` 同步。
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1130 passed / 0 failed / 10 ignored**（较批次 16 +5）、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2413 tests passed / 3 skipped（2416）`、e2e `62 passed (27.6s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改补丁、未重建 sidecar（`test-goose-patches` 的 2 个 compaction_lifecycle 仍为上游已知基线失败，批次 16 已记录）；本批未处理 E1 补丁行数预算（私有新增行 15,014 vs ≤10,732 仍不足）、401 反应式刷新（FR-034 文档边界）、桥已解析密钥值的日志/通知脱敏与 `redaction.yaml` 自定义规则（P2 安全纵深后续）、`tool_delegate_task` 默认 isolation 与规格的一致性（另评估）。
+- **git 状态**：批次 17 改动在台账写入后本地提交（未 push）。

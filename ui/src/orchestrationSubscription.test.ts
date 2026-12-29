@@ -60,6 +60,41 @@ describe("orchestrationSubscription", () => {
     expect(merged.dispatches).toEqual([]);
   });
 
+  it("adopts prunedAtRevision from a reset payload and never lowers it on deltas", () => {
+    const current: OrchestrationFile = {
+      ...EMPTY_ORCHESTRATION,
+      revision: 3,
+      prunedAtRevision: 1,
+      tasks: [{ taskId: "old", status: "failed" }],
+    };
+    const reset = mergeOrchestrationChanges(current, {
+      revision: 9,
+      prunedAtRevision: 8,
+      reset: true,
+      tasks: [],
+      dispatches: [],
+      messages: [],
+      gates: [],
+    });
+    expect(reset.revision).toBe(9);
+    expect(reset.prunedAtRevision).toBe(8);
+
+    const delta = mergeOrchestrationChanges(
+      { ...reset, revision: 9 },
+      { revision: 11, prunedAtRevision: 10, reset: false, tasks: [] },
+    );
+    expect(delta.revision).toBe(11);
+    expect(delta.prunedAtRevision).toBe(10);
+
+    const older = mergeOrchestrationChanges(delta, {
+      revision: 12,
+      prunedAtRevision: 2,
+      reset: false,
+      tasks: [],
+    });
+    expect(older.prunedAtRevision).toBe(10);
+  });
+
   it("keeps the old revision for an empty delta and recognises payload shapes", () => {
     const merged = mergeOrchestrationChanges(
       { ...EMPTY_ORCHESTRATION, revision: 5 },

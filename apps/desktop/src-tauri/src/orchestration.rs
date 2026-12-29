@@ -30,6 +30,7 @@ pub const MAX_WAKE_DELIVERY_ATTEMPTS: u32 = 3;
 const MAX_TASKS: usize = 100;
 const MAX_DISPATCHES: usize = 200;
 const MAX_MESSAGES: usize = 200;
+const MAX_GATES: usize = 100;
 
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
@@ -403,6 +404,33 @@ fn prune_file(file: &mut OrchestrationFile) {
                 true
             }
         });
+    }
+    if file.gates.len() > MAX_GATES {
+        let excess = file.gates.len() - MAX_GATES;
+        let mut to_remove: Vec<String> = Vec::new();
+        // Resolved gates are history: drop the oldest ones first.
+        for gate in &file.gates {
+            if to_remove.len() >= excess {
+                break;
+            }
+            if gate.resolution.is_some() {
+                to_remove.push(gate.gate_id.clone());
+                removed_any = true;
+            }
+        }
+        // If unresolved gates alone exceed the cap, drop the oldest unresolved.
+        for gate in &file.gates {
+            if to_remove.len() >= excess {
+                break;
+            }
+            if gate.resolution.is_none() && !to_remove.contains(&gate.gate_id) {
+                to_remove.push(gate.gate_id.clone());
+                removed_any = true;
+            }
+        }
+        if !to_remove.is_empty() {
+            file.gates.retain(|gate| !to_remove.contains(&gate.gate_id));
+        }
     }
     if file.tasks.len() > MAX_TASKS {
         let excess = file.tasks.len() - MAX_TASKS;
@@ -978,6 +1006,7 @@ where
                     task.updated_at = now.to_string();
                 }
                 DispatchOutcome::Failed => {
+                    task.result = result;
                     apply_failure(task, now, Some("worker_done_failed".to_string()));
                 }
             }
@@ -1689,6 +1718,7 @@ pub fn orchestration_list() -> Result<OrchestrationFile, String> {
 #[serde(rename_all = "camelCase")]
 pub struct OrchestrationChanges {
     pub revision: u64,
+    pub pruned_at_revision: u64,
     pub reset: bool,
     pub tasks: Vec<Task>,
     pub dispatches: Vec<Dispatch>,
@@ -1701,6 +1731,7 @@ pub fn changes_since(root: &Path, since: u64) -> Result<OrchestrationChanges, St
     if since == 0 || since > file.revision || since < file.pruned_at_revision {
         return Ok(OrchestrationChanges {
             revision: file.revision,
+            pruned_at_revision: file.pruned_at_revision,
             reset: true,
             tasks: file.tasks,
             dispatches: file.dispatches,
@@ -1710,6 +1741,7 @@ pub fn changes_since(root: &Path, since: u64) -> Result<OrchestrationChanges, St
     }
     Ok(OrchestrationChanges {
         revision: file.revision,
+        pruned_at_revision: file.pruned_at_revision,
         reset: false,
         tasks: file
             .tasks
@@ -2696,6 +2728,77 @@ mod tests {
             answer_message(&root, "m1", "other", "parent").unwrap_err(),
             "answer_conflict"
         );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn failed_worker_done_keeps_result_text() {
+        let root = temp_root("failed-result");
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        mark_ready(&root, "t1", "2").unwrap();
+        dispatch_task(&root, "d1", "t1", "goose", "c1", "idem-1", None, None, "3").unwrap();
+        let report = complete_dispatch_with_wake(
+            &root,
+            "t1",
+            "d1",
+            DispatchOutcome::Failed,
+            Some("boom detail".to_string()),
+            "4",
+            |_| None,
+        )
+        .unwrap();
+        assert_eq!(report.task.status, TaskStatus::Failed);
+        assert_eq!(report.task.result.as_deref(), Some("boom detail"));
+        let replay = complete_dispatch_with_wake(
+            &root,
+            "t1",
+            "d1",
+            DispatchOutcome::Succeeded,
+            None,
+            "5",
+            |_| None,
+        )
+        .unwrap();
+        assert!(replay.replayed);
+        assert_eq!(replay.task.result.as_deref(), Some("boom detail"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn gates_are_capped_and_reset_carries_pruned_at_revision() {
+        let root = temp_root("gate-cap");
+        create_task(&root, "t1", "work", Some("p1".to_string()), "1").unwrap();
+        let gate = |id: &str| Gate {
+            gate_id: id.to_string(),
+            task_id: "t1".to_string(),
+            question: "q".to_string(),
+            options: vec![],
+            resolution: None,
+            answered_by: None,
+            revision: 0,
+        };
+        for i in 0..5 {
+            let id = format!("resolved-{i}");
+            create_gate(&root, gate(&id)).unwrap();
+            resolve_gate(&root, &id, "yes", "user").unwrap();
+        }
+        for i in 0..110 {
+            create_gate(&root, gate(&format!("open-{i}"))).unwrap();
+        }
+        let file = load(&root).unwrap();
+        assert_eq!(file.gates.len(), MAX_GATES);
+        assert!(file
+            .gates
+            .iter()
+            .all(|gate| !gate.gate_id.starts_with("resolved-")));
+        assert!(file.gates.iter().any(|gate| gate.gate_id == "open-109"));
+        assert!(file.pruned_at_revision > 0);
+        let reset = changes_since(&root, 0).unwrap();
+        assert!(reset.reset);
+        assert_eq!(reset.pruned_at_revision, file.pruned_at_revision);
+        let stale = changes_since(&root, file.pruned_at_revision - 1).unwrap();
+        assert!(stale.reset);
+        assert_eq!(stale.pruned_at_revision, file.pruned_at_revision);
         fs::remove_dir_all(root).ok();
     }
 

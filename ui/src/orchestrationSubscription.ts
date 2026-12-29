@@ -14,6 +14,7 @@ import type { OrchestrationFile, OrchestrationMessage } from "./delegationRuntim
  */
 export interface OrchestrationChanges {
   revision: number;
+  prunedAtRevision?: number;
   reset: boolean;
   tasks?: DelegationTask[];
   dispatches?: DelegationDispatch[];
@@ -37,7 +38,7 @@ export function mergeOrchestrationChanges(
   if (changes.reset) {
     return {
       revision: changes.revision,
-      prunedAtRevision: current.prunedAtRevision,
+      prunedAtRevision: changes.prunedAtRevision ?? current.prunedAtRevision,
       tasks: changes.tasks ?? [],
       dispatches: changes.dispatches ?? [],
       messages: changes.messages ?? [],
@@ -46,7 +47,10 @@ export function mergeOrchestrationChanges(
   }
   return {
     revision: Math.max(current.revision ?? 0, changes.revision),
-    prunedAtRevision: current.prunedAtRevision,
+    prunedAtRevision: Math.max(
+      current.prunedAtRevision ?? 0,
+      changes.prunedAtRevision ?? 0,
+    ),
     tasks: mergeById(current.tasks ?? [], changes.tasks ?? [], (item) => item.taskId),
     dispatches: mergeById(
       current.dispatches ?? [],

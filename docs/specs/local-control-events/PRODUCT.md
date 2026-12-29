@@ -24,7 +24,7 @@
 
 ## 功能需求
 
-- **FR-001**：`events.poll` 必须接受可选的 `after`、`session`、`limit`，返回 `schema`、当前 `seq`、`events` 与 `resync`。
+- **FR-001**：`events.poll` 必须接受可选的 `after`、`session`、`limit`，返回 `schema`、当前 `seq`、`events` 与 `resync`。 返回的 `seq` 为本次已推进到的游标：若本次返回了事件，`seq` 取最后一条返回事件的 `seq`（因此被 `limit` 截断时客户端用该游标继续不会跳过剩余事件）；若本次没有返回事件，`seq` 为当前最新序号。
 - **FR-002**：每条事件必须包含 `seq`、`schema`、`type`、`sessionId`、`at` 与 `data`；空数据可省略。
 - **FR-003**：事件类型必须限定为 `turn.start`、`turn.end`、`tool.start`、`tool.end`、`error`；未知类型必须拒绝。
 - **FR-004**：事件日志必须是有界环形缓冲（默认 2000 条）；客户端请求已被淘汰的序号时必须返回 `resync: true`。
@@ -37,7 +37,7 @@
 
 ## 验收标准
 
-- **AC-001**（FR-001, FR-002）：不带 `after` 时返回 hello（空事件、当前 seq、`resync: false`）；带 `after` 时返回后续事件。
+- **AC-001**（FR-001, FR-002）：不带 `after` 时返回 hello（空事件、当前 seq、`resync: false`）；带 `after` 时返回后续事件。 当匹配事件多于 `limit` 时，第一次 poll 的 `seq` 为最后一条返回事件的 `seq`，用该 `seq` 作为 `after` 继续轮询能取到剩余事件且不丢失；无匹配事件时 `seq` 为当前最新序号。
 - **AC-002**（FR-003）：`turn.start` / `tool.start` / `turn.end` 可按序号回放；未知类型返回错误。
 - **AC-003**（FR-004）：容量为 2 时写入 3 条，`after: 0` 返回 `resync: true`；`after: 2` 返回第 3 条。
 - **AC-004**（FR-005, NFR-002）：含测试密钥的 data 被脱敏；4096 字节的 data 被拒绝。

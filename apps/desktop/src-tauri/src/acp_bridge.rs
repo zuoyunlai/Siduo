@@ -345,6 +345,48 @@ impl Drop for ActiveSlot {
     }
 }
 
+/// Returns whether one Origin header value may use the loopback bridge:
+/// Tauri's WebView origins and local loopback http(s) origins are accepted;
+/// other browser origins are refused even when a ticket is presented.
+fn origin_is_allowed(origin: &str) -> bool {
+    let value = origin.trim().to_ascii_lowercase();
+    if value == "tauri://localhost" {
+        return true;
+    }
+    let Some(rest) = value
+        .strip_prefix("http://")
+        .or_else(|| value.strip_prefix("https://"))
+    else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = if let Some(stripped) = authority.strip_prefix('[') {
+        match stripped.split_once(']') {
+            Some((host, _)) => host,
+            None => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    matches!(host, "localhost" | "tauri.localhost" | "127.0.0.1" | "::1")
+}
+
+/// Absent Origin is allowed (native local clients rely on the ticket); any
+/// present Origin must be allowed. Multiple Origin headers must all be valid.
+fn origin_headers_allowed(head: &str) -> bool {
+    for line in head.lines().skip(1) {
+        if let Some((name, value)) = line.split_once(':') {
+            if name.trim().eq_ignore_ascii_case("origin") && !origin_is_allowed(value.trim()) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn handle_client(
     mut client: TcpStream,
     upstream: &Upstream,
@@ -373,6 +415,9 @@ fn handle_client(
     }
     if !is_websocket_upgrade(&head) {
         return respond_empty(&mut client, 400, "Bad Request");
+    }
+    if !origin_headers_allowed(&head) {
+        return respond_empty(&mut client, 403, "Forbidden");
     }
     let presented =
         crate::query::decode_query_value(query_param(target, "token").unwrap_or_default());
@@ -546,6 +591,73 @@ mod tests {
         format!(
             "GET /acp?token={ticket} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
         )
+    }
+
+    fn handshake_with_origin(port: u16, ticket: &str, origin: &str) -> String {
+        format!(
+            "GET /acp?token={ticket} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        )
+    }
+
+    #[test]
+    fn origin_policy_accepts_tauri_and_loopback_only() {
+        assert!(origin_is_allowed("tauri://localhost"));
+        assert!(origin_is_allowed("http://tauri.localhost"));
+        assert!(origin_is_allowed("https://tauri.localhost"));
+        assert!(origin_is_allowed("http://localhost:1420"));
+        assert!(origin_is_allowed("https://127.0.0.1:8443"));
+        assert!(origin_is_allowed("http://[::1]:5173"));
+        assert!(!origin_is_allowed("https://evil.example"));
+        assert!(!origin_is_allowed("http://localhost.evil.example"));
+        assert!(!origin_is_allowed("http://user@localhost"));
+        assert!(!origin_is_allowed("null"));
+        assert!(origin_headers_allowed(
+            "GET /acp HTTP/1.1\r\nHost: x\r\n\r\n"
+        ));
+        assert!(!origin_headers_allowed(
+            "GET /acp HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n"
+        ));
+    }
+
+    #[test]
+    fn bridge_rejects_foreign_origin_before_relaying() {
+        let (upstream_port, upstream) = echo_upstream(b"ok");
+        let bridge = AcpBridge::start(
+            Arc::new(AtomicU16::new(upstream_port)),
+            "secret".to_string(),
+        )
+        .unwrap();
+        for origin in [
+            "https://evil.example",
+            "http://localhost.evil.example",
+            "null",
+        ] {
+            let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+            client
+                .write_all(handshake_with_origin(bridge.port, &bridge.ticket, origin).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut client);
+            assert!(
+                response.starts_with("HTTP/1.1 403"),
+                "origin {origin} got {response}"
+            );
+        }
+
+        // An allowed Tauri WebView origin still relays; its Origin header is
+        // stripped before reaching the upstream.
+        let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        client
+            .write_all(
+                handshake_with_origin(bridge.port, &bridge.ticket, "http://tauri.localhost")
+                    .as_bytes(),
+            )
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+        client.write_all(&client_frame(0x1, true, b"ping")).unwrap();
+        assert_eq!(read_server_frame(&mut client), b"ok");
+        let head = upstream.join().unwrap();
+        assert!(!head.to_ascii_lowercase().contains("origin:"), "{head}");
     }
 
     fn server_frame(payload: &[u8]) -> Vec<u8> {
