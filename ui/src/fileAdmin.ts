@@ -38,3 +38,42 @@ export function searchWorkspaceFiles(
     ? invoke<string[]>("search_workspace_files", { workspace, query })
     : serverRequest<string[]>("/api/files/search", { body: { query } });
 }
+
+export function writeWorkspaceFile(
+  workspace: string,
+  relative: string,
+  content: string,
+): Promise<unknown> {
+  return isTauri()
+    ? invoke("write_workspace_file", { workspace, relative, content })
+    : serverRequest("/api/files/write", { body: { relative, content } });
+}
+
+export function createWorkspaceEntry(
+  workspace: string,
+  relative: string,
+  isDir: boolean,
+): Promise<unknown> {
+  return isTauri()
+    ? invoke("create_workspace_entry", { workspace, relative, isDir })
+    : serverRequest("/api/files/create", { body: { relative, isDir } });
+}
+
+export function renameWorkspaceEntry(
+  workspace: string,
+  from: string,
+  to: string,
+): Promise<unknown> {
+  return isTauri()
+    ? invoke("rename_workspace_entry", { workspace, from, to })
+    : serverRequest("/api/files/rename", { body: { from, to } });
+}
+
+export function deleteWorkspaceEntry(
+  workspace: string,
+  relative: string,
+): Promise<unknown> {
+  return isTauri()
+    ? invoke("delete_workspace_entry", { workspace, relative })
+    : serverRequest("/api/files/delete", { body: { relative } });
+}

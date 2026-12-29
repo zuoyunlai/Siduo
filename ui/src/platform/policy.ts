@@ -6,6 +6,7 @@ export interface PlatformCapabilities {
   backends: boolean;
   git: boolean;
   workspaceCreate: boolean;
+  workspaceWrite: boolean;
   workspaceFiles: boolean;
   fileSearch: boolean;
   notifications: boolean;
@@ -23,6 +24,7 @@ export function capabilitiesFor(desktop: boolean): PlatformCapabilities {
     backends: desktop,
     git: desktop,
     workspaceCreate: desktop,
+    workspaceWrite: desktop,
     workspaceFiles: desktop,
     fileSearch: desktop,
     notifications: desktop,

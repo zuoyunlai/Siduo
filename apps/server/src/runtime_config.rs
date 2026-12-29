@@ -202,6 +202,7 @@ pub fn capabilities() -> Value {
         "backends": true,
         "workspaceCreate": true,
         "git": true,
+        "workspaceWrite": true,
         "workspaceFiles": true,
         "fileSearch": true,
         "notifications": false,

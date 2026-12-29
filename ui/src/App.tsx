@@ -116,7 +116,7 @@ import {
   type Project,
 } from "./projects";
 import { visibleProviderOptions } from "./providers";
-import { searchWorkspaceFiles } from "./fileAdmin";
+import { searchWorkspaceFiles, writeWorkspaceFile } from "./fileAdmin";
 import type { DirEntry, DirListing } from "./workspace";
 import {
   BUNDLED_BACKEND_ID,
@@ -1177,11 +1177,7 @@ useHostScheduleListener();
 
   async function saveFile(content: string) {
     if (!selectedFile) return;
-    await invoke("write_workspace_file", {
-      workspace,
-      relative: selectedFile,
-      content,
-    });
+    await writeWorkspaceFile(workspace, selectedFile, content);
     setFileContent(content);
   }
 

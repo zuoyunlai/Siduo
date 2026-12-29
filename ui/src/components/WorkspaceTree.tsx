@@ -3,6 +3,11 @@ import { useFocusTrap } from "../useFocusTrap";
 import { errorText } from "../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { browserHost } from "../serverClient";
+import {
+  createWorkspaceEntry,
+  deleteWorkspaceEntry,
+  renameWorkspaceEntry,
+} from "../fileAdmin";
 import { getPlatformCapabilities } from "../platform/policy";
 import {
   ChevronDown,
@@ -363,11 +368,7 @@ export function WorkspaceTree({
       if (!selection) return;
       const parent = parentOf(selection.path);
       const to = parent ? `${parent}/${name}` : name;
-      await invoke("rename_workspace_entry", {
-        workspace: root,
-        from: selection.path,
-        to,
-      });
+      await renameWorkspaceEntry(root, selection.path, to);
       setSelection({ path: to, isDir: selection.isDir });
       setNodes({});
       setExpanded({});
@@ -377,11 +378,7 @@ export function WorkspaceTree({
 
     const dir = targetDir();
     const relative = dir ? `${dir}/${name}` : name;
-    await invoke("create_workspace_entry", {
-      workspace: root,
-      relative,
-      isDir: mode === "folder",
-    });
+    await createWorkspaceEntry(root, relative, mode === "folder");
     if (dir) {
       setExpanded((previous) => ({ ...previous, [dir]: true }));
       await load(dir, true, true);
@@ -453,10 +450,7 @@ export function WorkspaceTree({
     if (!deleteTarget) return;
     setActionError(null);
     try {
-      await invoke("delete_workspace_entry", {
-        workspace: root,
-        relative: deleteTarget,
-      });
+      await deleteWorkspaceEntry(root, deleteTarget);
       setDeleteTarget(null);
       setSelection(null);
       refresh();
@@ -624,7 +618,7 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={() => startCreate(false)}
-          disabled={isRemote || browserHost()}
+          disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
           aria-label={t("新建文件")}
           title={disabledReason ?? t("新建文件")}
           className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
@@ -634,7 +628,7 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={() => startCreate(true)}
-          disabled={isRemote || browserHost()}
+          disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
           aria-label={t("新建文件夹")}
           title={disabledReason ?? t("新建文件夹")}
           className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
@@ -644,7 +638,7 @@ export function WorkspaceTree({
         <button
           type="button"
           onClick={startRename}
-          disabled={!selection || isRemote || browserHost()}
+          disabled={!selection || isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
           aria-label={t("重命名")}
           title={disabledReason ?? t("重命名")}
           className="rounded p-1 text-muted-foreground hover:text-foreground disabled:opacity-40"
@@ -656,7 +650,7 @@ export function WorkspaceTree({
           onClick={() => {
             if (selection) setDeleteTarget(selection.path);
           }}
-          disabled={!selection || isRemote || browserHost()}
+          disabled={!selection || isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
           aria-label={t("删除")}
           title={disabledReason ?? t("删除")}
           className="rounded p-1 text-muted-foreground hover:text-destructive disabled:opacity-40"
@@ -685,7 +679,7 @@ export function WorkspaceTree({
           <RefreshCw className="h-3.5 w-3.5" />
         </button>
       </div>
-      {isRemote || browserHost() ? (
+      {isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite) ? (
         // Not the old blanket "此功能不可用": browsing works here now, so claiming the
         // panel is unavailable next to a directory listing would be false copy. The
         // write entries keep the per-button reason (`disabledReason`) above.
@@ -737,7 +731,7 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(false);
                 }}
-                disabled={isRemote || browserHost()}
+                disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
                 title={disabledReason}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
@@ -750,7 +744,7 @@ export function WorkspaceTree({
                   setContextMenu(null);
                   startCreate(true);
                 }}
-                disabled={isRemote || browserHost()}
+                disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
                 title={disabledReason}
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
               >
@@ -766,7 +760,7 @@ export function WorkspaceTree({
               setContextMenu(null);
               startRename();
             }}
-            disabled={isRemote || browserHost()}
+            disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
             title={disabledReason}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
@@ -779,7 +773,7 @@ export function WorkspaceTree({
               setContextMenu(null);
               setDeleteTarget(contextMenu.entry.path);
             }}
-            disabled={isRemote || browserHost()}
+            disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
             title={disabledReason}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent disabled:opacity-40"
           >
@@ -808,7 +802,7 @@ export function WorkspaceTree({
             // guarded by `require_local_scope` at the top of each command: a remote
             // absolute path would be refused there, so the UI says so up front
             // instead of surfacing a backend rejection as an action error.
-            disabled={isRemote || browserHost()}
+            disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
             title={disabledReason}
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
           >
@@ -824,7 +818,7 @@ export function WorkspaceTree({
                 }).catch((error) => setActionError(actionMessage(error)));
                 setContextMenu(null);
               }}
-              disabled={isRemote || browserHost()}
+              disabled={isRemote || (browserHost() && !getPlatformCapabilities().workspaceWrite)}
               title={disabledReason}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent disabled:opacity-40"
             >

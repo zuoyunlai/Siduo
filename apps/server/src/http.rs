@@ -551,6 +551,17 @@ fn handle_files(stream: &mut TcpStream, request: &Request, state: &Arc<ServerSta
         }
         "/api/files/meta" => crate::files::meta(&workspace, &field("relative")),
         "/api/files/search" => crate::files::search(&workspace, &field("query")),
+        "/api/files/write" => match body.get("content").and_then(Value::as_str) {
+            Some(content) => crate::files::write_text(&workspace, &field("relative"), content),
+            None => Err("缺少 content 字段".to_string()),
+        },
+        "/api/files/create" => crate::files::create_entry(
+            &workspace,
+            &field("relative"),
+            body.get("isDir").and_then(Value::as_bool).unwrap_or(false),
+        ),
+        "/api/files/rename" => crate::files::rename_entry(&workspace, &field("from"), &field("to")),
+        "/api/files/delete" => crate::files::delete_entry(&workspace, &field("relative")),
         _ => Err(format!("未知文件接口：{path}")),
     };
     match result {

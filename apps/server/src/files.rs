@@ -208,6 +208,120 @@ pub fn search(workspace: &Path, query: &str) -> Result<Value, String> {
     ))
 }
 
+fn validate_relative(relative: &str) -> Result<PathBuf, String> {
+    let trimmed = relative.trim();
+    if trimmed.is_empty() {
+        return Err("路径为空".to_string());
+    }
+    if trimmed.contains('\0') {
+        return Err("路径包含空字节".to_string());
+    }
+    let rel = PathBuf::from(trimmed);
+    if rel.is_absolute()
+        || rel.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err("路径必须位于工作区内".to_string());
+    }
+    Ok(rel)
+}
+
+fn ensure_parent_within(root: &Path, relative: &str) -> Result<(PathBuf, String), String> {
+    let rel = validate_relative(relative)?;
+    let name = rel
+        .file_name()
+        .ok_or_else(|| "路径不合法".to_string())?
+        .to_string_lossy()
+        .into_owned();
+    if name.is_empty() || name == "." || name == ".." {
+        return Err("路径不合法".to_string());
+    }
+    let parent_rel = rel.parent().unwrap_or_else(|| Path::new(""));
+    let parent = fs::canonicalize(root.join(parent_rel)).map_err(|_| "父目录不存在".to_string())?;
+    if !parent.starts_with(root) {
+        return Err("路径必须位于工作区内".to_string());
+    }
+    Ok((parent, name))
+}
+
+pub fn create_entry(workspace: &Path, relative: &str, is_dir: bool) -> Result<Value, String> {
+    let root = workspace_root(workspace)?;
+    let (parent, name) = ensure_parent_within(&root, relative)?;
+    let target = parent.join(&name);
+    if target.exists() {
+        return Err("已存在同名文件或目录".to_string());
+    }
+    if is_dir {
+        fs::create_dir(&target).map_err(|error| format!("无法创建目录：{error}"))?;
+    } else {
+        fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&target)
+            .map_err(|error| format!("无法创建文件：{error}"))?;
+    }
+    Ok(json!({"path": relative.trim(), "isDir": is_dir}))
+}
+
+pub fn rename_entry(workspace: &Path, from: &str, to: &str) -> Result<Value, String> {
+    let root = workspace_root(workspace)?;
+    let source = resolve_within(&root, from)?;
+    if source == root {
+        return Err("不能重命名工作区根目录".to_string());
+    }
+    let (parent, name) = ensure_parent_within(&root, to)?;
+    let dest = parent.join(&name);
+    if dest.exists() {
+        return Err("目标已存在".to_string());
+    }
+    fs::rename(&source, &dest).map_err(|error| format!("无法重命名：{error}"))?;
+    let rel = dest
+        .strip_prefix(&root)
+        .map(|path| path.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_else(|_| to.trim().to_string());
+    Ok(json!({"path": rel}))
+}
+
+pub fn delete_entry(workspace: &Path, relative: &str) -> Result<Value, String> {
+    let root = workspace_root(workspace)?;
+    let target = resolve_within(&root, relative)?;
+    if target == root {
+        return Err("不能删除工作区根目录".to_string());
+    }
+    if target.is_dir() {
+        fs::remove_dir_all(&target).map_err(|error| format!("无法删除：{error}"))?;
+    } else {
+        fs::remove_file(&target).map_err(|error| format!("无法删除：{error}"))?;
+    }
+    Ok(json!({}))
+}
+
+pub fn write_text(workspace: &Path, relative: &str, content: &str) -> Result<Value, String> {
+    let root = workspace_root(workspace)?;
+    let _ = validate_relative(relative)?;
+    if content.len() > 8 * 1024 * 1024 {
+        return Err("文件超过 8 MiB".to_string());
+    }
+    let (parent, name) = ensure_parent_within(&root, relative)?;
+    let target = parent.join(&name);
+    if target.exists() {
+        let canonical =
+            fs::canonicalize(&target).map_err(|error| format!("无法写入文件：{error}"))?;
+        if !canonical.starts_with(&root) {
+            return Err("路径必须位于工作区内".to_string());
+        }
+        if canonical.is_dir() {
+            return Err("目标不是文件".to_string());
+        }
+    }
+    fs::write(&target, content.as_bytes()).map_err(|error| format!("无法写入文件：{error}"))?;
+    Ok(json!({"path": relative.trim()}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,6 +373,27 @@ mod tests {
         let big = dir.join("big.txt");
         fs::write(&big, vec![b'a'; (MAX_FILE_BYTES + 1) as usize]).unwrap();
         assert!(read_text(&dir, "big.txt").unwrap_err().contains("200 KB"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creates_renames_writes_and_deletes_inside_the_workspace() {
+        let dir = workspace("write");
+        create_entry(&dir, "notes", true).unwrap();
+        assert!(dir.join("notes").is_dir());
+        assert!(create_entry(&dir, "notes", true).is_err());
+        create_entry(&dir, "notes/todo.txt", false).unwrap();
+        write_text(&dir, "notes/todo.txt", "line one\n").unwrap();
+        assert_eq!(read_text(&dir, "notes/todo.txt").unwrap(), "line one\n");
+        rename_entry(&dir, "notes/todo.txt", "notes/done.txt").unwrap();
+        assert!(dir.join("notes").join("done.txt").is_file());
+        assert!(!dir.join("notes").join("todo.txt").exists());
+        delete_entry(&dir, "notes/done.txt").unwrap();
+        assert!(!dir.join("notes").join("done.txt").exists());
+        assert!(create_entry(&dir, "../escape.txt", false).is_err());
+        assert!(write_text(&dir, "../escape.txt", "x").is_err());
+        assert!(rename_entry(&dir, "notes", "../moved").is_err());
+        assert!(delete_entry(&dir, "../workspace").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

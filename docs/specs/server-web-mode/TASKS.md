@@ -57,3 +57,4 @@
 ### M3 文件树只读浏览与文本预览（已完成 2026-12-29）
 
 - [x] T030 [FR-023] 服务端 `apps/server/src/files.rs` 与 `/api/files/{list,read,meta,search}`（Bearer 鉴权、仅当前工作区、`resolve_within` 防越界/符号链接逃逸、200 KB/500 项/100 结果上限）；`capabilities.workspaceFiles=true`、`fileSearch=true`；前端新增 `fileAdmin.ts`，`remoteAdmin.scopedListDir`、`filePreview/registry.ts`、`useFilePreview`、`App.searchFiles` 接入浏览器运输；`WorkspaceTree` 浏览器禁用写操作并提示只读、`FilePreview` 编辑按钮禁用、`NewProjectDialog` 目录选择仅桌面；补 Rust 单测并完成浏览器实测
+- [x] T031 [FR-024] 文件写操作：服务端 `/api/files/{create,write,rename,delete}` 与 `files.rs` 对应函数（鉴权、仅当前工作区、越界/符号链接/覆盖保护、8 MiB 上限）；`capabilities.workspaceWrite=true`；`fileAdmin.ts` 增加四个写函数，`WorkspaceTree` 新建/重命名/删除与 `FilePreview` 编辑/保存按 `workspaceWrite` 门控并在网页端启用；`App.saveFile` 走 `writeWorkspaceFile`；补单测与 HTTP/浏览器实测（2026-12-29）

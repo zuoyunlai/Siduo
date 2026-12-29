@@ -11,6 +11,7 @@ const CAPABILITY_LABELS: Array<[keyof PlatformCapabilities, string]> = [
   ["backends", "多后端"],
   ["git", "Git 面板"],
   ["workspaceCreate", "新建工作区"],
+  ["workspaceWrite", "编辑与写入"],
   ["workspaceFiles", "工作区文件"],
   ["fileSearch", "文件搜索"],
   ["notifications", "系统通知"],

@@ -387,4 +387,15 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 浏览器实测（ego，重启后的启动 token `9c28…`，`--workspace /home/zuoyunlai/goose-spike/workspace`）：点右栏「文件」页签 → 文件树出现 `git-demo.txt`（无「仅桌面端可用」提示）→ 点文件显示预览 `3 行 · 12 B`、行号 `1 hello / 2 world / 3`；只读提示「网页端当前为只读浏览，新建、重命名与删除不可用」可见，新建文件/新建文件夹/重命名/删除按钮均 `disabled=true`，预览区「编辑」按钮 `disabled=true`。首轮实测时只读提示与本机判定曾因 `isTauri()` 在 jsdom 测试中为 false 触发 8 个测试失败，改用 `browserHost()`（无配对 bootstrap 时按桌面处理）后恢复，受影响测试文件 98 用例全过。
 - 限制：只读；仅文本/Markdown 预览（图片/音视频/HTML 不支持，统一按文本读取，非 UTF-8 会在读取时报错）；附加文件到上下文、符号搜索仍仅桌面；文件树 5 秒轮询。
 - 演示服务在 `--workspace` 的 `git-demo.txt` 与 `.git` 仍保留（本地演示用）。
+
+## M3 第四切片：文件写操作（新建/重命名/删除/编辑保存）（2026-12-29）
+
+规格见 `PRODUCT.md` FR-024 / AC-027；实现见 `TECH.md` §5.6 增量。
+
+- 服务端 `files.rs` 新增 `create_entry` / `rename_entry` / `delete_entry` / `write_text`（父目录与已有文件 canonical 校验在工作区内、不得覆盖已存在、不得重命名/删除根、写入 ≤ 8 MiB、目标不得是目录）；`http.rs` 新增 `/api/files/create|write|rename|delete`（Bearer 鉴权、仅当前工作区）；`capabilities.workspaceWrite=true`；单测新增 `creates_renames_writes_and_deletes_inside_the_workspace`。
+- 前端：`fileAdmin.ts` 增加 `writeWorkspaceFile/createWorkspaceEntry/renameWorkspaceEntry/deleteWorkspaceEntry`；`WorkspaceTree` 的新建/重命名/删除改用之，写锁条件改为 `isRemote || (browserHost() && !capabilities.workspaceWrite)`；`FilePreview` 的「编辑」同条件；`App.saveFile` 改用 `writeWorkspaceFile`；`policy/runtimeConfig/ServerSettings` 增加 `workspaceWrite` 与「编辑与写入」文案（i18n 英文已补）。
+- 自动化：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` → **33 单元 + 11 集成全过**；UI 全量 → **295 文件通过 / 1 skipped、2465 用例通过 / 3 skipped**；`npm --prefix ui run build` 成功；`check-specs` 0 findings；Windows 离线复跑结果见本轮回复。
+- HTTP 实测（重启后的启动 token `2bd7…`）：`create web-new.txt` 200 → `write "created from web\n"` 200 → `read` 返回内容 → `rename` 200 → `delete` 200；`create ../escape.txt` 400「路径必须位于工作区内」；未鉴权 `write` 401。
+- 浏览器实测（ego，`--workspace /home/zuoyunlai/goose-spike/workspace`）：右栏「文件」打开 `git-demo.txt` → 「编辑」按钮可用（`disabled=false`）→ 进入编辑态文本框显示 `hello\nworld\n` → 改为 `hello\nworld\nedited-from-web\n` → 点「保存」→ WSL 磁盘文件内容为 3 行（28 字节，含 `edited-from-web`）。
+- 说明：演示文件 `git-demo.txt` 现为 `hello/world/edited-from-web`；图片/音视频/HTML 预览、mention 附加、内容搜索仍待后续切片。
 - T016 宝塔真实环境反代验证仍待做。
