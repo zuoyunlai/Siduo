@@ -617,3 +617,16 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1140 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (29.0s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改 UI/补丁/未重建 sidecar；**远端 host** 的 OAuth MCP 仍由桥层注入 header，无 401 反应式刷新（本机代理不可达/不可复用，FR-034 明确）；代理按 `(host,server,url)` 复用 URL 且最多 256 条，超限淘汰最旧（下次会话重建）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）仍待后续。
 - **git 状态**：批次 25 改动在台账写入后本地提交（未 push）。
+
+
+### 批次 26（编排裁剪清理被删实体悬空引用 + 审查包版本链加锁去自指，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 编排：prune 可能留下引用已删任务的 messages/gates（full-repo-audit 4.3） | P2 | 已修复 | `orchestration.rs::prune_file` 记录本次裁剪实际删除的 `task_id`/`dispatch_id` 集合；随后 `messages.retain` 掉引用被删任务或派发的消息、`gates.retain` 掉引用被删任务的决策门；清除发生同样置 `removed_any` 并推进 `pruned_at_revision`（旧游标走 reset）。只清理本次实际删除的实体，对从未存在 id 的既有语义不变；新增测试 `prune_drops_messages_and_gates_with_dangling_references` 断言终态任务被裁后其消息与门一并清除且 `pruned_at_revision > 0` |
+| 编排：review_package 内容不变时 `supersedes` 自指且读写无锁（full-repo-audit 4.3） | P2 | 已修复 | `review_package.rs::artifact_ref` 仅在上一版内容与本次不同时产生 `supersedes`（同内容省略、不自指）；`write_review_artifact` 将符号链接检查、读取上一版、内容比较与写入全部放入 `persist::with_file_locks(&[target])` 同一文件锁内，同内容不重写；`ensure_review_directory` 的 `fs::create_dir` 容忍并发 `AlreadyExists` 并重新校验仍为非链接目录。新增测试 `unchanged_content_does_not_rewrite_or_self_supersede`、`concurrent_writes_to_the_same_artifact_lock_and_never_self_supersede` |
+| 规格 | — | 已更新 | multi-backend FR-023/AC-031 追加裁剪悬空引用清理与 `prunedAtRevision` 推进；task-review-package FR-013/AC-017 追加同内容不重写、`supersedes` 不自指、同一文件锁串行与并发无丢失更新；两处 TECH 批次 26 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1143 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（35.2s）、patch compat 42/42 ok；其余 Node 门禁全过。定向验证：`orchestration::` 24 passed、`review_package::` 13 passed（连续 3 次）。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282）仍未收口；远端 host OAuth MCP 无 401 反应式刷新；i18n 非 sink 基线 279 指纹 / 316 次待逐步清偿。
+- **git 状态**：批次 26 改动本地提交，未 push。

@@ -232,7 +232,10 @@ pub(crate) fn artifact_ref(
     previous: Option<&[u8]>,
 ) -> ArtifactRef {
     let sha256 = sha256_hex(content);
-    let supersedes = previous.map(|bytes| artifact_id(name, &sha256_hex(bytes)));
+    let supersedes = match previous {
+        Some(bytes) if bytes != content => Some(artifact_id(name, &sha256_hex(bytes))),
+        _ => None,
+    };
     ArtifactRef {
         artifact_id: artifact_id(name, &sha256),
         name: name.to_string(),
@@ -264,8 +267,21 @@ fn ensure_review_directory(
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::create_dir(&candidate)
-                    .map_err(|error| format!("无法创建审查包目录：{error}"))?;
+                match fs::create_dir(&candidate) {
+                    Ok(()) => {}
+                    // Another writer created the directory between our check
+                    // and create: re-validate it below instead of failing.
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                        let metadata = fs::symlink_metadata(&candidate)
+                            .map_err(|error| format!("无法检查审查包目录：{error}"))?;
+                        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+                            return Err("审查包目录必须位于工作区内且不能是链接".to_string());
+                        }
+                    }
+                    Err(error) => {
+                        return Err(format!("无法创建审查包目录：{error}"));
+                    }
+                }
             }
             Err(error) => {
                 return Err(format!("无法检查审查包目录：{error}"));
@@ -300,21 +316,25 @@ pub(crate) fn write_review_artifact(
         .filter(|name| !name.is_empty() && *name != "." && *name != ".." && !name.contains('\\'))
         .ok_or_else(|| "审查包路径无效".to_string())?;
     let target = directory.join(file_name);
-    if fs::symlink_metadata(&target)
-        .map(|metadata| metadata.file_type().is_symlink())
-        .unwrap_or(false)
-    {
-        return Err("审查包目标不能是符号链接".to_string());
-    }
-    let previous = if target.is_file() {
-        Some(fs::read(&target).map_err(|error| format!("无法读取上一版审查包：{error}"))?)
-    } else {
-        None
-    };
-    crate::fsutil::atomic_write(&target, content)
-        .map_err(|error| format!("无法写入审查包：{error}"))?;
-    let artifact = artifact_ref(file_name, relative, content, producer, previous.as_deref());
-    Ok((content.len(), artifact))
+    crate::persist::with_file_locks(&[target.as_path()], || {
+        if fs::symlink_metadata(&target)
+            .map(|metadata| metadata.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            return Err("审查包目标不能是符号链接".to_string());
+        }
+        let previous = if target.is_file() {
+            Some(fs::read(&target).map_err(|error| format!("无法读取上一版审查包：{error}"))?)
+        } else {
+            None
+        };
+        if previous.as_deref() != Some(content) {
+            crate::fsutil::atomic_write(&target, content)
+                .map_err(|error| format!("无法写入审查包：{error}"))?;
+        }
+        let artifact = artifact_ref(file_name, relative, content, producer, previous.as_deref());
+        Ok((content.len(), artifact))
+    })
 }
 
 fn write_review_package_at(
@@ -679,6 +699,67 @@ mod tests {
             Some(first.artifact_id.as_str())
         );
         assert_eq!(second.sha256, sha256_hex(b"version two"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn unchanged_content_does_not_rewrite_or_self_supersede() {
+        let root = unique_root();
+        fs::create_dir_all(&root).unwrap();
+        let first = write_review_artifact(
+            &root,
+            ".siduo/sdd/reviews/task.review.md",
+            b"same content",
+            "review-package",
+        )
+        .unwrap()
+        .1;
+        let second = write_review_artifact(
+            &root,
+            ".siduo/sdd/reviews/task.review.md",
+            b"same content",
+            "review-package",
+        )
+        .unwrap()
+        .1;
+        assert_eq!(first.artifact_id, second.artifact_id);
+        assert!(second.supersedes.is_none());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn concurrent_writes_to_the_same_artifact_lock_and_never_self_supersede() {
+        let root = unique_root();
+        fs::create_dir_all(&root).unwrap();
+        let handles: Vec<_> = (0..4)
+            .map(|index| {
+                let root = root.clone();
+                std::thread::spawn(move || {
+                    write_review_artifact(
+                        &root,
+                        ".siduo/sdd/reviews/task.review.md",
+                        format!("ersion-{index}").as_bytes(),
+                        "review-package",
+                    )
+                    .unwrap()
+                    .1
+                })
+            })
+            .collect();
+        let artifacts: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        for artifact in &artifacts {
+            if let Some(previous) = &artifact.supersedes {
+                assert_ne!(previous, &artifact.artifact_id);
+            }
+        }
+        let final_content =
+            fs::read_to_string(root.join(".siduo/sdd/reviews/task.review.md")).unwrap();
+        assert!(artifacts
+            .iter()
+            .any(|artifact| artifact.sha256 == sha256_hex(final_content.as_bytes())));
         fs::remove_dir_all(root).ok();
     }
 }

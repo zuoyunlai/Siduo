@@ -383,6 +383,9 @@ fn mutate<R>(
 /// completion authority keeps resolving (audit S9).
 fn prune_file(file: &mut OrchestrationFile) {
     let mut removed_any = false;
+    let mut dropped_task_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut dropped_dispatch_ids: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     if file.messages.len() > MAX_MESSAGES {
         let overflow = file.messages.len() - MAX_MESSAGES;
         let mut removed = 0usize;
@@ -457,8 +460,14 @@ fn prune_file(file: &mut OrchestrationFile) {
             }
         });
         if !dropped_ids.is_empty() {
+            for dispatch in &file.dispatches {
+                if dropped_ids.contains(&dispatch.task_id) {
+                    dropped_dispatch_ids.insert(dispatch.dispatch_id.clone());
+                }
+            }
             file.dispatches
                 .retain(|dispatch| !dropped_ids.contains(&dispatch.task_id));
+            dropped_task_ids.extend(dropped_ids.iter().cloned());
         }
     }
     if file.dispatches.len() > MAX_DISPATCHES {
@@ -479,10 +488,33 @@ fn prune_file(file: &mut OrchestrationFile) {
             if dispatch.outcome.is_some() {
                 removed += 1;
                 removed_any = true;
+                dropped_dispatch_ids.insert(dispatch.dispatch_id.clone());
                 return false;
             }
             true
         });
+    }
+    // No dangling references after pruning: drop only references to entities
+    // this pass actually removed (ids that never existed stay untouched so
+    // tests and out-of-band wake creators keep their existing semantics).
+    if !dropped_task_ids.is_empty() || !dropped_dispatch_ids.is_empty() {
+        let messages_before = file.messages.len();
+        file.messages.retain(|message| {
+            !message
+                .task_id
+                .as_ref()
+                .is_some_and(|id| dropped_task_ids.contains(id))
+                && !message
+                    .dispatch_id
+                    .as_ref()
+                    .is_some_and(|id| dropped_dispatch_ids.contains(id))
+        });
+        let gates_before = file.gates.len();
+        file.gates
+            .retain(|gate| !dropped_task_ids.contains(&gate.task_id));
+        if file.messages.len() < messages_before || file.gates.len() < gates_before {
+            removed_any = true;
+        }
     }
     if removed_any {
         let live: std::collections::BTreeSet<String> = file
@@ -2801,6 +2833,57 @@ mod tests {
         let stale = changes_since(&root, file.pruned_at_revision - 1).unwrap();
         assert!(stale.reset);
         assert_eq!(stale.pruned_at_revision, file.pruned_at_revision);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn prune_drops_messages_and_gates_with_dangling_references() {
+        let root = temp_root("prune-refs");
+        create_task(&root, "t-dropped", "work", None, "1").unwrap();
+        cancel_task(&root, "t-dropped", "2").unwrap();
+        record_message(
+            &root,
+            Message {
+                message_id: "m-dropped".to_string(),
+                dispatch_id: None,
+                task_id: Some("t-dropped".to_string()),
+                kind: "ask".to_string(),
+                body: "q".to_string(),
+                answer: None,
+                answered_by: None,
+                parent_thread_id: None,
+                delivery_state: None,
+                delivery_attempts: None,
+                delivered_at: None,
+                revision: 0,
+            },
+        )
+        .unwrap();
+        create_gate(
+            &root,
+            Gate {
+                gate_id: "g-dropped".to_string(),
+                task_id: "t-dropped".to_string(),
+                question: "q".to_string(),
+                options: vec![],
+                resolution: None,
+                answered_by: None,
+                revision: 0,
+            },
+        )
+        .unwrap();
+        for index in 0..MAX_TASKS {
+            create_task(&root, &format!("t-{index}"), "work", None, "3").unwrap();
+        }
+        let file = load(&root).unwrap();
+        assert_eq!(file.tasks.len(), MAX_TASKS);
+        assert!(!file.tasks.iter().any(|task| task.task_id == "t-dropped"));
+        assert!(!file
+            .messages
+            .iter()
+            .any(|message| message.message_id == "m-dropped"));
+        assert!(!file.gates.iter().any(|gate| gate.gate_id == "g-dropped"));
+        assert!(file.pruned_at_revision > 0);
         fs::remove_dir_all(root).ok();
     }
 

@@ -35,6 +35,7 @@
 - 审批轨迹在 `store.ts` 的四个解析点记录：`answerPermissionForSession`（允许/拒绝/取消）、`resolvePermissionsForSession`、`resolveAllPermissions` 与 `cancelBackendRequests`（取消）。
 - 未选方案：纯前端拼接后调用通用写文件；会绕开既有审查目录安全校验，也把路径校验、截断与指纹重新散落到 UI。被拒绝的持久化方案：把审批轨迹写入磁盘或账本，扩大敏感记录面且超出原型范围。
 - 产物描述（FR-013）：`review_package::write_review_artifact` 在完成既有目录守卫与符号链接检查后，先读取目标现有内容（若存在且非链接）计算旧版本摘要，再原子写入新内容并计算新摘要；`ArtifactRef` 由 `name + sha256` 派生 `artifactId`（`artifact:<name>:<sha256>`），`supersedes` 取旧内容对应的同格式 id。`ReviewPackageResult` 与 `AcceptanceSheetResult` 新增 `artifact` 字段，原 `path/bytes/truncated/unverified/fingerprint` 不变；`sha2` 复用既有依赖，不新增存储文件。
+- 批次 26（FR-013 版本链锁与去自指）：`artifact_ref` 仅在上一版内容与本次不同时才产生 `supersedes`，相同内容省略（避免自指）；`write_review_artifact` 把符号链接检查、读取上一版、比较与写入放进 `persist::with_file_locks(&[target])` 同一文件锁内，内容相同不重写文件。测试 `unchanged_content_does_not_rewrite_or_self_supersede`、`concurrent_writes_to_the_same_artifact_lock_and_never_self_supersede`；`ensure_review_directory` 的 `fs::create_dir` 容忍并发 `AlreadyExists` 并重新校验该路径仍是非链接目录。
 
 ## 宪法检查
 
