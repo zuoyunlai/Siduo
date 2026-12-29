@@ -490,3 +490,11 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 前端新增 `ui/src/claudeAgents.ts`（桌面 `invoke` / 浏览器 `serverRequest`）；`ClaudeAgentSettings.tsx` 去掉桌面门控；白名单追加 `subagents`，网页端设置共 21 个分区。
 - 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **42 单元 + 11 集成全过**；release 构建成功；Windows 服务端离线 40 单元 + 8 集成通过；UI 相关 15 用例通过 + `npm --prefix ui run build` 成功。HTTP：未鉴权 401、初始空列表、创建 `Demo Reviewer`、重名 400、更新、删除后文件清理。浏览器：子代理页新建 `Browser Test Agent` 成功、删除确认后卡片消失并显示「已删除代理“Browser Test Agent”」。
 - 仍未开放（11）：模型、工作区信任、定时计划、Agent、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。
+## 设置对等第五切片：Agent 引擎设置（2026-12-29）
+
+对应 `PRODUCT.md` FR-033 / AC-036；实现见 `TECH.md` §5.15。
+
+- 服务端新增 `apps/server/src/engine_settings.rs`（`include_str!` 复用 `ui/src/settings/engine.json`）：`read`/`save`（goose 配置目录 `~/.config/goose/config.yaml`、类型与枚举校验、顶层键替换/空值删除、缺失文件按空配置）；`http.rs` 新增 `/api/engine/{read,save}`（鉴权）。
+- 前端新增 `ui/src/engineSettings.ts` 按宿主分流；`AgentSettings.tsx` 去掉桌面门控；`has_typesafe_key` 在网页端不调用，TypeSafe API 密钥区块仅桌面渲染；白名单追加 `agent`，网页端设置共 22 个分区。
+- 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **44 单元 + 11 集成全过**；release 构建成功；UI 相关（SettingsDialog.server、AgentSettings、i18n）20 用例通过 + `npm --prefix ui run build` 成功；Windows 服务端离线测试与 UI 全量结果见本轮回复。HTTP（启动 token `b1e5…`）：未鉴权 401；带 token read 返回 13 字段；非法键/值 400；保存 `GOOSE_MAX_TURNS=25`、`GOOSE_AUTO_COMPACT_THRESHOLD=0.35` 后读回一致；清空后 `config.yaml` 恢复为 `extensions: {}`。浏览器（ego）：设置 22 个分区；Agent 页显示「Agent 循环」与全部设置项、可保存、无报错。
+- 仍未开放（10）：模型、工作区信任、定时计划、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。

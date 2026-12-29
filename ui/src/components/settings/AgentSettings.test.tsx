@@ -2,11 +2,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithShortcuts as render } from "../../test-utils";
 
+const { serverRequestMock } = vi.hoisted(() => ({
+  serverRequestMock: vi.fn(),
+}));
+
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn<(command: string, args?: unknown) => Promise<unknown>>(),
   isTauriMock: vi.fn(() => true),
 }));
 
+vi.mock("../../serverClient", () => ({
+  serverRequest: (...args: unknown[]) => serverRequestMock(...args),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: invokeMock,
   isTauri: isTauriMock,
@@ -44,15 +51,16 @@ describe("AgentSettings", () => {
     isTauriMock.mockReset();
   });
 
-  it("shows a desktop-only notice outside the desktop runtime", async () => {
+  it("loads engine settings through the server in a browser host", async () => {
     isTauriMock.mockReturnValue(false);
 
     render(<AgentSettings />);
 
-    expect(
-      await screen.findByText("浏览器模式无法编辑引擎设置，请在桌面端操作。"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Agent 循环")).toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
+    expect(serverRequestMock).toHaveBeenCalledWith("/api/engine/read", {
+      body: {},
+    });
   });
 
   it("resets every setting to its default after confirmation", async () => {

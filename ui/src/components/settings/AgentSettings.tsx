@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { readEngineSettings, saveEngineSetting } from "../../engineSettings";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -58,11 +59,12 @@ export function AgentSettings() {
   const [hasTypesafeKey, setHasTypesafeKey] = useState(false);
 
   useEffect(() => {
-    if (!getPlatformCapabilities().desktop) return;
     let cancelled = false;
     void Promise.all([
-      invoke<Record<string, string>>("read_engine_settings"),
-      invoke<boolean>("has_typesafe_key").catch(() => false),
+      readEngineSettings(),
+      getPlatformCapabilities().desktop
+        ? invoke<boolean>("has_typesafe_key").catch(() => false)
+        : Promise.resolve(false),
     ])
       .then(([settings, hasKey]) => {
         if (cancelled) return;
@@ -158,10 +160,7 @@ export function AgentSettings() {
     try {
       await Promise.all(
         defs.map((def) =>
-          invoke("save_engine_setting", {
-            key: def.key,
-            value: saveValue(def),
-          }),
+          saveEngineSetting(def.key, saveValue(def)),
         ),
       );
       setMessage(t("已保存，重启应用后生效"));
@@ -201,7 +200,7 @@ export function AgentSettings() {
     try {
       await Promise.all(
         SETTINGS.map((def) =>
-          invoke("save_engine_setting", { key: def.key, value: "" }),
+          saveEngineSetting(def.key, ""),
         ),
       );
       setValues({});
@@ -216,13 +215,6 @@ export function AgentSettings() {
     }
   }
 
-  if (!getPlatformCapabilities().desktop) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {t("浏览器模式无法编辑引擎设置，请在桌面端操作。")}
-      </p>
-    );
-  }
 
   if (loading) {
     return <p className="text-xs text-muted-foreground">{t("加载中…")}</p>;
@@ -335,6 +327,7 @@ export function AgentSettings() {
                 >
                   {t("保存端点")}
                 </button>
+                {getPlatformCapabilities().desktop ? (<>
                 <label className="block text-xs">
                   <span>{t("TypeSafe API 密钥")}</span>
                   <input
@@ -372,6 +365,7 @@ export function AgentSettings() {
                     </span>
                   ) : null}
                 </div>
+                </>) : null}
               </div>
             ) : null}
           </div>

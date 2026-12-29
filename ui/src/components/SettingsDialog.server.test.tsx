@@ -50,6 +50,7 @@ describe("SettingsDialog in server mode", () => {
       "提示词",
       "关于",
       "子代理",
+      "Agent",
     ]) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
     }

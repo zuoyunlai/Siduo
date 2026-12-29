@@ -3,6 +3,7 @@ mod backends;
 mod bridge;
 mod claude_agents;
 mod config;
+mod engine_settings;
 mod files;
 mod git;
 mod http;
