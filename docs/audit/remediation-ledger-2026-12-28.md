@@ -630,3 +630,15 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1143 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（35.2s）、patch compat 42/42 ok；其余 Node 门禁全过。定向验证：`orchestration::` 24 passed、`review_package::` 13 passed（连续 3 次）。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282）仍未收口；远端 host OAuth MCP 无 401 反应式刷新；i18n 非 sink 基线 279 指纹 / 316 次待逐步清偿。
 - **git 状态**：批次 26 改动本地提交，未 push。
+
+
+### 批次 27（委派子线程默认独立 worktree，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 产品一致性：`tool_delegate_task` 固定 `isolation: Shared`，与“默认独立 worktree”不一致（完整审计 4.3） | P2 | 已修复 | `siduo_mcp.rs::tool_delegate_task` 新增可选 `isolation` 参数（`worktree` 默认 / `shared`）：本地父线程且父工作区为 git 仓库时先校验工作区信任（`workspace_trust::is_trusted(context.root/goose-home)`），通过 `workspace::create_worktree_in` 为每个子线程创建独立 worktree（`<父工作区>/.worktrees/delegate-<id>`、分支 `siduo/<name>`），写入子线程 `workspace` 与 `isolation: Worktree{path}`；非 git 工作区与远端 host 的默认委派回退父线程工作区并记录 Shared；显式 `isolation: worktree` 在非 git 工作区报错而非静默共享；未信任 git 仓库 fail-closed；线程或任务落盘失败经 `remove_worktree_in` 清理工作树与分支。`workspace_git_worktree_create` 复用 `create_worktree_in`。测试：`delegate_task_defaults_to_independent_worktrees_in_trusted_git_workspace`（两个子线程各自独立 worktree、父线程工作区不变）、`delegate_task_isolation_requires_git_and_honors_shared_opt_out`（非 git 回退/显式 worktree 拒绝/未信任拒绝/显式 shared 不建工作树） |
+| 规格 | — | 已更新 | multi-backend FR-014/AC-014 追加委派子线程 worktree 隔离与回退/失败语义；TECH 批次 27 注记 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（28.0s）、patch compat 42/42 ok；其余 Node 门禁全过。定向：`siduo_mcp::` 26 passed、`workspace::` 58 passed。
+- **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 非 sink 基线 279 指纹 / 316 次待逐步清偿。
+- **git 状态**：批次 27 改动（4 文件 + 台账）本地提交，未 push；工作区中外部并发会话生成的 `linux-probe` 两个未跟踪文件未纳入提交。

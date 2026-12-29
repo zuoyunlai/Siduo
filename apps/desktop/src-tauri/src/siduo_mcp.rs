@@ -410,6 +410,12 @@ fn tool_descriptor(name: &str) -> Value {
                         "type": "string",
                         "minLength": 1,
                         "description": "Optional idempotency key; defaults to taskId:dispatchId."
+                    },
+                    "isolation": {
+                        "type": "string",
+                        "enum": ["worktree", "shared"],
+                        "default": "worktree",
+                        "description": "Optional workspace isolation. Default worktree creates an independent git worktree for a trusted git workspace (non-git or remote parents fall back to the shared workspace); explicit worktree requires a trusted git repository; shared uses the parent workspace."
                     }
                 }),
                 &["taskId", "dispatchId", "spec", "backendId"],
@@ -1176,6 +1182,18 @@ fn delivery_mode(context: &ServiceContext, parent_thread_id: Option<&str>) -> &'
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Deterministic, valid worktree name for a delegated child thread. Dots become
+/// hyphens (the main worktree validator rejects `..`), and the prefix keeps the
+/// name valid even when the thread id starts with a dot or dash.
+fn delegation_worktree_name(child_thread_id: &str) -> String {
+    let sanitized: String = child_thread_id
+        .chars()
+        .map(|c| if c == '.' { '-' } else { c })
+        .take(40)
+        .collect();
+    format!("delegate-{sanitized}")
+}
+
 fn tool_delegate_task(
     context: &ServiceContext,
     scope: &CallerScope,
@@ -1267,8 +1285,15 @@ fn tool_delegate_task(
     });
     let idempotency_key =
         opt_str(args, "idempotencyKey").unwrap_or_else(|| format!("{task_id}:{dispatch_id}"));
+    let requested_isolation = opt_str(args, "isolation");
+    if let Some(value) = requested_isolation.as_deref() {
+        if value != "worktree" && value != "shared" {
+            return Err("isolation 只能是 worktree 或 shared".to_string());
+        }
+    }
+    let explicit_worktree = requested_isolation.as_deref() == Some("worktree");
     let title: String = spec.chars().take(80).collect();
-    let child = crate::thread_store::SiduoThread {
+    let mut child = crate::thread_store::SiduoThread {
         thread_id: child_thread_id.clone(),
         backend_id: target.backend_id.clone(),
         acp_session_id: None,
@@ -1290,7 +1315,40 @@ fn tool_delegate_task(
     // so a task failure compensates the just-inserted child instead of leaving
     // an orphan or overwriting identity/authorization fields.
     crate::thread_store::validate_thread(&child)?;
-    crate::thread_store::insert(&context.root, child)?;
+    // FR-016/FR-014: delegated children follow the same default isolation as
+    // fan-out and collaboration templates. Default attempts a worktree for a
+    // trusted local git workspace and falls back to the shared parent workspace
+    // elsewhere; an explicit `worktree` request must not silently degrade.
+    let mut created_worktree: Option<(std::path::PathBuf, String)> = None;
+    if requested_isolation.as_deref() != Some("shared") && parent.workspace_scope == "local" {
+        let workspace_root = std::path::PathBuf::from(&parent.workspace);
+        if workspace_root.join(".git").exists() {
+            if !crate::workspace_trust::is_trusted(
+                &context.root.join("goose-home"),
+                &parent.workspace,
+            ) {
+                return Err("工作区未被信任，拒绝创建委派工作树".to_string());
+            }
+            let name = delegation_worktree_name(&child_thread_id);
+            let path = crate::workspace::create_worktree_in(&workspace_root, &name)?;
+            let path_text = path.to_string_lossy().into_owned();
+            child.workspace = path_text.clone();
+            child.isolation =
+                Some(crate::thread_store::ThreadIsolation::Worktree { path: path_text });
+            created_worktree = Some((workspace_root, name));
+        } else if explicit_worktree {
+            return Err(
+                "工作区不是 git 仓库，无法创建独立 worktree；请显式使用 isolation: shared"
+                    .to_string(),
+            );
+        }
+    }
+    if let Err(error) = crate::thread_store::insert(&context.root, child) {
+        if let Some((workspace_root, name)) = &created_worktree {
+            let _ = crate::workspace::remove_worktree_in(workspace_root, name);
+        }
+        return Err(error);
+    }
     // Audit S8: one persisted mutation. A failed dispatch no longer leaves a
     // permanent `ready` orphan behind.
     // FR-029 (audit 2026-12-28 A3): child-count and concurrency limits are
@@ -1315,6 +1373,9 @@ fn tool_delegate_task(
         &context.limits,
     ) {
         let _ = crate::thread_store::delete(&context.root, &child_thread_id);
+        if let Some((workspace_root, name)) = &created_worktree {
+            let _ = crate::workspace::remove_worktree_in(workspace_root, name);
+        }
         return Err(error);
     }
     if mode == "sync" {
@@ -4142,5 +4203,194 @@ mod tests {
         };
         assert!(call_tool(&context, &outsider, "task_status", &json!({"taskId": "t1"})).is_err());
         std::fs::remove_dir_all(root).ok();
+    }
+
+    fn init_git_workspace(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "siduo-git-{label}-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init"]);
+        run(&["config", "user.email", "siduo-test@example.com"]);
+        run(&["config", "user.name", "Siduo Test"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(dir.join("README.md"), "delegation worktree fixture\n").unwrap();
+        run(&["add", "README.md"]);
+        run(&["commit", "-m", "init"]);
+        dir
+    }
+
+    #[test]
+    fn delegate_task_defaults_to_independent_worktrees_in_trusted_git_workspace() {
+        let repo = init_git_workspace("delegate-worktree");
+        let repo_text = repo.to_string_lossy().into_owned();
+        let mut parent = test_thread("p1", "claude-code", None, "Parent");
+        parent.workspace = repo_text.clone();
+        let root = service_root("delegate-worktree", &[parent]);
+        crate::workspace_trust::set(&root.join("goose-home"), &repo_text, true).unwrap();
+        let context = ServiceContext::new(root.clone(), test_targets(), "70");
+        let scope = parent_scope();
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-wt1", "d-wt1", json!({"childThreadId": "child-wt1"})),
+        )
+        .unwrap();
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-wt2", "d-wt2", json!({"childThreadId": "child-wt2"})),
+        )
+        .unwrap();
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        let first = threads
+            .iter()
+            .find(|thread| thread.thread_id == "child-wt1")
+            .unwrap();
+        let second = threads
+            .iter()
+            .find(|thread| thread.thread_id == "child-wt2")
+            .unwrap();
+        assert_ne!(first.workspace, second.workspace);
+        assert_ne!(first.workspace, repo_text);
+        assert!(std::path::Path::new(&first.workspace).join(".git").exists());
+        assert_eq!(
+            first.isolation,
+            Some(crate::thread_store::ThreadIsolation::Worktree {
+                path: first.workspace.clone()
+            })
+        );
+        let parent = threads
+            .iter()
+            .find(|thread| thread.thread_id == "p1")
+            .unwrap();
+        assert_eq!(parent.workspace, repo_text);
+        assert_eq!(
+            parent.isolation,
+            Some(crate::thread_store::ThreadIsolation::Shared)
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn delegate_task_isolation_requires_git_and_honors_shared_opt_out() {
+        // Non-git workspace: default falls back to shared; explicit worktree fails closed.
+        let root = service_root(
+            "delegate-isolation",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "71");
+        let scope = parent_scope();
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-s1", "d-s1", json!({"childThreadId": "child-s1"})),
+        )
+        .unwrap();
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        let child = threads
+            .iter()
+            .find(|thread| thread.thread_id == "child-s1")
+            .unwrap();
+        assert_eq!(child.workspace, "C:\\work");
+        assert_eq!(
+            child.isolation,
+            Some(crate::thread_store::ThreadIsolation::Shared)
+        );
+        let error = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-s2",
+                "d-s2",
+                json!({"childThreadId": "child-s2", "isolation": "worktree"}),
+            ),
+        )
+        .unwrap_err();
+        assert!(error.contains("不是 git 仓库"), "{error}");
+        let invalid = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-s3",
+                "d-s3",
+                json!({"childThreadId": "child-s3", "isolation": "bogus"}),
+            ),
+        )
+        .unwrap_err();
+        assert!(invalid.contains("isolation 只能是"), "{invalid}");
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        assert!(!threads
+            .iter()
+            .any(|thread| thread.thread_id == "child-s2" || thread.thread_id == "child-s3"));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Untrusted git workspace: default worktree fails closed, nothing persisted.
+        let repo = init_git_workspace("delegate-untrusted");
+        let repo_text = repo.to_string_lossy().into_owned();
+        let mut parent = test_thread("p1", "claude-code", None, "Parent");
+        parent.workspace = repo_text.clone();
+        let root = service_root("delegate-untrusted", &[parent]);
+        let context = ServiceContext::new(root.clone(), test_targets(), "72");
+        let error = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t-u1", "d-u1", json!({"childThreadId": "child-u1"})),
+        )
+        .unwrap_err();
+        assert!(error.contains("工作区未被信任"), "{error}");
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        assert!(!threads.iter().any(|thread| thread.thread_id == "child-u1"));
+
+        // Trusted git workspace with explicit shared opt-out: parent workspace, no worktree.
+        crate::workspace_trust::set(&root.join("goose-home"), &repo_text, true).unwrap();
+        let context = ServiceContext::new(root.clone(), test_targets(), "73");
+        call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-sh1",
+                "d-sh1",
+                json!({"childThreadId": "child-sh1", "isolation": "shared"}),
+            ),
+        )
+        .unwrap();
+        let threads = crate::thread_store::load(&root).unwrap().threads;
+        let child = threads
+            .iter()
+            .find(|thread| thread.thread_id == "child-sh1")
+            .unwrap();
+        assert_eq!(child.workspace, repo_text);
+        assert_eq!(
+            child.isolation,
+            Some(crate::thread_store::ThreadIsolation::Shared)
+        );
+        assert!(!repo.join(".worktrees").exists());
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&repo);
     }
 }

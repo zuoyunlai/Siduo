@@ -2877,6 +2877,43 @@ fn worktree_path_for(workspace: &Path, name: &str) -> Result<PathBuf, String> {
 
 /// Creates an independent git worktree under `<workspace>/.worktrees/<name>`
 /// with branch `siduo/<name>`. Arguments are passed as an array (no shell).
+pub(crate) fn create_worktree_in(workspace: &Path, name: &str) -> Result<PathBuf, String> {
+    let path = worktree_path_for(workspace, name)?;
+    if path.exists() {
+        return Err("工作树目录已存在".to_string());
+    }
+    let branch = format!("siduo/{name}");
+    if !valid_branch_name(&branch) {
+        return Err("分支名称无效".to_string());
+    }
+    let path_text = path.to_string_lossy().into_owned();
+    run_git(
+        workspace,
+        &["worktree", "add", "-b", &branch, &path_text],
+        GIT_MUTATE_DEADLINE,
+    )
+    .map_err(|error| format!("无法创建工作树：{error}"))?;
+    Ok(path)
+}
+
+/// Best-effort compensation used when a delegation fails after creating its
+/// worktree: remove the worktree directory and the branch it introduced.
+pub(crate) fn remove_worktree_in(workspace: &Path, name: &str) -> Result<(), String> {
+    let path = worktree_path_for(workspace, name)?;
+    if path.exists() {
+        let path_text = path.to_string_lossy().into_owned();
+        run_git(
+            workspace,
+            &["worktree", "remove", "--force", &path_text],
+            GIT_MUTATE_DEADLINE,
+        )
+        .map_err(|error| format!("无法移除工作树：{error}"))?;
+    }
+    let branch = format!("siduo/{name}");
+    let _ = run_git(workspace, &["branch", "-D", &branch], GIT_READ_DEADLINE);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn workspace_git_worktree_create(
     state: tauri::State<'_, crate::goose::BackendState>,
@@ -2888,22 +2925,7 @@ pub async fn workspace_git_worktree_create(
     require_active_workspace(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = Path::new(&workspace);
-        let path = worktree_path_for(root, &name)?;
-        if path.exists() {
-            return Err("工作树目录已存在".to_string());
-        }
-        let branch = format!("siduo/{name}");
-        if !valid_branch_name(&branch) {
-            return Err("分支名称无效".to_string());
-        }
-        let path_text = path.to_string_lossy().into_owned();
-        run_git(
-            root,
-            &["worktree", "add", "-b", &branch, &path_text],
-            GIT_MUTATE_DEADLINE,
-        )
-        .map_err(|error| format!("无法创建工作树：{error}"))?;
-        Ok(path_text)
+        create_worktree_in(root, &name).map(|path| path.to_string_lossy().into_owned())
     })
     .await
     .map_err(|error| error.to_string())?
