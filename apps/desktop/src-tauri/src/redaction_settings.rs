@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 pub const MAX_PATTERNS: usize = 50;
 pub const MAX_PATTERN_LEN: usize = 500;
@@ -28,7 +29,27 @@ fn config_dir() -> Result<PathBuf, String> {
         .join("config"))
 }
 
+#[cfg(test)]
+thread_local! {
+    static RULES_PATH_OVERRIDE: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn set_rules_path_override(path: Option<PathBuf>) {
+    RULES_PATH_OVERRIDE.with(|cell| {
+        *cell.borrow_mut() = path;
+    });
+}
+
 fn rules_path() -> Result<PathBuf, String> {
+    #[cfg(test)]
+    {
+        let override_path = RULES_PATH_OVERRIDE.with(|cell| cell.borrow().clone());
+        if let Some(path) = override_path {
+            return Ok(path);
+        }
+    }
     Ok(config_dir()?.join("redaction.yaml"))
 }
 
@@ -93,6 +114,69 @@ fn info(path: &Path, patterns: Vec<String>) -> RedactionInfo {
     }
 }
 
+struct CachedCustom {
+    path: PathBuf,
+    stamp: Option<(u64, Option<std::time::SystemTime>)>,
+    regexes: Vec<regex::Regex>,
+}
+
+static CUSTOM_CACHE: LazyLock<Mutex<Option<CachedCustom>>> = LazyLock::new(|| Mutex::new(None));
+
+fn file_stamp(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()))
+}
+
+pub(crate) fn invalidate_custom_cache() {
+    if let Ok(mut cache) = CUSTOM_CACHE.lock() {
+        *cache = None;
+    }
+}
+
+/// Custom regexes from `redaction.yaml`, cached against the file's size and
+/// modification time. A missing, unreadable, corrupt or oversized file falls
+/// back to no custom rules so host paths that redact never fail because of it.
+fn custom_regexes() -> Vec<regex::Regex> {
+    let Ok(path) = rules_path() else {
+        return Vec::new();
+    };
+    let stamp = file_stamp(&path);
+    if let Ok(cache) = CUSTOM_CACHE.lock() {
+        if let Some(cached) = cache.as_ref() {
+            if cached.path == path && cached.stamp == stamp {
+                return cached.regexes.clone();
+            }
+        }
+    }
+    let regexes = match read_rules_from(&path) {
+        Ok(rules) => normalize_patterns(&rules.patterns)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|pattern| regex::Regex::new(pattern).ok())
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    if let Ok(mut cache) = CUSTOM_CACHE.lock() {
+        *cache = Some(CachedCustom {
+            path,
+            stamp,
+            regexes: regexes.clone(),
+        });
+    }
+    regexes
+}
+
+pub(crate) fn has_custom_rules() -> bool {
+    !custom_regexes().is_empty()
+}
+
+/// Built-in patterns plus the user's `redaction.yaml` patterns, in that order.
+pub(crate) fn active_patterns() -> Vec<regex::Regex> {
+    let mut patterns = crate::redaction::default_patterns().to_vec();
+    patterns.extend(custom_regexes());
+    patterns
+}
+
 #[tauri::command]
 pub fn get_redaction_rules() -> Result<RedactionInfo, String> {
     let path = rules_path()?;
@@ -113,6 +197,7 @@ pub fn save_redaction_rules(patterns: Vec<String>) -> Result<RedactionInfo, Stri
             patterns: patterns.clone(),
         },
     )?;
+    invalidate_custom_cache();
     Ok(info(&path, patterns))
 }
 

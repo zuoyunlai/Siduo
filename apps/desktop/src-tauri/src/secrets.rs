@@ -321,7 +321,9 @@ pub fn mcp_oauth_account(host_id: &str, server_id: &str, kind: &str) -> String {
 }
 
 pub fn get_mcp_secret(host_id: &str, server_id: &str, field: &str) -> Option<String> {
-    get_service_key(&mcp_secret_account(host_id, server_id, field))
+    let value = get_service_key(&mcp_secret_account(host_id, server_id, field))?;
+    crate::redaction::register_secret(&value);
+    Some(value)
 }
 
 pub fn set_mcp_secret(
@@ -342,7 +344,11 @@ pub fn has_mcp_secret(host_id: &str, server_id: &str, field: &str) -> bool {
 }
 
 pub fn get_mcp_oauth(host_id: &str, server_id: &str, kind: &str) -> Option<String> {
-    get_service_key(&mcp_oauth_account(host_id, server_id, kind))
+    let value = get_service_key(&mcp_oauth_account(host_id, server_id, kind))?;
+    if matches!(kind, "token" | "refresh" | "client_secret") {
+        crate::redaction::register_secret(&value);
+    }
+    Some(value)
 }
 
 pub fn set_mcp_oauth(

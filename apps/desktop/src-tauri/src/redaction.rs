@@ -1,5 +1,6 @@
 use regex::Regex;
-use std::sync::LazyLock;
+use std::collections::BTreeSet;
+use std::sync::{LazyLock, RwLock};
 
 static DEFAULT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
@@ -23,8 +24,62 @@ pub fn default_patterns() -> &'static [Regex] {
     &DEFAULT_PATTERNS
 }
 
+const MIN_REGISTERED_SECRET_CHARS: usize = 8;
+
+static REGISTERED_SECRETS: LazyLock<RwLock<BTreeSet<String>>> =
+    LazyLock::new(|| RwLock::new(BTreeSet::new()));
+
+/// Registers a resolved credential value so every later `redact` /
+/// `redact_if_secret` call masks it even when it matches no token regex.
+/// Very short or mask-only values are ignored to avoid corrupting plain text.
+pub fn register_secret(value: &str) {
+    let trimmed = value.trim();
+    if trimmed.chars().count() < MIN_REGISTERED_SECRET_CHARS {
+        return;
+    }
+    if trimmed.chars().all(|ch| ch == '*' || ch.is_whitespace()) {
+        return;
+    }
+    if let Ok(mut secrets) = REGISTERED_SECRETS.write() {
+        secrets.insert(trimmed.to_string());
+    }
+}
+
+#[cfg(test)]
+pub fn clear_registered_secrets() {
+    if let Ok(mut secrets) = REGISTERED_SECRETS.write() {
+        secrets.clear();
+    }
+}
+
+fn registered_secret_present(text: &str) -> bool {
+    REGISTERED_SECRETS
+        .read()
+        .map(|secrets| secrets.iter().any(|secret| text.contains(secret)))
+        .unwrap_or(false)
+}
+
+fn mask_registered_secrets(mut output: String) -> String {
+    let Ok(secrets) = REGISTERED_SECRETS.read() else {
+        return output;
+    };
+    if secrets.is_empty() {
+        return output;
+    }
+    let mut sorted: Vec<&String> = secrets.iter().collect();
+    // Longest first so a shorter registered value cannot split a longer one.
+    sorted.sort_by_key(|secret| std::cmp::Reverse(secret.chars().count()));
+    for secret in sorted {
+        if output.contains(secret.as_str()) {
+            output = output.replace(secret.as_str(), &"*".repeat(secret.chars().count()));
+        }
+    }
+    output
+}
+
 pub fn redact(text: &str) -> String {
-    redact_with(default_patterns(), text)
+    let patterns = crate::redaction_settings::active_patterns();
+    mask_registered_secrets(redact_with(&patterns, text))
 }
 
 /// Cheap pre-filter used by the ACP bridge on every upstream frame to the UI.
@@ -47,7 +102,10 @@ pub fn redact_if_secret(text: &str) -> std::borrow::Cow<'_, str> {
         "_live_",
         "eyJ",
     ];
-    if HINTS.iter().any(|hint| text.contains(hint)) {
+    if HINTS.iter().any(|hint| text.contains(hint))
+        || registered_secret_present(text)
+        || crate::redaction_settings::has_custom_rules()
+    {
         std::borrow::Cow::Owned(redact(text))
     } else {
         std::borrow::Cow::Borrowed(text)
@@ -68,7 +126,7 @@ pub fn redact_with(patterns: &[Regex], text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{redact, redact_if_secret, redact_with};
+    use super::{clear_registered_secrets, redact, redact_if_secret, redact_with, register_secret};
     use regex::Regex;
 
     const TOKENS: &[&str] = &[
@@ -148,5 +206,67 @@ mod tests {
             elapsed < std::time::Duration::from_millis(100),
             "redacting 100 KB took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn registered_secret_is_masked_even_without_a_token_pattern() {
+        let secret = "plain-credential-value-9f3a";
+        register_secret(secret);
+        let output = redact(&format!("credential={secret} end"));
+        assert!(!output.contains(secret), "{output}");
+        assert!(output.contains(&"*".repeat(secret.len())), "{output}");
+        let framed = format!("value {secret}");
+        let masked = redact_if_secret(&framed);
+        assert!(matches!(masked, std::borrow::Cow::Owned(_)));
+        assert!(!masked.contains(secret), "{masked}");
+        assert!(!crate::logging::format_line("test", &format!("value {secret}")).contains(secret));
+        clear_registered_secrets();
+
+        // Too-short values are not registered and do not cause broad masking.
+        register_secret("short");
+        assert_eq!(redact("a short value"), "a short value");
+        clear_registered_secrets();
+    }
+
+    #[test]
+    fn custom_rules_apply_to_redact_and_reload_after_save() {
+        let dir =
+            std::env::temp_dir().join(format!("siduo-redaction-engine-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let path = dir.join("redaction.yaml");
+        crate::redaction_settings::set_rules_path_override(Some(path.clone()));
+        crate::redaction_settings::invalidate_custom_cache();
+        std::fs::write(&path, "patterns:\n  - 'siduo-custom-[0-9]{5}'\n").unwrap();
+        crate::redaction_settings::invalidate_custom_cache();
+
+        let output = redact("before siduo-custom-12345 after");
+        assert!(!output.contains("siduo-custom-12345"), "{output}");
+        assert!(output.contains(&"*".repeat("siduo-custom-12345".len())));
+        assert!(
+            !crate::logging::format_line("test", "value siduo-custom-12345")
+                .contains("siduo-custom-12345")
+        );
+        let builtin = redact(&format!("{} siduo-custom-12345", TOKENS[0]));
+        assert!(!builtin.contains(TOKENS[0]), "{builtin}");
+        assert!(!builtin.contains("siduo-custom-12345"), "{builtin}");
+
+        // Saving new rules from the settings command applies without restart.
+        crate::redaction_settings::save_redaction_rules(vec!["siduo-next-[a-z]{4}".to_string()])
+            .unwrap();
+        let updated = redact("siduo-next-abcd and siduo-custom-12345");
+        assert!(!updated.contains("siduo-next-abcd"), "{updated}");
+        assert!(updated.contains("siduo-custom-12345"), "{updated}");
+
+        // Corrupt rules fall back to built-in patterns instead of failing.
+        std::fs::write(&path, "patterns: [").unwrap();
+        crate::redaction_settings::invalidate_custom_cache();
+        let fallback = redact("siduo-next-abcd");
+        assert!(fallback.contains("siduo-next-abcd"), "{fallback}");
+        assert!(!redact(TOKENS[0]).contains(TOKENS[0]));
+
+        crate::redaction_settings::set_rules_path_override(None);
+        crate::redaction_settings::invalidate_custom_cache();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -232,6 +232,7 @@ fn resolve_server(
                 }
                 let secret = lookup(&ctx.host_id, &entry.server_id, &field)
                     .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
+                crate::redaction::register_secret(&secret);
                 pair["value"] = Value::String(secret);
             }
         }
@@ -255,6 +256,7 @@ fn resolve_server(
                 }
                 let secret = lookup(&ctx.host_id, &entry.server_id, &field)
                     .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
+                crate::redaction::register_secret(&secret);
                 pair["value"] = Value::String(secret);
             }
         }
@@ -271,6 +273,7 @@ fn resolve_server(
         }
         let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
             .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
+        crate::redaction::register_secret(&token);
         let server = server
             .as_object_mut()
             .ok_or_else(|| "MCP 条目必须是对象".to_string())?;

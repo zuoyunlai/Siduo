@@ -43,6 +43,14 @@
 
 - `ui/src/**/*.ts` 历史可见中文全部改走 `translate()` 并补齐 `ui/src/i18n.ts` 的 EN 条目，`scripts/i18n-visible-baseline.json` 清空（0 条）；`check-i18n-visible.mjs` 报告 `.tsx` 与 `.ts` 均零命中；`i18n.test.ts` 校验全部 key 有 EN 对照。
 
+### 2026-12-29 批次 18（FR-021 统一脱敏引擎：内置正则 + redaction.yaml + 已解析密钥值）
+
+- `redaction_settings.rs`：新增带缓存的 ``custom_regexes()``/``active_patterns()``/``has_custom_rules()``/``invalidate_custom_cache()``（按文件大小与修改时间刷新，缺失/损坏/超 256 KiB 回退内置规则；``save_redaction_rules`` 写后失效缓存）；测试用线程局部路径覆盖避免影响并行测试。
+- `redaction.rs`：``redact`` 使用 ``active_patterns()``（内置 + 自定义）后再按登记密钥值（``register_secret``，≥8 字符，去重、长值优先）掩码为等长 ``*``；新增 ``clear_registered_secrets``；``redact_if_secret`` 在存在自定义规则或文本命中登记密钥时也走完整脱敏。
+- `secrets.rs`：``get_mcp_secret`` 与 ``get_mcp_oauth``（token/refresh/client_secret）读到的值登记进脱敏已知密钥；``mcp_secrets.rs`` 注入时再登记。日志、通知、本地控制事件、桥层帧、验收单与团队资产均经 ``redact``/``redact_if_secret`` 自动继承。
+- 测试：``registered_secret_is_masked_even_without_a_token_pattern``、``custom_rules_apply_to_redact_and_reload_after_save``（含日志行与内置规则继续生效、损坏回退），以及既有 ``redaction_settings``/``mcp_secrets``/``secrets`` 测试保持通过。
+
+
 ### 2026-12-28 批次 9（FR-016 探针表生命周期）
 
 - `ui/src/backendCapabilities.ts`：`recordCapabilityProbeFor` 记录当前 generation 时清除同后端旧 generation 条目（保留同 generation 其它能力）；新增 `resetCapabilityProbesFor(backendId)`；`store.ts` 在 `handleClosedConnection`/`resetBackend` 调用（经 backendReset 注入回调）。测试：backendCapabilities 新增旧 generation 清理/按后端重置用例。
