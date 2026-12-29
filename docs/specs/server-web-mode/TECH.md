@@ -196,6 +196,13 @@
 - **前端**：新增 `ui/src/engineSettings.ts`（`readEngineSettings`/`saveEngineSetting`：`isTauri()` 走桌面 `read_engine_settings/save_engine_setting`，否则 `serverRequest("/api/engine/…")`）；`AgentSettings.tsx` 改用上述函数、移除「浏览器模式无法编辑引擎设置」早期返回；`has_typesafe_key` 在非桌面宿主返回 false 且不调用；TypeSafe API 密钥的输入框与「保存密钥/清除密钥」按钮用 `getPlatformCapabilities().desktop` 包裹（系统凭据库为桌面专属），其余字段（含 TypeSafe 端点 URL 等 `config.yaml` 键）网页端可编辑。白名单追加 `agent`。
 - **验证**：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **44 单元 + 11 集成全过**；`cargo build --release` 成功。UI 相关（SettingsDialog.server、AgentSettings、i18n）20 用例通过；`npm --prefix ui run build` 成功。HTTP（启动 token `b1e5…`，演示 `~/.config/goose/config.yaml` 原有内容为 `extensions: {}`）：`/api/engine/read` 未鉴权 401；带 token 返回 13 个字段且 `maxTurns` 为空；`NOT_A_SETTING` 400「不支持的设置项」；`GOOSE_AUTO_COMPACT_THRESHOLD=2` 400「设置值无效：GOOSE_AUTO_COMPACT_THRESHOLD=2」；保存 `GOOSE_MAX_TURNS=25` 与阈值 `0.35` 后读回一致；清空后读回空值、`config.yaml` 恢复为 `extensions: {}`。浏览器（ego）：设置 22 个分区；Agent 页显示「Agent 循环」与最大轮次/上下文窗口/压缩阈值/压缩词元上限/工具对压缩/截断值/重试超时/失败超时/停止钩子阻止上限、恢复默认设置、保存，无报错（「失败超时」为正常标签）。
 - **仍未开放（10）**：模型、工作区信任、定时计划、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。
+### 5.16 设置对等第六切片：MCP 本地配置（FR-034，2026-12-29 已实现）
+
+- **网页端行为**：`resolveMcpServers`（`store.ts`）在非 Tauri 宿主已走 `toAcpMcpServersForBackend(backendId)`：仅 `bundled` 后端继承浏览器 `localStorage` 的本地 MCP 配置（`siduo.mcpServers`，`mcp.ts` 的 `createVersionedStorage`），外部后端返回空列表（FR-017/AC-018 的防泄漏规则不变）；`session/new`/`session/load` 的 `mcpServers` 由 ACP 传给 goose-acp。测试连接沿用 `useAppStore.listTools`（ACP `tools` 扩展），网页端可用。
+- **前端改动**：`McpSettings.tsx` 增加 `desktopHost = getPlatformCapabilities().desktop`；`{sharedLibrary && desktopHost ? <McpRegistrySettings /> : null}`（共享库依赖桌面 `mcp_registry_*`/`mcp_grant_*`/`mcp_secret_*`/`mcp_oauth_*` 命令）；提示文案条件由 `sharedLibrary` 改为 `desktopHost && sharedLibrary`；网页端追加 `role="note"` 说明「网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。」（`i18n.ts` 补英文）。`SERVER_SETTINGS_SECTIONS` 追加 `mcp`。
+- **测试**：`McpSettings.test.tsx` 顶部补 `vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true, invoke: vi.fn(async () => undefined) }))`（保留其桌面共享库断言）；新增 `McpSettings.web.test.tsx`（网页宿主：不渲染「MCP 注册与后端授权」、显示网页模式说明与「共享库未启用」文案）。
+- **验证**：UI 相关（SettingsDialog.server、McpSettings、McpSettings.web、i18n）24 用例通过；`npm --prefix ui run build` 成功；`node scripts/check-specs.mjs` 0 findings；Windows 服务端与 UI 全量结果见本轮回复。浏览器（ego）：设置 23 个分区（新增 MCP 服务器）；MCP 页显示本地列表、无共享库块、有网页模式说明、无报错；页面内添加 `demo-mcp` 成功并写入 `localStorage["siduo.mcpServers"]`，移除确认后列表为空。
+- **仍未开放（9）**：模型、工作区信任、定时计划、团队资产、Hooks、隐私、快照、远程工作区、远程配对。
 ### 6. 部署形态（NFR-005、AC-016）
 
 - 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：

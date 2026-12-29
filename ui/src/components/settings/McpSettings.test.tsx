@@ -13,6 +13,11 @@ import {
   recordCapabilityProbe,
   resetCapabilityProbes,
 } from "../../backendCapabilities";
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: vi.fn(async () => undefined),
+}));
+
 import { McpSettings } from "./McpSettings";
 
 const servers: McpServerConfig[] = [

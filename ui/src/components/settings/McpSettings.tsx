@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Pencil, Trash2 } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
+import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import { connectionStatus } from "../../mcpAuth";
 import { useAppStore } from "../../state/store";
@@ -28,6 +29,7 @@ function formatRecord(record: Record<string, string>): string {
 export function McpSettings() {
   const t = useT();
   const sharedLibrary = useFeature("SharedLibrary");
+  const desktopHost = getPlatformCapabilities().desktop;
   const currentId = useAppStore((state) => state.currentId);
   const listTools = useAppStore((state) => state.listTools);
   const toolsOff = useCapability("tools") === "off";
@@ -251,7 +253,7 @@ export function McpSettings() {
 
   return (
     <div className="space-y-4 text-sm">
-      {sharedLibrary ? <McpRegistrySettings /> : null}
+      {sharedLibrary && desktopHost ? <McpRegistrySettings /> : null}
       {/* `tools` is the goose extension used only by the local test-connection
           action; the shared registry above is gated by SharedLibrary and the
           local list stays editable for the bundled goose fallback. */}
@@ -285,10 +287,15 @@ export function McpSettings() {
         role="note"
         className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
       >
-        {sharedLibrary
+        {desktopHost && sharedLibrary
           ? t("共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。")
           : t("共享库未启用：仅 goose（内置）自动继承这里的本地 MCP 配置，外部后端不会收到这些条目。")}
       </p>
+      {!desktopHost ? (
+        <p role="note" className="text-xs text-muted-foreground">
+          {t("网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。")}
+        </p>
+      ) : null}
 
       {importOpen ? (
         <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">

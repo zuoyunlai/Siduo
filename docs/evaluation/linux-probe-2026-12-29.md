@@ -498,3 +498,11 @@ HTTP（Python urllib，经 `/pair` 换客户端 token）：
 - 前端新增 `ui/src/engineSettings.ts` 按宿主分流；`AgentSettings.tsx` 去掉桌面门控；`has_typesafe_key` 在网页端不调用，TypeSafe API 密钥区块仅桌面渲染；白名单追加 `agent`，网页端设置共 22 个分区。
 - 验证：WSL `cargo fmt`/`clippy --all-targets -- -D warnings` exit 0；`cargo test` **44 单元 + 11 集成全过**；release 构建成功；UI 相关（SettingsDialog.server、AgentSettings、i18n）20 用例通过 + `npm --prefix ui run build` 成功；Windows 服务端离线测试与 UI 全量结果见本轮回复。HTTP（启动 token `b1e5…`）：未鉴权 401；带 token read 返回 13 字段；非法键/值 400；保存 `GOOSE_MAX_TURNS=25`、`GOOSE_AUTO_COMPACT_THRESHOLD=0.35` 后读回一致；清空后 `config.yaml` 恢复为 `extensions: {}`。浏览器（ego）：设置 22 个分区；Agent 页显示「Agent 循环」与全部设置项、可保存、无报错。
 - 仍未开放（10）：模型、工作区信任、定时计划、团队资产、MCP、Hooks、隐私、快照、远程工作区、远程配对。
+## 设置对等第六切片：MCP 本地配置（2026-12-29）
+
+对应 `PRODUCT.md` FR-034 / AC-037；实现见 `TECH.md` §5.16。本轮为纯前端改动（服务端无变更，无需重启服务）。
+
+- `McpSettings.tsx`：`desktopHost = getPlatformCapabilities().desktop`；网页端隐藏桌面专属的 `McpRegistrySettings`（共享库），共享库提示文案按 `desktopHost && sharedLibrary` 门控；网页端追加说明「网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。」（`i18n.ts` 补 EN）。白名单追加 `mcp`，网页端设置共 23 个分区。
+- 测试：`McpSettings.test.tsx` 补 `isTauri: () => true` 桌面宿主 mock；新增 `McpSettings.web.test.tsx`（网页宿主断言）。
+- 验证：UI 相关（SettingsDialog.server、McpSettings、McpSettings.web、i18n）24 用例通过；`npm --prefix ui run build` 成功；全量与 Windows 服务端结果见本轮回复。浏览器（ego）：设置 23 项（含 MCP 服务器）；MCP 页显示本地列表、无共享库块、有网页模式说明、无报错；页面内添加 `demo-mcp` 后提示「已添加，新建或重新打开会话后生效」并写入 `localStorage["siduo.mcpServers"]`；移除确认后列表为空、存储恢复 `[]`。
+- 仍未开放（9）：模型、工作区信任、定时计划、团队资产、Hooks、隐私、快照、远程工作区、远程配对。
