@@ -606,3 +606,14 @@
 - **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1137 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (32.5s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
 - **未改/边界**：未改 Rust/UI 源码/补丁/未重建 sidecar；基线中保留的是调用点 `t()`/`translate()` 消费的中文键表、zh-only 本地化表与模型种子/提示词常量（只减不增）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）、D4 401 反应式刷新（FR-034 文档边界）仍待后续。
 - **git 状态**：批次 24 改动在台账写入后本地提交（未 push）。
+
+### 批次 25（D4 401 反应式刷新：本地 OAuth HTTP MCP 经宿主回环代理注入、单飞刷新并重试一次，2026-12-29）实施状态
+
+| 报告条目 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| D4 401 反应式刷新（FR-034 文档边界：“桥层只注入 Authorization、无法观察后端持有的 HTTP 会话 401”） | P1 | 已修复（本地 host；远端 host 边界记录） | 新增 `apps/desktop/src-tauri/src/mcp_oauth_proxy.rs`：全局回环代理监听 127.0.0.1 随机端口（≤256 目标/64 连接；路径 id 为 `mcp_oauth::random_state()` 192-bit 不可猜值，按 `(hostId, serverId, url)` 复用代理 URL）；每请求用 `token_for_bridge`（过期前单飞刷新）注入 `Authorization: Bearer`，上游返回 401 时用 `refresh_blocking` 单飞刷新并重试同一请求一次（无刷新令牌或第二次 401 直接透传，不循环）；请求体支持 Content-Length 与 chunked（上限 16 MiB），响应流式透传（`Connection: close` 成帧、过滤 hop-by-hop/Content-Length/Transfer-Encoding），`Expect: 100-continue` 兼容；`no_proxy` 直连上游、不跟随重定向。`mcp_secrets.rs::resolve_server` 对本地 oauth 条目把 `url` 改写为代理 URL 并移除配置中的 Authorization header（bearer 不再进入后端配置，也不再注册为需注入的配置秘密）；**远端 host** 保持原 header 注入路径（远端无法复用本机回环代理，无反应式刷新，FR-034 记录）。测试：代理 `refreshes_and_retries_once_on_upstream_401`（旧令牌 401→刷新→新令牌 200，刷新计数 1）、`forwards_401_without_refresh_and_does_not_retry_twice`（刷新失败只尝试一次）、`returns_401_when_no_token_is_available_and_keeps_targets_bounded`；`mcp_secrets` 现有 oauth 测试改为断言会话配置为回环代理 URL 且不含 bearer（9 passed）。规格 multi-backend FR-034/AC-043/TECH 批次 25 |
+| 规格 | — | 已更新 | `multi-backend/PRODUCT.md` FR-034/AC-043 与 `TECH.md` 批次 25 |
+
+- **验证（完整 presubmit 实测）**：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose` **exit 0（36 步全过，presubmit passed）**：Rust **1140 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI build exit 0、`ui unit 286 files passed / 1 skipped（287），2414 tests passed / 3 skipped（2417）`、e2e `62 passed (29.0s)`；patch compatibility 42/42 ok；其余 Node 门禁全过。
+- **未改/边界**：未改 UI/补丁/未重建 sidecar；**远端 host** 的 OAuth MCP 仍由桥层注入 header，无 401 反应式刷新（本机代理不可达/不可复用，FR-034 明确）；代理按 `(host,server,url)` 复用 URL 且最多 256 条，超限淘汰最旧（下次会话重建）；E1 补丁行数预算（私有新增行 15,014 vs ≤10,732）仍待后续。
+- **git 状态**：批次 25 改动在台账写入后本地提交（未 push）。

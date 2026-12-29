@@ -34,6 +34,7 @@ mod logging;
 mod lsp;
 mod mcp_import;
 mod mcp_oauth;
+mod mcp_oauth_proxy;
 mod mcp_registry;
 mod mcp_secrets;
 mod media;

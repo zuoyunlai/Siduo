@@ -274,6 +274,30 @@ fn resolve_server(
         let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
             .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
         crate::redaction::register_secret(&token);
+        if ctx.host_id == "local" {
+            // Keep the token out of the backend's config: point the server at
+            // the loopback proxy, which injects a fresh bearer per request and
+            // refreshes once on an upstream 401.
+            let url = server
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "MCP 条目缺少 url".to_string())?
+                .to_string();
+            let proxy_url = crate::mcp_oauth_proxy::url_for(&ctx.host_id, &entry.server_id, &url)?;
+            let server = server
+                .as_object_mut()
+                .ok_or_else(|| "MCP 条目必须是对象".to_string())?;
+            server.insert("url".to_string(), Value::String(proxy_url));
+            if let Some(headers) = server.get_mut("headers").and_then(Value::as_array_mut) {
+                headers.retain(|pair| {
+                    !pair
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|name| name.eq_ignore_ascii_case("authorization"))
+                });
+            }
+            return Ok(());
+        }
         let server = server
             .as_object_mut()
             .ok_or_else(|| "MCP 条目必须是对象".to_string())?;
@@ -588,12 +612,16 @@ mod tests {
         )
         .unwrap();
         let value: Value = serde_json::from_str(&out).unwrap();
-        let headers = value["params"]["mcpServers"][0]["headers"]
+        let server_value = &value["params"]["mcpServers"][0];
+        let url = server_value["url"].as_str().unwrap();
+        assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+        assert!(url.contains("/mcp/"), "{url}");
+        assert!(!out.contains("token-123"));
+        let headers = server_value["headers"]
             .as_array()
-            .unwrap();
-        assert!(headers.iter().any(|pair| {
-            pair["name"] == "Authorization" && pair["value"] == "Bearer token-123"
-        }));
+            .cloned()
+            .unwrap_or_default();
+        assert!(!headers.iter().any(|pair| pair["name"] == "Authorization"));
 
         let blocked = BridgeContext {
             backend_id: "claude".to_string(),
@@ -736,9 +764,12 @@ mod tests {
         assert!(headers
             .iter()
             .any(|pair| pair["name"] == "x-key" && pair["value"] == "real-secret"));
-        assert!(headers.iter().any(|pair| {
-            pair["name"] == "Authorization" && pair["value"] == "Bearer token-123"
-        }));
+        let server_value = &value["params"]["mcpServers"][0];
+        let url = server_value["url"].as_str().unwrap();
+        assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+        assert!(url.contains("/mcp/"), "{url}");
+        assert!(!out.contains("token-123"));
+        assert!(!headers.iter().any(|pair| pair["name"] == "Authorization"));
 
         // Changing url/type or adding an undeclared header or stdio field is
         // rejected before any secret or OAuth token is resolved.
@@ -977,9 +1008,12 @@ mod tests {
             assert!(headers
                 .iter()
                 .any(|pair| pair["name"] == "X-Key" && pair["value"] == "real-secret"));
-            assert!(headers.iter().any(|pair| {
-                pair["name"] == "Authorization" && pair["value"] == "Bearer token-123"
-            }));
+            let server_value = &value["params"]["mcpServers"][0];
+            let url = server_value["url"].as_str().unwrap();
+            assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+            assert!(url.contains("/mcp/"), "{url}");
+            assert!(!out.contains("token-123"));
+            assert!(!headers.iter().any(|pair| pair["name"] == "Authorization"));
         }
 
         // resume validates the target just like session/new.
