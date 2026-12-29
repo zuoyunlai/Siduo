@@ -169,7 +169,11 @@ export function NewProjectDialog({
           onKeyDown={(event) => {
             if (event.key === "Enter") void submit();
           }}
-          placeholder={t("例如 G:\\projects\\my-app")}
+          placeholder={
+            platform.desktop
+              ? t("例如 G:\\projects\\my-app")
+              : "/home/user/workspaces/my-app"
+          }
           className="w-full rounded-md border border-input bg-background p-2 text-sm"
         />
         <button

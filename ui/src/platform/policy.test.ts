@@ -14,6 +14,7 @@ describe("platform capabilities", () => {
   it("grants desktop capabilities in the app and degrades in browsers", () => {
     expect(capabilitiesFor(true)).toMatchObject({
       desktop: true,
+      settings: true,
       workspaceFiles: true,
       fileSearch: true,
       notifications: true,
@@ -24,6 +25,7 @@ describe("platform capabilities", () => {
 
     expect(capabilitiesFor(false)).toMatchObject({
       desktop: false,
+      settings: false,
       workspaceFiles: false,
       fileSearch: false,
       notifications: false,

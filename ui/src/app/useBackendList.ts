@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import type { BackendListView } from "../backendProfiles";
 import { listBackends } from "../backendAdmin";
 import { logError } from "../log";
+import { getPlatformCapabilities } from "../platform/policy";
 import { useAppStore } from "../state/store";
 
 /**
@@ -19,10 +20,19 @@ export function useBackendList(
   enabled: boolean,
 ): [BackendListView | null, (list: BackendListView) => void] {
   const backendStatus = useAppStore((state) => state.backendStatus);
+  const appStatus = useAppStore((state) => state.status);
   const [backendList, setBackendList] = useState<BackendListView | null>(null);
 
   useEffect(() => {
-    if (!enabled || !isTauri()) return;
+    if (!enabled) return;
+    // Browser hosts need the server to declare the capability; desktop keeps
+    // its existing always-on backend list.
+    // The browser also has to wait until bootstrap has been stored (status
+    // leaves "connecting"), otherwise the authenticated request has no token.
+    if (!isTauri()) {
+      if (!getPlatformCapabilities().backends) return;
+      if (appStatus !== "ready") return;
+    }
     let cancelled = false;
     void listBackends()
       .then((list) => {
@@ -32,7 +42,7 @@ export function useBackendList(
     return () => {
       cancelled = true;
     };
-  }, [enabled, backendStatus]);
+  }, [enabled, backendStatus, appStatus]);
 
   return [backendList, setBackendList];
 }

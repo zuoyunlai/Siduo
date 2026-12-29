@@ -64,6 +64,17 @@ pub(crate) fn pipe_available(
     Ok(available)
 }
 
+/// Non-Windows has no cheap pipe peek yet. Report `Unsupported` explicitly so a
+/// caller fails fast instead of treating the pipe as permanently empty (which
+/// would busy-wait to a timeout). Windows-only callers are unaffected.
+#[cfg(not(windows))]
+pub(crate) fn pipe_available<T>(_pipe: &T) -> std::io::Result<u32> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "pipe peek is not implemented on this platform",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::StderrTail;

@@ -1,0 +1,115 @@
+# 服务器模式与网页面板（server-web-mode）
+
+- ID：`server-web-mode`
+- 状态：草稿
+- 关联计划：无
+- 关联任务：`docs/specs/server-web-mode/TASKS.md`
+
+## 意图
+
+让司舵能在 Ubuntu 服务器（含宝塔面板部署）上以无头进程运行，用户用浏览器打开现有司舵网页界面完成 ACP 对话；不改变 Windows 桌面端。**网页端与桌面端使用同一套界面，功能对等是产品目标**——按 M1–M5 分阶段补齐，而不是把网页端永久限定为「只能对话」。
+
+## 目标
+
+- 提供 `siduo serve` 无头进程：不依赖桌面窗口/Tauri/WebKit/GTK，默认只绑定回环地址，启动时打印带启动 token 的 URL。
+- 浏览器加载现有前端构建产物，经 `POST /pair` 换取客户端 token、`GET /config.json` 取运行配置、`GET /acp` WebSocket 连到 stdio 外部 ACP 后端（首版 `goose-acp`），可完成「新建会话 → 发消息 → 收流式回复」。
+- 默认安全：未鉴权请求被拒绝；未鉴权 `/config.json` 不泄露工作区路径；默认只监听 `127.0.0.1`；公网访问由宝塔/nginx 反向代理 + HTTPS 承担。
+- M1 起由服务端在 `/config.json` 声明 `capabilities`，浏览器据此启用已实现的能力；尚未实现的能力保持禁用/隐藏，页面不出现误导入口（见 FR-010、FR-015）。
+- 分阶段里程碑：M1 设置入口 + 服务端能力清单与服务器设置页；**M2 多后端**：服务端后端注册表与运行时管理（内置/外部 ACP、stdio/WebSocket、按后端路由与并发、后端列表/选择/默认/状态）、网页端后端选择器与设置「后端」分区、能力声明 `backends:true`（承接桌面端 `MultiBackend`/`ExternalBackend` 默认开启的多后端总控台定位）；**M3 工作区/文件/Git**（已先交付「新建与切换工作区」切片 FR-021：服务端 `--workspaces-root` + `POST /api/workspace` / `POST /api/workspace/active` + 网页端入口与 `capabilities.workspaceCreate`；文件树/读写/搜索与 Git 随后）；M4 快照回滚、预览、符号索引/LSP；M5 终端（Unix PTY）、技能/配方/MCP 管理、计划任务；M6 事件推送（任务进度/审批/终端输出）与「桌面有的每个能力，网页也有对应路由/测试」的对等门禁。宿主专属能力做等价实现（原生文件对话框→浏览器上传/下载，系统通知→Web Notification，updater/窗口管理→不适用或手动替代）。
+
+## 非目标
+
+- 对等不是一次性交付：M1–M5 之外的能力（多用户账号、RBAC、会话共享、OAuth 登录）不在当前范围；仍为单管理员 + 访问 token 模型。
+- M1 仅交付设置入口、能力清单与「服务器」设置页；多后端、终端、文件树/文件读写、Git 面板、预览、快照、MCP/技能管理由 M2–M5 逐阶段补齐（该阶段完成前对应入口继续隐藏、能力声明为 false）。
+- 在 M5 的保护层对等完成前，不构建内置 patched goose sidecar 的 Linux 版，改用上游 `goose-acp` 作为外部 ACP 后端；**不继承**内置 goose 的工作区信任、命令策略、工具输出脱敏保护（须在保护矩阵/文档如实标注）。
+- 不改变 Windows 桌面端的任何行为与构建；不做 macOS。
+- 不做远程工作区/SFTP（作为后续里程碑候选，不属 M1–M5 承诺范围）。
+- 不摘除桌面 crate 的 `compile_error!("Siduo desktop currently supports Windows only")` 闸门（另行决定）。
+
+## 功能需求
+
+- **FR-001**：系统必须提供无头服务器入口（`siduo serve`），可在无显示器的 Ubuntu 上启动，不依赖 Tauri 窗口、WebKit 或 GTK 图形运行时。
+- **FR-002**：服务器默认必须只绑定回环地址 `127.0.0.1`（端口可配置，`--port 0` 自动分配并打印实际端口）；启动时必须打印含端口、启动 token 与工作区的可访问 URL；通配地址（`0.0.0.0`/`::`）默认拒绝，非回环绑定需显式参数确认。
+- **FR-003**：浏览器访问 URL 后必须完成：`POST /pair`（启动 token → 客户端 token）、`GET /config.json`（`Authorization: Bearer <客户端 token>`，返回 `version`/`readOnly`/`branding`/`features`/可选 `workspace`）、`GET /acp` WebSocket 升级（客户端 token 校验）；失败返回明确的 HTTP 状态与 JSON 错误。
+- **FR-004**：服务器必须把已鉴权的 `/acp` WebSocket 文本帧与 stdio 外部 ACP 后端进程（首版 `goose-acp`）的标准输入/输出 NDJSON 行双向转发；后端 stderr 与退出事件写入服务器日志；连接关闭时终止子进程。
+- **FR-005**：服务器必须支持通过命令行参数或环境变量指定：监听端口、工作区目录、ACP 后端可执行文件路径、前端构建产物目录、数据目录。
+- **FR-006**：网页端必须能完成一轮基本对话：新建会话、发送用户消息、接收流式会话更新（含工具调用/权限请求原样转发）与最终回复；后端错误（如未配置 provider）必须原样显示给用户。
+- **FR-007**：鉴权必须由服务器强制：`/pair` 只接受启动 token（常量时间比较）；`/config.json` 的 `workspace` 只有携带有效客户端 token 才返回；`/acp` 只接受有效客户端 token；未通过者返回 401/403 且不建立 WebSocket。
+- **FR-008**：`/pair`、`/config.json` 与 `/acp` 必须校验 `Origin` 与 `Host`：跨源或不受信任的 Host 必须拒绝；必须支持配置受信任的对外 Host（供宝塔/nginx 反代与 `--public-url` 场景）。
+- **FR-009**：运行配置（`branding`、`features`、`readOnly`）由服务器提供；配置缺失时使用默认值（`readOnly: false`、品牌「司舵」、`features` 空），配置非法时回退默认并记录告警，不得阻塞启动或登录。
+- **FR-010**：服务器模式下，尚未实现的能力（文件树、文件读写、Git、预览、终端、原生文件对话框、通知、updater、本地控制等）必须继续保持禁用/隐藏；相关命令端点不得暴露；页面不得因调用这些能力而崩坏。已实现的能力必须在服务端 `capabilities` 中声明为 `true` 后才允许启用。
+- **FR-011**：服务器必须正确响应进程信号：收到 SIGINT/SIGTERM 时关闭监听、关闭所有 WebSocket 连接、终止并等待 ACP 子进程（超时强制退出）；不得留下孤儿 `goose-acp` 进程。
+- **FR-012**：启动失败（端口占用、后端可执行文件缺失或不可执行、工作区不存在或无权限、前端构建产物缺失）必须以非零退出码失败并打印可操作错误，不得启动「空壳」服务。
+- **FR-013**：provider/model 与 API Key 等后端配置首版只能来自服务器本机环境或后端配置文件（如 `GOOSE_PROVIDER`/`GOOSE_MODEL`/API Key 环境变量）；不得由网页端传入、不得写入前端存储、不得出现在 URL 或日志中。
+- **FR-014**：服务器进程的日志与数据必须落在可配置的数据目录（默认 `$XDG_DATA_HOME/Siduo` 或 `~/.local/share/Siduo`），不得写入桌面端的凭据存储或桌面数据目录；token 与密钥必须脱敏。
+- **FR-015**（M1 能力清单）：`GET /config.json` 必须包含服务端声明的 `capabilities` 对象（`desktop`、`settings`、`workspaceFiles`、`fileSearch`、`notifications`、`openPath`、`pairing`、`localControl`、`preview`、`voice` 均为布尔值）；M1 中 `settings: true`，其余桌面能力为 `false`、`voice: true`。浏览器端必须据此配置平台能力，而不是只按 `isTauri()` 推断；桌面端不发送该字段时沿用现有默认能力矩阵。
+- **FR-016**（M1 服务器信息）：`GET /config.json` 在携带有效客户端 token 时必须额外返回 `server` 对象（`backend` 为后端可执行文件名，`provider`/`model` 取自服务器进程的 `GOOSE_PROVIDER`/`GOOSE_MODEL`，未设置的字段省略）；无 token 或 token 无效时不得包含 `server`。
+- **FR-017**（M1 设置写接口）：`POST /api/settings` 仅接受有效客户端 token（`Authorization: Bearer`），否则返回 401 `{"error":"unauthorized"}` 且不改变任何状态；请求体必须是 JSON 对象，仅允许 `readOnly`（布尔）与 `features`（已知能力 ID 到布尔值的映射）；未知顶层字段、未知能力 ID、错误类型、非法 JSON、空请求体与无实际变更的补丁均返回 400 `{"error":"..."}` 且不落盘；成功时把 `readOnly`、当前 `branding` 与 `features` 写回 `<data-dir>/config.json`，立即更新内存配置，并返回更新后的 `/config.json` 视图（含 `workspace`）。
+- **FR-018**（M1 设置入口与「服务器」分区）：网页端必须显示设置入口；设置对话框在服务器模式只显示「服务器」分区，桌面端不显示该分区；该页展示版本、工作区、后端、provider、model、只读开关与服务端能力列表；切换只读并保存成功后提示「已保存；刷新页面后生效」，刷新后 `readOnly` 以服务端返回为准（关闭只读同样生效）。
+- **FR-019**（M2 多后端注册表与路由）：服务器必须提供多后端管理：后端列表（内置 goose 与外部 ACP 后端、活动后端、信任与提供方信息）、新增/编辑/删除后端配置、设为默认、选择当前后端；后端配置持久化在服务器数据目录的 `backends.json`（与桌面端同版本 schema，读取时忽略未知字段）。`/acp` 必须能按后端路由到对应 ACP 后端（查询参数 `?backend=<id>` 显式指定，缺省用当前活动后端；每个后端独立子进程，可并行且互不干扰）；`GET /config.json` 必须在鉴权后下发 `backends` 视图（`profiles`、`activeId`）并在 `capabilities` 中声明 `backends: true`。环境变量与 token 等凭据只允许写入/清除/查询是否已设置（`*_present`），存储在服务器数据目录权限 0600 的 `backend-secrets.json`，任何接口与日志不得回读/回显凭据值。M2 第一切片仅支持内置 goose 与外部 stdio ACP 后端；WebSocket、SSH、终端托管后端以及预设解析/发现探测/实时测试以明确错误拒绝或留空，待后续切片。
+- **FR-020**（M2 网页端多后端 UI）：当 `capabilities.backends` 为 true 时，网页端必须恢复多后端入口：输入框「后端」选择器（列出内置与已保存的外部后端，切换后重新连接使新会话进入所选后端）与设置 →「后端」分区（列表/新增/编辑/删除/设为默认/选择/静态测试/环境变量与 token 写入；服务器模式不支持的类型给出明确提示）；为 false 时这些入口隐藏且页面不报错。桌面端现有行为不变。
+- **FR-021**（M3 第一切片：网页端新建与切换工作区）：服务器必须以 `--workspaces-root`（默认取 `--workspace` 的上级目录）限定网页端可创建/切换的工作区范围，启动时校验 `--workspace` 位于该根目录内。服务器必须提供 `POST /api/workspace`（目录不存在时创建并设为当前工作区）与 `POST /api/workspace/active`（切换已存在目录），请求体为 `{"path":"<绝对路径>"}`、成功返回 `{"path":"<规范路径>","workspace":"<规范路径>"}`；两者均要求有效客户端 token（否则 401 且不改变任何状态），拒绝相对路径、含 `..`、根目录之外以及经符号链接逃逸的路径（400 且不创建目录）。成功后更新内存中的当前工作区：`GET /config.json` 的 `workspace` 与 `server.workspacesRoot` 反映当前值，之后新建的 `/acp` 连接以当前工作区为后端进程 cwd。服务端 `capabilities.workspaceCreate` 为 true（`workspaceFiles`/`fileSearch` 仍为 false）。网页端必须显示并可用「新建工作区」入口：浏览器中 `create_workspace` 与 `workspace_set_active` 走上述 HTTP 接口（Bearer 客户端 token），桌面端继续走 Tauri 命令；新建或切换到的新工作区可用于随后创建的会话（`session/new` 携带新 cwd）。
+- **NFR-001**：安全：默认不得以明文非回环监听启动；启动 token 与客户端 token 随机熵 ≥ 128 位并用常量时间比较；日志不得出现启动 token、客户端 token、API Key；静态与配置响应必须带 `X-Content-Type-Options: nosniff` 与 `Cache-Control: no-store`。
+- **NFR-002**：兼容：Windows 桌面端行为与构建不变（现有测试保持全部通过）；新增的 `siduo-serve` 在 Linux（Ubuntu）上编译、测试通过且不依赖 Tauri/WebKit/GTK。
+- **NFR-003**：依赖与许可：不复制 AGPL/GPL/商业许可代码；上游 `goose-acp` 的版本与许可证记录在第三方声明；不新增补丁、不新增异步运行时依赖。
+- **NFR-004**：性能/资源：在 2 核 4 GB 的 Ubuntu 上，空载常驻内存（RSS）≤ 100 MB（不含 ACP 后端）；从进程启动到 `GET /` 返回 200 ≤ 3 秒；支持至少 1 个活跃会话。
+- **NFR-005**：可部署：在 Ubuntu 22.04/24.04 上可用宝塔「进程守护管理器」或 systemd 托管；宝塔 nginx 反向代理支持 HTTPS 终止与 WebSocket 升级；提供部署文档与示例配置。
+- **NFR-006**：数据完整性：重启 `siduo serve` 后，对话会话历史由 ACP 后端持久化保留，网页端可通过 `session/list` 看到并可 `session/load` 加载历史会话。
+
+## 验收标准
+
+- **AC-001**（FR-001、NFR-002）：在无显示器的 Ubuntu 上构建并启动 `siduo serve` 成功；`ldd` 结果不含 `webkit2gtk`/`gtk`；Windows 桌面端 `cargo check --all-targets` 与 `cargo test` 通过；桌面 crate 的 `compile_error!` 闸门仍在。
+- **AC-002**（FR-002）：不传 `--host` 时只监听 `127.0.0.1`；`--host 0.0.0.0` 被拒绝并给出错误；`--port 0` 在 stdout 打印的实际端口的 URL，形如 `http://127.0.0.1:<port>/#acp=ws://127.0.0.1:<port>/acp&token=<token>&cwd=<workspace>`。
+- **AC-003**（FR-003、FR-007）：无 token 或错误 token 的 `POST /pair`、`GET /acp` WS 升级返回 401/403；未带 Bearer 的 `GET /config.json` 不含 `workspace`；携带 `/pair` 换来的 token 时 `/config.json` 返回 200 且含 `version`、`readOnly`、`branding`。
+- **AC-004**（FR-004）：`/acp` 连接后浏览器发出的 `initialize` 被转发给 `goose-acp` 并收到 `protocolVersion: 1` 与能力表；关闭 WS 后 `goose-acp` 子进程在 2 秒内退出，`ps` 中无残留。
+- **AC-005**（FR-005）：`--workspace` 决定 `/config.json` 的 `workspace` 与 `/acp` 子进程 `cwd`；`--backend` 指定可执行文件后实际使用该路径；`--dist` 指定目录后 `GET /` 返回该目录的 `index.html`；`--data-dir` 决定日志/数据位置。
+- **AC-006**（FR-006）：在已配置 provider 的 Ubuntu 环境，浏览器加载页面后新建会话并发送一条消息，页面收到流式更新与最终回复；未配置 provider 时页面显示后端错误原文（含 `GOOSE_PROVIDER` 字样）且不白屏。
+- **AC-007**（FR-008、NFR-001）：`Origin` 为陌生域名或 `Host` 不在受信任列表的 `/pair`/`/acp`/`/config.json` 请求被拒绝；经宝塔 nginx 反代（HTTPS + WebSocket 升级）访问成功。
+- **AC-008**（FR-009）：`/config.json` 字段缺失/类型非法时服务端回退默认配置并记录告警，客户端仍能完成配对并建立 `/acp` 连接；`readOnly` 以服务端返回为准。
+- **AC-009**（FR-010）：浏览器页面中文件树/终端/预览/原生对话框等入口为禁用或隐藏，不发起对应 HTTP 调用；服务器不暴露桌面命令端点（无 `/rpc` 或 Tauri 命令映射）。
+- **AC-010**（FR-011）：向 `siduo serve` 发送 SIGTERM 后 2 秒内进程退出，已打开的 WS 收到关闭；`ps` 中无残留 `goose-acp` 子进程。
+- **AC-011**（FR-012）：端口被占用、`--backend` 指向不存在的文件、`--workspace` 指向不存在目录、`--dist` 缺少 `index.html` 时，启动以非零码退出并在 stderr 打印对应错误。
+- **AC-012**（FR-013、FR-014）：启动 URL 之外的日志中不出现 API Key、客户端 token；`/config.json` 与网页 localStorage 中不含 API Key；token 在日志中以脱敏形式出现；服务器数据目录下不出现 Windows 凭据管理器路径。
+- **AC-013**（NFR-001）：用 10 个随机错误 token 尝试 `/pair` 与 `/acp` 全部被拒绝（拒绝率 100%）；启动 token 随机长度 ≥ 32 字节；静态与配置响应带 `X-Content-Type-Options: nosniff`、`Cache-Control: no-store`。
+- **AC-014**（NFR-002、NFR-003）：`THIRD_PARTY_NOTICES` 记录 `goose-acp` 的版本与许可证；`cargo deny check` 通过；Ubuntu 上 `ldd` 不出现 webkit2gtk/gtk；`Cargo.lock` 中无新增补丁、无新增异步运行时。
+- **AC-015**（NFR-004）：在 2 核 4 GB 的 Ubuntu 上，空载 RSS ≤ 100 MB；从进程启动到 `GET /` 返回 200 ≤ 3 秒。
+- **AC-016**（NFR-005）：按部署文档在 Ubuntu 24.04 + 宝塔面板用「进程守护管理器」或 systemd 启动，并在宝塔站点开启反向代理、HTTPS 与 WebSocket 后，通过域名完成一轮对话。
+- **AC-017**（NFR-006）：重启 `siduo serve` 后，网页端 `session/list` 仍能看到重启前创建的会话，`session/load` 可加载其历史。
+- **AC-018**（FR-015）：`GET /config.json` 返回 `capabilities`，其中 `settings=true`、`desktop=false`、`workspaceFiles=false`、`voice=true`；`parseRuntimeConfig` 能解析并在 `applyRuntimeConfig` 时把声明的能力写入平台能力覆盖；能力值类型非法时该配置整体解析失败并回退。
+- **AC-019**（FR-016）：带 Bearer 的 `/config.json` 含 `server.backend`（后端文件名）与已设置的 `GOOSE_PROVIDER`/`GOOSE_MODEL`；无 Bearer 或 token 错误时不带 `server`。
+- **AC-020**（FR-017）：无 token 的 `POST /api/settings` 返回 401 且 `readOnly` 不变；带 token 提交 `{"readOnly":true}` 返回 200，内存与 `<data-dir>/config.json` 均更新，重启服务后仍为 true，并可再次提交 `{"readOnly":false}`；非法 JSON、未知键、未知 feature、错误类型、空对象与无变更补丁均返回 400 且状态不变。
+- **AC-021**（FR-018）：服务器模式下设置按钮可见，设置对话框只有「服务器」分区并展示版本/工作区/后端/provider/model/只读开关/能力列表；组件测试验证切换只读的保存提示与失败回显；桌面端隐藏「服务器」分区、现有设置对话框测试保持通过。
+- **AC-022**（FR-019）：服务器数据目录生成并可重新加载 `backends.json`；后端列表/保存/删除/设为默认/选择等接口未鉴权返回 401、带有效客户端 token 成功；保存 stdio 后端返回列表且 `trusted:true`；WebSocket/SSH/终端类型保存返回 400；切换后 `/config.json` 的 `activeId` 与 `/acp` 实际连接的后端一致；`?backend=` 指向不存在的后端在升级前返回 400；两个不同后端的 WebSocket（active 与 `?backend=ext-a`）可同时运行并各自回复互不干扰（假后端验证）；凭据只返回 present 布尔值，响应与 `/config.json` 中不出现明文。
+- **AC-023**（FR-020）：`capabilities.backends=true` 的浏览器端显示后端选择器与设置「后端」分区，可在网页端配置一个外部 stdio 后端、在其中完成一次对话、用选择器切回内置后端后重新连接；`capabilities.backends=false` 时入口隐藏；桌面端既有后端管理与相关测试不回归。
+- **AC-024**（FR-021）：未带或带错误 token 的 `POST /api/workspace` / `POST /api/workspace/active` 返回 401 且不创建目录/不改变状态；带 token 在根目录内创建嵌套目录返回 200、目录存在、响应 `path` 为规范路径、随后 `/config.json.workspace` 等于该路径，新建的 `/acp` 连接 cwd 为该目录；根目录外、相对路径、含 `..` 与符号链接逃逸均返回 400 且不创建；切换到不存在的目录返回 400，切换已有目录返回 200 并更新 `/config.json.workspace`；`capabilities.workspaceCreate=true`；前端单测验证浏览器 `createWorkspace`/`setActiveWorkspace` 走 HTTP 且桌面端仍走 invoke；浏览器实测在页面中新建工作区后可在其中新建会话。
+
+## 成功标准
+
+- **SC-001**：在 Ubuntu + 真实 provider 下，从打开页面到收到首个流式回复 ≤ 30 秒（3 次测量取中位数）。
+- **SC-002**：未鉴权或错误 token 的请求拒绝率 100%（至少 10 次随机 token 试探，0 次成功）。
+- **SC-003**：Windows 桌面端 `cargo test` 0 失败，且通过数不低于实施前基线 1145。
+- **SC-004**：从进程启动到 `GET /` 返回 200 ≤ 3 秒（本地回环、空载）。
+- **SC-005**：`[非构建型]` 1 周试用后至少 2 名用户确认「浏览器里能完成日常对话」；以人工回访记录验证。
+- **SC-006**：M1 完成后，桌面与服务器两种宿主的设置入口可见率 100%；未鉴权或错误 token 的 `POST /api/settings` 拒绝率 100%（至少 10 次随机 token 试探，0 次成功）。
+- **SC-007**：M2 完成后，网页端可同时运行 2 个不同后端并各自完成一次流式回复（互不干扰）；未鉴权或错误 token 的后端管理写接口拒绝率 100%（至少 10 次随机 token 试探，0 次成功）。
+- **SC-008**：M3 第一切片完成后，网页端在根目录内新建工作区成功率 100%（3 次，含嵌套目录）；根目录外与非法路径创建请求拒绝率 100%（≥10 次随机非法路径试探，0 次成功）。
+
+## 不变量
+
+- Windows 桌面端所有命令与语义不变；所有 `#[cfg(windows)]` 分支行为不变。
+- 服务器进程默认只绑定回环；不得默认暴露公网。
+- 启动 token（启动 URL 内那一次除外）、客户端 token、API Key 不得出现在 `/config.json`、日志（未脱敏前）、页面存储中。
+- 未鉴权请求不得获得工作区绝对路径，不得建立 ACP 连接。
+- 浏览器模式的能力矩阵按「服务端声明 + 里程碑已实现」放开：未实现的能力不得声明为 `true`；服务器不暴露桌面命令端点；M1 设置写接口只允许 `readOnly`/`features`，M2 后端管理写接口同样必须鉴权，凭据只写不读。
+- 服务器数据目录与桌面数据目录分离。
+- 桌面 crate 的 `compile_error!` 闸门在首版保持存在。
+
+## 假设
+
+- 上游 `goose-acp` 1.64.0（Linux x86_64）可在 Ubuntu 22.04+ 运行（已在 Ubuntu 26.04 WSL 验证 `initialize`/`session/list`）。
+- 宝塔面板的反向代理支持 WebSocket 升级头与 HTTPS 终止。
+- 服务器管理员能在服务器本机配置 provider/API Key（环境变量或 goose 配置文件），不通过网页。
+- 首版不做网页端密钥管理，因此 Linux keyring（keyutils）重启清空的问题不在首版范围内。
+- 部署机为 x86_64 Ubuntu；ARM 与其他发行版不在首版验证范围。
+- 桌面端已存在 `backend.rs`/`backend_profile.rs`/`backends.json`/后端发现（`backend_discover`）等实现；M2 第一切片在 `siduo-serve` 内以兼容 `backends.json` 的最小注册表实现内置 goose 与外部 stdio 后端，尚未抽取共享 crate；WebSocket/SSH/终端后端、预设解析、发现向导、实时测试与多后端并行扇出/协作仍待后续切片。
+- 网页端新建/切换工作区限定在 `--workspaces-root` 内（默认 `--workspace` 的上级目录）；这与桌面端「任意本机路径」不同，是服务器多用户/远程访问边界下的有意约束；文件树/文件读写/Git 仍在后续切片，期间 `workspaceFiles`/`fileSearch` 保持 false。

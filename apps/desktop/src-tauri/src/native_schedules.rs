@@ -115,12 +115,35 @@ fn local_now() -> (u64, String, u32) {
     (now_secs(), date, minutes)
 }
 
-#[cfg(not(windows))]
+#[cfg(unix)]
 fn local_now() -> (u64, String, u32) {
-    // Non-Windows builds have no local-timezone source in this crate; treat the
-    // clock as UTC. Siduo is Windows-only (repo invariant), so this branch only
-    // keeps the module compilable for shared code paths.
+    // Local wall clock from the C library, matching Windows' GetLocalTime.
     let secs = now_secs();
+    let time = secs as libc::time_t;
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    // SAFETY: `time` and `local` are valid for the call; localtime_r is thread-safe.
+    let result = unsafe { libc::localtime_r(&time, &mut local) };
+    if result.is_null() {
+        return utc_now(secs);
+    }
+    let date = format!(
+        "{:04}-{:02}-{:02}",
+        local.tm_year + 1900,
+        local.tm_mon + 1,
+        local.tm_mday
+    );
+    let minutes = (local.tm_hour as u32) * 60 + (local.tm_min as u32);
+    (secs, date, minutes)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn local_now() -> (u64, String, u32) {
+    utc_now(now_secs())
+}
+
+/// UTC fallback used when the platform has no local-time source.
+#[cfg(not(windows))]
+fn utc_now(secs: u64) -> (u64, String, u32) {
     let days = secs / 86_400;
     let minutes_of_day = u32::try_from((secs % 86_400) / 60).unwrap_or(0);
     // Civil-from-days (Howard Hinnant's algorithm) without external crates.

@@ -705,6 +705,26 @@ pub fn open_browser(url: &str) -> Result<(), String> {
     }
 }
 
+/// Non-Windows counterpart: hand the URL to the platform opener. The HTTPS-only
+/// rule matches the Windows implementation above.
+#[cfg(not(windows))]
+pub fn open_browser(url: &str) -> Result<(), String> {
+    let parsed = Url::parse(url).map_err(|_| "授权地址无效".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("只允许打开 HTTPS 授权地址".to_string());
+    }
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(program)
+        .arg(url)
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("无法打开默认浏览器：{error}"))
+}
+
 #[tauri::command]
 pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthStart, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;

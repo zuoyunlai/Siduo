@@ -2,6 +2,9 @@ import { isTauri } from "@tauri-apps/api/core";
 
 export interface PlatformCapabilities {
   desktop: boolean;
+  settings: boolean;
+  backends: boolean;
+  workspaceCreate: boolean;
   workspaceFiles: boolean;
   fileSearch: boolean;
   notifications: boolean;
@@ -15,6 +18,9 @@ export interface PlatformCapabilities {
 export function capabilitiesFor(desktop: boolean): PlatformCapabilities {
   return {
     desktop,
+    settings: desktop,
+    backends: desktop,
+    workspaceCreate: desktop,
     workspaceFiles: desktop,
     fileSearch: desktop,
     notifications: desktop,

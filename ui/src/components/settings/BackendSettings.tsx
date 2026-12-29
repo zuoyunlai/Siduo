@@ -6,7 +6,7 @@ import {
   type ReactElement,
 } from "react";
 import { errorText as errorMessage } from "../../errors";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { useFeature } from "../../features";
@@ -144,7 +144,7 @@ export function BackendTrustDialog({
     let cancelled = false;
     setError(null);
     setSaving(false);
-    void invoke<BackendTestView>("backend_test", { profile })
+    void testBackend(profile)
       .then((next) => {
         if (!cancelled) setChecked({ key: profileKey, view: next });
       })
@@ -167,9 +167,7 @@ export function BackendTrustDialog({
     setError(null);
     try {
       // The profile goes back verbatim; only the trusted fingerprint is added.
-      const list = await invoke<BackendListView>("backend_save", {
-        profile: { ...profile, trustedHash: test.hash },
-      });
+      const list = await saveBackend({ ...profile, trustedHash: test.hash });
       onConfirmed(list);
     } catch (saveError) {
       logError("backend-save", saveError);
@@ -906,7 +904,7 @@ function BackendFormDialog({
                 <p className="text-xs font-medium">{t("环境变量")}</p>
                 <p className="text-[11px] text-muted-foreground">
                   {t(
-                    "这里只保存变量名；变量值保存在系统凭据库，保存后无法再读回。",
+                  "这里只保存变量名；变量值保存在本机凭据存储，保存后无法再读回。",
                   )}
                 </p>
                 {envRows.map((row, index) => (
@@ -975,7 +973,7 @@ function BackendFormDialog({
               <div className="space-y-1">
                 <label className="block">
                   <span className="text-xs text-muted-foreground">
-                    {t("token（可选，只保存在系统凭据库）")}
+            {t("token（可选，只保存在本机凭据存储）")}
                   </span>
                   <input
                     aria-label={t("token")}
@@ -1163,6 +1161,10 @@ export function BackendSettings(): ReactElement {
   async function activate(id: string) {
     const profile = profiles.find((item) => item.id === id);
     if (profile?.transport.kind === "terminal") {
+      if (!isTauri()) {
+        setError(t("服务器模式不支持终端托管后端"));
+        return;
+      }
       if (!workspace) {
         setError(t("请先选择工作区再启动终端托管后端"));
         return;
@@ -1188,6 +1190,10 @@ export function BackendSettings(): ReactElement {
     setError(null);
     try {
       await selectBackend(id);
+      if (!isTauri()) {
+        window.location.reload();
+        return;
+      }
       refresh();
     } catch (selectError) {
       logError("backend-select", selectError);
@@ -1202,6 +1208,10 @@ export function BackendSettings(): ReactElement {
     setError(null);
     try {
       await setDefaultBackend(id);
+      if (!isTauri()) {
+        window.location.reload();
+        return;
+      }
       refresh();
     } catch (defaultError) {
       logError("backend-default", defaultError);
@@ -1226,6 +1236,10 @@ export function BackendSettings(): ReactElement {
     try {
       await deleteBackend(profile.id);
       forgetTest(profile.id);
+      if (!isTauri()) {
+        window.location.reload();
+        return;
+      }
       refresh();
     } catch (deleteError) {
       logError("backend-delete", deleteError);
@@ -1403,7 +1417,7 @@ export function BackendSettings(): ReactElement {
           </h3>
           <p className="mt-1 text-xs text-muted-foreground">
             {t(
-              "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在系统凭据库。",
+              "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在本机凭据存储（桌面端为系统凭据库，服务器端为数据目录下权限 0600 的文件）。",
             )}
           </p>
         </div>

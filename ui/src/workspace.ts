@@ -1,4 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { storedBootstrap } from "./bootstrap";
+import { translate } from "./i18n";
 import { logError } from "./log";
 import { createVersionedStorage } from "./settings/schema";
 
@@ -10,12 +12,81 @@ import { createVersionedStorage } from "./settings/schema";
 export async function setActiveWorkspace(
   workspace: string | null,
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (isTauri()) {
+    try {
+      await invoke("workspace_set_active", { workspace });
+    } catch (error) {
+      logError("set-active-workspace", error);
+    }
+    return;
+  }
+  if (workspace === null) return;
   try {
-    await invoke("workspace_set_active", { workspace });
+    await postServerWorkspace("/api/workspace/active", workspace);
   } catch (error) {
     logError("set-active-workspace", error);
   }
+}
+
+interface ServerWorkspaceResult {
+  path: string;
+  workspace: string;
+}
+
+async function postServerWorkspace(
+  route: string,
+  path: string,
+): Promise<ServerWorkspaceResult> {
+  const boot = storedBootstrap();
+  if (!boot) {
+    throw new Error(translate("未找到服务器连接信息，请重新打开访问链接"));
+  }
+  let base: string;
+  try {
+    base = new URL(boot.acpUrl.replace(/^ws/, "http")).origin;
+  } catch {
+    throw new Error(translate("未找到服务器连接信息，请重新打开访问链接"));
+  }
+  const response = await fetch(`${base}${route}`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${boot.token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ path }),
+  });
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const message =
+      payload &&
+      typeof payload === "object" &&
+      typeof (payload as { error?: unknown }).error === "string"
+        ? (payload as { error: string }).error
+        : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  const record = payload as Partial<ServerWorkspaceResult> | null;
+  if (
+    !record ||
+    typeof record.path !== "string" ||
+    typeof record.workspace !== "string"
+  ) {
+    throw new Error(translate("服务器返回了无法识别的工作区路径"));
+  }
+  return { path: record.path, workspace: record.workspace };
+}
+
+/**
+ * Creates the workspace directory when missing and returns the server's
+ * canonical path. On the desktop this is the Tauri command; in a browser it
+ * goes through the authenticated server route (bounded by its workspaces root).
+ */
+export async function createWorkspace(path: string): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("create_workspace", { path });
+  }
+  const result = await postServerWorkspace("/api/workspace", path);
+  return result.path;
 }
 
 export interface DirEntry {

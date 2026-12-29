@@ -178,7 +178,13 @@ export async function resolveBootstrap(): Promise<Bootstrap> {
       bootstrap.acpUrl,
       bootstrap.token,
     );
-    if (config?.readOnly) bootstrap.readOnly = true;
+    // The stored copy is only a cache: once the host answers, its readOnly
+    // value is authoritative so turning the switch back off takes effect on
+    // refresh too.
+    if (config) {
+      if (config.readOnly) bootstrap.readOnly = true;
+      else delete bootstrap.readOnly;
+    }
     if (config?.workspace && !bootstrap.cwd) bootstrap.cwd = config.workspace;
     sessionStorage.setItem(STORAGE_KEY, JSON.stringify(bootstrap));
     return bootstrap;

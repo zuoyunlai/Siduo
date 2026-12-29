@@ -1178,7 +1178,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[cfg(windows)]
     use std::net::TcpListener;
 
     fn temp_root() -> PathBuf {

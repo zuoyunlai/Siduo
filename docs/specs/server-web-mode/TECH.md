@@ -1,0 +1,186 @@
+# 服务器模式与网页面板 — Tech
+
+- 关联 `PRODUCT.md`：`docs/specs/server-web-mode/PRODUCT.md`
+
+## 现状代码
+
+- 桌面 crate 是单一 binary crate：`apps/desktop/src-tauri/src/main.rs`，第 3–4 行有 `#[cfg(not(windows))] compile_error!("Siduo desktop currently supports Windows only")`；Tauri 2（含 wry/webkit2gtk）在 Linux 上的依赖由 Cargo.lock 可见。
+- 现有“网页形态”的零件都在桌面进程里、依赖 Tauri：
+  - `apps/desktop/src-tauri/src/pairing.rs`：HTTP 服务（静态资产用 `app.asset_resolver()`、`/pair` 换票、`/config.json`、`/acp` WebSocket 代理到回环 ACP、`/draft/*`）；依赖 `AppHandle` 与 Tauri 状态。
+  - `apps/desktop/src-tauri/src/local_control.rs`：std-only 的 HTTP 解析、`token_matches` 常量时间比较、`/rpc` JSON-RPC 分发（`METHODS` 仅 8 条）；同样由 Tauri 托管。
+  - `apps/desktop/src-tauri/src/local_http.rs`：std-only HTTP 头解析、header/query 读取、`constant_time_eq`、WebSocket upgrade 判定。
+- 前端浏览器模式（不依赖 Tauri）：
+  - `ui/src/bootstrap.ts`（约 138–172 行）：`#acp=ws://…&token=…&cwd=…` → `POST /pair` 换客户端 token → `GET /config.json` → 保存 bootstrap，并用 `history.replaceState` 清掉 hash。
+  - `ui/src/acp/connection.ts`（约 432–434 行）：非 ticket 模式连接 `${acpUrl}?token=<clientToken>`；每帧是一条 JSON 字符串（`ui/src/acp/stream.ts`）。
+  - `ui/src/runtimeConfig.ts`：`version`、`readOnly`、`branding{name}`、`features`（已知 feature 白名单内布尔值）、可选 `workspace`（绝对字符串）；M1 起另解析可选 `capabilities`（服务端能力清单）与 `server{backend,provider,model}`；非法回退 `null`。
+  - `ui/src/platform/policy.ts`：默认矩阵由 `capabilitiesFor(isTauri())` 给出（M1 起含 `settings`：桌面端 true、浏览器默认 false）；服务端下发的 `capabilities` 通过 `configurePlatformCapabilities` 覆盖默认值。
+  - `ui/dist` 为构建产物（约 5.1 MB）。
+- 2026-12-29 已完成的 Linux 编译前置修复与 spike（证据见 `docs/evaluation/linux-probe-2026-12-29.md`）：
+  - 摘掉闸门后 `cargo check --all-targets` 通过；19 个错误集中在 `terminal.rs`/`save_dialog.rs`/`remote_fs.rs`/`mcp_oauth.rs`/`library.rs`，已加非 Windows 实现（`terminal_unix.rs`、`save_dialog_unix.rs`、`mcp_oauth::open_browser` 非 Windows 分支、`library::create_dir_link` unix 分支、`process_util::pipe_available` 非 Windows 返回 `Unsupported`）。
+  - `goose-acp 1.64.0`（上游 `aaif-goose/goose` v1.64.0 的 `goose-acp-x86_64-unknown-linux-gnu.tar.gz`）在 WSL 跑通 `initialize`、`session/list`；`session/new` 因未配 provider 返回 `GOOSE_PROVIDER` 错误。
+  - 临时 Node 壳（`~/goose-spike/shell.mjs`，不提交）实测：浏览器加载 `ui/dist` 后 `/pair` → `/config.json` → `/acp` WS → `initialize`/`session/list`/`_goose/unstable/config/extensions/list` 全部通，点「新建会话」显示后端的 `GOOSE_PROVIDER` 错误。
+- **多后端是桌面端既有能力，网页端尚未覆盖（M2 的对等缺口）**：桌面端 `apps/desktop/src-tauri/src/bootstrap.rs` 提供 `backend_list`/`backend_save`/`backend_delete`/`backend_select`/`backend_set_default`/`backend_status`/`backend_test`/`backend_env_*`/`backend_token_*`/`backend_runtime_ensure`/`backend_runtime_stop` 等命令，`backend_discovery.rs` 提供只读发现，`backend.rs`/`backend_profile.rs` 管理 `backends.json` 与内置/外部 ACP（stdio/WebSocket/SSH）后端；前端 `ui/src/backendAdmin.ts` 全部走 Tauri `invoke`，`ui/src/app/useBackendList.ts` 在 `!isTauri()` 时直接 return，因此浏览器模式下后端列表为空、输入框「后端」选择器与设置「后端」分区不显示。`siduo-serve` 目前只接受一个 `--backend`，每个 `/acp` 连接只 spawn 一个 `goose-acp`。`MultiBackend`/`ExternalBackend`/`SharedLibrary` 在 `ui/src/features.ts` 中默认 `true`。
+
+## 方案要点
+
+### 1. 新增独立 crate（不依赖 Tauri）
+
+- 新包 `apps/server/`，包名 `siduo-serve`，自带 `[workspace]` 空表避免被上层误挂；`Cargo.toml` 只依赖 `serde`、`serde_json`、`sha1`、`base64`（与桌面端同 major，均已在 `apps/desktop/src-tauri/Cargo.lock` 出现，不引入新供应链包）；Unix 下用 `libc` 处理信号（`[target.'cfg(unix)'.dependencies]`）。**不依赖 tauri/wry/webkit/gtk**，`ldd` 不含 webkit2gtk/gtk（FR-001、NFR-002、NFR-003）。
+- HTTP/WS 全部用 `std::net::TcpListener` + 线程（参考 `local_control.rs`/`local_http.rs`/`pairing.rs` 的 std 写法）；不引入 tokio/axum 等异步运行时（NFR-003）。
+- 首版不拆 `siduo-core`、不搬 204 个 Tauri 命令；对话链路只需要「静态资产 + 配对/配置鉴权 + WS↔stdio 桥」（范围见复杂度跟踪）。
+- 构建：`cargo build --release --manifest-path apps/server/Cargo.toml` → 二进制 `siduo-serve`（文档与 CLI 对外名 `siduo serve`，可通过 `apps/server/src/main.rs` 的子命令解析或独立二进制名实现；首版可直接二进制 `siduo-serve`，同名子命令在打包脚本/文档里用 wrapper 提供）。
+
+### 2. CLI 与启动（FR-002、FR-005、FR-012）
+
+- 参数/环境：`--port`（默认 8790 或类似，`0` 自动分配）、`--host`（默认 `127.0.0.1`）、`--workspace`（默认 `$PWD` 或 `~` 下的司舵工作区）、`--backend`（默认查找 `goose-acp`：环境变量 `SIDUO_ACP_BACKEND` → `PATH` → 报错）、`--dist`（默认同级 `ui/dist` 或 `SIDUO_UI_DIST`）、`--data-dir`（默认 `$XDG_DATA_HOME/Siduo` 或 `~/.local/share/Siduo`）、`--public-url`/`--trusted-host`（反代场景，FR-008）。
+- `--host` 只接受具体 IP（`0.0.0.0`/`::` 通配拒绝；非回环需要显式 `--allow-non-loopback` 且不自动开 TLS，文档要求前置反代）。
+- 启动即做四件事：解析并校验工作区存在且可读、校验后端可执行文件存在且可执行、校验 `dist/index.html` 存在、绑定端口；任一失败→非零退出 + stderr 明确错误（FR-012）。
+- 启动 token：32 字节 CSPRNG（`rand` 或 `/dev/urandom` 直读；`rand 0.9` 已在桌面依赖里，若加入则记录），URL 打印到 stdout；token 不进日志（NFR-001）。
+
+### 3. HTTP 路由与鉴权（FR-003、FR-007、FR-008、FR-009）
+
+- 复用 spike 验证的协议形状：
+  - `POST /pair`：JSON `{"token": 启动token}` → 常量时间比较 → 生成随机客户端 token（≥32 字节），存入内存表 → `200 {"token": 客户端token}`；失败 403。限制并发/速率（内存表上限 + 固定窗口失败退避，避免无限增长）。
+  - `GET /config.json`：只有 `Authorization: Bearer <客户端 token>` 命中才返回 `workspace`；其余返回默认配置（`version`/`readOnly`/`branding`/`features`），不回显工作区。
+  - `GET /acp`：`Upgrade: websocket` + `?token=<客户端 token>`；校验失败 403 并关闭连接。
+  - 其它 `GET`：静态文件服务 `--dist`，路径拒绝 `..`/反斜杠/空字节；未知路径回退 `index.html`（SPA）。
+- 响应头：`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；静态文件按扩展名给 MIME。
+- Host/Origin 栅栏：接受 `--host:--port` 自身与 `--trusted-host`/`--public-url` 列出的 Host；`Origin` 若存在，其 host 必须在受信任 Host 集合内；不匹配 403（FR-008）。
+- 配置加载：可选 `config.json`（`--data-dir` 下）解析 `readOnly`/`branding.name`/`features`；字段非法记录 warn 并回退默认（`readOnly:false`、品牌「司舵」、features 空），不拒启（FR-009）。
+
+### 4. WebSocket ↔ stdio 桥（FR-004、FR-006、FR-011）
+
+- `/acp` 升级成功后：spawn 一个 `goose-acp` 子进程（`--backend`，`cwd = workspace`，继承服务器环境变量即 provider 配置来源，FR-013）；`stdin/stdout/stderr` piped。
+- 出方向：子进程 stdout 按行累积（`\n` 分割），每行作为一条 WS 文本帧发送；保留半行缓冲；单行/帧大小上限（与 `acp_bridge::ws_protocol` 同量级，如 8 MiB）超限记录并关闭。
+- 入方向：每条 WS 文本帧作为一行写到子进程 stdin（无换行则补 `\n`）；写失败→关闭连接按先后置清理。
+- stderr 只进服务器日志（按行、脱敏、上限），不回传浏览器。
+- 连接关闭/错误→kill 并 wait 子进程；子进程退出→关闭 WS；每个连接一个子进程（简单隔离），并发上限可配置（默认 3–4），超限拒绝新 WS。
+- 信号：Unix 用 `libc::sigaction` 设 SIGINT/SIGTERM 处理（只置原子标志 + 自管道/轮询 accept 超时）；主循环退出时关闭监听、关闭所有 WS、kill/wait 全部子进程，2 秒超时后强制退出（AC-010）。
+- 首版不实现 `/draft/*`、`/rpc`、本地控制事件、桌面命令端点；浏览器模式的 `invoke` 路径由 `isTauri()` 禁用，页面不发起这些调用（AC-009）。
+
+### 5. 前端资产（FR-005、FR-010）
+
+- 直接使用现有构建产物 `ui/dist`（由桌面端同一 Vite 构建设出）；不新增页面、不改 `ui/src` 行为；若发现浏览器模式有未实现请求导致页面异常，按实测结果记录并在后续任务处理（不在本规格首版承诺设置页等）。
+
+> M1 起，上文「不新增页面、不改 `ui/src` 行为」被下述里程碑设计取代：界面仍是同一份 `ui/dist`，但 `ui/src` 开始按阶段补齐设置入口与服务器设置页。
+
+### 5.1 M1：设置入口、能力清单与服务器设置页（FR-015–FR-018，2026-12-29）
+
+- **服务端 `runtime_config.rs`**：`to_json()` 始终附带 `capabilities` 对象（`desktop:false`、`settings:true`、`workspaceFiles/fileSearch/notifications/openPath/pairing/localControl/preview:false`、`voice:true`）。新增 `update_from_json(raw, data_dir)`：只接受顶层 `readOnly`/`features`，`features` 只接受 `KNOWN_FEATURES` 内的布尔值；未知字段、未知能力、类型错误、空对象与无变更补丁都返回 `Err` 且不落盘；成功时把 `{readOnly, branding, features}` 以 pretty JSON 写入 `<data-dir>/config.json` 后替换内存配置。`branding` 不由该接口修改（沿用当前值随盘保存）。
+- **服务端 `http.rs`**：`ServerState.runtime` 改为 `Mutex<RuntimeConfig>` 并新增 `data_dir`。`handle_config` 在有效客户端 token 时追加 `server`（`backend` 取后端文件名；`provider`/`model` 取进程环境 `GOOSE_PROVIDER`/`GOOSE_MODEL`，空值省略），无 token 不返回 `server`。新增路由 `POST /api/settings` → `handle_settings`：先按 `Content-Length`（≤ 64 KB）读完请求体再判 Bearer，避免 401 时未读请求体导致连接 RST；无效 token → 401 `{"error":"unauthorized"}` 并记 warn；`update_from_json` 失败 → 400 `{"error":...}` 并记 warn；成功 → 200 `runtime.to_json(Some(workspace))` 并记 info。`reason()` 增补 401。
+- **服务端 `main.rs`**：以 `Mutex::new(runtime)` 与 `data_dir: config.data_dir.clone()` 构造 `ServerState`。
+- **前端 `platform/policy.ts`**：`PlatformCapabilities` 增加 `settings: boolean`，`capabilitiesFor(desktop)` 返回 `settings: desktop`。
+- **前端 `runtimeConfig.ts`**：`RuntimeConfig` 增加可选 `capabilities?: Partial<PlatformCapabilities>` 与 `server?: ServerInfo{backend?,provider?,model?}`；仅当字段存在时解析并校验（能力键必须是布尔、server 字段必须是字符串，未知键忽略）；`applyRuntimeConfig` 在存在 `capabilities` 时调用 `configurePlatformCapabilities`。字段缺失时输出形状与 M1 前一致，既有精确断言不破坏。
+- **前端 `bootstrap.ts`**：从 `sessionStorage` 恢复连接（刷新页面）时，若服务端配置取回成功则以服务端 `readOnly` 为准覆盖本地缓存（含把 `readOnly` 关回 false）。
+- **前端 `components/settings/ServerSettings.tsx`**（新增）：从 `storedBootstrap()` 取 ACP URL 推导 HTTP origin 与客户端 token；`GET /config.json` 读取版本/工作区/后端/provider/model/只读/能力；勾选只读时 `POST /api/settings {readOnly}`（Bearer），成功用返回配置刷新视图并提示「已保存；刷新页面后生效」，失败在页面内回显错误且不翻转开关；未找到连接信息时给出提示。全部文案走 `useT()` 并在 `i18n.ts` 补英文。
+- **前端 `App.tsx`**：左下角设置按钮的显示条件由 `isTauri()` 改为 `platform.desktop || platform.settings`；命令面板的设置分区项按宿主过滤（桌面端不含「服务器」，服务器端只含「服务器」）。
+- **前端 `SettingsDialog.tsx`**：`Section` 与 `SECTIONS` 增加 `server`（标签「服务器」，沿用已导入的 `Server` 图标）；服务器宿主（`!getPlatformCapabilities().desktop`）时隐藏除 `server` 以外的分区且失效分区回退到 `server`，桌面宿主隐藏 `server` 且回退逻辑不变；打开时默认分区在服务器宿主为 `server`；渲染 `<ServerSettings />`。
+- **安全与范围**：M1 只放开「读服务器信息 + 改 `readOnly`/`features` 布尔开关」；设置写接口不接触密钥、不返回密钥；`server` 信息仍需有效客户端 token；其余能力继续 false，现有浏览器门控不变。
+
+### 5.2 M2：多后端（FR-019–FR-020，设计草案，待实施）
+
+- **目标**：把桌面端现有的多后端总控台能力搬到服务器宿主，而不是在网页端另做一套。`siduo-serve` 从「单 `--backend` + 每 WS 一个 goose-acp」升级为「后端注册表 + 每后端独立 ACP 运行时」。
+- **共享逻辑**：优先把 `backend.rs`/`backend_profile.rs`（`BackendProfile`、`backends.json` 读写、内置/外部类型、预设解析、`backend_discover` 只读探测）与运行时管理从桌面 crate 抽到共享模块/crate（暂名 `siduo-backends`），桌面 `#[tauri::command]` 薄壳与服务器 HTTP 路由都调它；无法抽取的部分（依赖 Tauri AppHandle/State 的 `backend_select` 事件广播等）在桥层做等价实现。需要确认与 `apps/desktop` 的现有测试不回归（NFR-002）。
+- **服务器接口**：新增 `GET/POST /api/backends`（list/save/delete/set-default/select/test/discover/presets；选择与设为默认分开，语义对齐 `backend_select` 与 `backend_set_default`）；凭据接口只接受写入/清除/`present` 查询，响应与日志不回显值；全部写操作要求有效客户端 token，Host/Origin 栅栏继续生效。`/acp` 增加后端选择（如 `?backend=<id>` 或由 `/config.json` 下发活动后端），每个 WS 连接对应所选后端的独立子进程/连接；并发上限沿用 `--max-connections`。`/config.json` 增加 `capabilities.backends` 与 `backends` 视图（`profiles`/`activeId`/`defaultId`，不包含密钥），M2 前 `backends:false`。桌面端的 `backend://changed` 等事件推送归 M6 的事件流，M2 先以客户端轮询/命令返回快照工作。
+- **前端**：`ui/src/backendAdmin.ts` 与 `ui/src/app/useBackendList.ts` 改为按宿主选择传输（Tauri `invoke` / 浏览器 HTTP + Bearer）；`ListBackends`、`selectBackend`、`setDefaultBackend`、`saveBackend`、`deleteBackend`、`testBackend`、凭据写接口逐个接入；`capabilities.backends` 控制输入框「后端」选择器、设置 →「后端」分区以及新建会话的后端选择；`SettingsDialog` 的服务器宿主分区过滤放开「后端」。
+- **数据与安全**：`backends.json` 落在服务器 `--data-dir`（与桌面数据目录分离，FR-014）；环境变量/token 存服务器数据目录下的受限文件或环境变量，文件权限 0600，日志脱敏复用 `LogSink`；不支持 Linux keyring 依赖（keyutils 重启清空）。SSH/远程工作区与终端托管后端可先保持隐藏（能力 false），stdio 与 WebSocket 外部 ACP 优先。
+- **测试**：服务端后端注册表单测/集成测试（保存、删除、设默认、切换、present-only、鉴权 401、两后端并行假 ACP 各自回复）；前端 `backendAdmin` 传输层单测、`BackendSettings`/输入框选择器在浏览器 mock host 下的交互测试；`capabilities.backends=false` 回归。
+
+### 5.3 M3 第一切片：网页端新建与切换工作区（FR-021，2026-12-29 已实现）
+
+- **服务端配置 `config.rs`**：`Config` 新增 `workspaces_root`；参数 `--workspaces-root`（环境变量 `SIDUO_WORKSPACES_ROOT`），缺省取规范化的 `--workspace` 的上级目录。启动校验：根目录必须存在且是目录并规范化；`--workspace` 必须位于根目录内，否则启动失败。
+- **路径校验 `apps/server/src/workspaces.rs`（新增）**：`resolve_candidate(root, raw)` 要求非空、绝对路径、不含 `..` 组件、字面前缀位于根目录内；从最深的已存在祖先向上 `canonicalize` 并再次校验位于根内（防符号链接逃逸），再拼回缺失部分。`create_workspace` 做 `create_dir_all` + 规范化 + 复核仍在根内且为目录；`activate_workspace` 只接受已存在且可读的目录。三个单元测试覆盖嵌套创建、越界/相对/`..` 拒绝、Unix 符号链接逃逸、仅激活已存在目录。
+- **服务端状态与路由 `http.rs` / `main.rs`**：`ServerState.workspace` 改为 `Mutex<PathBuf>`，新增 `workspace_root: PathBuf`；`current_workspace()` 读取当前值。`GET /config.json`（鉴权）的 `workspace` 取当前值，`server` 增加 `workspacesRoot`。新增 `POST /api/workspace`（创建并激活）与 `POST /api/workspace/active`（切换已有目录）：与 `/api/settings` 相同先按 `Content-Length`（≤ 64 KB）读体再鉴权（避免 401 连接 RST），无效 token → 401 `{"error":"unauthorized"}`；JSON 缺 `path` 字符串或校验失败 → 400 `{"error":...}`；成功设置内存工作区并记 info 日志，返回 `{"path","workspace"}`。`/acp` 新建后端子进程时以当前工作区为 cwd。`runtime_config.rs` 的 `capabilities` 增加 `"workspaceCreate": true`（`workspaceFiles`/`fileSearch` 仍 false）。
+- **前端**：`platform/policy.ts` 的 `PlatformCapabilities` 与 `capabilitiesFor(desktop)` 增加 `workspaceCreate`（桌面默认 true）；`runtimeConfig.ts` 的 `CAPABILITY_KEYS` 同步。`workspace.ts` 新增 `createWorkspace(path)`（桌面 `invoke("create_workspace")`，浏览器 `POST /api/workspace` 带 Bearer token）；`setActiveWorkspace` 在浏览器改为 `POST /api/workspace/active`（桌面仍 `invoke("workspace_set_active")`，错误只记日志）。`App.tsx` 的 `submitNewProject` 改用 `createWorkspace`，`canCreateProject={platform.workspaceFiles || platform.workspaceCreate}` 使网页端显示「新建工作区」按钮；`NewProjectDialog` 在非桌面宿主用 Linux 风格占位路径（原生目录选择按钮仍随 `workspaceFiles=false` 禁用）。新增文案「服务器返回了无法识别的工作区路径」进 `i18n.ts` 英文表；`ServerSettings` 能力清单增加「新建工作区」。
+- **验证**：`apps/server/tests/server.rs` 新增 `workspace_routes_are_authenticated_and_confined_to_the_root`（401 且不创建、200 创建嵌套目录并更新 `/config.json.workspace`、切换已有目录、缺失目录 400、根外/相对/`..`/非法 JSON 400）；`ui/src/workspace.remote.test.ts` 覆盖浏览器创建/切换/错误回显/无连接信息。测试、lint、格式与构建结果记入 `docs/evaluation/linux-probe-2026-12-29.md`。
+- **残留风险/后续**：工作区根目录限制与桌面端「任意路径」不同，已在文档与规格注明；`/config.json.workspace` 只反映服务端最近一次创建/切换，刷新页面后浏览器本地的当前工作区仍来自本地存储（与桌面一致）；文件树/文件读写/搜索与 Git 仍为 M3 后续任务，`workspaceFiles`/`fileSearch` 保持 false。
+
+### 5.4 M2 第一切片：多后端（stdio）已实现（2026-12-29，FR-019–FR-020 第一切片）
+
+- **服务端 `backends.rs`（新增）**：与桌面端同形 `BackendTransport`/`BackendProfile`/`BackendsFile`（`version:1`、`activeId`、`profiles[]`；transport 的 `kind` 支持 bundled/stdio/webSocket/terminal/ssh 解析，但保存/选择只接受 stdio 与 bundled，其余返回明确错误）。`BackendStore::load(data_dir, bundled_path, log)` 读取 `backends.json`（非法回退仅内置）与 `backend-secrets.json`（键 `env`/`token`），把其中所有值注册到 `LogSink` 脱敏表；凭据文件 Unix 下权限 0600。API 方法：`list_view`（合成 `builtin:true` 的 bundled 条目、活动后端排前）、`save`（校验 id/名称/命令/参数/envNames，自动计算 SHA-1 指纹写入 `trustedHash` 并使列表 `trusted:true`；不校验外部命令存在性）、`delete`（内置拒绝；删除活动后端回退 bundled；清凭据）、`select`/`set_default`（两者在服务器均写 `activeId`，无预热运行时）、`test`（仅静态检查，返回 `ok/problems/resolved/hash/confirmed`，`live:null` 并注明「服务器模式当前仅执行静态检查」）、`set_env/clear_env/env_present`（仅 stdio 且变量名必须在 `envNames` 声明中）、`set_token/clear_token/token_present`（为未来 WebSocket 后端预留）、`status_view`、`launch(requested, workspace)`（bundled 继承服务器环境与 `--backend`；stdio 以 `env_clear` + 基础白名单（PATH/HOME/LANG/TMP 等）+ 声明的环境变量值启动，cwd 为空则工作区、相对路径按工作区解析、不存在报错）。
+- **桥接 `bridge.rs`**：`run_acp_session_with(stream, &BackendLaunch, log)` 按启动规格构造 `Command`（args/cwd/env_clear/envs），其余 WS↔stdio 转发与清理逻辑不变；日志只记后端 id，不记环境值。
+- **HTTP 路由 `http.rs`**：`GET /api/backends`；`POST /api/backends/{save,delete,select,set-default,test,env/set,env/clear,env/present,token/set,token/clear,token/present,discover,presets/probe,presets/resolve}`、`GET /api/backends/status`。全部要求客户端 Bearer token（401），先按 `Content-Length`（≤64KB）读体再鉴权；`discover` 返回 `[]`、`presets/probe` 返回 `[]`、`presets/resolve` 返回 400「暂不支持预设解析」；响应不包含任何凭据值。`GET /config.json` 鉴权后追加 `backends` 视图；`capabilities` 增补 `backends:true`。`/acp` 在鉴权后、升级前解析 `?backend=<id>`（缺省活动后端）为 `BackendLaunch`，未知/不支持类型返回 400 文本；每个 WS 独立子进程，互不共享。
+- **前端**：新增 `ui/src/serverClient.ts`（从 `storedBootstrap()` 推导 HTTP origin 与 Bearer，统一 JSON 请求与错误回显）。`backendAdmin.ts` 的后端管理函数改为按 `isTauri()` 分派：桌面走原 `invoke`，浏览器走 `/api/backends*`（取消测试在浏览器为空操作；MCP/审计函数仍仅桌面）。`useBackendList.ts`：浏览器需 `capabilities.backends` 且会话 `status === "ready"`（bootstrap token 已落 sessionStorage）后才拉取；`platform/policy.ts`+`runtimeConfig.ts` 增加 `backends` 能力键，`ServerSettings` 能力清单显示「多后端」。`SettingsDialog` 服务器宿主放行「服务器」「后端」两个分区；`App.tsx` 命令面板同步；输入框「后端」选择器在 `multiBackendEnabled && backendList` 时显示（由既有 Composer 渲染 `<select aria-label="后端">`），选择后浏览器调用 `selectBackend` 成功后 `location.reload()` 重新连接；`BackendSettings.tsx` 改用 `testBackend/saveBackend`，在浏览器对选择/设默认/删除后重载，终端托管激活给出不支持提示；网页端暂隐藏协作模板、并行扇出与跨后端 handoff，避免调用仅桌面可用的池化路径；凭据说明文案改为按宿主中性的「本机凭据存储」。
+- **测试**：`backends.rs` 4 个单元测试；`tests/server.rs` 新增 `backend_registry_routes_are_authenticated_and_keep_secrets_write_only`（401、保存/测试/凭据 present-only 与不回显、select/set-default/delete、重启后重载）与 unix WS 测试 `routes_each_websocket_to_the_requested_backend_concurrently`（active 与 `?backend=ext-a` 同时连接、回复分别带 `tag:ws-multi`/`tag:ext-a`、未知 backend 400）；前端新增 `backendAdmin.remote.test.ts`（4 用例）。
+- **已知限制/后续（T023 保持未完成）**：预设解析、发现向导、实时连接测试（live）未实现；WebSocket/SSH/终端托管后端仅解析 schema，保存/选择被拒绝；服务器端 `select` 与 `set-default` 都写 `activeId`，无独立默认后端；网页端多后端并行扇出/协作模板/跨后端 handoff 未放开；切换后端采用整页重载（会回到初始工作区并清空当前会话视图）；外部后端不继承内置 goose 的工作区信任/命令策略/脱敏补丁（`siduo-serve` 已继承服务器环境变量用于 bundled）。
+
+### 6. 部署形态（NFR-005、AC-016）
+
+- 目标：Ubuntu 22.04/24.04 x86_64 + 宝塔面板。步骤：
+  1. 构建机/服务器 `cargo build --release --manifest-path apps/server/Cargo.toml`；
+  2. 部署 `siduo-serve`、`ui/dist/`、`goose-acp`（从上游 release 取，校验 sha256，记录进第三方声明）；
+  3. 服务器本机配置 provider 环境变量（如 `GOOSE_PROVIDER`/`GOOSE_MODEL`/API Key）并只对运行用户可读；
+  4. 宝塔「进程守护管理器」或 systemd 存活力守护 `siduo-serve --workspace <repo> --dist <ui/dist>`（只绑 127.0.0.1）；
+  5. 宝塔站点反向代理到 `127.0.0.1:<port>`，开启 HTTPS 与 WebSocket 升级头，配置 `--trusted-host <域名>` / `--public-url https://<域名>/`；
+  6. 浏览器打开 `https://<域名>/#acp=wss://<域名>/acp&token=<启动token>&cwd=<workspace>`（示例；token 从启动日志/stdout 取）。
+- 文档：`docs/runbook.md` 或新 `docs/server-mode.md`（实施时补），含宝塔反代 WebSocket 配置样例。
+
+### 7. 未选方案
+
+- 在 Tauri 桌面壳里加 web 模式：需要 GTK/WebKit + 显示栈，服务器无头不可行，且 `pairing.rs`/`local_control.rs` 深度耦合 `AppHandle`/State。
+- 复用 `pairing.rs` 原样：依赖 Tauri `asset_resolver()`、`DraftsState`；拆出来的成本高于新写一个只做对话的最小壳。
+- 新增 Node/Deno 壳（spike 用过 Node + `ws`）：引入新运行时，服务器依赖变多；spike 仅作协议验证，产品态改为 Rust 单二进制。
+- 直接上 `goose serve`（HTTP/WS）：当前 spike 用的是 `goose-acp` stdio（与 ACP NDJSON 一致），已验证；`goose serve` 作为后续可选传输。
+
+## 宪法检查
+
+- [x] I. 规格先行：用户可见行为（UTF-8 服务器模式）已写入 `PRODUCT.md`；未改实现前本文档为行为基线。
+- [x] II. 验证门禁：单元/集成/手工验证与 Windows 回归在「测试」一节列出，实施时接 presubmit（server crate 独立 job）。
+- [x] III. 安全边界：默认回环、token 鉴权（常量时间）、Host/Origin 栅栏、密钥不进日志/配置响应、不放大既有权限面。
+- [x] IV. 补丁与依赖：不改 `patches/goose/`；不新增补丁；依赖仅用已在 lock 内的 crate；新增独立 crate 与只做对话范围的原因记入复杂度跟踪。
+- [x] V. 许可证与来源：不复制 AGPL/GPL/商业代码；`goose-acp` 来源（aaif-goose/goose v1.64.0）与许可证在第三方声明记录。
+- [x] VI. 界面与文案：网页端沿用现有 `t()`；服务端 CLI/HTTP 错误文案不经前端 i18n（见复杂度跟踪）。
+- [x] VII. 简单优先与可回滚：独立 crate、独立进程、不接桌面安装包；回滚=不部署/删除新包；无数据迁移。
+
+## 风险
+
+- **安全**：启动 URL 带 token，浏览器历史/截图可能泄露；`history.replaceState` 清 hash（bootstrap.ts 已验证）减小暴露；日志必须脱敏；反代必须 HTTPS 且不要暴露源端口；`/pair`、`/acp` 需限速与内存表上限，防止 token 暴力与内存增长。
+- **供应链**：`goose-acp` 是上游预编译二进制（v1.64.0），需校验 sha256 并在第三方声明记录来源/许可；版本回退/升级需回归 ACP 协议兼容。
+- **保护缺口**：外部 `goose-acp` 不继承工作区信任/命令策略/工具脱敏（`docs/product-strategy.md` 已标注）；网页端首版没有 `BackendProtectionNotice` 等价提示，需在页面/文档告知单管理员自担风险（执行权限等同运行用户）。
+- **前端缺口**：M1 只补齐「服务器」设置分区；其它设置分区在服务器宿主仍隐藏。浏览器模式下其它 UI 仍可能调用不存在的宿主能力，按 policy/capabilities 保持禁用；每个里程碑都要验证对应入口与「新建会话/发消息/权限请求」最小路径不回归。`usePlatformCapabilities()` 是非响应式 getter，能力在 bootstrap 应用配置后、后续渲染时读取；新增能力门控需注意首帧渲染时序。
+- **进程管理**：每 WS 连接一个 goose-acp，异常断开/服务器崩溃可能遗留子进程；需连接上限、kill/wait 与启动时孤儿清理（记录 PID 文件或按父进程死亡检测）。
+- **并发**：首版单管理员单会话为主，不做会话订阅/共享；多连接共享同一会话的行为未定义。
+- **测试环境**：真实 provider 的端到端验收需要 API Key（不入库）；Linux 上 SFTP/终端等仍为 stub，不影响本规格。
+- **兼容**：不改桌面端代码；但后续若共享模块被修改，必须保持 Windows `cargo test` 全绿。
+
+## 测试
+
+- 单元测试（`apps/server` 内）：
+  - token 生成长度与字符集、常量时间比较；错误 token 拒绝（FR-007、NFR-001）。
+  - Origin/Host 校验：匹配/跨源/受信任列表；`--host` 通配拒绝（FR-002、FR-008、NFR-001）。
+  - 静态路径穿越拒绝、MIME、SPA 回退、`dist/index.html` 缺失报错（FR-003、FR-012）。
+  - `/config.json` 默认/合法/非法回退与 `workspace` 可见性（FR-007、FR-009）。
+  - WS 帧编解码（RFC6455 握手 accept key、文本帧、掩码、ping/pong、close）与 NDJSON 行切分/超限（FR-004）。
+  - 信号处理与子进程清理（unix；fake backend 脚本）。（FR-011）
+- 集成测试：测试内起 `siduo-serve`（`--port 0`）+ 假 ACP 后端（回显 JSON 的 shell/脚本，或 Rust 测试二进制）：
+  - 走 `/pair` → `/config.json` → `/acp` → 发 `initialize` 收回应答 → 关连接后子进程退出（FR-003、FR-004、AC-004）。
+  - `/pair`、`/config.json`、`/acp` 的未鉴权错误码（AC-003、AC-013）。
+  - 端口占用/坏 backend/坏 workspace/坏 dist 的启动失败（AC-011）。
+  - M1：`/config.json` 的 `capabilities` 与鉴权后才出现的 `server`；`POST /api/settings` 无 token/坏 token → 401、非法补丁 → 400、合法补丁 → 200 且内存/落盘更新；重启进程后配置仍在，并能把 `readOnly` 关回 false（`tests/server.rs` 新增 2 个集成测试）。
+- 前端单测：`runtimeConfig.test.ts`（能力清单与 server 字段解析、类型非法拒绝、`applyRuntimeConfig` 写入平台覆盖）、`platform/policy.test.ts`（`settings` 默认值）、`ServerSettings.test.tsx`（读取、保存成功、保存失败、无连接信息）、`SettingsDialog.server.test.tsx`（服务器宿主只显示服务器分区）；`i18n.test.ts` 校验新增英文条目。
+- 回归：Windows `cargo check --all-targets`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（基线 1145 passed / 0 failed / 10 ignored，实施后不得下降）；`cargo deny check`。
+- 手工/环境验证（需真实环境，不能进 CI）：
+  - 真实 provider 下的对话与流式回复（AC-006、SC-001）——API Key 仅本地环境变量。
+  - Ubuntu 22.04/24.04 + 宝塔面板反代 + HTTPS + WebSocket（AC-016）。
+  - 重启后 `session/list`/`session/load`（AC-017）。
+  - 内存 RSS、启动耗时测量（AC-015）。
+- 已验证的 spike 证据：`docs/evaluation/linux-probe-2026-12-29.md`（Linux `cargo check`、goose-acp 协议、Node 壳端到端）。
+
+## 回滚
+
+- 服务端部分：`apps/server` 是独立 crate，不进桌面安装包；回滚 = 不部署新二进制或删除 `apps/server/`、`docs/specs/server-web-mode/`。
+- M1 前端部分（`platform/policy.ts`、`runtimeConfig.ts`、`bootstrap.ts`、`App.tsx`、`SettingsDialog.tsx`、`ServerSettings.tsx`、`i18n.ts`）：新增字段/分区均向后兼容，回退时还原上述 `ui/src` 改动并重新 `npm --prefix ui run build` 即可恢复 M1 前界面；`<data-dir>/config.json` 仍可被旧版读取（旧版忽略未知字段）。
+- 不摘 `compile_error!`、不修改桌面端 `Cargo.toml` 依赖面（`keyring`/`libc` 的前置改动已单独提交并经双端验证，不属于本规格的回滚面）。
+- 失败时的用户可见行为：`siduo-serve` 启动失败即非零退出并打印原因，不影响桌面端；网站侧只是不可用。
+
+## 复杂度跟踪
+
+| 违反项 | 为什么需要 | 更简单方案为何不够 |
+| --- | --- | --- |
+| 新增独立二进制 crate `apps/server`，并在其中实现第二份 HTTP/WS 服务端代码 | 服务器不能依赖 Tauri/WebKit/GTK 显示栈；桌面 crate 是 GUI 宿主且存在 `compile_error!` 闸门 | 在 Tauri 壳里加 web 模式需要显示栈与 WebKit/GTK；把 `pairing.rs`/`local_control.rs` 从 `AppHandle`/State 解耦的改造量更大且风险更高 |
+| 首版只做对话 MVP，不拆完整 `siduo-core`、不接 204 个 Tauri 命令 | 先用最小纵切验证无头网页对话链路 | 一次拆 80+ 模块/204 命令需要数周，且会延迟可验证的 MVP |
+| M1 在 `ui/src` 增加 `ServerSettings.tsx` 与 `capabilities` 覆盖路径，而不是新建独立网页版 UI | 网页端与桌面端必须共用同一份界面与组件，避免两套 UI 漂移 | 另写一套网页专用设置页会产生第二份界面与 i18n；共享 UI 下按能力声明与分区过滤更小 |
+| M2 需要抽取/共享桌面端后端注册表与运行时管理逻辑，并改造 `/acp` 为按后端路由 | 桌面端已是多后端总控台，网页端要对等就必须有后端列表/切换/并发；复制一份注册表必然与桌面端漂移 | 只暴露一个 `--backend` 无法达到功能对等；把整个桌面 crate 变成库依赖 Tauri 又会让服务器重新引入 GUI 依赖 |
+| M2 第一切片在 `siduo-serve` 内重写最小后端注册表（而非先抽共享 crate），并以 `backend-secrets.json`（0600）代替系统凭据库 | 先把认证、持久化、stdio 路由与网页端入口跑通；桌面/服务器凭据存储机制不同 | 直接抽桌面 `backend.rs` 会连带 Tauri 状态、keyring、SSH/terminal 等大量依赖；共享 crate 留待后续切片在接口稳定后抽取 |
+| 服务端 provider/API Key 只从环境变量/后端配置文件读，不做网页端密钥管理 | Linux keyring 仅 keyutils（重启清空），网页端配密钥涉及持久凭据存储安全决策 | 做网页端 key 管理需引入服务器侧持久凭据方案与相应安全规格，超出首版范围 |
+| 服务端 CLI/HTTP 错误文案不走前端 `t()` | 服务端没有前端 i18n 上下文 | 为少量服务端错误建 i18n 层不划算；网页端文案仍走既有 `t()` |

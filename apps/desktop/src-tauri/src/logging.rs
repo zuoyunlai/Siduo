@@ -126,7 +126,28 @@ fn local_date() -> String {
         unsafe { GetLocalTime(&mut time) };
         format!("{:04}-{:02}-{:02}", time.wYear, time.wMonth, time.wDay)
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        // Local wall clock from the C library, matching Windows' GetLocalTime.
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as libc::time_t)
+            .unwrap_or(0);
+        let mut local: libc::tm = unsafe { std::mem::zeroed() };
+        // SAFETY: `now` and `local` are valid for the call; localtime_r is thread-safe.
+        let result = unsafe { libc::localtime_r(&now, &mut local) };
+        if result.is_null() {
+            "1970-01-01".to_string()
+        } else {
+            format!(
+                "{:04}-{:02}-{:02}",
+                local.tm_year + 1900,
+                local.tm_mon + 1,
+                local.tm_mday
+            )
+        }
+    }
+    #[cfg(not(any(windows, unix)))]
     {
         "1970-01-01".to_string()
     }

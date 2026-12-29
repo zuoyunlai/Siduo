@@ -1,0 +1,23 @@
+[package]
+name = "siduo-serve"
+version = "0.6.1"
+edition = "2021"
+license = "MIT"
+description = "Siduo headless web server (browser chat MVP)"
+
+[[bin]]
+name = "siduo-serve"
+path = "src/main.rs"
+
+# Standalone package: do not attach to any parent workspace.
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.11"
+base64 = "0.23"
+rand = "0.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

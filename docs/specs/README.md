@@ -97,6 +97,7 @@
 | `acp-session-resume/` | 已实现 | 仅声明 `sessionCapabilities.resume` 的外部后端用 `session/resume` 恢复会话（无回放，保留本地视图）；支持 `load` 的后端仍走 `session/load` |
 | `session-title-language/` | 已实现 | 自动生成的会话标题跟随用户消息语言，技术标识符保持原样 |
 | `brand-rename/` | 已实现 | 品牌更名司舵（Siduo）：全量标识更名、舵轮图标与仓库改名 |
+| `server-web-mode/` | 草稿 | Ubuntu 无头服务器模式与网页面板（浏览器对话 MVP；宝塔反代 + HTTPS） |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

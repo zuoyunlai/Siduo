@@ -121,6 +121,7 @@ import {
   BUNDLED_BACKEND_ID,
   archivedWorkspaceKeys,
   canonicalWorkspaceKey,
+  createWorkspace,
   loadArchivedWorkspaces,
   normalizeWorkspacePath,
   saveArchivedWorkspaces,
@@ -332,6 +333,11 @@ export default function App() {
           try {
             const list = await selectBackend(next);
             setBackendList(list);
+            if (!isTauri()) {
+              // The server routes new WS connections to the newly selected
+              // backend; a page reload reconnects cleanly to it.
+              window.location.reload();
+            }
           } catch (error) {
             logError("backend-switch", error);
           }
@@ -341,7 +347,7 @@ export default function App() {
   }, [multiBackendEnabled, backendList, t, status]);
 
   const composerCollaboration = useMemo(() => {
-    if (!multiBackendEnabled || !backendList) return undefined;
+    if (!multiBackendEnabled || !backendList || !isTauri()) return undefined;
     const usable = backendList.profiles.filter(
       (profile) =>
         isAcpBackendProfile(profile) &&
@@ -353,6 +359,7 @@ export default function App() {
   }, [multiBackendEnabled, backendList]);
 
   const handoffTargets = useMemo(() => {
+    if (!isTauri()) return [];
     const options = (backendList?.profiles ?? [])
       .filter(
         (profile) => isAcpBackendProfile(profile) && isTrustedBackend(profile),
@@ -365,7 +372,7 @@ export default function App() {
   }, [backendList, t]);
 
   const composerFanout = useMemo(() => {
-    if (!multiBackendEnabled || !backendList) return undefined;
+    if (!multiBackendEnabled || !backendList || !isTauri()) return undefined;
     return {
       backends: backendList.profiles
         .filter(isAcpBackendProfile)
@@ -1202,7 +1209,7 @@ useHostScheduleListener();
 
   async function submitNewProject(name: string, path: string) {
     if (!(await confirmDiscardFile())) return;
-    const canonical = await invoke<string>("create_workspace", { path });
+    const canonical = await createWorkspace(path);
     const existing = projectForPath(projects, canonical);
     const project = existing
       ? { ...existing, name }
@@ -1629,9 +1636,9 @@ useHostScheduleListener();
         runningIds={running}
         attentionBySession={attentionBySession}
         backendId={activeBackendId}
-        canCreateProject={platform.workspaceFiles}
+        canCreateProject={platform.workspaceFiles || platform.workspaceCreate}
       />
-      {isTauri() ? (
+      {platform.desktop || platform.settings ? (
         <div className="border-t border-border p-2">
           <button
             type="button"
@@ -2123,7 +2130,11 @@ useHostScheduleListener();
 
   const paletteCommands: Command[] = [
     ...appPaletteRows,
-    ...SETTINGS_SECTIONS.map((section) => ({
+    ...SETTINGS_SECTIONS.filter((section) =>
+      platform.desktop
+        ? section.id !== "server"
+        : section.id === "server" || section.id === "backends",
+    ).map((section) => ({
       id: `settings.${section.id}`,
       title: t("设置：{label}", { label: t(section.label) }),
       keywords: ["settings", section.id],

@@ -1,0 +1,729 @@
+use crate::auth::Auth;
+use crate::backends::BackendStore;
+use crate::bridge;
+use crate::config::HostFence;
+use crate::logging::LogSink;
+use crate::runtime_config::RuntimeConfig;
+use crate::static_files::StaticFiles;
+use crate::workspaces;
+use crate::ws;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+const MAX_HEAD: usize = 16 * 1024;
+const MAX_PAIR_BODY: usize = 64 * 1024;
+const MAX_SETTINGS_BODY: usize = 64 * 1024;
+const MAX_WS_REGISTRY: usize = 128;
+
+pub struct ServerState {
+    pub auth: Auth,
+    pub fence: HostFence,
+    pub runtime: Mutex<RuntimeConfig>,
+    pub log: Arc<LogSink>,
+    pub static_files: StaticFiles,
+    pub backend: PathBuf,
+    pub backends: Arc<BackendStore>,
+    pub workspace: Mutex<PathBuf>,
+    pub workspace_root: PathBuf,
+    pub data_dir: PathBuf,
+    pub ws_active: AtomicUsize,
+    pub max_ws: usize,
+    pub ws_registry: Mutex<Vec<TcpStream>>,
+}
+
+impl ServerState {
+    pub fn shutdown_websockets(&self) {
+        if let Ok(list) = self.ws_registry.lock() {
+            for stream in list.iter() {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+        }
+    }
+}
+
+struct Request {
+    method: String,
+    target: String,
+    headers: Vec<(String, String)>,
+}
+
+impl Request {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.headers
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn path(&self) -> &str {
+        self.target.split('?').next().unwrap_or("/")
+    }
+
+    fn query_param(&self, name: &str) -> Option<String> {
+        let (_, query) = self.target.split_once('?')?;
+        for pair in query.split('&') {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            if key == name {
+                return crate::static_files::percent_decode(value);
+            }
+        }
+        None
+    }
+
+    fn bearer(&self) -> Option<&str> {
+        let value = self.header("authorization")?;
+        let (scheme, token) = value.split_once(' ')?;
+        if scheme.eq_ignore_ascii_case("bearer") {
+            let token = token.trim();
+            if !token.is_empty() {
+                return Some(token);
+            }
+        }
+        None
+    }
+
+    fn wants_websocket(&self) -> bool {
+        let upgrade = self
+            .header("upgrade")
+            .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
+        let connection = self.header("connection").is_some_and(|value| {
+            value
+                .split(',')
+                .any(|part| part.trim().eq_ignore_ascii_case("upgrade"))
+        });
+        upgrade && connection
+    }
+}
+
+struct HttpError {
+    status: u16,
+    message: String,
+}
+
+impl HttpError {
+    fn new(status: u16, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+}
+
+fn read_head(stream: &mut TcpStream) -> Result<Request, HttpError> {
+    let mut buffer: Vec<u8> = Vec::with_capacity(512);
+    let mut byte = [0u8; 1];
+    loop {
+        match stream.read(&mut byte) {
+            Ok(0) => return Err(HttpError::new(400, "连接提前关闭")),
+            Ok(_) => {
+                buffer.push(byte[0]);
+                if buffer.len() > MAX_HEAD {
+                    return Err(HttpError::new(431, "请求头过大"));
+                }
+                if buffer.ends_with(b"\r\n\r\n") {
+                    break;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(HttpError::new(400, format!("读取请求失败：{error}"))),
+        }
+    }
+    let text = String::from_utf8(buffer).map_err(|_| HttpError::new(400, "请求头不是 UTF-8"))?;
+    let mut lines = text.split("\r\n");
+    let request_line = lines
+        .next()
+        .ok_or_else(|| HttpError::new(400, "缺少请求行"))?;
+    let mut parts = request_line.split_whitespace();
+    let method = parts
+        .next()
+        .ok_or_else(|| HttpError::new(400, "缺少方法"))?
+        .to_ascii_uppercase();
+    let target = parts
+        .next()
+        .ok_or_else(|| HttpError::new(400, "缺少路径"))?
+        .to_string();
+    let mut headers = Vec::new();
+    for line in lines {
+        if line.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            headers.push((name.trim().to_ascii_lowercase(), value.trim().to_string()));
+        }
+    }
+    Ok(Request {
+        method,
+        target,
+        headers,
+    })
+}
+
+fn reason(status: u16) -> &'static str {
+    match status {
+        101 => "Switching Protocols",
+        200 => "OK",
+        400 => "Bad Request",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        413 => "Payload Too Large",
+        426 => "Upgrade Required",
+        431 => "Request Header Fields Too Large",
+        401 => "Unauthorized",
+        500 => "Internal Server Error",
+        503 => "Service Unavailable",
+        _ => "OK",
+    }
+}
+
+fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8], head_only: bool) {
+    let head = format!(
+        "HTTP/1.1 {status} {}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        reason(status),
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    if !head_only {
+        let _ = stream.write_all(body);
+    }
+    let _ = stream.flush();
+}
+
+fn respond_json(stream: &mut TcpStream, status: u16, value: &Value) {
+    let body = value.to_string();
+    respond(
+        stream,
+        status,
+        "application/json; charset=utf-8",
+        body.as_bytes(),
+        false,
+    );
+}
+
+fn respond_text(stream: &mut TcpStream, status: u16, text: &str) {
+    respond(
+        stream,
+        status,
+        "text/plain; charset=utf-8",
+        text.as_bytes(),
+        false,
+    );
+}
+
+pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std::io::Result<()> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(15)));
+    let request = match read_head(&mut stream) {
+        Ok(request) => request,
+        Err(error) => {
+            respond_text(&mut stream, error.status, &error.message);
+            return Ok(());
+        }
+    };
+    // Host/Origin fence on every request (FR-008).
+    if !state.fence.host_allowed(request.header("host")) {
+        respond_text(&mut stream, 403, "Host 不受信任");
+        return Ok(());
+    }
+    if !state.fence.origin_allowed(request.header("origin")) {
+        respond_text(&mut stream, 403, "Origin 不受信任");
+        return Ok(());
+    }
+    let path = request.path().to_string();
+    match (request.method.as_str(), path.as_str()) {
+        ("POST", "/pair") => handle_pair(&mut stream, &request, &state),
+        ("POST", "/api/settings") => handle_settings(&mut stream, &request, &state),
+        ("POST", "/api/workspace") => handle_workspace(&mut stream, &request, &state, true),
+        ("POST", "/api/workspace/active") => handle_workspace(&mut stream, &request, &state, false),
+        ("GET", "/api/backends") => handle_backends(&mut stream, &request, &state, path.as_str()),
+        ("POST", p) if p.starts_with("/api/backends/") => {
+            handle_backends(&mut stream, &request, &state, p)
+        }
+        ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
+        ("GET", "/acp") => {
+            handle_acp(stream, request, &state);
+            return Ok(());
+        }
+        ("GET", _) => handle_static(&mut stream, &request, &state, false),
+        ("HEAD", _) => handle_static(&mut stream, &request, &state, true),
+        _ => respond_text(&mut stream, 405, "Method Not Allowed"),
+    }
+    Ok(())
+}
+
+fn handle_pair(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>) {
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_PAIR_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    let parsed: Value = match serde_json::from_slice(&body) {
+        Ok(value) => value,
+        Err(_) => {
+            respond_json(stream, 400, &json!({"error": "bad request"}));
+            return;
+        }
+    };
+    let token = parsed.get("token").and_then(Value::as_str).unwrap_or("");
+    if !state.auth.launch_matches(token) {
+        state.log.warn("pair", "rejected an unknown launch token");
+        respond_json(stream, 403, &json!({"error": "forbidden"}));
+        return;
+    }
+    match state.auth.issue_client_token(&state.log) {
+        Ok(client) => {
+            state.log.info("pair", "issued a client token");
+            respond_json(stream, 200, &json!({"token": client}));
+        }
+        Err(error) => {
+            state
+                .log
+                .warn("pair", &format!("client token refused: {error}"));
+            respond_json(stream, 503, &json!({"error": "too many clients"}));
+        }
+    }
+}
+
+fn handle_config(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let workspace = if valid {
+        Some(current_workspace(state).to_string_lossy().to_string())
+    } else {
+        None
+    };
+    let runtime = match state.runtime.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let mut value = runtime.to_json(workspace.as_deref());
+    if valid {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("server".to_string(), server_info(state));
+            object.insert("backends".to_string(), state.backends.list_view());
+        }
+    }
+    respond_json(stream, 200, &value);
+}
+
+fn server_info(state: &ServerState) -> Value {
+    let mut info = serde_json::Map::new();
+    info.insert(
+        "workspacesRoot".to_string(),
+        Value::String(state.workspace_root.to_string_lossy().to_string()),
+    );
+    if let Some(name) = state.backend.file_name().and_then(|name| name.to_str()) {
+        info.insert("backend".to_string(), Value::String(name.to_string()));
+    }
+    for (key, env_name) in [("provider", "GOOSE_PROVIDER"), ("model", "GOOSE_MODEL")] {
+        if let Ok(value) = std::env::var(env_name) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                info.insert(key.to_string(), Value::String(trimmed.to_string()));
+            }
+        }
+    }
+    Value::Object(info)
+}
+
+fn current_workspace(state: &ServerState) -> PathBuf {
+    match state.workspace.lock() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+fn handle_settings(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "settings",
+            "rejected settings update without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = match String::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            respond_json(stream, 400, &json!({"error": "请求体不是 UTF-8"}));
+            return;
+        }
+    };
+    let workspace = current_workspace(state).to_string_lossy().to_string();
+    let mut runtime = match state.runtime.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    match runtime.update_from_json(&raw, &state.data_dir) {
+        Ok(()) => {
+            let value = runtime.to_json(Some(&workspace));
+            drop(runtime);
+            state.log.info("settings", "updated runtime configuration");
+            respond_json(stream, 200, &value);
+        }
+        Err(error) => {
+            drop(runtime);
+            state
+                .log
+                .warn("settings", &format!("rejected settings update: {error}"));
+            respond_json(stream, 400, &json!({"error": error}));
+        }
+    }
+}
+
+fn handle_workspace(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<ServerState>,
+    create: bool,
+) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "workspace",
+            "rejected workspace change without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = match String::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            respond_json(stream, 400, &json!({"error": "请求体不是 UTF-8"}));
+            return;
+        }
+    };
+    let parsed: Value = match serde_json::from_str(&raw) {
+        Ok(value) => value,
+        Err(_) => {
+            respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+            return;
+        }
+    };
+    let Some(path_raw) = parsed.get("path").and_then(Value::as_str) else {
+        respond_json(stream, 400, &json!({"error": "缺少 path 字段"}));
+        return;
+    };
+    let result = if create {
+        workspaces::create_workspace(&state.workspace_root, path_raw)
+    } else {
+        workspaces::activate_workspace(&state.workspace_root, path_raw)
+    };
+    match result {
+        Ok(path) => {
+            let text = path.to_string_lossy().to_string();
+            match state.workspace.lock() {
+                Ok(mut guard) => *guard = path,
+                Err(poisoned) => *poisoned.into_inner() = path,
+            }
+            state.log.info(
+                "workspace",
+                if create {
+                    "created a new active workspace"
+                } else {
+                    "switched the active workspace"
+                },
+            );
+            respond_json(stream, 200, &json!({"path": text, "workspace": text}));
+        }
+        Err(error) => {
+            state
+                .log
+                .warn("workspace", &format!("rejected workspace change: {error}"));
+            respond_json(stream, 400, &json!({"error": error}));
+        }
+    }
+}
+
+fn handle_static(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<ServerState>,
+    head_only: bool,
+) {
+    let served = state.static_files.get(request.path());
+    respond(
+        stream,
+        served.status,
+        served.content_type,
+        &served.body,
+        head_only,
+    );
+}
+
+fn backend_str<'a>(body: &'a Value, key: &str) -> Result<&'a str, String> {
+    body.get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("缺少 {key} 字段"))
+}
+
+fn dispatch_backends(
+    state: &ServerState,
+    path: &str,
+    body: &Value,
+) -> Result<Value, (u16, String)> {
+    let bad = |error: String| (400u16, error);
+    match path {
+        "/api/backends" => Ok(state.backends.list_view()),
+        "/api/backends/save" => {
+            let profile = body
+                .get("profile")
+                .ok_or_else(|| bad("缺少 profile 字段".to_string()))?;
+            state.backends.save(profile).map_err(bad)
+        }
+        "/api/backends/delete" => {
+            let id = backend_str(body, "id").map_err(bad)?;
+            state.backends.delete(id).map_err(bad)
+        }
+        "/api/backends/select" => {
+            let id = backend_str(body, "id").map_err(bad)?;
+            state.backends.select(id).map_err(bad)
+        }
+        "/api/backends/set-default" => {
+            let id = backend_str(body, "id").map_err(bad)?;
+            state.backends.set_default(id).map_err(bad)
+        }
+        "/api/backends/test" => {
+            let profile = body
+                .get("profile")
+                .ok_or_else(|| bad("缺少 profile 字段".to_string()))?;
+            Ok(state.backends.test(profile))
+        }
+        "/api/backends/env/set" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            let name = backend_str(body, "name").map_err(bad)?;
+            let value = backend_str(body, "value").map_err(bad)?;
+            state
+                .backends
+                .set_env(profile_id, name, value)
+                .map_err(bad)?;
+            Ok(json!({}))
+        }
+        "/api/backends/env/clear" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            let name = backend_str(body, "name").map_err(bad)?;
+            state.backends.clear_env(profile_id, name).map_err(bad)?;
+            Ok(json!({}))
+        }
+        "/api/backends/env/present" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            let name = backend_str(body, "name").map_err(bad)?;
+            Ok(Value::Bool(state.backends.env_present(profile_id, name)))
+        }
+        "/api/backends/token/set" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            let token = backend_str(body, "token").map_err(bad)?;
+            state.backends.set_token(profile_id, token).map_err(bad)?;
+            Ok(json!({}))
+        }
+        "/api/backends/token/clear" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            state.backends.clear_token(profile_id).map_err(bad)?;
+            Ok(json!({}))
+        }
+        "/api/backends/token/present" => {
+            let profile_id = backend_str(body, "profileId").map_err(bad)?;
+            Ok(Value::Bool(state.backends.token_present(profile_id)))
+        }
+        "/api/backends/discover" => Ok(json!([])),
+        "/api/backends/presets/probe" => Ok(json!([])),
+        "/api/backends/presets/resolve" => Err(bad(
+            "服务器模式当前不支持预设解析，请手动填写后端命令".to_string(),
+        )),
+        "/api/backends/status" => Ok(state.backends.status_view()),
+        _ => Err((404, format!("未知后端接口：{path}"))),
+    }
+}
+
+fn handle_backends(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<ServerState>,
+    path: &str,
+) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    let length = request
+        .header("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_SETTINGS_BODY {
+        respond_json(stream, 413, &json!({"error": "request body too large"}));
+        return;
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 && stream.read_exact(&mut body).is_err() {
+        respond_json(stream, 400, &json!({"error": "bad request"}));
+        return;
+    }
+    if !valid {
+        state.log.warn(
+            "backends",
+            "rejected backend request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let raw = match String::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            respond_json(stream, 400, &json!({"error": "请求体不是 UTF-8"}));
+            return;
+        }
+    };
+    let parsed: Value = if raw.trim().is_empty() {
+        json!({})
+    } else {
+        match serde_json::from_str(&raw) {
+            Ok(value) => value,
+            Err(_) => {
+                respond_json(stream, 400, &json!({"error": "请求体不是合法 JSON"}));
+                return;
+            }
+        }
+    };
+    match dispatch_backends(state, path, &parsed) {
+        Ok(value) => respond_json(stream, 200, &value),
+        Err((status, error)) => {
+            state
+                .log
+                .warn("backends", &format!("backend request failed: {error}"));
+            respond_json(stream, status, &json!({"error": error}));
+        }
+    }
+}
+
+fn handle_acp(mut stream: TcpStream, request: Request, state: &Arc<ServerState>) {
+    if !request.wants_websocket() {
+        respond_text(&mut stream, 400, "websocket only");
+        return;
+    }
+    let token = request.query_param("token").unwrap_or_default();
+    if !state.auth.is_client_token(&token) {
+        state
+            .log
+            .warn("acp", "rejected WebSocket with an invalid client token");
+        respond_text(&mut stream, 403, "forbidden");
+        return;
+    }
+    let workspace = current_workspace(state);
+    let launch = match state
+        .backends
+        .launch(request.query_param("backend").as_deref(), &workspace)
+    {
+        Ok(launch) => launch,
+        Err(error) => {
+            state
+                .log
+                .warn("acp", &format!("rejected backend selection: {error}"));
+            respond_text(&mut stream, 400, &error);
+            return;
+        }
+    };
+    let Some(key) = request
+        .header("sec-websocket-key")
+        .map(|value| value.trim().to_string())
+    else {
+        respond_text(&mut stream, 400, "missing Sec-WebSocket-Key");
+        return;
+    };
+    if !ws::is_valid_client_key(&key) {
+        respond_text(&mut stream, 400, "invalid Sec-WebSocket-Key");
+        return;
+    }
+    if request.header("sec-websocket-version") != Some("13") {
+        respond_text(&mut stream, 426, "unsupported WebSocket version");
+        return;
+    }
+
+    // Concurrency slot (released when handle_acp returns).
+    let mut current = state.ws_active.load(Ordering::SeqCst);
+    loop {
+        if current >= state.max_ws {
+            respond_text(&mut stream, 503, "too many WebSocket sessions");
+            return;
+        }
+        match state.ws_active.compare_exchange(
+            current,
+            current + 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(observed) => current = observed,
+        }
+    }
+    struct SlotGuard<'a>(&'a AtomicUsize);
+    impl Drop for SlotGuard<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+    let _guard = SlotGuard(&state.ws_active);
+
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        ws::accept_key(&key)
+    );
+    if stream.write_all(response.as_bytes()).is_err() || stream.flush().is_err() {
+        return;
+    }
+    let _ = stream.set_read_timeout(None);
+    let _ = stream.set_write_timeout(None);
+    if let Ok(clone) = stream.try_clone() {
+        if let Ok(mut registry) = state.ws_registry.lock() {
+            if registry.len() >= MAX_WS_REGISTRY {
+                registry.remove(0);
+            }
+            registry.push(clone);
+        }
+    }
+    let log = state.log.clone();
+    bridge::run_acp_session_with(stream, &launch, log);
+}

@@ -909,6 +909,14 @@ fn create_dir_link(source: &Path, destination: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Non-Windows counterpart: a plain symlink to the canonical source directory.
+/// The destination must not exist, matching `fs::create_dir` on the Windows path.
+#[cfg(unix)]
+fn create_dir_link(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let source = fs::canonicalize(source)?;
+    std::os::unix::fs::symlink(source, destination)
+}
+
 pub fn apply_plan_with_options(
     workspace: &Path,
     name: &str,

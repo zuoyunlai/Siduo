@@ -58,6 +58,10 @@ mod remote_fs;
 mod remote_ssh;
 mod review_package;
 mod runtime_monitor;
+#[cfg(windows)]
+mod save_dialog;
+#[cfg(not(windows))]
+#[path = "save_dialog_unix.rs"]
 mod save_dialog;
 mod secret_broker;
 mod secrets;
@@ -72,6 +76,10 @@ mod snapshot_maintenance;
 mod snapshots;
 mod symbol_index;
 mod team_assets;
+#[cfg(windows)]
+mod terminal;
+#[cfg(not(windows))]
+#[path = "terminal_unix.rs"]
 mod terminal;
 mod terminal_backend;
 mod theme_fetch;

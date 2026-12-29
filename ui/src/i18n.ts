@@ -85,6 +85,41 @@ const EN: Record<string, string> = {
   "模式": "Mode",
   "模型": "Models",
   "设置": "Settings",
+  "服务器": "Server",
+  "服务器模式": "Server mode",
+  "网页端与桌面端共用同一份界面；服务器模式的能力由服务端声明。":
+    "The web client shares the same interface as the desktop app; in server mode the server declares which capabilities are available.",
+  "版本": "Version",
+  "模型服务": "Model provider",
+  "开启后网页端只能查看，不能发送消息或审批。刷新页面后生效。":
+    "When enabled, the web client is view-only: it cannot send messages or approve requests. Takes effect after a page refresh.",
+  "已保存；刷新页面后生效": "Saved; takes effect after a page refresh",
+  "读取服务器配置失败：{message}": "Failed to read server configuration: {message}",
+  "保存服务器设置失败：{message}": "Failed to save server settings: {message}",
+  "未找到服务器连接信息，请重新打开访问链接":
+    "No server connection information found; reopen the access link.",
+  "服务器返回了无法识别的配置":
+    "The server returned a configuration that could not be recognized.",
+  "服务器返回了无法识别的工作区路径":
+    "The server returned an unrecognized workspace path.",
+  "服务端能力": "Server capabilities",
+  "多后端": "Multiple backends",
+  "服务器模式不支持终端托管后端":
+    "Terminal-hosted backends are not supported in server mode",
+  "这里只保存变量名；变量值保存在本机凭据存储，保存后无法再读回。":
+    "Only variable names are stored here; values live in this host's credential store and cannot be read back after saving.",
+  "token（可选，只保存在本机凭据存储）":
+    "token (optional, kept only in this host's credential store)",
+  "外部后端以你的身份运行；保存命令前需要确认，环境变量值与 token 只保存在本机凭据存储（桌面端为系统凭据库，服务器端为数据目录下权限 0600 的文件）。":
+    "External backends run as your identity and must be confirmed before their command is saved. Environment values and tokens are kept only in this host's credential store (the OS keychain on desktop, a 0600 file under the server data directory on the server).",
+  "标记为未提供的能力将在后续里程碑中补齐。":
+    "Capabilities marked as not provided will be filled in by later milestones.",
+  "服务器设置": "Server settings",
+  "工作区文件": "Workspace files",
+  "文件搜索": "File search",
+  "系统通知": "System notifications",
+  "打开本机路径": "Open local paths",
+  "语音": "Voice",
   "收起右侧栏": "Collapse right panel",
   "打开右侧栏": "Open right panel",
   "从这里开始": "Start here",

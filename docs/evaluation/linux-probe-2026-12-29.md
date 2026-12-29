@@ -1,0 +1,345 @@
+# Linux（Ubuntu）编译探针：阶段 0 实测记录
+
+- 日期：2026-12-29
+- 环境：WSL2 Ubuntu 26.04.1 LTS，用户 `zuoyunlai`；rustc 1.101.0 / cargo 1.101.0（rustup stable，2026-12-22）
+- 对象：`G:\Siduo` 工作区 2026-12-29 快照（当时含未提交改动）；WSL 副本在 `~/siduo-linux-probe`（约 2.9 GB，含 `target`）
+- 目的：把「司舵能不能上 Linux」从静态判断变成实测；不改任何 Rust 业务代码。
+- CI 侧对应文件：`.github/workflows/linux-probe.yml`（`workflow_dispatch` 手动触发，job 级 `continue-on-error`，不进任何门禁）
+
+## 方法
+
+1. WSL Ubuntu 用 `apt-get` 安装 Tauri v2 Linux 依赖：`build-essential pkg-config libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf libssl-dev`。
+2. rustup 安装 stable（minimal）。
+3. 仓库拷贝排除 `apps/desktop/src-tauri/target`、`ui/node_modules`、`.build`、`.git`；`touch apps/desktop/src-tauri/binaries/siduo-engine-x86_64-unknown-linux-gnu`（tauri-build 只要求 externalBin 存在）。
+4. 三次 `cargo check --message-format short`：
+   - 探针 1：原样；
+   - 探针 2：仅删掉 `src/main.rs` 的 `#[cfg(not(windows))] compile_error!("Siduo desktop currently supports Windows only");` 两行后；
+   - 探针 3：在探针 2 基础上加 `--all-targets`。
+5. 探针结束后 `Cargo.lock` 与仓库逐字节相同（`cmp` 通过）。
+
+## 结果
+
+| 探针 | 退出码 | 错误 | 说明 |
+|---|---|---|---|
+| 1 原样 | 101 | 20 | 1 条 Windows-only 闸门 + 19 条真实错误 |
+| 2 摘闸门 | 101 | 19 + 3 warning | 闸门背后就是这 19 条 |
+| 3 摘闸门 + `--all-targets` | 101 | bin 19；test 目标另报 7 条测试代码错误 | 测试代码里的 Windows-only 引用 |
+
+### 非测试目标 19 个错误，全部集中在 5 个文件
+
+| 文件 | 错误数 | 代表性错误 | 根因 | 归类 |
+|---|---|---|---|---|
+| `terminal.rs` | 11 | `4:14` `std::os::windows`；`13–27` `windows_sys` 未解析；`377/379/387` `encode_wide` | 顶部 Windows-only import 未加 `cfg`；整个实现是 ConPTY | 需 Linux PTY 实现；服务器形态可先 `cfg` 门掉 |
+| `save_dialog.rs` | 4 | `2:14` `os::windows`、`4:5` `windows_sys`、`11:10` `encode_wide`、`56:24` `window.hwnd()` | 整个文件是 Win32 `GetSaveFileNameW` | 需 Linux 替代（`rfd`），或服务器形态移除 |
+| `remote_fs.rs` | 2 | `464:56`、`557:56` 找不到 `crate::process_util::pipe_available` | `pipe_available` 只有 `#[cfg(windows)]` 定义 | 加非 Windows 回退或改调用点 |
+| `mcp_oauth.rs` | 1 | `766:5` 找不到 `open_browser` | `open_browser` 只有 `#[cfg(windows)]` 定义 | 加 `xdg-open` 实现或 `cfg` 门 |
+| `library.rs` | 1 | `925:31` 找不到 `create_dir_link` | `create_dir_link` 只有 `#[cfg(windows)]` 定义 | 加 `std::os::unix::fs::symlink` 实现 |
+
+测试目标额外 7 条（只在 `--all-targets` 出现）：`terminal.rs` 测试里的 `as_raw_handle` / `windows_sys` 引用（`1369`、`1383`、`2372` 等），`goose.rs` 测试里 `TcpListener` 在非 Windows 目标下未导入（`1685`、`1704`、`1723`）。
+
+Warnings（3）：`backend.rs:22:65` 未使用 `Command`；`workspace_watch.rs:1:17` 未使用 `Path`；`workspace.rs:3333:9` 未使用变量 `target`。
+
+## 未运行但值得记的静态发现（读 non-Windows fallback 代码得出，**未在 Linux 上执行验证**）
+
+- `logging.rs:129–132`：non-Windows 的 `local_date()` 固定返回 `"1970-01-01"`，Linux 上日志文件当天日期会全错。
+- `native_schedules.rs:118–126`：non-Windows 的 `local_now()` 把时钟当 UTC；中国服务器上定时任务会差 8 小时。
+- `workspace_watch.rs:81–87`：non-Windows 的 `run_watch` 是空函数，文件变更事件不会触发。
+- `snapshots.rs:1025–1030`：non-Windows 的 `create_symlink` 恒返回错误，快照在 Linux 上会失败。
+- `platform.rs:766–768`：`ensure_single_instance` 恒返回 `true`（不拦截多实例）；`774–778` `open_dir_guard` 无操作；`836–842` `keep_child_alive_with_app` 返回 `None`（无进程树管理）。
+- `workspace.rs:3321–3324`、`3349–3352`：`open_path` / `reveal_path` 在非 Windows 返回「仅支持 Windows」。
+- `backend.rs:709–710`：`spawn_where` 仍拼 `%SystemRoot%\System32\where.exe`，未 cfg 门；Linux 上预设依赖探测会 spawn 失败。
+- 凭据：`Cargo.toml` 的 keyring 只开 `windows-native`；Linux 运行时需在 `linux-native`（kernel keyutils）或 `sync-secret-service`（D-Bus）里选并实测。
+
+## 对 Ubuntu + 宝塔部署的含义（阶段 3 的事，本阶段不动）
+
+- 宝塔面板没有独立的「Rust 项目」类型。`siduo serve` 落地形态：二进制由宝塔「进程守护管理器」或 systemd 托管（监听 127.0.0.1:PORT），域名与 HTTPS 由宝塔站点反向代理到该端口；WebSocket 反代需带升级头。
+- 无桌面会话的 Ubuntu 服务器上 Secret Service 大概率不可用，凭据后端需要显式决策（加密文件 / systemd credential / 常驻 keyring 服务），这是宪法 III 在服务器形态下的实现方式。
+- 服务器时区多为 UTC/Asia/Shanghai 由系统决定，`native_schedules` 的 UTC 分支必须修。
+
+## 结论
+
+- 「上 Linux」目前不是架构不可行，而是 **1 道门（`compile_error!`）+ 5 个文件 19 个编译错误**；最重的领域模块（backend、acp_bridge、goose、secrets、platform 等）在 Linux 目标上零编译错误。
+- 闸门本身从未被 CI 编译过：五条现存流水线全是 `windows-latest`；新增的 `linux-probe.yml` 是第一次让它可见。
+- 下一步（阶段 1）按文件逐个收敛：`terminal.rs` / `save_dialog.rs` 属桌面专属，服务器形态可 cfg 门或替换实现；`remote_fs.rs` / `mcp_oauth.rs` / `library.rs` 是补非 Windows 回退。
+
+## 阶段 1 修复记录（2026-12-29）
+
+原则：只加「非 Windows」分支，`#[cfg(windows)]` 一侧不动；`compile_error!` 闸门暂时保留。
+
+改动：
+
+- `main.rs`：`terminal` / `save_dialog` 改为按平台选模块（Windows 仍编译原文件；非 Windows 走新模块）。
+- 新增 `terminal_unix.rs`：提供同签名命令与 `TerminalState`，所有终端操作返回「当前系统暂不支持内置终端」；`terminal_list` 返回空、`terminal_stop*` 返回 Ok。
+- 新增 `save_dialog_unix.rs`：`save_file_as` 返回「当前系统暂不支持原生保存对话框」。
+- `mcp_oauth.rs`：补 `#[cfg(not(windows))] open_browser`，保留 HTTPS-only 校验，Linux 用 `xdg-open`、macOS 用 `open`。
+- `library.rs`：补 `#[cfg(unix)] create_dir_link`，用 `std::os::unix::fs::symlink` 指向 canonical 源目录。
+- `process_util.rs`：补 `#[cfg(not(windows))] pipe_available`，明确返回 `Unsupported`（不假装空管道，避免调用方空等到超时）。
+- `goose.rs` 测试：`use std::net::TcpListener` 去掉多余的 `#[cfg(windows)]`。
+
+验证：
+
+| 检查 | 环境 | 结果 |
+|---|---|---|
+| `cargo check --all-targets`（闸门摘掉） | WSL Ubuntu 26.04 | exit 0；15 条 warning（多为未使用 import/死代码） |
+| `cargo check --all-targets` | Windows | exit 0 |
+| `cargo fmt -- --check` | Windows | exit 0 |
+| `cargo clippy --all-targets -- -D warnings` | Windows | exit 0 |
+| `cargo test` | Windows | 1145 passed / 0 failed / 10 ignored |
+
+仍然存在的 Linux 功能缺口（不是编译问题）：内置终端不可用（stub）；原生保存对话框不可用（stub）；SFTP/远程工作区读取路径上的 `pipe_available` 返回 `Unsupported`（`RemoteWorkspace` 特性默认关闭）；其余见上文静态发现。`compile_error!` 闸门仍在 `main.rs`，要等这些决定后再摘。
+
+## 第 1 步：Linux 运行时小坑（2026-12-29）
+
+- `Cargo.toml`：`keyring` 增加 `linux-native`（kernel keyutils；keyring 官方 README 明确推荐 headless Linux 使用）；新增 `[target.'cfg(unix)'.dependencies] libc = "0.2"`。
+- `Cargo.lock`：由 WSL 的 cargo 解析并更新（新增 `linux-keyutils 0.2.6`）；Windows cargo 缓存里同步了该 crate 的索引与 `.crate` 文件，Windows 检查恢复 offline 通过。
+- `logging.rs`：non-Windows 的 `local_date()` 改为 `libc::localtime_r`（原固定返回 `1970-01-01`）。
+- `native_schedules.rs`：non-Windows 的 `local_now()` 改为 `libc::localtime_r` 的本地时区（原按 UTC）；UTC 计算抽为 `utc_now` 作为回退。
+- `.github/workflows/linux-probe.yml`：触发改为 PR + main push + 手动，仍保持 job 级 `continue-on-error`（非阻塞）。
+
+验证（2026-12-29）：
+
+| 检查 | 环境 | 结果 |
+|---|---|---|
+| `cargo check --all-targets`（摘门） | WSL Ubuntu | exit 0 |
+| `cargo test logging::` | WSL Ubuntu | 8 passed；0 failed |
+| `cargo test native_schedules::` | WSL Ubuntu | 18 passed；0 failed |
+| `cargo check --all-targets` | Windows | exit 0 |
+| `cargo fmt -- --check` | Windows | exit 0 |
+| `cargo clippy --all-targets -- -D warnings` | Windows | exit 0 |
+| `cargo test` | Windows | 1145 passed / 0 failed / 10 ignored |
+
+已知限制：keyutils 的 kernel keyring **重启后清空**（keyring 官方文档写明「a reboot clears all keyrings」），Ubuntu 服务器重启后需要重新录入 API Key；是否接受或改设持久方案属于阶段 3 规格决策。
+
+## 第 2 步：goose Linux 外部 ACP 后端 spike（2026-12-29）
+
+- 从 `aaif-goose/goose` v1.64.0（与司舵内置 sidecar 同版本）下载 `goose-acp-x86_64-unknown-linux-gnu.tar.gz`（10.8 MB），解压得到 `goose-acp 1.64.0`（在 WSL 的 `~/goose-spike/`）。
+- 在 WSL 用 stdio 发 ACP JSON-RPC：
+  - `initialize` → `protocolVersion: 1`、`agentInfo {name: goose, version: 1.64.0}`、`agentCapabilities {loadSession, sessionCapabilities: list/delete/close, promptCapabilities: image/embeddedContext}`。
+  - `session/list` → `{"sessions":[]}`。
+  - `session/new`（cwd=/tmp，未配 provider）→ `-32603 Failed to resolve provider and model: Configuration value not found: GOOSE_PROVIDER`（预期：还没配 provider/API Key）。
+- 结论：Linux 上 agent 后端链路成立（协议握手 + 会话枚举可用）；真实模型调用尚未验证（没有 API Key）。
+
+### 服务端最小 HTTP+WS 壳的轮廓（待实现，spike 用，不提交）
+
+按 UI 浏览器模式（`ui/src/bootstrap.ts` + `acp/connection.ts`）反推需要：
+
+1. `GET /` 及其他路径：发 `ui/dist` 静态文件，SPA 回退 `index.html`。
+2. `POST /pair`，body `{"token": "<启动 token>"}` → 校验后返回 `{"token": "<客户端 token>"}`。
+3. `GET /config.json`（`Authorization: Bearer <客户端 token>`）→ 版本、只读标记、可选 workspace。
+4. `GET /acp`：`Upgrade: websocket` + `?token=<客户端 token>` → 101 后，每个 WS 文本帧 ↔ goose-acp stdio 的一行 NDJSON 互相转发。
+5. 启动参数：绑定 `127.0.0.1`、随机端口、启动时打印带启动 token 的 URL（`#acp=ws://127.0.0.1:PORT/acp&token=<启动token>&cwd=<workspace>`）。
+6. 安全：Host/Origin 栅栏、`/pair` 与 `/acp` 校验 token；公网通过宝塔反代 + HTTPS（需 WebSocket 升级头转发）。
+
+说明：浏览器模式 `platform/policy.ts` 会禁用 workspaceFiles/文件搜索/终端等，所以壳不需要实现那 100+ Tauri 命令；MVP 只覆盖对话。
+
+### 壳 spike 实测（2026-12-29，临时文件不提交）
+
+在 WSL 的 `~/goose-spike/shell.mjs` 用 Node 26 + `ws` 8.23.4 写了一个临时壳（`node:http` + WS 升级），静态目录指向 `~/siduo-linux-probe/ui/dist`，后端为 `~/goose-spike/goose-acp`。
+
+- 静态 `GET /` → 200，470 字节 `index.html`。
+- 错误 token 的 `POST /pair` → 403；正确 token → 200 并返回客户端 token。
+- `GET /config.json`（`Authorization: Bearer <客户端 token>`）→ 200，含 `branding` 与 `workspace`。
+- WebSocket `GET /acp?token=<客户端 token>` 升级成功。
+- 真实浏览器（ego 浏览器，Windows 侧）打开 `http://<WSL_IP>:8791/#acp=ws://<WSL_IP>:8791/acp&token=<启动 token>&cwd=...` 后：
+  - 页面标题变为配置里的 `司舵 spike`，hash 被清掉；
+  - 服务端日志：`[pair] issued client token` → `[ws] connected` → UI 发 `initialize` → goose 回 `protocolVersion: 1` 与能力表 → UI 发 `session/list` → `{"sessions":[]}` → UI 发 `_goose/unstable/config/extensions/list` → 有响应；
+  - 页面侧栏显示工作区 `workspace`、尚无会话、就绪。
+- 点击「新建会话」：UI 走到 `session/new`，goose 返回 `-32603 Failed to resolve provider and model: Configuration value not found: GOOSE_PROVIDER`，页面显示该 `Internal error` 与「连接异常 / 重连」按钮——证明请求与错误展示链路贯通。
+- **未验证真实模型回复**：WSL 里没有任何 provider 环境变量（`env` 无相关名字），也没有 `~/.config/goose` 配置。
+
+环境注记：
+
+- 该 WSL 环境里 Windows → WSL 的 `127.0.0.1` 转发不通，壳改绑 `0.0.0.0` 后用 WSL IP（`172.27.253.236`）访问成功。这是本地环境特性，不代表 Ubuntu 服务器部署；正式 `siduo serve` 默认只绑 `127.0.0.1`，前面放宝塔 nginx 反代 + HTTPS。
+- spike 验证完毕已停掉 `shell.mjs` 进程；`~/goose-spike/` 与 `~/siduo-linux-probe/` 保留在 WSL 里供复跑。
+
+## 正式 `siduo-serve` 实现（apps/server，2026-12-29）
+
+按 `docs/specs/server-web-mode/` 实现独立 crate `apps/server`（包名 `siduo-serve`，version 0.6.1）：
+
+- 不依赖 `tauri`/`wry`/`webkit2gtk`/`gtk`；依赖仅 `serde`、`serde_json`、`sha1`、`base64`、`rand`（`[target.'cfg(unix)'.dependencies] libc`）。
+- 源码：`src/main.rs`、`config.rs`（参数/环境变量解析与启动校验、`HostFence`）、`logging.rs`（日志文件 + 密钥脱敏）、`auth.rs`（32 字节随机 token、常量时间比较、客户端 token 表）、`runtime_config.rs`（`readOnly`/`branding`/`features` 及非法回退）、`ws.rs`（RFC6455 握手与帧）、`static_files.rs`（SPA 静态服务与路径穿越拒绝）、`signals.rs`（SIGINT/SIGTERM/SIGPIPE）、`bridge.rs`（WS↔`goose-acp` stdin/stdout 行桥）、`http.rs`（路由、鉴权、Host/Origin 栅栏、安全响应头）；集成测试 `tests/server.rs`。
+- 功能：`--host/--port/--workspace/--backend/--dist/--data-dir/--public-url/--trusted-host/--read-only/--allow-non-loopback/--max-connections`（同名环境变量兜底）；启动打印 `open:` URL（含启动 token 与 cwd）；`POST /pair`、`GET /config.json`、`GET /acp` WS；默认只绑 `127.0.0.1`，`0.0.0.0`/`::` 通配拒绝，非回环需显式 `--allow-non-loopback`；SIGTERM 时关闭连接并终止子进程。
+
+验证（2026-12-29）：
+
+| 检查 | 环境 | 结果 |
+|---|---|---|
+| `cargo fmt -- --check` | WSL Ubuntu 26.04 | exit 0 |
+| `cargo clippy --all-targets -- -D warnings` | WSL Ubuntu 26.04 | exit 0 |
+| `cargo test` | WSL Ubuntu 26.04 | 16 unit + 6 integration 全过（exit 0） |
+| `cargo test --offline` | Windows | 16 unit + 4 integration 全过（`websocket` 两个 `cfg(unix)` 测试跳过） |
+| `cargo deny --offline check` | Windows，`apps/server` | advisories / bans / licenses / sources 全 ok（exit 0） |
+| 真实浏览器 E2E | ego 浏览器（Windows）→ WSL IP:8792 | 页面标题「司舵」、hash 被清、日志 `[pair] issued a client token`、页面显示 `workspace` / 「尚无会话」/「就绪」；点「新建会话」显示后端错误 `GOOSE_PROVIDER` |
+
+浏览器 E2E 细节：因 Windows→WSL 的 localhost 转发不通，本次用 `--host 172.27.253.236 --allow-non-loopback --port 8792 --workspace ... --backend ~/goose-spike/goose-acp --dist ~/siduo-linux-probe/ui/dist --data-dir /tmp/siduo-e2e-data` 启动；浏览器打开 `http://172.27.253.236:8792/#acp=ws://172.27.253.236:8792/acp&token=<启动token>&cwd=...`。这是 WSL 环境权宜，正式部署仍走 `127.0.0.1` + 宝塔 nginx 反代（见 `docs/server-mode.md`）。
+
+未完成（任务清单 `docs/specs/server-web-mode/TASKS.md`）：
+
+- T014 真实 provider 下的对话 e2e 与重启后 `session/list`/`session/load`（WSL 无 API Key/`GOOSE_PROVIDER` 配置）。
+- T015 2 核 4 GB Ubuntu 上空载 RSS 与启动到 `GET /` 200 的耗时测量。
+- T016 宝塔反代 + HTTPS 环境下的受信任 Host / Origin 栅栏 / WebSocket 升级实测。
+
+部署手册：`docs/server-mode.md`（Ubuntu 构建、provider 环境文件、systemd / 宝塔进程守护管理器、宝塔站点反代 WebSocket 配置、常见问题）。
+
+## T015 资源与启动耗时（2026-12-29，WSL Ubuntu）
+
+环境：WSL2 Ubuntu 26.04.1，10 核 / 11.8 GB（**非** 2 核 4 GB）。`cargo build --release` 产出 `siduo-serve`（918,192 字节）；以 `--host 127.0.0.1 --port 879x --backend goose-acp --dist ui/dist` 空载启动，测 3 次：
+
+| 指标 | 第 1 次 | 第 2 次 | 第 3 次 |
+|---|---|---|---|
+| 启动 → `GET /` 返回 200 | 111 ms | 109 ms | 109 ms |
+| 空载 RSS（VmRSS） | 2908 KB | 2904 KB | 2876 KB |
+| SIGTERM 后退出码 | 0 | 0 | 0 |
+
+结论：远低于 NFR-004 阈值（RSS ≤ 100 MB、启动 ≤ 3 s）。目标 2 核 4 GB 机器上建议部署时复测一次；T015 的 2C4G 环境条件在 WSL 上不精确满足，已在 `TASKS.md` 记明。
+
+## T016 反向代理近似验证（本地 nginx + 自签 TLS，2026-12-29）
+
+在 WSL 安装 nginx 1.28.3，自签证书（CN=localhost，SAN localhost/127.0.0.1），在 `127.0.0.1:8443` 做 TLS 终止 + 反向代理到 `127.0.0.1:8794`（配置含 `proxy_http_version 1.1`、`Upgrade`/`Connection "upgrade"`、`Host $http_host`、长 read timeout）。`siduo-serve` 以 `--host 127.0.0.1 --port 8794 --public-url https://localhost:8443 --trusted-host localhost:8443` 启动。结果：
+
+- 经 nginx `GET /` → 200；
+- 未鉴权 `GET /config.json` → 返回默认字段，**不含 `workspace`**；
+- 伪造 `Host: evil.example` → 403；
+- 经 nginx `POST /pair`（启动 token）→ 200 并签发客户端 token；带 Bearer 的 `GET /config.json` → 含 workspace；
+- 经 nginx `wss://localhost:8443/acp?token=...` 升级成功；发 `initialize` 收到 `"protocolVersion":1`（`goose-acp` 1.64.0）；
+- 恶意 `Origin: https://evil.example` 的 WSS 被拒（未建立）。
+- 测试完毕已清理 nginx 与 `siduo-serve` 进程。
+
+说明：这是本地 nginx 等价验证，**尚未在宝塔面板 + 真实域名证书环境实测**，T016 待办保留。
+
+## T014 真实 provider 端到端（2026-12-29，WSL `siduo-serve` + goose-acp 1.64.0）
+
+provider 配置来自本地 env 文件（`~/siduo-server-target/.siduo-live.env`，未入库；本记录不写 Key 值）。遇到并解决的一个坑：
+
+- **`GOOSE_PROVIDER=deepseek` 不被 goose-acp 1.64.0 识别**：`session/new` 可以创建会话，但 `session/prompt` 返回 `-32603 … Unknown provider: deepseek`。
+- 改为 OpenAI 兼容端点后成功：`GOOSE_PROVIDER=openai`、`GOOSE_MODEL=deepseek-flash`、`OPENAI_BASE_URL=https://api.deepseek.com`、`OPENAI_API_KEY=<本地 env>`。goose 的 `openai` provider 解析 `OPENAI_BASE_URL`（无 `/v1` 时默认 base path 为 `chat/completions`）。
+
+验证（Node WS 客户端走完整的 `/pair` → `/acp` → goose-acp）：
+
+| 步骤 | 结果 |
+|---|---|
+| `initialize` | `agent=goose`，protocolVersion 1 |
+| `session/new`（cwd=workspace） | `sessionId` 返回 |
+| `session/prompt`（“请只回复两个字：好的”） | `stopReason=end_turn`，agent 文本 `好的` |
+| 重启 `siduo-serve` 后 `session/list` | 返回 2 个会话（此前多次调试产生的会话仍在） |
+| `session/load`（取第一个会话） | 成功返回 result |
+
+另外：env 文件是 Windows CRLF 行尾，启动脚本先 `tr -d '\r'` 规范化为 `/tmp/siduo-live.env.norm` 再 `set -a; . file; set +a`；服务端 `scrub_env_secrets` 会把 env 中敏感变量值登记进日志脱敏表。`GOOSE_PROVIDER` 已同步写回源 env 文件为 `openai`。
+
+## M1 网页端设置入口 + 服务端能力清单（2026-12-29）
+
+规格见 `docs/specs/server-web-mode/`（FR-015–FR-018、AC-018–AC-021）。
+
+### 自动化测试
+
+| 检查 | 结果 |
+|---|---|
+| `cargo fmt -- --check`（WSL，apps/server） | exit 0 |
+| `cargo clippy --all-targets -- -D warnings`（WSL） | exit 0 |
+| `cargo test`（WSL） | 19 单元 + 8 集成全过 |
+| `cargo test --offline`（Windows） | 19 单元 + 6 集成全过（websocket 2 个 unix-only 跳过） |
+| `npm --prefix ui test -- --run` | 288 文件通过 / 1 skipped；2427 用例通过 / 3 skipped |
+| `npm --prefix ui run build` | 成功，产出 `ui/dist/assets/index-DeQcFdRC.js` |
+| `node scripts/check-specs.mjs` | 0 findings |
+
+### WSL 实时服务验证（`--dist /mnt/g/Siduo/ui/dist`，172.27.253.236:8792）
+
+HTTP（PowerShell `Invoke-RestMethod`，经启动 token `/pair` 换客户端 token）：
+
+- `GET /config.json`（带 Bearer）：`readOnly=false`、`workspace=/home/zuoyunlai/goose-spike/workspace`、`server={backend:"goose-acp",provider:"openai",model:"deepseek-flash"}`、`capabilities={desktop:false, settings:true, workspaceFiles:false, fileSearch:false, notifications:false, openPath:false, pairing:false, localControl:false, preview:false, voice:true}`；
+- 无 Bearer：不含 `server`、不含 `workspace`，但含 `capabilities`；
+- `POST /api/settings` 无 token → 401；带 token `{"readOnly":true}` → 200 且随后 GET `readOnly=true`；非法补丁 `{"bogus":true}` → 400；`{"readOnly":false}` → 200（已恢复非只读）。
+
+浏览器（ego 浏览器打开新启动 URL，页面标题「司舵」、显示「就绪」）：
+
+- 左下角出现「设置」按钮（M1 前浏览器模式下按钮为 null）；
+- 点击后设置对话框导航只有「服务器」一项；内容显示版本 0.6.1、工作区路径、后端 goose-acp、模型服务 openai、模型 deepseek-flash、只读模式开关、服务端能力列表；
+- 勾选只读 → 显示「已保存；刷新页面后生效」；刷新（导航到 `?check=m1`，会话存储同一 tab）后 `sessionStorage["siduo.bootstrap"].readOnly` 为 true，重新打开设置开关仍为勾选；
+- 取消勾选 → 再次显示保存提示；再次刷新后 `sessionStorage["siduo.bootstrap"].readOnly` 消失（`null`），设置按钮仍在、页面「就绪」。
+
+### 改动文件
+
+- 服务端：`apps/server/src/runtime_config.rs`（`capabilities`、`update_from_json` 与 3 个新单测）、`apps/server/src/http.rs`（`Mutex<RuntimeConfig>`、`data_dir`、`server` 信息、`POST /api/settings`）、`apps/server/src/main.rs`（状态构造）、`apps/server/tests/server.rs`（2 个新集成测试）
+- 前端：`ui/src/platform/policy.ts`（`settings`）、`ui/src/runtimeConfig.ts`（解析 `capabilities`/`server` 并应用平台覆盖）、`ui/src/bootstrap.ts`（刷新时以服务端 `readOnly` 为准）、`ui/src/components/settings/ServerSettings.tsx`（新增）、`ui/src/components/SettingsDialog.tsx`（服务器分区与宿主过滤）、`ui/src/App.tsx`（设置入口条件与命令面板过滤）、`ui/src/i18n.ts`（英文条目）、对应测试 4 个文件
+- 文档：`PRODUCT.md`（目标改为功能对等 M1–M5、新增 FR-015–FR-018 / AC-018–AC-021 / SC-006）、`TECH.md`（M1 设计、测试、回滚、复杂度跟踪）、`TASKS.md`（M1 的 T017–T020 勾选，附 M2–M5 待办 T021–T024）
+
+### 未完成
+
+- M2–M6（见 `TASKS.md` T021–T028）：**M2 先做多后端**（桌面端 `MultiBackend`/`ExternalBackend` 默认开启，服务器与网页端尚未覆盖：`siduo-serve` 目前单 `--backend`，`useBackendList` 在非 Tauri 下直接返回、`backendAdmin` 全走 invoke），随后是 M3 文件树/读写/搜索/Git、M4 快照/预览/符号索引、M5 终端/技能/MCP/计划、M6 事件推送与保护层对等；对应能力在实现前仍为 false 且入口隐藏。
+- 规格已同步修订：`PRODUCT.md` 新增 FR-019/FR-020、AC-022/AC-023、SC-007，把「网页端多后端」列为 M2 目标；`TECH.md` 新增 §5.2 M2 设计草案与共享后端注册表/路由/前端传输方案。
+
+## M3 第一切片：网页端新建与切换工作区（2026-12-29）
+
+规格见 `PRODUCT.md` FR-021 / AC-024 / SC-008。
+
+### 改动
+
+- 服务端 `config.rs`：新增 `--workspaces-root` / `SIDUO_WORKSPACES_ROOT`（默认 `--workspace` 的上级目录），启动校验根目录存在且 `--workspace` 位于根内。
+- 服务端 `workspaces.rs`（新增）：`resolve_candidate` / `create_workspace` / `activate_workspace` —— 绝对路径、拒 `..`、字面与规范化后均须在根内、防符号链接逃逸、Windows verbatim `\\?\` 前缀归一化；4 个单元测试（含 Unix 符号链接逃逸）。
+- 服务端 `http.rs` / `main.rs`：`ServerState.workspace` 改 `Mutex<PathBuf>` 并新增 `workspace_root`；新增 `POST /api/workspace`（创建并激活）与 `POST /api/workspace/active`（切换已存在目录），Bearer 鉴权、拒越界/非法 JSON（401/400），成功更新当前工作区并返回 `{"path","workspace"}`；`/config.json` 的 `workspace` 取当前值，`server.workspacesRoot` 仅鉴权后返回；`/acp` 新连接以后端当前 `workspace` 为 cwd；`capabilities.workspaceCreate=true`（`workspaceFiles`/`fileSearch` 仍 false）。
+- 前端 `platform/policy.ts`、`runtimeConfig.ts`：新增 `workspaceCreate` 能力；`ServerSettings` 能力清单显示「新建工作区」。
+- 前端 `workspace.ts`：`createWorkspace(path)` 与浏览器版 `setActiveWorkspace` 走服务端 HTTP 路由（Bearer token），桌面端仍走 `invoke("create_workspace")` / `invoke("workspace_set_active")`；`App.tsx` 的 `submitNewProject` 改用 `createWorkspace`，`canCreateProject={platform.workspaceFiles || platform.workspaceCreate}`；`NewProjectDialog` 在非桌面宿主改显示 Linux 风格占位路径；新增英文条目「服务器返回了无法识别的工作区路径」。
+- 测试 `apps/server/tests/server.rs` 新增 `workspace_routes_are_authenticated_and_confined_to_the_root`；前端新增 `ui/src/workspace.remote.test.ts`（4 个用例）。
+
+### 验证结果
+
+| 检查 | 结果 |
+|---|---|
+| WSL `cargo fmt -- --check` / `cargo clippy --all-targets -- -D warnings` | exit 0 |
+| WSL `cargo test`（apps/server） | 23 单元 + 9 集成全过 |
+| Windows `cargo test --offline`（apps/server） | 22 单元 + 7 集成全过（websocket 2 个 unix-only 跳过） |
+| `npm --prefix ui test -- --run` | 292 文件通过 / 1 skipped；2447 用例通过 / 3 skipped |
+| `npm --prefix ui run build` | 成功 |
+| `node scripts/check-specs.mjs` | 0 findings |
+
+浏览器实测（ego 浏览器，实时服务 `http://172.27.253.236:8792/`，`--dist /mnt/g/Siduo/ui/dist`）：
+
+1. 左侧出现「新建工作区」按钮（M1 时隐藏）；点击后对话框可输入名称/路径（占位提示为 Linux 风格绝对路径）。
+2. 填「网页端工作区」+ `/home/zuoyunlai/goose-spike/web-demo` → 点击「创建工作区」→ 对话框关闭、侧栏出现「网页端工作区 0」，无错误提示。
+3. WSL 侧确认 `/home/zuoyunlai/goose-spike/web-demo` 已创建；`GET /config.json`（Bearer）返回 `workspace=/home/zuoyunlai/goose-spike/web-demo`、`server.workspacesRoot=/home/zuoyunlai/goose-spike`、`capabilities.workspaceCreate=true`。
+4. 在新工作区点「新建会话」：会话标题显示 `/home/zuoyunlai/goose-spike/web-demo`，输入区可用、无 alert。
+5. 发送「请只回复两个字：好的」→ 收到真实模型回复「好的」，页脚显示 `/home/zuoyunlai/goose-spike/web-demo` 与 `OpenAI / deepseek-flash`。
+
+说明：实测时服务重启后 WSL `/tmp/siduo-live.env.norm` 已被清理导致首次启动未加载 provider，已从源 env 文件重新生成并重启，随后对话成功。实测完成后 `/home/zuoyunlai/goose-spike/web-demo` 保留在 WSL 作为演示工作区。
+
+## M2 第一切片：网页端多后端（stdio 外部后端）（2026-12-29）
+
+规格见 `PRODUCT.md` FR-019 / FR-020、AC-022 / AC-023、SC-007；实现细节见 `TECH.md` §5.4。
+
+### 改动
+
+- 服务端 `apps/server/src/backends.rs`（新增）：兼容桌面端 schema 的 `BackendProfile`/`BackendTransport`/`BackendsFile`，`BackendStore` 读写 `<data-dir>/backends.json` 与 `backend-secrets.json`（Unix 0600，加载时把值注册进日志脱敏表）；列表/保存/删除/选择/设为默认/静态测试/env 与 token 的 set/clear/present/状态/启动规格；仅支持内置 goose 与外部 stdio ACP 后端，WebSocket/SSH/终端类型保存与选择返回明确错误。
+- 服务端 `bridge.rs`：新增 `run_acp_session_with(stream, &BackendLaunch, log)`（args/cwd/env_clear/envs）；`http.rs` 新增 `/api/backends*` 全套路由（Bearer 鉴权、先读体再鉴权、凭据只写不读）、`/config.json` 鉴权后下发 `backends` 与 `capabilities.backends=true`、`/acp?backend=<id>` 在升级前解析启动规格；`main.rs` 构造 `BackendStore` 注入状态。
+- 前端：新增 `serverClient.ts`；`backendAdmin.ts` 后端函数按 `isTauri()` 分派 HTTP/invoke；`useBackendList.ts` 在浏览器等 `capabilities.backends` 且会话 `status=ready` 后拉取；`policy.ts`/`runtimeConfig.ts` 增 `backends` 能力；`SettingsDialog` 服务器宿主放行「后端」分区；`App.tsx` 选择器切换后浏览器整页重载，网页端暂隐藏协作模板/并行扇出/跨后端 handoff；`BackendSettings.tsx` 改用 `testBackend/saveBackend`、浏览器切换后重载、终端托管给出不支持提示；凭据说明改为宿主中性文案并补英文。
+- 文档：`PRODUCT.md` 修订 FR-019/FR-020/AC-022/AC-023 与假设；`TECH.md` 新增 §5.4 与复杂度跟踪行；`TASKS.md` T021/T022 勾选，T023 保留并列出收尾项。
+
+### 自动化验证
+
+| 检查 | 结果 |
+|---|---|
+| WSL `cargo fmt --check` / `cargo clippy --all-targets -- -D warnings`（apps/server） | exit 0 |
+| WSL `cargo test`（apps/server） | 27 单元 + 11 集成全过 |
+| `npm --prefix ui test -- --run` | 293 文件通过 / 1 skipped；2451 用例通过 / 3 skipped |
+| `npm --prefix ui run build` | 成功（`index-WKvx9nq1.js`，之后仅改文案重建仍成功） |
+| `node scripts/check-specs.mjs` | 0 findings |
+
+### WSL 实时服务验证（172.27.253.236:8792）
+
+HTTP（Python urllib，经 `/pair` 换客户端 token）：
+
+1. `POST /api/backends/save` 保存 `goose-ext`（`name="goose (外部 stdio)"`，transport `kind=stdio`，`command=/home/zuoyunlai/goose-spike/goose-acp`，`args=[]`，`cwd=""`，`envNames=[GOOSE_PROVIDER,GOOSE_MODEL,OPENAI_API_KEY,OPENAI_BASE_URL]`）→ 200，列表含 `bundled`、`goose-ext`。
+2. 对 4 个变量 `POST /api/backends/env/set` → 均 200，`echoed_value=False`（响应不含值）；`env/present` 两个查询返回 `True`；`POST /api/backends/test` → `ok=True`、hash 长度 40；`select goose-ext` → `activeId=goose-ext`；`GET /config.json` 中 `backends.activeId=goose-ext`、`capabilities.backends=True`、响应不含 API Key。
+
+浏览器实测（ego 浏览器加载新 `ui/dist`）：
+
+1. 新建会话后输入框出现「后端」下拉：`value=goose-ext`，选项 `["goose (外部 stdio)", "goose（内置）"]`（首帧曾因 `useBackendList` 在 bootstrap 写入前请求失败而不显示，已改为浏览器等 `status === "ready"` 再拉取并重建 UI）。
+2. 在 `goose-ext` 上发送「请只回复两个字：好的」：首次返回 401（原因：演示脚本解析 env 文件时未去掉 `OPENAI_BASE_URL` 行内注释，把注释与空格存成变量值，后端请求 URL 变成 `https://api.deepseek.com/v1        # …/chat/completions`）；改为 `source` 环境文件后用 `os.environ` 重新 `env/set` 4 个值（均不含空白），刷新页面重试 → 回复「好的」，无错误，页脚 `OpenAI/deepseek-flash`，后端下拉仍为 `goose (外部 stdio)`。
+3. 通过下拉切到 `bundled`：`/config.json` 的 `backends.activeId` 变为 `bundled`，页面重载后新建会话的下拉 `value=bundled`，选项顺序 `["goose（内置）", "goose (外部 stdio)"]`。
+4. 打开设置：导航为 `["服务器", "后端"]`；「后端」分区展示 `goose（内置）`（活动中）与 `goose (外部 stdio)`（stdio、命令路径、id `goose-ext`、启用/设为默认后端/测试连接）。
+
+演示服务最终状态：`--workspace /home/zuoyunlai/goose-spike/workspace`，活动后端 `bundled`，数据目录 `/tmp/siduo-live-data`（保留 `goose-ext` 配置与 0600 凭据文件），`workspace` 与此前新建的 `web-demo` 工作区仍在。
+
+### 剩余（T023 未勾选）
+
+预设解析、发现向导、实时连接测试、WebSocket/SSH/终端托管后端、独立默认后端语义、网页端多后端并行扇出/协作模板/跨后端 handoff、切换后保留工作区与当前会话（当前整页重载）。
+- T016 宝塔真实环境反代验证仍待做。

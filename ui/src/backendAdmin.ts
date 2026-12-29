@@ -9,7 +9,8 @@
  * a stored environment value or WebSocket token, only the `*_present` probes
  * (FR-011, NFR-004). Never mirror a value into component state.
  */
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { serverRequest } from "./serverClient";
 import type {
   BackendListView,
   BackendProfile,
@@ -29,34 +30,47 @@ import type {
 } from "./mcp";
 
 export function listBackends(): Promise<BackendListView> {
-  return invoke<BackendListView>("backend_list");
+  return isTauri()
+    ? invoke<BackendListView>("backend_list")
+    : serverRequest<BackendListView>("/api/backends");
 }
 
 /** Replaces the profile with the same id, or appends it. Never touches secrets. */
 export function saveBackend(profile: BackendProfile): Promise<BackendListView> {
-  return invoke<BackendListView>("backend_save", { profile });
+  return isTauri()
+    ? invoke<BackendListView>("backend_save", { profile })
+    : serverRequest<BackendListView>("/api/backends/save", { body: { profile } });
 }
 
 /** Deleting the active profile falls back to the bundled backend in Rust. */
 export function deleteBackend(id: string): Promise<BackendListView> {
-  return invoke<BackendListView>("backend_delete", { id });
+  return isTauri()
+    ? invoke<BackendListView>("backend_delete", { id })
+    : serverRequest<BackendListView>("/api/backends/delete", { body: { id } });
 }
 
 export function selectBackend(id: string): Promise<BackendListView> {
-  return invoke<BackendListView>("backend_select", { id });
+  return isTauri()
+    ? invoke<BackendListView>("backend_select", { id })
+    : serverRequest<BackendListView>("/api/backends/select", { body: { id } });
 }
 
 /** Sets which backend new threads use without switching or clearing the view (P1 T012). */
 export function setDefaultBackend(id: string): Promise<BackendListView> {
-  return invoke<BackendListView>("backend_set_default", { id });
+  return isTauri()
+    ? invoke<BackendListView>("backend_set_default", { id })
+    : serverRequest<BackendListView>("/api/backends/set-default", { body: { id } });
 }
 
 /** Static check for an unconfirmed profile; a live probe only for a confirmed one. */
 export function testBackend(profile: BackendProfile): Promise<BackendTestView> {
-  return invoke<BackendTestView>("backend_test", { profile });
+  return isTauri()
+    ? invoke<BackendTestView>("backend_test", { profile })
+    : serverRequest<BackendTestView>("/api/backends/test", { body: { profile } });
 }
 
 export async function cancelBackendTest(): Promise<void> {
+  if (!isTauri()) return;
   await invoke("backend_test_cancel", { scope: "backend" });
 }
 
@@ -65,6 +79,12 @@ export async function setBackendEnv(
   name: string,
   value: string,
 ): Promise<void> {
+  if (!isTauri()) {
+    await serverRequest("/api/backends/env/set", {
+      body: { profileId, name, value },
+    });
+    return;
+  }
   await invoke("backend_env_set", { profileId, name, value });
 }
 
@@ -72,6 +92,12 @@ export async function clearBackendEnv(
   profileId: string,
   name: string,
 ): Promise<void> {
+  if (!isTauri()) {
+    await serverRequest("/api/backends/env/clear", {
+      body: { profileId, name },
+    });
+    return;
+  }
   await invoke("backend_env_clear", { profileId, name });
 }
 
@@ -79,6 +105,11 @@ export function backendEnvPresent(
   profileId: string,
   name: string,
 ): Promise<boolean> {
+  if (!isTauri()) {
+    return serverRequest<boolean>("/api/backends/env/present", {
+      body: { profileId, name },
+    });
+  }
   return invoke<boolean>("backend_env_present", { profileId, name });
 }
 
@@ -86,20 +117,37 @@ export async function setBackendToken(
   profileId: string,
   token: string,
 ): Promise<void> {
+  if (!isTauri()) {
+    await serverRequest("/api/backends/token/set", {
+      body: { profileId, token },
+    });
+    return;
+  }
   await invoke("backend_token_set", { profileId, token });
 }
 
 export async function clearBackendToken(profileId: string): Promise<void> {
+  if (!isTauri()) {
+    await serverRequest("/api/backends/token/clear", { body: { profileId } });
+    return;
+  }
   await invoke("backend_token_clear", { profileId });
 }
 
 export function backendTokenPresent(profileId: string): Promise<boolean> {
+  if (!isTauri()) {
+    return serverRequest<boolean>("/api/backends/token/present", {
+      body: { profileId },
+    });
+  }
   return invoke<boolean>("backend_token_present", { profileId });
 }
 
 /** Local discovery candidates (P1 T016): flat list, UI groups it. No processes spawned. */
 export function discoverBackends(): Promise<DiscoveredBackend[]> {
-  return invoke<DiscoveredBackend[]>("backend_discover");
+  return isTauri()
+    ? invoke<DiscoveredBackend[]>("backend_discover")
+    : serverRequest<DiscoveredBackend[]>("/api/backends/discover", { body: {} });
 }
 
 /**
@@ -107,7 +155,11 @@ export function discoverBackends(): Promise<DiscoveredBackend[]> {
  * arguments on purpose: the probed tokens live only in the Rust preset table.
  */
 export function probeBackendPresets(): Promise<DependencyProbeView[]> {
-  return invoke<DependencyProbeView[]>("backend_probe_presets");
+  return isTauri()
+    ? invoke<DependencyProbeView[]>("backend_probe_presets")
+    : serverRequest<DependencyProbeView[]>("/api/backends/presets/probe", {
+        body: {},
+      });
 }
 
 /**
@@ -119,7 +171,11 @@ export function probeBackendPresets(): Promise<DependencyProbeView[]> {
 export function resolveBackendPreset(
   id: string,
 ): Promise<ResolvedPresetCommandView> {
-  return invoke<ResolvedPresetCommandView>("backend_resolve_preset", { id });
+  return isTauri()
+    ? invoke<ResolvedPresetCommandView>("backend_resolve_preset", { id })
+    : serverRequest<ResolvedPresetCommandView>("/api/backends/presets/resolve", {
+        body: { id },
+      });
 }
 
 

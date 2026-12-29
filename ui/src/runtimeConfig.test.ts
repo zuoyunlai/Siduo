@@ -6,6 +6,11 @@ import {
   loadAndApplyRuntimeConfig,
   parseRuntimeConfig,
 } from "./runtimeConfig";
+import {
+  configurePlatformCapabilities,
+  getPlatformCapabilities,
+  resetPlatformCapabilities,
+} from "./platform/policy";
 
 describe("runtime config", () => {
   beforeEach(() => {
@@ -15,6 +20,7 @@ describe("runtime config", () => {
 
   afterEach(() => {
     setFeatureEnabled("Preview", true);
+    resetPlatformCapabilities();
     localStorage.clear();
   });
 
@@ -67,6 +73,69 @@ describe("runtime config", () => {
 
     expect(isFeatureEnabled("Preview")).toBe(false);
     expect(document.title).toBe("Team Siduo");
+  });
+
+  it("parses host-declared capabilities and server details", () => {
+    const config = parseRuntimeConfig({
+      version: "0.6.1",
+      branding: { name: "Siduo" },
+      capabilities: {
+        desktop: false,
+        settings: true,
+        workspaceFiles: false,
+        voice: true,
+        unknownCapability: true,
+      },
+      server: {
+        backend: "goose-acp",
+        provider: "openai",
+        model: "deepseek-flash",
+        extra: "ignored",
+      },
+    });
+
+    expect(config?.capabilities).toEqual({
+      desktop: false,
+      settings: true,
+      workspaceFiles: false,
+      voice: true,
+    });
+    expect(config?.server).toEqual({
+      backend: "goose-acp",
+      provider: "openai",
+      model: "deepseek-flash",
+    });
+
+    expect(
+      parseRuntimeConfig({
+        version: "0.6.1",
+        capabilities: { settings: "yes" },
+      }),
+    ).toBeNull();
+    expect(
+      parseRuntimeConfig({ version: "0.6.1", server: { provider: 3 } }),
+    ).toBeNull();
+  });
+
+  it("applies declared capabilities to the platform policy", () => {
+    configurePlatformCapabilities({
+      desktop: true,
+      settings: true,
+      workspaceFiles: true,
+    });
+    applyRuntimeConfig({
+      version: "0.6.1",
+      readOnly: false,
+      branding: { name: "Siduo" },
+      features: {},
+      capabilities: { desktop: false, settings: true, workspaceFiles: false },
+    });
+
+    expect(getPlatformCapabilities()).toMatchObject({
+      desktop: false,
+      settings: true,
+      workspaceFiles: false,
+    });
   });
 
   it("fetches config with the client token and falls back on failure", async () => {

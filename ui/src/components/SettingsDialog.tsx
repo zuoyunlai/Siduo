@@ -32,6 +32,7 @@ import { AutonomySettings } from "./settings/AutonomySettings";
 import { ChatSettings } from "./settings/ChatSettings";
 import { ExtensionSettings } from "./settings/ExtensionSettings";
 import { FeatureSettings } from "./settings/FeatureSettings";
+import { ServerSettings } from "./settings/ServerSettings";
 import { PrivacySettings } from "./settings/PrivacySettings";
 import { LogSettings } from "./settings/LogSettings";
 import { DiagnosticsSettings } from "./settings/DiagnosticsSettings";
@@ -66,6 +67,7 @@ export interface SettingsDialogProps {
 }
 
 export type Section =
+  | "server"
   | "general"
   | "features"
   | "privacy"
@@ -99,6 +101,12 @@ export type Section =
   | "about";
 
 const SECTIONS = [
+  {
+    id: "server",
+    label: "服务器",
+    icon: Server,
+    keywords: ["服务器", "设置", "只读", "provider", "模型", "后端", "版本", "工作区"],
+  },
   {
     id: "general",
     label: "通用",
@@ -338,7 +346,11 @@ export function SettingsDialog({
 
   useEffect(() => {
     if (open) {
-      setSection(initialSection ?? loadSection() ?? "models");
+      setSection(
+        initialSection ??
+          loadSection() ??
+          (getPlatformCapabilities().desktop ? "models" : "server"),
+      );
       setNavQuery("");
     }
   }, [open, initialSection]);
@@ -354,12 +366,25 @@ export function SettingsDialog({
   // it (from a session where it was on) falls back to the flags page, where the
   // user can turn it back on instead of facing an empty pane.
   const hiddenSections = new Set<string>();
-  if (!externalBackends && !terminalBackend) hiddenSections.add("backends");
-  if (!remoteWorkspace) hiddenSections.add("remote-workspace");
-  if (!multiBackend) hiddenSections.add("collaboration");
+  const serverHost = !getPlatformCapabilities().desktop;
+  if (serverHost) {
+    // The web host exposes the sections whose server routes exist so far:
+    // "server" (M1) and "backends" (M2). Other sections come online milestone
+    // by milestone.
+    for (const item of SECTIONS) {
+      if (item.id !== "server" && item.id !== "backends") {
+        hiddenSections.add(item.id);
+      }
+    }
+  } else {
+    hiddenSections.add("server");
+    if (!externalBackends && !terminalBackend) hiddenSections.add("backends");
+    if (!remoteWorkspace) hiddenSections.add("remote-workspace");
+    if (!multiBackend) hiddenSections.add("collaboration");
+  }
   const sections = SECTIONS.filter((item) => !hiddenSections.has(item.id));
   const activeSection: Section =
-    hiddenSections.has(section) ? "features" : section;
+    hiddenSections.has(section) ? (serverHost ? "server" : "features") : section;
   const active = sections.find((item) => item.id === activeSection);
   const needle = navQuery.trim().toLowerCase();
   const visibleSections = needle
@@ -436,6 +461,7 @@ export function SettingsDialog({
             </button>
           </header>
           <div ref={contentRef} className="app-scroll min-h-0 flex-1 overflow-y-auto bg-background/30 p-5">
+            {activeSection === "server" ? <ServerSettings /> : null}
             {activeSection === "general" ? <GeneralSettings /> : null}
             {activeSection === "features" ? <FeatureSettings /> : null}
             {activeSection === "privacy" ? <PrivacySettings /> : null}
@@ -458,7 +484,8 @@ export function SettingsDialog({
             {activeSection === "autonomy" ? <AutonomySettings /> : null}
             {activeSection === "prompts" ? <PromptSettings /> : null}
             {activeSection === "models" ? <ModelSettings /> : null}
-            {activeSection === "backends" && (externalBackends || terminalBackend) ? (
+            {activeSection === "backends" &&
+            (externalBackends || terminalBackend || serverHost) ? (
               <>
                 <BackendSettings />
                 <OrchestrationPolicySettings />

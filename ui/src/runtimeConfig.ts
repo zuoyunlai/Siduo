@@ -3,11 +3,35 @@ import {
   setFeatureEnabled,
   type FeatureId,
 } from "./features";
+import {
+  configurePlatformCapabilities,
+  type PlatformCapabilities,
+} from "./platform/policy";
 
 const KNOWN_FEATURES = new Set<string>(
   FEATURE_DEFINITIONS.map((feature) => feature.id),
 );
 const MAX_BRANDING_CHARS = 64;
+const CAPABILITY_KEYS: Array<keyof PlatformCapabilities> = [
+  "desktop",
+  "settings",
+  "backends",
+  "workspaceCreate",
+  "workspaceFiles",
+  "fileSearch",
+  "notifications",
+  "openPath",
+  "pairing",
+  "localControl",
+  "preview",
+  "voice",
+];
+
+export interface ServerInfo {
+  backend?: string;
+  provider?: string;
+  model?: string;
+}
 
 export interface RuntimeConfig {
   version: string;
@@ -15,6 +39,10 @@ export interface RuntimeConfig {
   workspace?: string;
   branding: { name: string };
   features: Partial<Record<FeatureId, boolean>>;
+  /** Host-declared capabilities; absent on hosts that do not send them. */
+  capabilities?: Partial<PlatformCapabilities>;
+  /** Host details, only sent to an authenticated client. */
+  server?: ServerInfo;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -33,6 +61,32 @@ function parseBranding(value: unknown): { name: string } | null {
     return null;
   }
   return { name };
+}
+
+function parseCapabilities(
+  value: unknown,
+): Partial<PlatformCapabilities> | null {
+  if (!isRecord(value)) return null;
+  const capabilities: Partial<PlatformCapabilities> = {};
+  for (const key of CAPABILITY_KEYS) {
+    const enabled = value[key];
+    if (enabled === undefined) continue;
+    if (typeof enabled !== "boolean") return null;
+    capabilities[key] = enabled;
+  }
+  return capabilities;
+}
+
+function parseServerInfo(value: unknown): ServerInfo | null {
+  if (!isRecord(value)) return null;
+  const info: ServerInfo = {};
+  for (const key of ["backend", "provider", "model"] as const) {
+    const field = value[key];
+    if (field === undefined) continue;
+    if (typeof field !== "string") return null;
+    info[key] = field;
+  }
+  return info;
 }
 
 export function parseRuntimeConfig(value: unknown): RuntimeConfig | null {
@@ -58,6 +112,19 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig | null {
     }
   }
 
+  let capabilities: Partial<PlatformCapabilities> | undefined;
+  if (value.capabilities !== undefined) {
+    const parsed = parseCapabilities(value.capabilities);
+    if (!parsed) return null;
+    capabilities = parsed;
+  }
+  let server: ServerInfo | undefined;
+  if (value.server !== undefined) {
+    const parsed = parseServerInfo(value.server);
+    if (!parsed) return null;
+    server = parsed;
+  }
+
   return {
     version: value.version.trim(),
     readOnly: value.readOnly === true,
@@ -66,6 +133,8 @@ export function parseRuntimeConfig(value: unknown): RuntimeConfig | null {
     ...(typeof value.workspace === "string"
       ? { workspace: value.workspace }
       : {}),
+    ...(capabilities ? { capabilities } : {}),
+    ...(server ? { server } : {}),
   };
 }
 
@@ -75,6 +144,9 @@ export function applyRuntimeConfig(config: RuntimeConfig): void {
   }
   if (typeof document !== "undefined") {
     document.title = config.branding.name;
+  }
+  if (config.capabilities) {
+    configurePlatformCapabilities(config.capabilities);
   }
 }
 
