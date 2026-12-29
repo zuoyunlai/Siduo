@@ -20,7 +20,7 @@
 
 - 触发时机：仅在 `measureKey` 变化（消息条数或首条 id 变化）与窗口 `resize` 时重算；滚动与流式 chunk 不重算（NFR-003）。
 - 刻度集合：遍历 `contentRef.current.children`，取带 `data-item-id` 的元素，**跳过 `data-item-kind` 为 `thought` / `tool` 的项**（执行过程不出刻度）。
-- 刻度数量：`clamp(floor(列表可视高度 / 20px), 2, 150)`，再与「有刻度的消息条数」取小；即一根刻度对应一屏可见高度的一小段，**等距**铺满整条（`pct = 2 + index * 96 / (tickCount - 1)`）。
+- 刻度数量：刻度簇跨度 `clamp(列表可视高度 * 0.22, 120px, 320px)`，节距固定 9px，根数 = `min(floor(跨度 / 9) + 1, 有刻度的消息条数, 150)`；刻度**等距**排布并**垂直居中**：`pct = ((可视高度 - (n - 1) * 9) / 2 + index * 9) / 可视高度 * 100`（用户 2026-12-29 明确「刻度间距改小，上下不必顶到头，收拢在中间，上下居中」）。
 - 刻度指向：第 `index` 根刻度指向 `round(index * (消息数 - 1) / (tickCount - 1))` 条消息，悬停与点击都用这条映射。
 - **不读任何消息的高度或 `offsetTop`**：刻度等距是产品要求（用户 2026-12-29 明确「刻度间距相等即可，不必要按实际拉大距离」），同时也让长会话不必为每条消息付一次布局读取。
 - 流式漂移：不再存在（刻度位置只依赖条数与列高，不依赖内容高度）。
@@ -62,7 +62,7 @@
 
 - `ui/src/components/SessionRuler.test.tsx`：不可滚动时不渲染（AC-001）；刻度与有刻度的消息一一对应、用户刻度样式不同、思考/工具项无刻度、抽样上限与节点预算（AC-002）；滚动后定位标记比例正确且零重渲染（Profiler）（AC-003）；点刻度触发 `scrollIntoView`（AC-004）；悬停后刻度变长且出现类型 + 序号 + 摘要浮层、移开恢复（AC-005）；键盘 ↑/↓/Home/End 跳转与朗读区文本（AC-006）；切换会话后刻度重新对齐（AC-007）。
 - `npm --prefix ui test -- --run`、`npm --prefix ui run build`、`npm run check:specs`：全绿（AC-008）。
-- `npm --prefix ui run test:perf`：复跑 N=2000 无新增失败；该夹具跑在 jsdom（无布局引擎，`scrollHeight`/`clientHeight` 恒为 0），刻度条在其中不渲染，因此 PERF_ROW 的 `domNodes` 与「不挂刻度条」完全一致（3956 / 19702 / 39356，两次 A/B 实测相同）；真实浏览器的刻度节点数由「列高 / 20px 节距」与 ≤154 的单测断言兜底（SC-001、SC-004）。
+- `npm --prefix ui run test:perf`：复跑 N=2000 无新增失败；该夹具跑在 jsdom（无布局引擎，`scrollHeight`/`clientHeight` 恒为 0），刻度条在其中不渲染，因此 PERF_ROW 的 `domNodes` 与「不挂刻度条」完全一致（3956 / 19702 / 39356，两次 A/B 实测相同）；真实浏览器的刻度节点数由「刻度簇跨度 / 9px 节距」与 ≤154 的单测断言兜底（SC-001、SC-004）。
 
 ## 回滚
 

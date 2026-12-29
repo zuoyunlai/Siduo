@@ -114,9 +114,16 @@ describe("SessionRuler", () => {
       .slice(1)
       .map((value, index) => value - positions[index]);
     const first = gaps[0] ?? 0;
+    // 9px pitch on a 200px column = 4.5% between neighbours.
+    expect(first).toBeCloseTo(4.5, 1);
     for (const gap of gaps) {
       expect(Math.abs(gap - first)).toBeLessThan(0.01);
     }
+    // The cluster is vertically centred, not pinned to the top/bottom edges.
+    const center = (positions[0] + positions[positions.length - 1]) / 2;
+    expect(center).toBeCloseTo(50, 0);
+    expect(positions[0]).toBeGreaterThan(2);
+    expect(positions[positions.length - 1]).toBeLessThan(98);
   });
 
   it("moves the position marker with the scroll position without re-rendering", () => {
@@ -145,8 +152,8 @@ describe("SessionRuler", () => {
     const marker = screen
       .getByTestId("session-ruler")
       .querySelector("div.bg-foreground\\/80") as HTMLElement | null;
-    // 10 evenly spaced ticks; scrollTop 200 of 600 lands on the 4th one (34%).
-    expect(Number.parseFloat(marker?.style.top ?? "0")).toBeCloseTo(34, 1);
+    // 14 centred ticks at 9px pitch; scrollTop 200 of 600 lands on the 5th one.
+    expect(Number.parseFloat(marker?.style.top ?? "0")).toBeCloseTo(38.75, 1);
     expect(renders.length).toBe(before);
   });
 

@@ -10,8 +10,12 @@ import { useT } from "../i18n";
 
 /** Upper bound of rendered ticks; a taller column never gets denser than this. */
 const MAX_TICKS = 150;
-/** Minimum pitch between two ticks, in pixels. */
-const TICK_SPACING_PX = 20;
+/** Pitch between two ticks, in pixels: tight enough to read as one ruler. */
+const TICK_PITCH_PX = 9;
+/** The tick cluster gathers in the middle instead of spanning the column. */
+const CLUSTER_RATIO = 0.22;
+const MIN_CLUSTER_PX = 120;
+const MAX_CLUSTER_PX = 320;
 /** A conversation counts as scrollable only beyond this many pixels. */
 const SCROLLABLE_EPSILON = 4;
 /** How much of a message the hover summary shows. */
@@ -95,8 +99,8 @@ function SessionRulerComponent({
   }, [listRef]);
 
   /**
-   * Build the tick set: one evenly spaced tick per visible band of the
-   * column, each pointing at the message that sits at the same relative
+   * Build the tick set: a compact, centred cluster of evenly spaced ticks
+   * (fixed pitch), each pointing at the message that sits at the same relative
    * position. No per-message geometry is read, so this stays cheap on long
    * conversations and never has to be redone while streaming.
    */
@@ -126,12 +130,19 @@ function SessionRulerComponent({
       setTicks([]);
       return;
     }
+    const span = clamp(
+      view * CLUSTER_RATIO,
+      MIN_CLUSTER_PX,
+      MAX_CLUSTER_PX,
+    );
     const wanted = clamp(
-      Math.floor(view / TICK_SPACING_PX),
+      Math.floor(span / TICK_PITCH_PX) + 1,
       Math.min(2, count),
       MAX_TICKS,
     );
     const tickCount = Math.min(wanted, count);
+    const clusterHeight = (tickCount - 1) * TICK_PITCH_PX;
+    const start = (view - clusterHeight) / 2;
     const next: RulerTick[] = [];
     for (let index = 0; index < tickCount; index += 1) {
       const messageIndex =
@@ -143,7 +154,7 @@ function SessionRulerComponent({
       if (!id) continue;
       next.push({
         id,
-        pct: 2 + (index * 96) / Math.max(1, tickCount - 1),
+        pct: view > 0 ? ((start + index * TICK_PITCH_PX) / view) * 100 : 0,
         strong: element.getAttribute("data-item-kind") === "user",
         kind: element.getAttribute("data-item-kind") ?? "message",
         messageIndex: messageIndex + 1,
