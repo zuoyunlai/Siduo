@@ -34,19 +34,21 @@ pub enum Dependency {
     Qwen,
     Qoder,
     Codebuddy,
+    Antigravity,
     Node,
     Npx,
 }
 
 impl Dependency {
     /// Every token, in table order.
-    pub const ALL: [Dependency; 8] = [
+    pub const ALL: [Dependency; 9] = [
         Dependency::Goose,
         Dependency::Gemini,
         Dependency::Kimi,
         Dependency::Qwen,
         Dependency::Qoder,
         Dependency::Codebuddy,
+        Dependency::Antigravity,
         Dependency::Node,
         Dependency::Npx,
     ];
@@ -60,6 +62,7 @@ impl Dependency {
             Dependency::Qwen => "qwen",
             Dependency::Qoder => "qoder",
             Dependency::Codebuddy => "codebuddy",
+            Dependency::Antigravity => "agy",
             Dependency::Node => "node",
             Dependency::Npx => "npx",
         }
@@ -95,6 +98,7 @@ pub enum AuthHint {
     QwenLogin,
     QoderLogin,
     CodeBuddyLogin,
+    AntigravityLogin,
 }
 
 impl AuthHint {
@@ -109,6 +113,7 @@ impl AuthHint {
             AuthHint::QwenLogin => "qwen-login",
             AuthHint::QoderLogin => "qoder-login",
             AuthHint::CodeBuddyLogin => "codebuddy-login",
+            AuthHint::AntigravityLogin => "antigravity-login",
         }
     }
 }
@@ -135,7 +140,7 @@ pub struct BackendPreset {
 }
 
 #[allow(dead_code)] // the selector (EB T031) is the first non-test caller
-pub const BACKEND_PRESETS: [BackendPreset; 8] = [
+pub const BACKEND_PRESETS: [BackendPreset; 9] = [
     BackendPreset {
         id: "goose",
         label: "Goose",
@@ -250,6 +255,20 @@ pub const BACKEND_PRESETS: [BackendPreset; 8] = [
         source_url: "https://www.codebuddy.cn/docs/cli/acp",
         auth_hint: AuthHint::CodeBuddyLogin,
     },
+    BackendPreset {
+        id: "antigravity",
+        label: "Antigravity CLI",
+        command: "agy",
+        args: &["acp"],
+        verified_version: USER_INSTALLED_VERSION,
+        min_version: "",
+        surface: "structured",
+        verified_status: "user-installed",
+        verified_at: "2026-12-29",
+        dependencies: &[Dependency::Antigravity],
+        source_url: "https://antigravity.google/",
+        auth_hint: AuthHint::AntigravityLogin,
+    },
 ];
 
 /// The preset with this id, or `None` for anything that is not built in.
@@ -290,12 +309,13 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_eight_adapter_presets_exactly_once() {
+    fn lists_the_nine_adapter_presets_exactly_once() {
         let mut ids: Vec<&str> = BACKEND_PRESETS.iter().map(|preset| preset.id).collect();
         ids.sort_unstable();
         assert_eq!(
             ids,
             [
+                "antigravity",
                 "claude-code",
                 "codebuddy",
                 "codex",
@@ -360,7 +380,14 @@ mod tests {
 
     #[test]
     fn leaves_the_version_unspecified_only_when_the_user_installed_it() {
-        let user_installed = ["gemini", "kimi", "qwen-code", "qoder", "codebuddy"];
+        let user_installed = [
+            "gemini",
+            "kimi",
+            "qwen-code",
+            "qoder",
+            "codebuddy",
+            "antigravity",
+        ];
         for preset in &BACKEND_PRESETS {
             assert!(!preset.verified_version.is_empty(), "{}", preset.id);
             if preset.verified_version == USER_INSTALLED_VERSION {

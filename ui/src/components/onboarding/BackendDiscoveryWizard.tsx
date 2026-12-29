@@ -47,6 +47,7 @@ const AUTH_HINTS: Record<string, string> = {
   "qwen-login": "需要先登录 Qwen Code（本步不会登录）",
   "qoder-login": "需要先登录 Qoder CLI（本步不会登录）",
   "codebuddy-login": "需要先登录 CodeBuddy Code（本步不会登录）",
+  "antigravity-login": "需要先登录 Antigravity CLI（本步不会登录）",
 };
 
 

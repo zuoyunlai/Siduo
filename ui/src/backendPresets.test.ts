@@ -17,6 +17,7 @@ const ALLOWED_DEPENDENCIES: readonly PresetDependency[] = [
   "qwen",
   "qoder",
   "codebuddy",
+  "agy",
   "node",
   "npx",
 ];
@@ -34,11 +35,12 @@ const EXPECTED_NPX_PACKAGE: Readonly<Record<string, string | undefined>> = {
 };
 
 describe("BACKEND_PRESETS", () => {
-  it("lists the eight adapter presets exactly once", () => {
+  it("lists the nine adapter presets exactly once", () => {
     const ids = BACKEND_PRESETS.map((preset) => preset.id);
-    expect(ids).toHaveLength(8);
-    expect(new Set(ids).size).toBe(8);
+    expect(ids).toHaveLength(9);
+    expect(new Set(ids).size).toBe(9);
     expect([...ids].sort()).toEqual([
+      "antigravity",
       "claude-code",
       "codebuddy",
       "codex",
@@ -95,6 +97,7 @@ describe("BACKEND_PRESETS", () => {
       "qwen-code",
       "qoder",
       "codebuddy",
+      "antigravity",
     ]);
     for (const preset of BACKEND_PRESETS) {
       expect(preset.verifiedVersion).not.toBe("");
@@ -262,6 +265,7 @@ describe("preset inference for legacy and edited profiles", () => {
     }
     expect(inferBackendPreset(stdio("my-agent", ["--acp"]))).toBeNull();
     expect(inferBackendPreset(stdio("kimi.exe", ["acp"]))).toBe("kimi");
+    expect(inferBackendPreset(stdio("agy.exe", ["acp"]))).toBe("antigravity");
     expect(inferBackendPreset(stdio("C:\\tools\\qoder.exe", ["acp"]))).toBeNull();
   });
 });
@@ -275,6 +279,7 @@ describe("PRESET_DEPENDENCY_LABELS", () => {
       qwen: "Qwen Code",
       qoder: "Qoder CLI",
       codebuddy: "CodeBuddy Code",
+      agy: "Antigravity CLI",
       node: "Node.js",
       npx: "npx",
     });

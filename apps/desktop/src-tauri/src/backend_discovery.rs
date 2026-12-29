@@ -174,11 +174,16 @@ mod tests {
             probe("qwen", false, None),
             probe("qoder", true, Some("C:\\npm\\qoder.cmd")),
             probe("codebuddy", false, None),
+            probe(
+                "agy",
+                true,
+                Some("C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\agy.exe"),
+            ),
             probe("node", true, Some("C:\\node\\node.exe")),
             probe("npx", true, Some("C:\\node\\npx.cmd")),
         ];
         let rows = build_discovery(&probes, &BackendsFile::default());
-        assert_eq!(rows.len(), 8);
+        assert_eq!(rows.len(), 9);
         let goose = rows.iter().find(|row| row.preset_id == "goose").unwrap();
         assert_eq!(goose.group, "discovered");
         assert_eq!(goose.resolved.as_deref(), Some("C:\\tools\\goose.exe"));
@@ -217,6 +222,17 @@ mod tests {
             .unwrap();
         assert_eq!(codebuddy.group, "not-found");
         assert_eq!(codebuddy.label, "CodeBuddy Code");
+        let antigravity = rows
+            .iter()
+            .find(|row| row.preset_id == "antigravity")
+            .unwrap();
+        assert_eq!(antigravity.group, "discovered");
+        assert_eq!(antigravity.label, "Antigravity CLI");
+        assert_eq!(antigravity.args, vec!["acp".to_string()]);
+        assert_eq!(
+            antigravity.resolved.as_deref(),
+            Some("C:\\Users\\me\\AppData\\Local\\Microsoft\\WinGet\\Links\\agy.exe")
+        );
 
         let missing_npx = vec![
             probe("goose", false, None),
@@ -225,6 +241,7 @@ mod tests {
             probe("qwen", false, None),
             probe("qoder", false, None),
             probe("codebuddy", false, None),
+            probe("agy", false, None),
             probe("node", true, Some("C:\\node\\node.exe")),
             probe("npx", false, None),
         ];

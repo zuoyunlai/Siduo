@@ -81,9 +81,10 @@ struct BackendsFile {
 | Qwen Code | stdio | `qwen --acp` | `qwen` CLI | 以用户安装版本为准（2026-12-28 官方文档核对） | Qwen Code 登录 |
 | Qoder CLI | stdio | `qoder --acp` | `qoder` CLI | 以用户安装版本为准（2026-12-28 官方 ACP 文档核对） | Qoder CLI 登录（或 PAT / 服务账号环境变量） |
 | CodeBuddy Code | stdio | `codebuddy --acp` | `codebuddy` CLI | 以用户安装版本为准（2026-12-28 官方 ACP 文档核对） | CodeBuddy Code 登录 |
+| Antigravity CLI | stdio | `agy acp` | `agy` CLI（WinGet Links） | 以用户安装版本为准（2026-12-29 本机 ACP initialize 实测，agentInfo Antigravity ACP Server 1.6.4） | Antigravity CLI 登录（Google 账号 / Gemini API key / Agent Platform，由适配器负责） |
 
-- 预设记录 `verifiedVersion` 与来源链接；默认固定到核实版本。升级到新版本必须由用户确认，并重新计算 `trusted_hash`（FR-012）。2026-12-28 新增的四个国内 CLI 预设只做了官方文档核对（ACP 入口与启动命令），状态标为 `user-installed`、`min_version` 留空；它们在本机未安装，**没有做过 ACP 握手或回合实测**，不能当作“已验证可对话”。
-- 依赖探测使用 `where.exe`：`goose`、`gemini`、`kimi`、`qwen`、`qoder`、`codebuddy`、`node`、`npx`；缺失时只显示安装提示，不启动进程（AC-017）。四个国内 CLI 是原生 ACP 入口，各自只依赖自己的命令名，不依赖 Node/npx。
+- 预设记录 `verifiedVersion` 与来源链接；默认固定到核实版本。升级到新版本必须由用户确认，并重新计算 `trusted_hash`（FR-012）。2026-12-28 新增的四个国内 CLI 预设只做了官方文档核对（ACP 入口与启动命令），状态标为 `user-installed`、`min_version` 留空；它们在本机未安装，**没有做过 ACP 握手或回合实测**，不能当作“已验证可对话”。2026-12-29 新增 Antigravity CLI（`agy acp`）：本机完成 `initialize` 握手（agentInfo Antigravity ACP Server 1.6.4，声明 loadSession/图片/音频/嵌入上下文/MCP http 等能力），未做完整回合实测，状态同样标为 `user-installed`、`min_version` 留空。
+- 依赖探测使用 `where.exe`：`goose`、`gemini`、`kimi`、`qwen`、`qoder`、`codebuddy`、`agy`、`node`、`npx`；缺失时只显示安装提示，不启动进程（AC-017）。四个国内 CLI 是原生 ACP 入口，各自只依赖自己的命令名，不依赖 Node/npx。
 - Windows 上 `npx` 通常是 `npx.cmd`，Rust `Command` 不能直接执行 batch 文件。解析器优先使用 `node.exe` 加 npm 的 `npx-cli.js`；只有 `.cmd` 可用时，使用固定的 `cmd.exe /d /s /c` 包装并做 Windows 参数转义，且必须有回归测试。该包装不拼接用户提供的 shell 片段，仍受 NFR-001 约束。
 - 环境继续使用白名单：保留 `PATH`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`、`TMP`；不注入 provider key、`SIDUO_*` 或 `GOOSE_SERVER__SECRET_KEY`。适配器自己的登录目录通过用户配置的显式环境变量传入。
 - 认证与计费由适配器负责：Claude Code 需区分订阅额度与 Agent SDK 计费（`claude-pty-acp` 是替代变体）；Codex 适配器会启动并固定自己的 `codex app-server` 版本；Gemini 使用自己的登录；Kimi Code CLI、Qwen Code、Qoder CLI、CodeBuddy Code 使用各自的登录（或 Qoder 的 PAT / 服务账号环境变量）。司舵只展示提示，不代管这些凭据。

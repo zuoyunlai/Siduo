@@ -2875,6 +2875,8 @@ const EN: Record<string, string> = {
   "长上下文与工具调用待评测": "Long-context and tool-calling behavior have not been evaluated yet",
   "模型名需填写方舟接入点 ID": "The model name must be the Ark endpoint ID",
   "使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点": "Uses an M Plan subscription key (sk-cp-) with the domestic OpenAI-compatible endpoint",
+  "需要先登录 Antigravity CLI；司舵不代管登录凭据。": "Sign in to Antigravity CLI first; Siduo does not manage those credentials.",
+  "需要先登录 Antigravity CLI（本步不会登录）": "Sign in to Antigravity CLI first (this step will not sign you in)",
 };
 
 /**

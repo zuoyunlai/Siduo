@@ -33,5 +33,7 @@ export function backendAuthHintText(
       );
     case "codebuddy-login":
       return t("需要先登录 CodeBuddy Code；司舵不代管登录凭据。");
+    case "antigravity-login":
+      return t("需要先登录 Antigravity CLI；司舵不代管登录凭据。");
   }
 }

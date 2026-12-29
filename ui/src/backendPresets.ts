@@ -26,7 +26,8 @@ export type BackendPresetId =
   | "kimi"
   | "qwen-code"
   | "qoder"
-  | "codebuddy";
+  | "codebuddy"
+  | "antigravity";
 
 /** The tokens `where.exe` is asked about on Windows (TECH.md §1.1). */
 export type PresetDependency =
@@ -36,6 +37,7 @@ export type PresetDependency =
   | "qwen"
   | "qoder"
   | "codebuddy"
+  | "agy"
   | "node"
   | "npx";
 
@@ -52,7 +54,8 @@ export type PresetAuthHint =
   | "kimi-login"
   | "qwen-login"
   | "qoder-login"
-  | "codebuddy-login";
+  | "codebuddy-login"
+  | "antigravity-login";
 
 export type BackendPreset = {
   readonly id: BackendPresetId;
@@ -192,6 +195,20 @@ export const BACKEND_PRESETS: readonly BackendPreset[] = [
     sourceUrl: "https://www.codebuddy.cn/docs/cli/acp",
     authHint: "codebuddy-login",
   },
+  {
+    id: "antigravity",
+    label: "Antigravity CLI",
+    command: "agy",
+    args: ["acp"],
+    verifiedVersion: USER_INSTALLED_VERSION,
+    minVersion: "",
+    surface: "structured",
+    verifiedStatus: "user-installed",
+    verifiedAt: "2026-12-29",
+    dependencies: ["agy"],
+    sourceUrl: "https://antigravity.google/",
+    authHint: "antigravity-login",
+  },
 ];
 
 /** The preset with this id, or `undefined` for anything unknown. */
@@ -282,6 +299,7 @@ export const PRESET_DEPENDENCY_LABELS: Record<PresetDependency, string> = {
   qwen: "Qwen Code",
   qoder: "Qoder CLI",
   codebuddy: "CodeBuddy Code",
+  agy: "Antigravity CLI",
   node: "Node.js",
   npx: "npx",
 };

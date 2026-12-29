@@ -733,3 +733,15 @@
 - **定向验证**：`node scripts/check-i18n-visible.mjs` OK（.tsx 0，.ts 133 次均在 124 条基线内）；providers/collaboration/CollaborationDialog/CollaborationSettings/i18n 5 文件 28 tests passed（首轮缺 5 个 note EN，补齐后通过）。
 - **残余边界**：E1 私有补丁行数预算（15,014 vs 目标 ≤10,732，需 −4,282；补丁计数维度 27/39 已达标）；远端 host OAuth MCP 无 401 反应式刷新；`bridge_policy` 完全自动 deny；SFTP 残余 TOCTOU；i18n 余 124 指纹 / 133 次按设计保留。
 - **git 状态**：批次 34 改动（6 文件 + 台账）本地提交，未 push；外部并发会话改动未纳入提交。
+
+### 批次 35（内置后端预设新增 Antigravity CLI，2026-12-29）实施状态
+
+| 问题 | 级别 | 状态 | 处置 |
+| --- | --- | --- | --- |
+| 本机已安装 Antigravity（WinGet `Google.AntigravityCLI`，命令 `agy`），但司舵后端发现/预设列表找不到 | P2 | 已修复 | 确认 `agy acp` 提供 ACP stdio（本机 initialize 实测：agentInfo Antigravity ACP Server 1.6.4），此前预设表只有 8 个内置后端、无 Antigravity 条目。新增内置预设 `antigravity`：label `Antigravity CLI`、command `agy`、args [`acp`]、依赖 token `agy`（where.exe 探测）、authHint `antigravity-login`、source `https://antigravity.google/`、verifiedVersion `user-installed` / verifiedAt 2026-12-29。同步 Rust `backend_presets.rs`（Dependency::Antigravity / AuthHint::AntigravityLogin / BACKEND_PRESETS 9 项）与 UI 镜像 `backendPresets.ts`（含 PRESET_DEPENDENCY_LABELS `agy: "Antigravity CLI"`）、`backendAuthHint.ts`、`BackendDiscoveryWizard.tsx` 认证提示与 EN 条目；更新 `backend_discovery.rs`、`backendPresets.test.ts`、`BackendSettings.test.tsx` 断言（9 个预设，Antigravity 为 discovered/可用）。实测 CDP `backend_discover` 返回 antigravity：group=discovered、available=true、resolved=WinGet Links agy.exe，总数 9 |
+| 规格 | — | 已更新 | `external-backend/PRODUCT.md` FR-016/AC-017 预设清单加入 Antigravity CLI 与 `agy` 依赖；`external-backend/TECH.md` §1.1 表新增 Antigravity 行、依赖探测列表加 `agy` 并记录 2026-12-29 本机 initialize 实测（未做完整回合） |
+
+- **验证（完整 presubmit 实测）**：在干净开发 worktree `G:\.siduo-dev` 运行 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI 286 files/2414 tests、e2e 62 passed（22.9s）、patch compat 42/42 ok；定向：UI backendPresets/BackendDiscoveryWizard/BackendSettings/i18n 97 tests passed，Rust backend_presets 12 passed、backend_discovery 2 passed。
+- **开发版验证**：重建并重启开发版（`siduo-desktop.exe` PID 37932，窗口「Suishouji 修订确认 — 司舵」，内置 sidecar PID 39404），已通过 CDP 调用 `backend_discover` 确认 antigravity 出现在发现列表且 resolved 为 `C:\Users\Zuoyunlai\AppData\Local\Microsoft\WinGet\Links\agy.exe`。
+- **残余边界**：Antigravity 仅完成 ACP initialize 握手，未跑完整对话回合；未加入 adapter_facts（原生技能目录未核实），其技能目录不投影。E1 补丁行数预算等既有边界不变。
+- **git 状态**：本批改动本地提交，未 push；主工作区外部并发会话改动未纳入。

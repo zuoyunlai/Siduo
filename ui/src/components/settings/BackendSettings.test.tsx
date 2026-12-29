@@ -1612,7 +1612,7 @@ describe("BackendSettings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "新增后端" }));
     const selector = screen.getByLabelText("从预设开始");
-    // Labels are the products' own names: 自定义 plus the eight table labels.
+    // Labels are the products' own names: 自定义 plus the nine table labels.
     expect(
       within(selector)
         .getAllByRole("option")
@@ -1627,6 +1627,7 @@ describe("BackendSettings", () => {
       "Qwen Code",
       "Qoder CLI",
       "CodeBuddy Code",
+      "Antigravity CLI",
     ]);
 
     fireEvent.change(screen.getByLabelText("传输方式"), {
