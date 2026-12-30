@@ -24,6 +24,10 @@ const MAINTENANCE = new Set(["test-format", "upstream-candidate", "bridge-candid
 const UPSTREAM = new Set(["not-submitted", "submitted", "accepted", "merged"]);
 // Upstream threads we can be cited by: `owner/repo#number`, e.g. `aaif-goose/goose#11399`.
 const UPSTREAM_ISSUE = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+#\d+$/;
+// `upstreamIssue` records the upstream thread we engaged with (an issue/PR or
+// a thread where we only left a comment or test evidence); `upstreamStatus`
+// records what actually landed upstream, so comment-only engagement stays
+// `not-submitted` even when `upstreamIssue` is set.
 
 export function checkBackendContract() {
   const errors = [];

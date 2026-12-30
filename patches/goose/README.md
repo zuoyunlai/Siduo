@@ -28,7 +28,7 @@
 `session/load` 走上游既有的 `resend_pending_tool_permissions` 重发审批。宽限期结束或桥停止才关闭连接（届时
 goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外移 0008 断线待审批」。
 
-2026-12-25 减负（四）：按子系统合并治理——把连续且同能力归属的 19 个补丁合并为 5 个：`0013-claude-hooks-core.patch`（0013–0024 共 12 个）、`0026-claude-hooks-compat-fixes.patch`（0026–0028）、`0030-claude-hooks-plugins.patch`（0030–0032）、`0041-secret-env-scrub.patch`（0041–0042）、`0057-skill-semantics.patch`（0057+0060–0062）。合并不改行为（合并后树的最终状态逐字节一致），补丁数 70 → **51**；下文仍按原子特性编号分节说明，实际文件以 `capability-map.json` 与本表为准。
+2026-12-25 减负（四）：按子系统合并治理——把连续且同能力归属的 19 个补丁合并为 5 个（下列为当时的合并文件名，后续批次 15 又并入现行 bundle，见「历史原子编号 → 当前补丁文件」）：`0013-claude-hooks-core.patch`（0013–0024 共 12 个）、`0026-claude-hooks-compat-fixes.patch`（0026–0028）、`0030-claude-hooks-plugins.patch`（0030–0032）、`0041-secret-env-scrub.patch`（0041–0042）、`0057-skill-semantics.patch`（0057+0060–0062）。合并不改行为（合并后树的最终状态逐字节一致），补丁数 70 → **51**；下文仍按原子特性编号分节说明；这些编号随后在批次 15 又归入现行 bundle 文件，实际文件以 `capability-map.json`、「补丁一览」与「历史原子编号 → 当前补丁文件」表为准。
 
 2026-12-28 归属修订（ADR 0010 / `backend-skills`）：`claude-code` 与 `codex` 预设的技能设置页改由司舵 Host 直接管理各自原生目录；随后内置 goose 后端的 `.agents/skills` CRUD/导入导出也迁到 Host-first，但只读插件/内置/配置目录来源层仍由 goose `_goose/unstable/sources/*` 补齐。**本轮不改 `patches/goose/*.patch`、不改 `capability-map.json`、不重建 sidecar**：技能/代理执行语义（0053、0057、0065、0067、0069、0070、0071）、工作区信任（0052）与 Claude hooks 兼容（0009、0013、0026、0030 等）仍服务内置 goose 后端，继续保留；ACP 外部后端连接本身是上游能力，不属于本目录补丁。清理前置条件与候选清单见 LEDGER「2026-12-28 跨后端资产归属修订」。
 
@@ -47,7 +47,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0012 | 扩展列表同时返回未配置的官方可用扩展 |
 | 0013 | `0013-claude-hooks-core.patch`：Claude Code hooks 核心兼容层（合并 0013–0024：mcp_tool/prompt/agent hooks、Windows 路径、statusMessage、PreCompact/SubagentStop/Notification/SessionEnd、显式 shell、hookSpecificOutput 与 additionalContext、matcher 上下文、async 语义等） |
 | 0025 | Windows 测试兼容（路径分隔符、CRLF、feature 相关断言） |
-| 0026 | `0026-claude-hooks-compat-fixes.patch`：Claude hooks 兼容修复与生命周期（合并 0026–0028：MCP matcher 别名、阻塞事件 async、tool_response/tool_use_id、技能与子代理 frontmatter hooks、跨重连保留、子代理事件顺序、SessionEnd 并发等） （批次 15 合并：0026–0028 + 0030–0032 Claude 插件 hooks 加载/项目启用/安全缓存） |
+| 0026 | `0026-claude-hooks-bundle.patch`：Claude hooks 兼容修复与生命周期（合并 0026–0028：MCP matcher 别名、阻塞事件 async、tool_response/tool_use_id、技能与子代理 frontmatter hooks、跨重连保留、子代理事件顺序、SessionEnd 并发等） （批次 15 合并：0026–0028 + 0030–0032 Claude 插件 hooks 加载/项目启用/安全缓存） |
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
@@ -67,7 +67,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 | 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
 | 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
-| 0057 | `0057-skill-semantics.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |
+| 0057 | `0057-skill-agent-semantics-bundle.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |
 | 0063 | Hook 事件面扩展：注册 Claude Code 其余事件名并触发 PostToolBatch/PostCompact/FileChanged 等新事件 （批次 15 合并：0063 + 0066 全局生命周期 hook） |
 | 0068 | 超时测试改用 `ping`，避免 Windows `timeout.exe` 在 stdin 重定向下立即退出 |
 | 0069 | `context: fork` 技能用 `agent: <name>` 选择代理定义并继承其指令、工具与生命周期 |
@@ -78,6 +78,24 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
 | 0079 | v1.64.0 构建修复：`DeclarativeProviderConfig` 初始化字段与 `tool_response` 错误表示 |
+
+### 历史原子编号 → 当前补丁文件
+
+批次 15（2026-12-29）按子系统合并后，下列历史原子编号已不是独立文件；正文历史小节中的原子号按下表归属：
+
+| 历史原子编号 | 当前补丁文件 |
+|---|---|
+| 0004 + 0007 | `0004-model-reliability-bundle.patch` |
+| 0013–0024 | `0013-claude-hooks-core.patch` |
+| 0026–0028 + 0030–0032 | `0026-claude-hooks-bundle.patch` |
+| 0041–0042 | `0041-secret-env-scrub.patch` |
+| 0048 + 0051 | `0048-secret-hygiene-bundle.patch` |
+| 0049 + 0050 | `0049-model-reliability-bundle.patch` |
+| 0057 + 0060–0062 + 0065 + 0067 | `0057-skill-agent-semantics-bundle.patch` |
+| 0063 + 0066 | `0063-claude-hooks-bundle.patch` |
+| 0072 + 0074 | `0072-claude-hooks-bundle.patch` |
+| 0073 + 0075 + 0080 | `0073-acp-extensions-bundle.patch` |
+| 0005、0008、0040、0078、0080 之外的已删除/外移项 | 见 LEDGER 对应记录（不属于当前 42 个补丁文件） |
 
 ## 使用
 
@@ -173,9 +191,9 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 分成“默认扩展”和“可用扩展”；可用扩展首次启用时通过 `config/extensions/add`
 写入配置。
 
-## 0048 工具输出 token 脱敏
+## 0048 工具输出 token 脱敏（属 `0048-secret-hygiene-bundle.patch`）
 
-`0048-redact-token-patterns.patch`：在 0034 的环境变量值替换之后，再扫描工具输出的
+`0048-secret-hygiene-bundle.patch`：在 0034 的环境变量值替换之后，再扫描工具输出的
 `Text` 与 `resource.text`，命中内置 token 模式（Anthropic、OpenAI、Google、AWS、
 GitHub、Stripe、Slack、JWT）或用户级
 `<GOOSE_PATH_ROOT>/config/redaction.yaml` 中 `patterns` 列表的正则时，替换为等长
@@ -202,7 +220,7 @@ patterns:
 起点，Windows 的 `C:\...\image.png` 检测不到；现在识别盘符/UNC/反斜杠，并允许后续
 扩展名延长同一候选；`clean_path` 保留 `\.` 作为路径分隔符（`.tmp` 目录）。
 
-## 0042 MCP 密钥环境清理
+## 0042 MCP 密钥环境清理（属 `0041-secret-env-scrub.patch`）
 
 `0041-secret-env-scrub.patch`：
 
@@ -242,24 +260,24 @@ patterns:
 - `ExtensionManager::sanitize_result` 在扩展返回 ToolResult 后扫描文本内容，把来自 `API_KEY`、`*_KEY`、`TOKEN`、`SECRET`、`PASSWORD` 环境变量且长度 ≥ 12、不含空白的值替换为 `[redacted]`；
 - 密钥列表在 sidecar 生命周期内缓存；只替换完整值，避免影响正常输出；图片等非文本内容不变。
 
-## 0032 Claude 插件安全与缓存失效
+## 0032 Claude 插件安全与缓存失效（属 `0026-claude-hooks-bundle.patch`）
 
-`0030-claude-hooks-plugins.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - `enabledPlugins` 按 Claude 优先级合并（用户 → 项目 `settings.json` → `settings.local.json`），高优先级的 `false` 会覆盖低优先级的 `true`；`disabledPlugins` 仍作为全局拒绝集合；
 - 项目插件规则缓存改为对项目设置、用户设置、`installed_plugins.json`、已解析插件的根路径与 `hooks/hooks.json` 内容做哈希，用户启用/停用插件、切换版本目录或修改 hooks 后无需重启 sidecar；
 - 校验插件键的 `name` / `marketplace` 只能是单一普通路径分量，缓存目录与版本目录 canonicalize 后必须仍在 `~/.claude/plugins/cache` 下，阻止 `..`、绝对路径、盘符和符号链接逃逸；返回给 hook 的插件根保持普通路径，避免 `\\?\` 进入 `PLUGIN_ROOT`/`CLAUDE_PLUGIN_ROOT`。
 
-## 0031 项目级 Claude 插件启用
+## 0031 项目级 Claude 插件启用（属 `0026-claude-hooks-bundle.patch`）
 
-`0030-claude-hooks-plugins.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - `for_project` 按会话工作区重新计算 Claude 插件 hooks：项目 `.claude/settings*.json` 的 `enabledPlugins` 可以启用用户级未启用的插件，`disabledPlugins` 可以覆盖用户级启用；
 - 项目插件规则按项目设置文件的 mtime 缓存，避免每次工具调用都读取插件目录；项目设置修改后自动失效，用户级插件变更仍建议重启应用。
 
-## 0030 Claude 插件 hooks
+## 0030 Claude 插件 hooks（属 `0026-claude-hooks-bundle.patch`）
 
-`0030-claude-hooks-plugins.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - 读取 `~/.claude/settings.json`（及项目 `.claude/settings*.json`）的 `enabledPlugins`/`disabledPlugins`；
 - 通过 `~/.claude/plugins/installed_plugins.json` 解析已安装插件目录，缺失时回退到 `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>`；
@@ -274,9 +292,9 @@ patterns:
 - 新增 ACP 自定义请求 `_goose/unstable/session/conversation/truncate_last_user`，删除最后一条可见用户消息及其之后的回复；
 - UI 的“重新生成”先调用该请求，再重新发送原消息，避免在会话历史中重复同一条用户消息。
 
-## 0028 hooks 生命周期修复
+## 0028 hooks 生命周期修复（属 `0026-claude-hooks-bundle.patch`）
 
-`0026-claude-hooks-compat-fixes.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - 会话级 hooks 不再在 `release`（断线重连、LRU 驱逐、归档）时清除，只在删除会话或子代理结束时清除，技能 guards 重新打开会话后仍然有效；
 - `SubagentStart` 在代理 hooks 注册后触发；子代理的 `SessionEnd`/`SubagentStop` 在其规则清除前触发，同一结束流程不会重复发事件；
@@ -288,17 +306,17 @@ patterns:
 - 加载会话时补发 `SessionStart`（matcher=`resume`）；
 - 技能编辑器保存时保留顶层 `hooks` 字段。
 
-## 0027 技能与子代理 frontmatter hooks
+## 0027 技能与子代理 frontmatter hooks（属 `0026-claude-hooks-bundle.patch`）
 
-`0026-claude-hooks-compat-fixes.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - `SKILL.md` 与代理 `.md` 的 frontmatter 支持顶层 `hooks:`（技能也可写在 `metadata.hooks`），格式与 Claude `settings.json` 相同；
 - 加载技能（`load_skill`）后，其 hooks 注册到当前会话并作用于后续工具调用；子代理在 `prepare_subagent` 时注册其代理文件的 hooks；
 - hooks 规则按会话隔离，其他会话不可见；子代理结束（会话释放）时自动清除，重复加载会按规则指纹去重。
 
-## 0026 Claude hooks 兼容修复
+## 0026 Claude hooks 兼容修复（属 `0026-claude-hooks-bundle.patch`）
 
-`0026-claude-hooks-compat-fixes.patch`：
+`0026-claude-hooks-bundle.patch`：
 
 - Claude 设置中的 MCP matcher（如 `mcp__github__.*`）同时匹配 goose 的 `server__tool` 名称，`if` 条件里的 `mcp__` 前缀也会被剥离，避免复制的 deny hook 静默失效；
 - 阻塞事件（PreToolUse、Stop、UserPromptSubmit、PostToolUse 等）不再丢弃 `async`/`asyncRewake` command hook，而是在后台执行；
@@ -514,11 +532,11 @@ sidecar 连接、不透传 Close 帧，继续读空服务端帧直至重连或�
 UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，宽限期结束关闭连接后由 goose
 按上游行为取消。行为细节见 `docs/specs/attention-queue/PRODUCT.md` 与 `LEDGER.md`。
 
-**2026-12-26 更新**：真实模型 e2e 初测发现重放未闭环，已由新增补丁 `0080-pending-approval-reconnect-routing.patch` 修复并通过 e2e（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
+**2026-12-26 更新**：真实模型 e2e 初测发现重放未闭环，已由 `0073-acp-extensions-bundle.patch`（成员 0080 重连待审批路由）修复并通过 e2e（见 `docs/evaluation/real-model-0008-reconnect-2026-12-26.md`）。
 
-## 0007 Provider 可靠性与降级
+## 0007 Provider 可靠性与降级（已并入 `0004-model-reliability-bundle.patch`）
 
-`0007-provider-reliability.patch` 让声明式（OpenAI 兼容）provider 支持可靠性参数：
+`0004-model-reliability-bundle.patch` 让声明式（OpenAI 兼容）provider 支持可靠性参数：
 
 - `timeout_seconds`：请求超时，默认 600s；
 - `max_retries`：瞬时错误重试次数（上限 100）；
@@ -548,9 +566,9 @@ UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，�
 
 “始终允许”不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。“始终拒绝”会记住命令的前 3 个 token（含参数）。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
 
-## 0049 TypeSafe 决策端点可配置
+## 0049 TypeSafe 决策端点可配置（属 `0049-model-reliability-bundle.patch`）
 
-`0049-typesafe-decision-endpoint.patch` 让“自动思考强度”读取以下配置：
+`0049-model-reliability-bundle.patch` 让“自动思考强度”读取以下配置：
 
 - `TYPESAFE_BASE_URL`：官方 TypeSafe 主机或 OpenAI 兼容中转地址；
 - `TYPESAFE_API_STYLE`：`typesafe`（默认）或 `openai`；
@@ -559,15 +577,15 @@ UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，�
 `openai` 模式把 effort 选项拼成提示词，POST 到 `/v1/chat/completions` 并解析
 `{choice, confidence, probabilities}`，适用于国内可访问的兼容端点（例如蚂蚁数科 MaaS）。
 
-## 0050 自定义 Provider 的自动思考强度
+## 0050 自定义 Provider 的自动思考强度（属 `0049-model-reliability-bundle.patch`）
 
-`0050-auto-effort-custom-providers.patch` 让未声明 thinking-effort 的 provider 也参与自动思考强度：
+`0049-model-reliability-bundle.patch` 让未声明 thinking-effort 的 provider 也参与自动思考强度：
 `available_auto_efforts` 对 `ThinkingEffortSupport::Unspecified` 返回全部档位。是否真正把档位传给
 模型仍由 provider 决定；支持 `reasoning_effort` 的兼容端点会生效，不支持的模型会忽略该值。
 
-## 0051 按需密钥代理
+## 0051 按需密钥代理（属 `0048-secret-hygiene-bundle.patch`）
 
-`0051-secret-broker.patch` 让 `Config::get_secret` 在环境变量与 goose 自身 keyring 都未命中时，
+`0048-secret-hygiene-bundle.patch` 让 `Config::get_secret` 在环境变量与 goose 自身 keyring 都未命中时，
 向 `SIDUO_SECRET_BROKER_URL`（只允许 loopback HTTP）请求密钥，并用 `SIDUO_SECRET_BROKER_TOKEN`
 校验；成功结果在当前进程内缓存，失败结果不缓存。桌面端据此不再把全部 provider Key 注入
 sidecar 环境，而是在 provider 真正需要时按名称取用。
@@ -593,17 +611,17 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 0050 已让 `ThinkingEffortSupport::Unspecified` 的 provider 返回全部档位，测试仍断言结果为空；
 改为断言返回全部 5 个档位，使 `-Full` 补丁测试与实现一致。
 
-## 0060 技能工具与模型覆盖
+## 0060 技能工具与模型覆盖（属 `0057-skill-agent-semantics-bundle.patch`）
 
-`0057-skill-semantics.patch`：
+`0057-skill-agent-semantics-bundle.patch`：
 
 - 技能加载后注册会话级工具策略：`allowed-tools` / `disallowed-tools`（含 `Bash(...)`、`mcp__server__tool` 与通配）同时过滤提示里的工具列表和执行入口，多个技能取并集、deny 优先；会话结束或子代理结束时清除；
 - 技能级 `model` 覆盖后续推理使用的模型（按 provider 重算上下文上限），`effort` 覆盖思考强度；
 - 两者都沿用技能 hooks 的生命周期。
 
-## 0061 代理 frontmatter 执行
+## 0061 代理 frontmatter 执行（属 `0057-skill-agent-semantics-bundle.patch`）
 
-`0057-skill-semantics.patch`：
+`0057-skill-agent-semantics-bundle.patch`：
 
 - `skills:` 预加载：委派时把技能正文注入代理指令；
 - `maxTurns` 作为默认最大轮数（`delegate` 参数仍可覆盖）；
@@ -611,25 +629,25 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - `permissionMode` 映射到子代理的 `GooseMode`（auto/acceptEdits/bypassPermissions/dontAsk → Auto，default/plan/manual → Approve）；
 - `background` 与 `isolation: worktree` 仍未执行。
 
-## 0062 技能 context: fork
+## 0062 技能 context: fork（属 `0057-skill-agent-semantics-bundle.patch`）
 
-`0057-skill-semantics.patch`：
+`0057-skill-agent-semantics-bundle.patch`：
 
 - `context: fork` 的技能不再把正文注入主上下文，而是创建子代理会话并等待其最终输出；
 - `load_skill` 与 `/技能名` 两条入口都走同样逻辑；
 - 子代理复用父会话的 provider、模型、扩展选择与工作目录，技能级 `model` / `maxTurns` 可覆盖；`agent` 字段仍未用于选择子代理类型。
 
-## 0063 Hook 事件面扩展
+## 0063 Hook 事件面扩展（属 `0063-claude-hooks-bundle.patch`）
 
-`0063-hook-event-surface.patch`：
+`0063-claude-hooks-bundle.patch`：
 
 - 后端注册 Claude Code 的其余事件名（权限、压缩、任务、工作树、引导等），配置里写这些事件不再被当作未知；
 - 新增 `PostToolBatch`、`PostCompact`、`MessageDisplay`、`FileChanged`、`InstructionsLoaded`、`StopFailure`、`UserPromptExpansion`、`PermissionRequest/Denied`、`Elicitation/Result` 的实际触发；
 - 剩下 9 个事件（`Setup`、`ConfigChange`、`CwdChanged`、`DirectoryAdded`、`Worktree*`、`TaskCreated/Completed`、`TeammateIdle`）仍只做分类标注。
 
-## 0066 全局生命周期 hook
+## 0066 全局生命周期 hook（属 `0063-claude-hooks-bundle.patch`）
 
-`0066-global-lifecycle-hooks.patch`：
+`0063-claude-hooks-bundle.patch`：
 
 - 安装进程级 `HookManager`，`Setup` 在 sidecar 启动时触发；
 - `ConfigChange` 在配置原子写入完成后触发；
@@ -637,9 +655,9 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - `TaskCreated` / `TaskCompleted` 由 `todo__todo_write` 映射：写入非空内容视为创建，清空视为完成；
 - `DirectoryAdded`、`WorktreeCreate/Remove`、`TeammateIdle` 在当前架构没有对应生命周期，UI 标记为“不适用”。
 
-## 0067 子代理 worktree 隔离
+## 0067 子代理 worktree 隔离（属 `0057-skill-agent-semantics-bundle.patch`）
 
-`0067-agent-worktree-isolation.patch`：
+`0057-skill-agent-semantics-bundle.patch`：
 
 - 代理 frontmatter 的 `isolation: worktree` 会在父工作区的 git 仓库中创建临时 detached worktree，子代理在其中运行；
 - 子代理结束释放会话时，worktree 无改动则自动删除；有改动则保留并在日志中给出路径；
@@ -675,17 +693,17 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - `sources/list` 支持 `includeShadowed`，按项目 → 插件 → 全局 → 内置顺序返回全部技能层；
 - 被同名高优先级技能覆盖的条目带 `shadowed: true`，供 UI 展示完整来源与覆盖关系。
 
-## 0072 Claude hook 退出码与纯文本上下文
+## 0072 Claude hook 退出码与纯文本上下文（属 `0072-claude-hooks-bundle.patch`）
 
-`0072-claude-hook-exit-zero-and-plain-context.patch`：
+`0072-claude-hooks-bundle.patch`：
 
 - 退出码 0 但 stdout 不是合法 UTF-8 时视为允许，不再按 hook 失败处理；
 - `UserPromptSubmit` / `SessionStart` 的纯文本 stdout 作为附加上下文注入；
 - 其他事件仍只接受 JSON `additionalContext`，避免把任意日志写进模型上下文。
 
-## 0074 hook 上下文与工具调用配对保护
+## 0074 hook 上下文与工具调用配对保护（属 `0072-claude-hooks-bundle.patch`）
 
-`0074-hook-context-tool-pairing.patch`：
+`0072-claude-hooks-bundle.patch`：
 
 - 恢复会话触发 `SessionStart` resume hook 时，若会话仍有未完成的工具确认，则跳过 hook 上下文注入；
 - OpenAI 兼容格式化将夹在 assistant `tool_calls` 与其 `tool` 结果之间的用户消息移到工具结果之后；
@@ -713,9 +731,9 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 现在凡是被启动条目 `envs` 显式声明的名字不再清理（用户配置优先），仅清理司舵注入的其余密钥变量；
 - 人工验收：在 MCP 条目声明 `OPENAI_API_KEY=<值>`，启动该 stdio 服务器后其子进程应能读到该值；未声明条目的进程仍然读不到注入值。
 
-## 0080 重连待审批路由
+## 0080 重连待审批路由（属 `0073-acp-extensions-bundle.patch`）
 
-`0080-pending-approval-reconnect-routing.patch`：
+`0073-acp-extensions-bundle.patch`（成员 0080）：
 
 - `acp/server.rs` 记录每个会话最近一次激活的客户端连接（`prepare_acp_session`）；`forward_agent_stream` 每轮事件转发及 `on_prompt` 结束时的 active-run/usage 更新都使用该最新连接；
 - `acp/server/load_session.rs` 在 `awaiting_confirmation && already_running`（桥 linger 保留旧连接、旧 run 仍 active）时，不再跳过重发：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批请求发到新连接；用户应答后经共享 `submit_tool_confirmation` 解决旧 run 的等待，后续事件路由到新连接；
