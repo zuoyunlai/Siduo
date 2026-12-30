@@ -229,7 +229,7 @@ rules:
 
 ### 6.1 现状
 
-`secret_broker.rs` 是回环 HTTP（`GET /secret?name=`，单一 Bearer token，最多 16 连接），只有 sidecar 拿到 `SIDUO_SECRET_BROKER_URL/TOKEN/ENV_NAMES`（`goose.rs:930`）；`0048` 补丁在 goose 里实现"按需取用 + 环境清理"。外部 stdio / 终端后端只拿到 `secrets::get_backend_env` 读出的**明文环境变量**（`terminal_backend.rs:296`、`backend.rs` 的 `backend_env_values`）。
+`secret_broker.rs` 是回环 HTTP（`GET /secret?name=`，单一 Bearer token，最多 16 连接），只有 sidecar 拿到 `SIDUO_SECRET_BROKER_URL/TOKEN/ENV_NAMES`（`goose.rs:931-933`）；`0048` 补丁在 goose 里实现"按需取用 + 环境清理"。外部 stdio / 终端后端只拿到 `secrets::get_backend_env` 读出的**明文环境变量**（`terminal_backend.rs:296`、`backend.rs` 的 `backend_env_values`）。
 
 ### 6.2 三种投放方式（按后端支持度选择，不追求统一）
 
