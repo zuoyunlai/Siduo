@@ -18,6 +18,7 @@
 - 有 base/head 的任务可一键生成验收单 Markdown，写入 `.siduo/sdd/reviews/<id>.evidence.md`，返回相对路径。
 - 验收单必须列出未验证项：缺失的简报、被截断的证据、未观测到的测试类命令、工具失败或缺少结构化 outcome、审批轨迹与用量范围等。
 - 子代理面板显示账本任务摘要。
+- 任务账本不存在或为空时，桌面端必须显示可见空态，说明账本由 `sdd` 技能维护，审查包与验收单入口依赖账本任务。
 
 ## 非目标
 
@@ -46,6 +47,9 @@
 - **FR-011**：缺失或无法观测的数据必须如实标注“未知/未捕获/仅本次运行”，不得把 agent 自述当作司舵观测，不得出现“正确性证明”或“已通过验证”的断言；未验证清单至少覆盖：无任务简报、账本审查结论未经独立核验、任一证据段截断、未观察到测试类命令、工具未完成或失败、缺少结构化 outcome、无退出码、审批轨迹范围限制、执行事实仅来自当前会话（可能含同一会话内其他任务的调用、未按任务切分）、变更范围仅含 base..head 不含未提交改动、用量与成本缺失。
 - **FR-012**：生成验收单必须是只读聚合：不得改写 `ledger.json` 或任务简报；读取账本与简报必须走工作区路径校验（拒绝越界与符号链接）；证据列表按上限截断（工具 ≤200 条、审批 ≤100 条、标题 ≤200 字符、简报 ≤12000 字符）；标题等元数据必须经现有脱敏规则处理；不得写入工具输出正文、附件内容或密钥；不得联网。
 - **FR-013**：审查包或验收单生成成功后必须返回可版本化的产物描述：`artifactId`（由 `name` 与内容 SHA-256 派生，内容变化即产生新 id）、`name`（复用同一文件名）、`mediaType`（`text/markdown`）、`path`、`sha256`、`bytes`、`producer`（`review-package` / `acceptance-sheet`）与可选 `supersedes`（同路径上一版本内容与本次不同时指向上一版 artifactId；首次生成或内容与上一版完全相同则省略，绝不指向自身）。文件正文、既有返回字段与写入路径不变；同一路径的符号链接检查、读取上一版、比较与写入必须在同一文件锁内串行，内容与磁盘现有内容相同时不重写文件，并发生成同一路径不得产生自指或丢失更新（最终文件内容必为某次写入的完整内容）。
+- **FR-014**：内置方法论技能必须可被模型直接发现并触发：内置 goose 全局引导必须写明「多任务实现计划，或需要任务账本、任务简报、审查包、验收单 → 先加载 sdd」；`sdd` 技能的 description 必须同时包含「任务账本」「任务简报」「审查包」「验收单」；`plan` 技能必须要求多任务实现计划时加载 `sdd` 并写明 `.siduo/sdd/ledger.json` 与 `.siduo/sdd/tasks/<id>.brief.md`。
+- **FR-015**：已配置的外部 ACP 后端（claude-code / codex / antigravity / gemini / qwen-code / kimi / qoder / codebuddy）必须能读到内置方法论技能：应用启动时按各后端预设的全局技能目录（`adapter_facts::global_dir`）写入 7 个内置技能（brainstorm / companion / debug / plan / sdd / tdd / verify），跳过 goose 预设（goose 使用应用配置目录内的 skills/）；只写入缺失的文件、与内置内容逐字节相同的文件，或由司舵上次写入且之后未被用户修改的文件；用户修改或自建的同名技能不得覆盖；重复同步不得重写相同内容；写入失败只记录日志，不得阻断启动。
+- **FR-016**：任务账本不存在或 `tasks` 为空时，桌面端任务账本区域必须显示可见空态：写明当前没有任务账本、由 Agent 加载 `sdd` 技能后维护 `.siduo/sdd/ledger.json`，并说明审查包与验收单入口依赖账本任务；空态不得写任何文件；账本存在且有任务时不得显示空态；网页端或非桌面运行环境不得显示该空态。
 - **NFR-003**：生成指纹必须包含对 `## 生成指纹` 之前正文计算的 SHA-256、应用版本、后端标识、模型（缺失时标“未知”）与生成时间；该指纹只是完整性摘要，不是签名。
 - **NFR-004**：验收单正文上限 512 KiB；工具与审批列表、简报截断后必须在验收单中标注；结果中的字节数与写入文件长度一致。
 
@@ -69,6 +73,9 @@
 - **AC-016**（NFR-004）：超过 12000 字符的简报按字符边界截断并追加标记；结果 `bytes` 等于文件长度；超过 512 KiB 的正文被截断并标注。
 - **AC-017**（FR-013）：生成的审查包与验收单结果都带 `artifact`，其 `sha256` 与磁盘文件 SHA-256 一致、`artifactId = artifact:${name}:${sha256}`、`name` 为实际文件名、`mediaType` 为 `text/markdown`；同一任务内容变化后再次生成得到新 `artifactId` 且 `supersedes` 指向上一版 id；首次生成省略 `supersedes`；同一内容重复生成不改写文件且 `supersedes` 省略（不自指）；并发多次写同一路径后每个产物的 `supersedes` 均不等于自身，最终文件内容与某次产物的摘要一致；文件正文与既有 `path/bytes/truncated/unverified/fingerprint` 字段不变。
 - **AC-018**（FR-002）：未信任工作区调用 `write_review_package` / `write_acceptance_sheet` 被拒；仓库 `.git/config` 设置 `log.showSignature=true` + `gpg.program` 或 `.gitattributes` 配置 textconv 驱动时，生成审查包/验收单不执行探测程序（marker 不生成），正文仍包含提交、变更统计与差异。
+- **AC-019**（FR-014）：内置 goose 生成的 `AGENTS.md` 含「多任务实现计划，或需要任务账本、任务简报、审查包、验收单 → 先加载 sdd」且只含一个 `SIDUO_BOOTSTRAP: v5`；`sdd` 技能 description 含任务账本、任务简报、审查包、验收单四个关键词；`plan` 技能含「先加载 sdd」与 `.siduo/sdd/ledger.json`。
+- **AC-020**（FR-015）：配置 claude-code 与 codex 两个外部后端时启动同步后，`<home>/.claude/skills/sdd/SKILL.md` 与 `<home>/.codex/skills/sdd/SKILL.md` 均存在且与内置内容逐字节相同；已在 `<home>/.claude/skills/plan/SKILL.md` 写入不同内容的同名技能保持原样；goose 预设不会创建 `<home>/.agents/skills/sdd`；再次同步不改变文件修改时间且结果幂等。
+- **AC-021**（FR-016）：桌面端读取 `.siduo/sdd/ledger.json` 报文件不存在时，任务账本区域显示空态文案并包含 `.siduo/sdd/ledger.json` 与 `sdd` 技能提示；账本含任务时仍显示任务列表且不出现空态；`isTauri()` 为 false 时仍不渲染任务账本且不调用读取命令。
 
 ## 成功标准
 

@@ -14,6 +14,8 @@
 - `ui/src/approvalTrace.ts`：本次应用运行内的有界审批轨迹环形缓冲（仅元数据，不落盘）。
 - `ui/src/components/SubagentPanel.tsx`：子代理进度旁的账本摘要。
 - `apps/desktop/src-tauri/skills/sdd.md`、`apps/desktop/src-tauri/skills/plan.md`：技能文档中的简报与审查包约定（2026-12-25 由司舵随包投放，经 `skill_pack.rs` 写入 goose 配置目录 `skills/`；不再由 goose 补丁承载）。
+- `apps/desktop/src-tauri/src/skill_pack.rs` 与 `apps/desktop/src-tauri/src/main.rs`：启动时把 7 个内置技能同步到 goose 配置目录与已配置外部后端的全局技能目录（`adapter_facts::global_dir`，跳过 goose 预设），按 `.siduo-manifest.json` 记录所有权；`goose.rs` 的 `SKILL_BOOTSTRAP` 提供全局技能引导（FR-014、FR-015）。
+- `ui/src/useLedger.ts`、`ui/src/components/TaskLedger.tsx`：账本加载完成状态与桌面端空态提示（FR-016）。
 
 ## 方案要点
 
@@ -36,6 +38,9 @@
 - 未选方案：纯前端拼接后调用通用写文件；会绕开既有审查目录安全校验，也把路径校验、截断与指纹重新散落到 UI。被拒绝的持久化方案：把审批轨迹写入磁盘或账本，扩大敏感记录面且超出原型范围。
 - 产物描述（FR-013）：`review_package::write_review_artifact` 在完成既有目录守卫与符号链接检查后，先读取目标现有内容（若存在且非链接）计算旧版本摘要，再原子写入新内容并计算新摘要；`ArtifactRef` 由 `name + sha256` 派生 `artifactId`（`artifact:<name>:<sha256>`），`supersedes` 取旧内容对应的同格式 id。`ReviewPackageResult` 与 `AcceptanceSheetResult` 新增 `artifact` 字段，原 `path/bytes/truncated/unverified/fingerprint` 不变；`sha2` 复用既有依赖，不新增存储文件。
 - 批次 26（FR-013 版本链锁与去自指）：`artifact_ref` 仅在上一版内容与本次不同时才产生 `supersedes`，相同内容省略（避免自指）；`write_review_artifact` 把符号链接检查、读取上一版、比较与写入放进 `persist::with_file_locks(&[target])` 同一文件锁内，内容相同不重写文件。测试 `unchanged_content_does_not_rewrite_or_self_supersede`、`concurrent_writes_to_the_same_artifact_lock_and_never_self_supersede`；`ensure_review_directory` 的 `fs::create_dir` 容忍并发 `AlreadyExists` 并重新校验该路径仍是非链接目录。
+- 触发修复（FR-014）：`SKILL_BOOTSTRAP` 增加 sdd 触发句并升到 `SIDUO_BOOTSTRAP: v5`；`sdd.md` 的 description 增加任务账本、任务简报、审查包、验收单关键词；`plan.md` 把加载 `sdd`、维护账本与写简报列为多任务实现计划的明确要求。
+- 外部后端投递（FR-015）：`skill_pack::sync_bundled_skills_for_external_backends(home, presets)` 复用既有“缺失 / 与内置一致 / 由司舵写入且未改”三类可写判定，把 7 个内置技能写入每个已配置外部后端预设的全局技能目录（`adapter_facts::global_dir`），跳过 goose 预设；沿用目标目录内 `.siduo-manifest.json` 记录哈希，用户修改或自建的同名技能保留不动；启动时对 `backends.profiles` 的预设去重后同步，失败仅写日志不阻断启动。
+- 空态（FR-016）：`useLedger` 返回 `loaded` 标记；`TaskLedger` 在桌面端（`isTauri()`）读取完成后确认账本缺失或 `tasks` 为空时渲染可见空态（含 `.siduo/sdd/ledger.json` 与 `sdd` 技能说明），不调用任何写命令；账本存在或解析失败时行为不变。
 
 ## 宪法检查
 
@@ -70,6 +75,8 @@
 - `ui/src/acceptance.test.ts` 与 `approvalTrace.test.ts`：工具项映射（不携带输出正文）、未验证审批轨迹过滤、模型/用量/后端采集与环形缓冲上限。
 - `TaskLedger.test.tsx`：生成验收单成功显示路径与未验证项数量，失败显示错误与原因（FR-009、FR-011）。
 - 产物描述（FR-013）：`review_package.rs` / `acceptance_sheet.rs` 测试断言 `artifact.sha256` 与磁盘内容一致、内容变化后 `artifactId` 变化且 `supersedes` 指向旧 id、首次生成无 `supersedes`。
+- 触发与投递（FR-014、FR-015）：`goose.rs` 测试断言 `AGENTS.md` 含 sdd 触发句与唯一 `SIDUO_BOOTSTRAP: v5`；`skill_pack.rs` 测试断言 `sdd`/`plan` 技能关键词、外部后端全局目录写入、用户修改的同名技能不被覆盖、goose 预设不创建 `.agents/skills`、重复同步幂等。
+- 空态（FR-016）：`TaskLedger.test.tsx` 断言账本缺失与空 `tasks` 时显示空态文案、账本存在时不显示空态、非桌面环境不读取也不渲染空态。
 - `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 与 UI 构建（SC-002）。
 
 ## 回滚
@@ -78,6 +85,7 @@
 - 移除任务账本与子代理面板中的入口即可隐藏功能，命令保留但不再调用。
 - 审查包与验收单为普通 Markdown 文件，删除 `.siduo/sdd/reviews/` 即清理。
 - 账本字段为可选，移除后旧账本仍可解析。
+- 回退触发修复：恢复 `goose.rs` 的 `SKILL_BOOTSTRAP` 文案与版本、`skills/sdd.md` 与 `skills/plan.md` 的说明即可；空态与外部投影同理，删去调用即可恢复旧行为。外部后端全局目录内由司舵写入的技能带 `.siduo-manifest.json`，删除该目录下对应技能与清单文件即清理。
 
 ## 复杂度跟踪
 

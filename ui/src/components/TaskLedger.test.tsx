@@ -58,6 +58,7 @@ describe("TaskLedger", () => {
     expect(screen.getByText("执行中")).toBeInTheDocument();
     expect(screen.getByText("阻塞")).toBeInTheDocument();
     expect(screen.getByText(/通过/)).toBeInTheDocument();
+    expect(screen.queryByText(/还没有任务账本/)).toBeNull();
   });
 
   it("matches the chat content width when one is given", async () => {
@@ -71,26 +72,33 @@ describe("TaskLedger", () => {
     expect(panel).toHaveStyle({ maxWidth: "900px" });
   });
 
-  it("renders nothing when the ledger file is missing", async () => {
+  it("shows an empty-state hint when the ledger file is missing", async () => {
     invokeMock.mockRejectedValue(new Error("No such file or directory"));
 
-    const { container } = render(
-      <TaskLedger workspace="G:\\work" revision={1} />,
-    );
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
 
-    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+    const hint = await screen.findByText(/还没有任务账本/);
+    expect(hint.closest("div")?.textContent).toContain(
+      ".siduo/sdd/ledger.json",
+    );
+    expect(hint.closest("div")?.textContent).toContain("sdd 技能");
+    expect(
+      invokeMock.mock.calls.every(([command]) => command === "read_workspace_file"),
+    ).toBe(true);
   });
 
-  it("renders nothing when the ledger path does not exist", async () => {
-    invokeMock.mockRejectedValue("系统找不到指定的路径。 (os error 3)");
+  it("shows the empty state for a missing path or an empty task list", async () => {
+    invokeMock.mockRejectedValueOnce("系统找不到指定的路径。 (os error 3)");
 
-    const { container } = render(
+    const { unmount } = render(
       <TaskLedger workspace="G:\\work" revision={1} />,
     );
+    expect(await screen.findByText(/还没有任务账本/)).toBeInTheDocument();
+    unmount();
 
-    await waitFor(() => expect(invokeMock).toHaveBeenCalled());
-    expect(container).toBeEmptyDOMElement();
+    invokeMock.mockResolvedValueOnce(JSON.stringify({ version: 1, tasks: [] }));
+    render(<TaskLedger workspace="G:\\work" revision={1} />);
+    expect(await screen.findByText(/还没有任务账本/)).toBeInTheDocument();
   });
 
   it("does not read the ledger outside the desktop runtime", async () => {

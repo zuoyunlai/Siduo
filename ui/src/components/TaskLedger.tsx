@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import type { TranscriptItem } from "../acp/transcript";
 import { collectAcceptanceEvidence } from "../acceptance";
@@ -233,7 +233,7 @@ export function TaskLedger({
   contentWidth = null,
 }: TaskLedgerProps) {
   const t = useT();
-  const { ledger, error } = useLedger(workspace, revision);
+  const { ledger, error, loaded } = useLedger(workspace, revision);
 
   if (error && !ledger) {
     return (
@@ -242,7 +242,24 @@ export function TaskLedger({
       </p>
     );
   }
-  if (!ledger || ledger.tasks.length === 0) return null;
+  if (!ledger || ledger.tasks.length === 0) {
+    if (!isTauri() || !workspace || !loaded || error) return null;
+    return (
+      <div
+        style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
+        className="mx-auto mb-2 w-full rounded-xl border border-dashed border-border/70 bg-card px-3 py-2 text-xs text-muted-foreground"
+      >
+        <p className="font-medium text-foreground">
+          {t("任务账本")} · {t("还没有任务账本")}
+        </p>
+        <p className="mt-1">
+          {t(
+            "加载 sdd 技能后，Agent 会在 .siduo/sdd/ledger.json 维护任务；审查包与验收单的入口在账本任务上。",
+          )}
+        </p>
+      </div>
+    );
+  }
 
   const totals = ledgerTotals(ledger.tasks);
   const expanded = totals.inProgress > 0 || totals.blocked > 0;

@@ -751,6 +751,7 @@ pub fn backend_save(
     if changed {
         let active_id = file.active_id.clone();
         state.bump_generation(&active_id);
+        crate::skill_pack::sync_external_bundled_skills(&file.profiles);
     }
     emit_backend_changed(&app, &state);
     Ok(list_view(file))

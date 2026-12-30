@@ -12,12 +12,15 @@ export function useLedger(workspace: string | null, revision = 0) {
   const t = useT();
   const [ledger, setLedger] = useState<Ledger | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setError(null);
+    setLoaded(false);
     if (!isTauri() || !workspace) {
       setLedger(null);
+      setLoaded(true);
       return;
     }
     invoke<string>("read_workspace_file", {
@@ -38,11 +41,14 @@ export function useLedger(workspace: string | null, revision = 0) {
         if (!MISSING_FILE.test(message)) {
           setError(message);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoaded(true);
       });
     return () => {
       cancelled = true;
     };
   }, [workspace, revision]);
 
-  return { ledger, error };
+  return { ledger, error, loaded };
 }

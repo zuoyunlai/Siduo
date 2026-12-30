@@ -54,10 +54,13 @@ pub fn sync_bundled_skills(config_dir: &Path) -> io::Result<()> {
 }
 
 fn sync_with(config_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
-    let skills_dir = config_dir.join("skills");
-    fs::create_dir_all(&skills_dir)?;
-    let manifest_file = manifest_path(&skills_dir);
-    let mut manifest = read_manifest(&skills_dir);
+    sync_into_skills_dir(&config_dir.join("skills"), skills)
+}
+
+fn sync_into_skills_dir(skills_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
+    fs::create_dir_all(skills_dir)?;
+    let manifest_file = manifest_path(skills_dir);
+    let mut manifest = read_manifest(skills_dir);
     let before = manifest.files.clone();
 
     for (name, content) in skills {
@@ -94,6 +97,63 @@ fn sync_with(config_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
         crate::fsutil::atomic_write(&manifest_file, format!("{text}\n").as_bytes())?;
     }
     Ok(())
+}
+
+/// The home-relative global skill directory of an external backend preset,
+/// from the shared adapter facts. goose is skipped: it reads the bundled
+/// skills from Siduo's own goose config dir (`sync_bundled_skills`).
+pub fn external_global_skill_dir(preset: &str) -> Option<&'static str> {
+    if preset == "goose" {
+        return None;
+    }
+    crate::adapter_facts::fact(preset).map(|fact| fact.global_dir)
+}
+
+/// Writes the bundled methodology skills into each configured external
+/// backend's global skill directory (home-relative, from the adapter facts).
+///
+/// Ownership follows `sync_with`: a file is only written when absent, already
+/// identical, or still byte-for-byte what Siduo last wrote; a user-edited or
+/// foreign same-named skill is left alone. Presets that resolve to the same
+/// directory are synced once. Best-effort: failures are returned for the
+/// caller to log and never abort startup.
+pub fn sync_bundled_skills_for_external_backends(
+    home: &Path,
+    presets: &[String],
+) -> Vec<(String, io::Result<()>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut outcomes = Vec::new();
+    for preset in presets {
+        let Some(relative) = external_global_skill_dir(preset) else {
+            continue;
+        };
+        if !seen.insert(relative) {
+            continue;
+        }
+        let result = sync_into_skills_dir(&home.join(relative), &BUNDLED_SKILLS);
+        outcomes.push((preset.clone(), result));
+    }
+    outcomes
+}
+
+/// Applies [`sync_bundled_skills_for_external_backends`] for the presets of
+/// the configured backend profiles, logging (never propagating) failures.
+pub fn sync_external_bundled_skills(profiles: &[crate::backend::BackendProfile]) {
+    let Some(home) = dirs::home_dir() else {
+        return;
+    };
+    let presets: Vec<String> = profiles
+        .iter()
+        .filter_map(|profile| crate::backend::effective_preset(profile).map(str::to_string))
+        .collect();
+    for (preset, outcome) in sync_bundled_skills_for_external_backends(&home, &presets) {
+        if let Err(error) = outcome {
+            crate::log_warn!(
+                "skills",
+                "failed to project bundled skills for {preset}: {error}"
+            );
+        }
+    }
 }
 
 /// Copy the bundled skills into a probe workspace's `.agents/skills`.
@@ -214,5 +274,92 @@ mod tests {
             assert_eq!(text, content);
         }
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn bundled_skill_docs_advertise_the_ledger_workflow() {
+        let sdd = BUNDLED_SKILLS
+            .iter()
+            .find(|(name, _)| *name == "sdd")
+            .unwrap()
+            .1;
+        for keyword in ["任务账本", "任务简报", "审查包", "验收单"] {
+            assert!(sdd.contains(keyword), "sdd missing {keyword}");
+        }
+        let plan = BUNDLED_SKILLS
+            .iter()
+            .find(|(name, _)| *name == "plan")
+            .unwrap()
+            .1;
+        assert!(plan.contains("先加载 sdd"));
+        assert!(plan.contains(".siduo/sdd/ledger.json"));
+    }
+
+    #[test]
+    fn projects_bundled_skills_into_external_global_dirs_only() {
+        let home = temp_dir("external-home");
+        let presets = vec![
+            "claude-code".to_string(),
+            "codex".to_string(),
+            "goose".to_string(),
+            "unknown-preset".to_string(),
+        ];
+        let outcomes = sync_bundled_skills_for_external_backends(&home, &presets);
+        assert_eq!(
+            outcomes
+                .iter()
+                .map(|(preset, _)| preset.as_str())
+                .collect::<Vec<_>>(),
+            vec!["claude-code", "codex"]
+        );
+        assert!(outcomes.iter().all(|(_, result)| result.is_ok()));
+        for (name, content) in BUNDLED_SKILLS {
+            let claude = home.join(".claude/skills").join(name).join("SKILL.md");
+            let codex = home.join(".codex/skills").join(name).join("SKILL.md");
+            assert_eq!(fs::read_to_string(&claude).unwrap(), content, "{name}");
+            assert_eq!(fs::read_to_string(&codex).unwrap(), content, "{name}");
+        }
+        // goose gets its skills from Siduo's config dir, not the home dir.
+        assert!(!home.join(".agents/skills/sdd").exists());
+        // Unknown presets map to no directory and create nothing.
+        assert!(!home.join(".unknown/skills").exists());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn external_projection_preserves_user_edited_and_foreign_skills() {
+        let home = temp_dir("external-edit");
+        let plan_path = home.join(".claude/skills/plan/SKILL.md");
+        fs::create_dir_all(plan_path.parent().unwrap()).unwrap();
+        fs::write(&plan_path, "my own plan skill").unwrap();
+        let presets = vec!["claude-code".to_string()];
+        let outcomes = sync_bundled_skills_for_external_backends(&home, &presets);
+        assert!(outcomes.iter().all(|(_, result)| result.is_ok()));
+        assert_eq!(fs::read_to_string(&plan_path).unwrap(), "my own plan skill");
+        let sdd_path = home.join(".claude/skills/sdd/SKILL.md");
+        assert_eq!(
+            fs::read_to_string(&sdd_path).unwrap(),
+            BUNDLED_SKILLS
+                .iter()
+                .find(|(name, _)| *name == "sdd")
+                .unwrap()
+                .1
+        );
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn external_projection_is_idempotent_and_does_not_rewrite() {
+        let home = temp_dir("external-idempotent");
+        let presets = vec!["claude-code".to_string()];
+        sync_bundled_skills_for_external_backends(&home, &presets);
+        let path = home.join(".claude/skills/sdd/SKILL.md");
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let outcomes = sync_bundled_skills_for_external_backends(&home, &presets);
+        assert!(outcomes.iter().all(|(_, result)| result.is_ok()));
+        let after = fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(before, after);
+        let _ = fs::remove_dir_all(&home);
     }
 }
