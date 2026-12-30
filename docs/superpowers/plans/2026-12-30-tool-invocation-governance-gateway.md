@@ -428,7 +428,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 | # | 待验证 | 验证方法 | 对方案结论的影响 |
 |---|---|---|---|
 | 1 | `core.hooksPath=NUL` 与 `-c diff.external=`（空值）在 Git for Windows 的真实行为 | 在固定 tag 的 git 上建临时仓库，放 `.evilhooks/post-checkout` 指向标记文件，分别用 `NUL`、空临时目录、空字符串跑 `git checkout`；记录标记文件是否产生与退出码 | 若 `NUL` 不可用，§7.3 改用"应用数据根下的空目录"；样本 A② 的判定随之调整 |
-| 2 | 受限令牌（`DISABLE_MAX_PRIVILEGE|LUA_TOKEN`、去 Administrators）下 node/npx/git/goose 能否工作，`%APPDATA%` 还原与凭据管理器是否仍可用 | G3b 用一次性测试账户开灰度，逐项跑 `node -v`、`npx --version`、`git status`、sidecar 启动与一次工具调用；记录失败项与错误码 | 决定受限令牌是默认开启还是"高级开关"；失败项要进 §4.4"诚实边界"与诊断文案；未出结果前 §13 按"默认关"写 |
+| 2 | 受限令牌（`DISABLE_MAX_PRIVILEGE \| LUA_TOKEN`、去 Administrators）下 node/npx/git/goose 能否工作，`%APPDATA%` 还原与凭据管理器是否仍可用 | G3b 用一次性测试账户开灰度，逐项跑 `node -v`、`npx --version`、`git status`、sidecar 启动与一次工具调用；记录失败项与错误码 | 决定受限令牌是默认开启还是"高级开关"；失败项要进 §4.4"诚实边界"与诊断文案；未出结果前 §13 按"默认关"写 |
 | 3 | 外部后端收到 `deny`（ACP 拒绝选项或 hook deny）后是否真的停止执行 | 先用 `ui/e2e/fake-agent.mjs` 验证宿主侧送达；再用 1 个真实外部 CLI 跑一次受控写操作，检查目标文件是否产生 | 影响样本 C 的判定强度与"语义层完整"那一格：送达 ≠ 遵守，矩阵可能需降为"部分" |
 | 4 | 恶意 `.git/config` 的 `filter.*.clean` / `diff.textconv` 在本仓现有路径上能否被触发 | 标记脚本 + 逐条调用 `workspace_git_*`、`snapshot_*`、`write_review_package`、`write_acceptance_sheet`，统计触发次数 | 若 0 次，样本 A 不列该向量（本方案已按 0 次处理）；若某路径能触发，必须补对应 `--no-*` 或 `-c` 项 |
 | 5 | 旁路比对"差异为 0 连续 1 周"与 5 人试用指标是否可达 | G1 起按 ruleId 记录旁路差异计数；试用按 §11.3 指标逐人记录 | 达不到就延长 G1 或推迟 G4 删补丁；**不能先把"差异为 0"当作已成立前提写进验收** |
@@ -441,7 +441,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 
 | 目录 | 内容 | 关键 FR 草案 |
 |---|---|---|
-| `docs/specs/tool-governance-gateway/` | 三层拦截、后端深度矩阵、fail-closed、报告、`allow` 语义 | FR：统一裁决点；四类后端矩阵；fail-closed 与无用户开关；报告内容与导出；`governance-audit` 字段与上限；超时按 prompt；矩阵文案三态 |
+| `docs/specs/tool-governance-gateway/` | 三层拦截、后端深度矩阵、fail-closed、报告、`allow` 语义 | FR：统一裁决点；四类后端矩阵；fail-closed 与无用户开关；报告内容与导出；`governance-audit` 字段与上限；超时按 `forbidden`；矩阵文案三态 |
 | `docs/specs/backend-credential-broker/` | 票据 / env / 回环代理三模式与后端支持矩阵 | FR：模式选择规则；票据绑定与 TTL；env 仅声明名；回环代理 401 刷新；登记脱敏；禁止落点 |
 
 两份规格都必须满足 `scripts/check-specs.mjs` 的硬性结构，否则 `npm run check:specs` 直接红：PRODUCT 必须有 Goals / Non-goals / 功能需求 / 验收标准 / 成功标准 / 不变量 六节，且 `SC-###` 含数字或标注 `[非构建型]`、每条 `AC-###` 至少引用一个 `FR-###`/`NFR-###`、每个 `FR-###`/`NFR-###` 至少被一条 AC 覆盖；TECH 必须有现状 / 方案 / 风险 / 测试 / 回滚 / 宪法检查 / 复杂度跟踪 七节。`STATUS` 先写 `草稿`；`docs/specs/README.md` 索引表同步新增两行（`check-doc-facts` 会校验索引、目录与状态三者一致）。
