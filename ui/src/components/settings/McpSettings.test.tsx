@@ -43,6 +43,7 @@ const servers: McpServerConfig[] = [
 
 describe("McpSettings", () => {
   beforeEach(() => {
+    setFeatureEnabled("SharedLibrary", false);
     localStorage.clear();
     saveMcpServers(servers);
   });
@@ -136,7 +137,14 @@ describe("McpSettings", () => {
     render(<McpSettings />);
 
     expect(screen.getByText("MCP 注册与后端授权")).toBeInTheDocument();
-    expect(screen.getByText("当前后端不支持该功能")).toBeInTheDocument();
+    // With the shared library enabled the legacy localStorage list is hidden
+    // and only the migration hint remains.
+    expect(screen.queryByText("2 个服务器")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows an empty state when nothing matches", () => {
@@ -234,6 +242,7 @@ describe("McpSettings", () => {
 
 describe("McpSettings connection test", () => {
   beforeEach(() => {
+    setFeatureEnabled("SharedLibrary", false);
     localStorage.clear();
     saveMcpServers(servers);
   });

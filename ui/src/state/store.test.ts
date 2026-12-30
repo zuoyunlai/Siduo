@@ -2209,6 +2209,7 @@ describe("app store sessions", () => {
       "s1",
       "D:\\proj",
       expect.anything(),
+      expect.any(String),
     );
   });
 

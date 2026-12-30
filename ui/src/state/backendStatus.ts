@@ -41,6 +41,7 @@ export function createBackendStatusActions({
         return;
       }
       const key = `${status.activeId}:${status.kind}:${status.generation}:${status.incarnation ?? "legacy"}`;
+      const previousKey = getRuntimeKey();
       if (status.state === "ready") {
         const threadId = get().currentThreadId;
         if (threadId && get().threadErrors[threadId]) {
@@ -50,16 +51,19 @@ export function createBackendStatusActions({
             return { threadErrors: next };
           });
         }
-        // A ready event while the connection is in the failed state means a
-        // previous init raced the backend startup (cold start) or the last
-        // manual 重连 finished: reconnect instead of keeping the banner.
-        if (get().status === "error") {
+        // A ready event for a runtime we have not adopted yet (cold start, or a
+        // manual reconnect after the backend errored) means the previous init
+        // raced the startup and the view should rebuild on the new runtime. A
+        // repeated ready for the SAME runtime after a local error (a failed
+        // turn/openSession, or an unrelated backend save that re-emits status)
+        // must not wipe the current session.
+        if (get().status === "error" && previousKey !== key) {
           setRuntimeKey(key);
           void get().resetBackend();
           return;
         }
       }
-      if (getRuntimeKey() === null) {
+      if (previousKey === null) {
         setRuntimeKey(key);
         return;
       }
@@ -67,7 +71,7 @@ export function createBackendStatusActions({
       // profile file already names the new target, so it is not evidence of a
       // replacement: wait for the ready/error that ends the switch.
       if (status.state === "starting") return;
-      if (getRuntimeKey() === key) return;
+      if (previousKey === key) return;
       // A controlled provider-config reload reconnects softly in place; the
       // hard reset would drop the current session the reload must preserve
       // (differentiation-visibility FR-005).

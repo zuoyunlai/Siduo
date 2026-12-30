@@ -1,5 +1,35 @@
+diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
+index 82103a3..b504b94 100644
+--- a/crates/goose/src/acp/server.rs
++++ b/crates/goose/src/acp/server.rs
+@@ -1208,6 +1208,7 @@ impl AcpConnection {
+         mcp_servers: Vec<McpServer>,
+         include_messages_on_reload: bool,
+     ) -> Result<Session, agent_client_protocol::Error> {
++        self.services.forget_command_policy_session(&session.id);
+         let config = Config::global();
+         let mut builder = self.services.session_manager.update(&session.id);
+         let mut session_needs_update = false;
+diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
+index 4313735..3db2458 100644
+--- a/crates/goose/src/agents/services.rs
++++ b/crates/goose/src/agents/services.rs
+@@ -1092,6 +1092,13 @@ impl StateMachineServices {
+     /// Drops rules that were registered by a loaded skill or an agent's
+     /// frontmatter. `release` is transient (evictions and reconnects), so only
+     /// real session deletion and subagent end call this.
++    /// Reload human command-policy rules for a session that was just loaded
++    /// (resume/reconnect) so edits to rule files take effect.
++    pub(crate) fn forget_command_policy_session(&self, session_id: &str) {
++        self.tool_inspection_manager
++            .forget_command_policy_session(session_id);
++    }
++
+     pub(crate) fn clear_session_hook_rules(&self, session_id: &str) {
+         self.hook_manager.clear_session_rules(session_id);
+         crate::agents::skill_tool_policy::clear(session_id);
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
-index 0a80572..765e92d 100644
+index 0a80572..e5a1cf2 100644
 --- a/crates/goose/src/permission/command_policy.rs
 +++ b/crates/goose/src/permission/command_policy.rs
 @@ -35,6 +35,9 @@ pub struct ParsedCommand {
@@ -572,7 +602,7 @@ index 0a80572..765e92d 100644
 +    }
  }
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
-index c1fe46a..83e3f4c 100644
+index c1fe46a..4f7b80e 100644
 --- a/crates/goose/src/permission/command_policy_manager.rs
 +++ b/crates/goose/src/permission/command_policy_manager.rs
 @@ -1,6 +1,8 @@
@@ -601,7 +631,7 @@ index c1fe46a..83e3f4c 100644
  const MAX_RULES_BYTES: u64 = 64 * 1024;
  const MAX_LEARNED_PATTERN: usize = 4;
  
-@@ -54,35 +64,79 @@ struct RuleFileRaw {
+@@ -54,35 +64,128 @@ struct RuleFileRaw {
      learned: Option<Vec<serde_yaml::Value>>,
  }
  
@@ -611,11 +641,19 @@ index c1fe46a..83e3f4c 100644
 +    projects: HashMap<PathBuf, Result<Vec<CommandRule>, String>>,
 +}
 +
++/// Human-rule snapshots keyed by session id. Each session loads the rule
++/// files on first evaluation; edits apply to new sessions and to sessions
++/// whose snapshot is dropped on load/reconnect, not to running sessions.
++#[derive(Debug, Default)]
++struct SessionSnapshots {
++    sessions: HashMap<String, RuleSnapshot>,
++}
++
  #[derive(Debug)]
  pub struct CommandPolicyManager {
      user_rules_path: PathBuf,
 +    learned_rules_path: PathBuf,
-+    snapshot: Mutex<RuleSnapshot>,
++    snapshots: Mutex<SessionSnapshots>,
 +}
 +
 +fn load_failure(reason: &str) -> PolicyMatch {
@@ -631,17 +669,32 @@ index c1fe46a..83e3f4c 100644
          Self {
              user_rules_path: config_dir.join(RULES_FILE),
 +            learned_rules_path: config_dir.join(LEARNED_RULES_FILE),
-+            snapshot: Mutex::new(RuleSnapshot::default()),
++            snapshots: Mutex::new(SessionSnapshots::default()),
          }
      }
  
++    /// Evaluate against a process-wide default snapshot (non-ACP callers).
++    /// ACP sessions use [`evaluate_in_session`](Self::evaluate_in_session).
      pub fn evaluate(&self, workspace: Option<&Path>, command: &str) -> Option<PolicyMatch> {
-+        let user = match self.user_snapshot() {
++        self.evaluate_in_session("__default__", workspace, command)
++    }
++
++    /// Evaluate `command` against the human-rule snapshot of one session.
++    /// The first evaluation in a session loads user/project rules; later
++    /// edits are picked up by new sessions and after
++    /// [`forget_session`](Self::forget_session) (session load/reconnect).
++    pub fn evaluate_in_session(
++        &self,
++        session_id: &str,
++        workspace: Option<&Path>,
++        command: &str,
++    ) -> Option<PolicyMatch> {
++        let user = match self.session_user_snapshot(session_id) {
 +            Ok(rules) => rules,
 +            Err(reason) => return Some(load_failure(&reason)),
 +        };
 +        let project = match workspace {
-+            Some(workspace) => match self.project_snapshot(workspace) {
++            Some(workspace) => match self.session_project_snapshot(session_id, workspace) {
 +                Ok(rules) => rules,
 +                Err(reason) => return Some(load_failure(&reason)),
 +            },
@@ -670,8 +723,19 @@ index c1fe46a..83e3f4c 100644
 -            policy.extend(CommandPolicy::from_rules(rules_from_project(
 -                project.learned,
 -            )));
-+    fn user_snapshot(&self) -> Result<Vec<CommandRule>, String> {
-+        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
++    /// Drop a session's human-rule snapshot so the next evaluation reloads
++    /// the current rule files (called when a session is loaded/reconnected).
++    pub fn forget_session(&self, session_id: &str) {
++        let mut snapshots = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
++        snapshots.sessions.remove(session_id);
++    }
++
++    fn session_user_snapshot(&self, session_id: &str) -> Result<Vec<CommandRule>, String> {
++        let mut snapshots = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
++        let snapshot = snapshots
++            .sessions
++            .entry(session_id.to_string())
++            .or_default();
 +        if snapshot.user.is_none() {
 +            snapshot.user = Some(load_human_rules(&self.user_rules_path, false));
          }
@@ -679,21 +743,36 @@ index c1fe46a..83e3f4c 100644
 +    }
  
 -        policy.evaluate(&parse_command(command))
-+    fn project_snapshot(&self, workspace: &Path) -> Result<Vec<CommandRule>, String> {
++    fn session_project_snapshot(
++        &self,
++        session_id: &str,
++        workspace: &Path,
++    ) -> Result<Vec<CommandRule>, String> {
 +        let key = workspace.to_path_buf();
 +        {
-+            let snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-+            if let Some(loaded) = snapshot.projects.get(&key) {
++            let snapshots = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
++            if let Some(loaded) = snapshots
++                .sessions
++                .get(session_id)
++                .and_then(|snapshot| snapshot.projects.get(&key))
++            {
 +                return loaded.clone();
 +            }
 +        }
 +        let loaded = load_project_rules(&key);
-+        let mut snapshot = self.snapshot.lock().unwrap_or_else(|e| e.into_inner());
-+        snapshot.projects.entry(key).or_insert(loaded).clone()
++        let mut snapshots = self.snapshots.lock().unwrap_or_else(|e| e.into_inner());
++        snapshots
++            .sessions
++            .entry(session_id.to_string())
++            .or_default()
++            .projects
++            .entry(key)
++            .or_insert(loaded)
++            .clone()
      }
  
      pub fn append_learned_rule(
-@@ -95,12 +149,12 @@ impl CommandPolicyManager {
+@@ -95,12 +198,12 @@ impl CommandPolicyManager {
          }
  
          let parent = self
@@ -709,7 +788,7 @@ index c1fe46a..83e3f4c 100644
          let lock = std::fs::OpenOptions::new()
              .read(true)
              .write(true)
-@@ -110,11 +164,7 @@ impl CommandPolicyManager {
+@@ -110,11 +213,7 @@ impl CommandPolicyManager {
              .map_err(|error| error.to_string())?;
          lock.lock_exclusive().map_err(|error| error.to_string())?;
  
@@ -722,7 +801,7 @@ index c1fe46a..83e3f4c 100644
          let mut learned: Vec<CommandRule> = rules_from(raw.learned.take());
  
          if decision == CommandDecision::Allow {
-@@ -146,12 +196,12 @@ impl CommandPolicyManager {
+@@ -146,12 +245,12 @@ impl CommandPolicyManager {
          let temporary =
              tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
          std::fs::write(temporary.path(), yaml).map_err(|error| error.to_string())?;
@@ -737,7 +816,7 @@ index c1fe46a..83e3f4c 100644
                  format!("{persist_error}; copy fallback failed: {copy_error}")
              })?;
              let _ = std::fs::remove_file(&temporary_path);
-@@ -208,53 +258,80 @@ fn same_pattern(left: &[String], right: &[String]) -> bool {
+@@ -208,53 +307,80 @@ fn same_pattern(left: &[String], right: &[String]) -> bool {
          })
  }
  
@@ -853,7 +932,7 @@ index c1fe46a..83e3f4c 100644
  }
  
  fn rules_from(values: Option<Vec<serde_yaml::Value>>) -> Vec<CommandRule> {
-@@ -316,6 +393,61 @@ mod tests {
+@@ -316,6 +442,61 @@ mod tests {
          assert_eq!(matched.decision, CommandDecision::Forbidden);
      }
  
@@ -915,7 +994,7 @@ index c1fe46a..83e3f4c 100644
      #[test]
      fn invalid_rule_is_skipped_but_others_apply() {
          let config = tempfile::tempdir().unwrap();
-@@ -332,18 +464,28 @@ mod tests {
+@@ -332,18 +513,28 @@ mod tests {
          assert!(manager.evaluate(None, "git push").is_none());
      }
  
@@ -946,7 +1025,7 @@ index c1fe46a..83e3f4c 100644
          manager
              .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
              .unwrap();
-@@ -351,9 +493,12 @@ mod tests {
+@@ -351,9 +542,12 @@ mod tests {
              .append_learned_rule(&["cargo".into(), "test".into()], CommandDecision::Allow)
              .unwrap();
          let matched = manager.evaluate(None, "cargo test --lib").unwrap();
@@ -960,7 +1039,7 @@ index c1fe46a..83e3f4c 100644
      }
  
      #[test]
-@@ -424,10 +569,15 @@ mod tests {
+@@ -424,10 +618,15 @@ mod tests {
          );
      }
  
@@ -977,7 +1056,7 @@ index c1fe46a..83e3f4c 100644
          let before = std::fs::read_to_string(&path).unwrap();
          let manager = CommandPolicyManager::new(config.path().to_path_buf());
  
-@@ -453,4 +603,100 @@ mod tests {
+@@ -453,4 +652,145 @@ mod tests {
              .evaluate(Some(workspace.path()), "git status")
              .is_none());
      }
@@ -1077,4 +1156,83 @@ index c1fe46a..83e3f4c 100644
 +        assert_eq!(matched.decision, CommandDecision::Forbidden);
 +    }
 +
++
++    #[test]
++    fn new_session_and_reconnect_reload_human_rules() {
++        let config = tempfile::tempdir().unwrap();
++        let user_path = write_rules(
++            config.path(),
++            "command_rules.yaml",
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: allow\n",
++        );
++        let manager = CommandPolicyManager::new(config.path().to_path_buf());
++        assert_eq!(
++            manager
++                .evaluate_in_session("s1", None, "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Allow
++        );
++        std::fs::write(
++            &user_path,
++            "version: 1\nrules:\n  - pattern: [\"git\", \"status\"]\n    decision: forbidden\n",
++        )
++        .unwrap();
++        assert_eq!(
++            manager
++                .evaluate_in_session("s1", None, "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Allow
++        );
++        assert_eq!(
++            manager
++                .evaluate_in_session("s2", None, "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Forbidden
++        );
++        manager.forget_session("s1");
++        assert_eq!(
++            manager
++                .evaluate_in_session("s1", None, "git status")
++                .unwrap()
++                .decision,
++            CommandDecision::Forbidden
++        );
++    }
  }
+diff --git a/crates/goose/src/permission/permission_inspector.rs b/crates/goose/src/permission/permission_inspector.rs
+index 966497d..e362602 100644
+--- a/crates/goose/src/permission/permission_inspector.rs
++++ b/crates/goose/src/permission/permission_inspector.rs
+@@ -222,7 +222,9 @@ impl ToolInspector for PermissionInspector {
+ 
+                 let policy_match = if is_shell_tool(tool_name) {
+                     shell_command(tool_call.arguments.as_ref()).and_then(|command| {
+-                        self.command_policy.evaluate(workspace.as_deref(), &command)
++                        self
++                            .command_policy
++                            .evaluate_in_session(session_id, workspace.as_deref(), &command)
+                     })
+                 } else {
+                     None
+diff --git a/crates/goose/src/tool_inspection.rs b/crates/goose/src/tool_inspection.rs
+index 547b4f5..06d6529 100644
+--- a/crates/goose/src/tool_inspection.rs
++++ b/crates/goose/src/tool_inspection.rs
+@@ -149,6 +149,14 @@ impl ToolInspectionManager {
+         }
+     }
+ 
++    /// Drop the session's cached human command-policy snapshot so the next
++    /// evaluation reloads rule files (session load/reconnect).
++    pub fn forget_command_policy_session(&self, session_id: &str) {
++        if let Some(inspector) = self.get_permission_inspector() {
++            inspector.command_policy.forget_session(session_id);
++        }
++    }
++
+     pub fn learn_command_rule(&self, request: &ToolRequest, permission: &Permission) -> bool {
+         self.get_permission_inspector()
+             .is_some_and(|inspector| inspector.learn_command_rule(request, permission))

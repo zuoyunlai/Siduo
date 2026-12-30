@@ -1837,22 +1837,7 @@ mod tests {
     fn granted_siduo_backends_only_lists_active_local_host_grants() {
         let root = temp_workspace("granted-siduo");
         assert!(granted_siduo_backends(&root).is_empty());
-        let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: crate::siduo_mcp::SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = crate::siduo_mcp::builtin_siduo_entry();
         crate::mcp_registry::upsert_entry(&root, entry).unwrap();
         crate::mcp_registry::grant_set(
             &root,

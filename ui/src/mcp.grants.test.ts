@@ -236,4 +236,82 @@ describe("legacy MCP migration (P2 T026)", () => {
       },
     ]);
   });
+
+  it("resumes missing secrets for an existing entry and scrubs legacy plaintext", async () => {
+    saveMcpServers([
+      {
+        name: "Files",
+        transport: "stdio",
+        command: "npx",
+        args: ["-y", "srv"],
+        url: "",
+        headers: {},
+        env: { API_KEY: "secret-value" },
+      },
+    ]);
+    const calls: Array<[string, unknown]> = [];
+    const call = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      calls.push([command, args]);
+      if (command === "mcp_registry_list") {
+        return {
+          version: 1,
+          entries: [{ ...ENTRY, serverId: "existing-files" }],
+        };
+      }
+      if (command === "mcp_secret_present") return false;
+      return null;
+    });
+
+    const result = await migrateLegacyMcpServers(call);
+    expect(result).toEqual({ migrated: 0, skipped: 1 });
+    expect(calls).toContainEqual([
+      "mcp_secret_set",
+      {
+        hostId: "local",
+        serverId: "existing-files",
+        field: "env.API_KEY",
+        value: "secret-value",
+      },
+    ]);
+    const rollback = JSON.parse(
+      localStorage.getItem("siduo.mcpServers") ?? "{}",
+    );
+    expect(rollback.value[0].env).toEqual({ API_KEY: "" });
+  });
+
+  it("allocates a distinct server id when two legacy names sanitize the same way", async () => {
+    saveMcpServers([
+      {
+        name: "A B",
+        transport: "stdio",
+        command: "npx",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+      },
+      {
+        name: "A-B",
+        transport: "stdio",
+        command: "npx",
+        args: [],
+        url: "",
+        headers: {},
+        env: {},
+      },
+    ]);
+    const savedIds: string[] = [];
+    const call = vi.fn(async (command: string, args?: Record<string, unknown>) => {
+      if (command === "mcp_registry_list") return { version: 1, entries: [] };
+      if (command === "mcp_registry_save") {
+        savedIds.push(
+          (args?.entry as { serverId: string }).serverId,
+        );
+      }
+      return null;
+    });
+    const result = await migrateLegacyMcpServers(call);
+    expect(result).toEqual({ migrated: 2, skipped: 0 });
+    expect(savedIds).toEqual(["a-b", "a-b-2"]);
+  });
 });

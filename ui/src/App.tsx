@@ -313,13 +313,17 @@ export default function App() {
   const composerBackend: ComposerBackend | undefined = useMemo(() => {
     if (!multiBackendEnabled || !backendList) return undefined;
     const options = backendList.profiles
-      .filter(isAcpBackendProfile)
+      .filter(
+        (profile) =>
+          isAcpBackendProfile(profile) && isTrustedBackend(profile),
+      )
       .map((profile) => ({
         value: profile.id,
         label: backendLabel(profile, t),
       }));
-    const value = options.some((option) => option.value === backendList.activeId)
-      ? backendList.activeId
+    const activeBackendId = backendStatus?.activeId ?? backendList.activeId;
+    const value = options.some((option) => option.value === activeBackendId)
+      ? activeBackendId
       : BUNDLED_BACKEND_ID;
     return {
       value,
@@ -357,7 +361,7 @@ export default function App() {
         })();
       },
     };
-  }, [multiBackendEnabled, backendList, t, status]);
+  }, [multiBackendEnabled, backendList, backendStatus?.activeId, t, status]);
 
   const composerCollaboration = useMemo(() => {
     if (!multiBackendEnabled || !backendList || !isTauri()) return undefined;
@@ -388,7 +392,10 @@ export default function App() {
     if (!multiBackendEnabled || !backendList || !isTauri()) return undefined;
     return {
       backends: backendList.profiles
-        .filter(isAcpBackendProfile)
+        .filter(
+          (profile) =>
+            isAcpBackendProfile(profile) && isTrustedBackend(profile),
+        )
         .map((profile) => ({
           value: profile.id,
           label: backendLabel(profile, t),

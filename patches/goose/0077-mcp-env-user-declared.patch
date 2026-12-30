@@ -1,17 +1,18 @@
 diff --git a/crates/oi-kit-agent/src/mcp/stdio.rs b/crates/oi-kit-agent/src/mcp/stdio.rs
-index 02b1b99..7146a90 100644
+index 02b1b99..8495e61 100644
 --- a/crates/oi-kit-agent/src/mcp/stdio.rs
 +++ b/crates/oi-kit-agent/src/mcp/stdio.rs
-@@ -40,7 +40,16 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
+@@ -39,12 +39,27 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
+             Some(container) => docker_exec(container, envs.clone(), cmd, args),
              None => Command::new(host.resolve_command(cmd)).configure(|command| {
                  command.args(args).envs(&envs);
++                // Audit S6: a value the MCP entry declares explicitly wins over
++                // the scrub. The scrub exists so Siduo-injected credentials
++                // (provider keys, broker tokens) never leak into tool child
++                // processes, not to override user configuration.
++                let declared: std::collections::HashSet<&str> =
++                    envs.keys().map(String::as_str).collect();
                  if let Ok(names) = std::env::var("SIDUO_SECRET_ENV_NAMES") {
-+                    // Audit S6: a value the MCP entry declares explicitly wins over
-+                    // the scrub. The scrub exists so Siduo-injected credentials
-+                    // (provider keys, broker tokens) never leak into tool child
-+                    // processes, not to override user configuration.
-+                    let declared: std::collections::HashSet<&str> =
-+                        envs.keys().map(String::as_str).collect();
                      for name in names.split(',').map(str::trim).filter(|name| !name.is_empty()) {
 +                        if declared.contains(name) {
 +                            continue;
@@ -19,3 +20,13 @@ index 02b1b99..7146a90 100644
                          command.env_remove(name);
                      }
                      command.env_remove("SIDUO_SECRET_ENV_NAMES");
+                 }
++                if !declared.contains("APPDATA") {
++                    if let Some(original) = std::env::var_os("SIDUO_ORIGINAL_APPDATA") {
++                        command.env("APPDATA", original);
++                    }
++                }
++                command.env_remove("SIDUO_ORIGINAL_APPDATA");
+             }),
+         };
+         if let Some(path) = &search_path {

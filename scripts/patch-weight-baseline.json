@@ -2,14 +2,14 @@
   "schemaVersion": 1,
   "date": "2026-12-30",
   "patches": 42,
-  "added": 16012,
-  "removed": 1131,
+  "added": 16256,
+  "removed": 1135,
   "oiKitPatches": 12,
   "stateMachinePatches": 14,
   "bothPatches": 6,
   "internalUnion": 20,
   "top5Added": 9706,
-  "top5SharePercent": 60.6,
+  "top5SharePercent": 59.7,
   "budgetReductionPercent": 30,
   "internalPatchFiles": [
     "0003-tool-argument-repair.patch",
@@ -34,6 +34,6 @@
     "0079-v164-build-fixes.patch"
   ],
   "privateInProcessPatches": 27,
-  "privateInProcessAdded": 15500,
-  "privateInProcessRemoved": 1010
+  "privateInProcessAdded": 15744,
+  "privateInProcessRemoved": 1014
 }

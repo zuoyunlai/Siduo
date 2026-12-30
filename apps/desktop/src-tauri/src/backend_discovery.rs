@@ -187,7 +187,7 @@ mod tests {
         let goose = rows.iter().find(|row| row.preset_id == "goose").unwrap();
         assert_eq!(goose.group, "discovered");
         assert_eq!(goose.resolved.as_deref(), Some("C:\\tools\\goose.exe"));
-        assert_eq!(goose.min_version.as_deref(), Some("v1.62.0"));
+        assert_eq!(goose.min_version.as_deref(), Some("v1.64.0"));
         assert_eq!(goose.surface, "structured");
         assert_eq!(goose.verified.status, "verified");
         assert_eq!(goose.verified.verified_at.as_deref(), Some("2026-12-10"));

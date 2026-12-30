@@ -3621,6 +3621,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "toml",
+ "toml_edit",
  "tree-sitter",
  "tree-sitter-go",
  "tree-sitter-javascript",
@@ -4431,6 +4432,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

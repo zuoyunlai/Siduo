@@ -1836,7 +1836,7 @@ describe("BackendSettings", () => {
     const link = await screen.findByRole("link", { name: "来源" });
     expect(link).toHaveAttribute(
       "href",
-      "https://github.com/aaif-goose/goose/tree/v1.62.0",
+      "https://github.com/aaif-goose/goose/tree/v1.64.0",
     );
     expect(link).toHaveAttribute("target", "_blank");
     expect(link).toHaveAttribute("rel", "noreferrer noopener");

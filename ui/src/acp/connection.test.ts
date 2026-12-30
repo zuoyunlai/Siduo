@@ -860,6 +860,43 @@ it("sends session/prompt with a text content block", async () => {
     await expect(pending).resolves.toMatchObject({ sessionId: "s1" });
   });
 
+  it("carries the Siduo thread id in session/load and session/resume metadata", async () => {
+    const { connection, socket } = await connect();
+
+    const loading = connection.loadSession(
+      "s1",
+      "C:\\work",
+      [],
+      "t-thread-1",
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const loadFrame = socket.lastFrame();
+    expect(loadFrame.method).toBe("session/load");
+    expect(loadFrame.params).toEqual({
+      sessionId: "s1",
+      cwd: "C:\\work",
+      mcpServers: [],
+      _meta: { siduo: { threadId: "t-thread-1" } },
+    });
+    socket.respond(loadFrame, {});
+    await expect(loading).resolves.toBeDefined();
+
+    const resumeSession = connection.resumeSession;
+    expect(resumeSession).toBeTypeOf("function");
+    const resuming = resumeSession!("s1", "C:\\work", [], "t-thread-2");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const resumeFrame = socket.lastFrame();
+    expect(resumeFrame.method).toBe("session/resume");
+    expect(resumeFrame.params).toEqual({
+      sessionId: "s1",
+      cwd: "C:\\work",
+      mcpServers: [],
+      _meta: { siduo: { threadId: "t-thread-2" } },
+    });
+    socket.respond(resumeFrame, {});
+    await expect(resuming).resolves.toBeDefined();
+  });
+
   it("appends the prompt language instruction for goose sessions", async () => {
     setPromptLanguage("zh");
     try {

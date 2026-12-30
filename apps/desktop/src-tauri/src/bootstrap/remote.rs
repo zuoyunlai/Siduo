@@ -178,7 +178,7 @@ pub fn reconcile_remote_liveness(state: &BackendState) {
     }
 
     // Ask the registry slot under its lock and remove the corpse there, but act on it outside.
-    let dead = state.runtimes.take_dead_remote_ssh();
+    let dead = state.runtimes.take_dead_remote_session_ssh();
 
     // Either the child is still up -- the common case, and the reason this is cheap
     // enough to sit in front of a status read -- or the slot holds nothing to observe,
@@ -281,9 +281,16 @@ pub fn try_start_ssh_runtime(
             return Err(backend::SPAWN_CANCELLED.to_string());
         }
         if attempt > 0 {
-            std::thread::sleep(std::time::Duration::from_millis(
+            let delay = std::time::Duration::from_millis(
                 backend::SPAWN_BACKOFF_MS[(attempt - 1).min(backend::SPAWN_BACKOFF_MS.len() - 1)],
-            ));
+            );
+            let deadline = std::time::Instant::now() + delay;
+            while std::time::Instant::now() < deadline {
+                if ssh_dial_cancelled(exiting, user_cancel) {
+                    return Err(backend::SPAWN_CANCELLED.to_string());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
         }
         if ssh_dial_cancelled(exiting, user_cancel) {
             return Err(backend::SPAWN_CANCELLED.to_string());
@@ -327,6 +334,7 @@ pub fn try_start_ssh_runtime(
                     supervisor.stop();
                     format!("无法启动 ACP 票据代理：{error}")
                 })?;
+                bridge.enable_one_time_ticket();
 
                 return Ok((supervisor, bridge));
             }
@@ -368,11 +376,11 @@ pub fn remote_status(state: State<'_, BackendState>) -> RemoteStatusView {
 /// `remote_disconnect` retires nothing, so the caller must not invalidate the
 /// reconnects of a runtime this command does not own.
 pub fn retire_remote_session(state: &BackendState) -> bool {
-    let bridge = state.take_proxy();
+    let bridge = state.take_remote_proxy();
     let had_bridge = bridge.is_some();
     drop(bridge);
 
-    let taken = state.runtimes.take_remote_ssh();
+    let taken = state.runtimes.take_remote_session_ssh();
     let had_child = taken.is_some();
     if let Some(mut supervisor) = taken {
         supervisor.stop();
@@ -470,7 +478,7 @@ pub fn refuse_remote_connect(
 /// `后端正在切换或重启，请稍候` leaves the remote status exactly as it was — unlike
 /// the configuration refusals below, which do record an error event.
 #[tauri::command(async)]
-pub async fn remote_connect(
+pub fn remote_connect(
     profile_id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
@@ -599,8 +607,8 @@ pub async fn remote_connect(
                 emit_remote_changed(&app, &state);
                 return Err(backend::SPAWN_CANCELLED.to_string());
             }
-            state.runtimes.set_remote_ssh(Some(supervisor));
-            state.set_proxy(Some(bridge));
+            state.runtimes.set_remote_session_ssh(Some(supervisor));
+            state.set_remote_proxy(Some(bridge));
             // The runtime changed hands, so the public epoch moves with it
             // (`external-backend/TECH.md:107`): a tab still holding the previous
             // session's ticket must be told it is stale instead of re-attaching to
@@ -678,11 +686,20 @@ pub fn run_remote_ssh_probe(
 
     match result {
         Ok(mut child) => {
-            // Wait up to 3 s for the child to settle: exit 0 counts as
-            // connected, still running at the deadline counts as connected,
-            // and an early non-zero exit is a failure. stderr is not read
-            // until the child is reaped below.
-            let wait_timeout = std::time::Duration::from_secs(3);
+            // Wait long enough for ssh's own ConnectTimeout to fire (capped by
+            // the 10 s SSH probe budget, NFR-003): exit 0 counts as connected,
+            // still running at the deadline counts as connected, and an early
+            // non-zero exit is a failure. stderr is not read until the child is
+            // reaped below.
+            let connect_ms = match transport {
+                backend::BackendTransport::Ssh {
+                    connect_timeout_ms, ..
+                } => *connect_timeout_ms,
+                _ => backend::SSH_TEST_TIMEOUT.as_millis() as u64,
+            };
+            let wait_timeout = (std::time::Duration::from_millis(connect_ms)
+                + std::time::Duration::from_secs(1))
+            .min(backend::SSH_TEST_TIMEOUT);
             let deadline = std::time::Instant::now() + wait_timeout;
             let mut connected = false;
             let mut cancelled = false;

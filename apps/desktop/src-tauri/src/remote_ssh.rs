@@ -14,7 +14,7 @@ use crate::backend::BackendTransport;
 use std::io::Read;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The only environment variables an SSH child inherits from Siduo. Everything
 /// else (`SIDUO_*`, provider API keys, the secret-broker token) is dropped by
@@ -385,9 +385,14 @@ pub fn classify_ssh_error(stderr: &str) -> SshError {
         return SshError::HostKeyUnknown;
     }
     if lower.contains("authentication failed")
-        || lower.contains("permission denied")
+        // Only OpenSSH's own auth failure shape (`user@host: Permission denied
+        // (publickey,...)`); a remote command's plain "Permission denied" must
+        // not be reported as a local key/agent problem.
+        || lower.contains("permission denied (")
+        || lower.contains("permission denied,")
         || lower.contains("publickey")
         || lower.contains("no mutual authentication")
+        || lower.contains("no more authentication methods")
         // A key file whose ACL is too open is refused before any challenge is
         // sent. Kept under `auth_failed` rather than given its own tag because
         // the user action is the same as every other key problem: fix the key.
@@ -435,6 +440,17 @@ pub fn sanitize_stderr(stderr: &str) -> String {
         .lines()
         .filter(|line| {
             let lower = line.to_lowercase();
+            // Keep the actionable failure line even when it mentions a path
+            // such as `@agentclientprotocol/...` or an identity file; dropping
+            // it left users with an empty error detail.
+            let actionable = lower.contains("command not found")
+                || lower.contains("未找到命令")
+                || lower.contains("is not recognized")
+                || lower.contains("no such file or directory")
+                || lower.contains("exec format error");
+            if actionable {
+                return true;
+            }
             !sensitive_keywords.iter().any(|kw| lower.contains(kw))
         })
         .collect();
@@ -629,7 +645,12 @@ pub fn spawn_ssh_with_retry(
             return Err(crate::backend::SPAWN_CANCELLED.to_string());
         }
         if attempt + 1 < attempts {
-            std::thread::sleep(Duration::from_secs(1));
+            // Same 300/600 ms budget the stdio supervisor uses.
+            let backoff = crate::backend::SPAWN_BACKOFF_MS
+                [(attempt as usize).min(crate::backend::SPAWN_BACKOFF_MS.len() - 1)];
+            if !crate::backend::sleep_unless_cancelled(Duration::from_millis(backoff), cancel) {
+                return Err(crate::backend::SPAWN_CANCELLED.to_string());
+            }
         }
     }
     Err(last_error)
@@ -789,7 +810,23 @@ impl SshSupervisor {
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
-            let _ = child.wait();
+            // Bounded reap: a child that ignores the kill must not block the
+            // registry lock caller forever; closing the job object below still
+            // terminates the tree on Windows.
+            let deadline = Instant::now() + Duration::from_secs(2);
+            loop {
+                match child.try_wait() {
+                    Ok(Some(_)) | Err(_) => break,
+                    Ok(None) if Instant::now() >= deadline => {
+                        crate::log_warn!(
+                            "remote_ssh",
+                            "SSH child did not exit within 2s after kill"
+                        );
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                }
+            }
         }
         crate::platform::close_child_job(self.job.take());
         self.tree_managed = false;
@@ -1285,6 +1322,22 @@ mod tests {
         let sanitized = sanitize_stderr(input);
         assert!(!sanitized.contains("PASSWORD"));
         assert!(sanitized.contains("Safe line"));
+    }
+
+    #[test]
+    fn remote_command_permission_denied_is_not_an_auth_failure() {
+        let err = classify_ssh_error("bash: /usr/local/bin/goose: Permission denied");
+        assert_eq!(err.type_tag(), "unknown");
+    }
+
+    #[test]
+    fn sanitize_keeps_actionable_command_not_found_lines() {
+        let input = "zsh: command not found: @agentclientprotocol/claude-agent-acp\n";
+        let sanitized = sanitize_stderr(input);
+        assert!(
+            sanitized.contains("command not found"),
+            "actionable line was dropped: {sanitized:?}"
+        );
     }
 
     // ---- T019a: probing for the local OpenSSH client -----------------------

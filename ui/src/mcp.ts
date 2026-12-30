@@ -240,7 +240,7 @@ export type McpRegistryEntry = {
   workspaceOverrides: McpWorkspaceOverride[];
   status: "ok" | "needs-sign-in" | "command-not-found" | "unreachable" | "startup-error";
   oauth: boolean;
-  source: "manual" | "imported" | "legacy";
+  source: "manual" | "imported" | "legacy" | "builtin";
 };
 
 export type McpRegistryFile = { version: number; entries: McpRegistryEntry[] };
@@ -384,20 +384,42 @@ export async function migrateLegacyMcpServers(
     return { migrated: 0, skipped: 0 };
   }
   const registry = (await call("mcp_registry_list")) as McpRegistryFile;
+  const known = [...(registry?.entries ?? [])];
+  const ensureSecret = async (
+    serverId: string,
+    field: string,
+    value: string,
+    onlyIfMissing: boolean,
+  ) => {
+    if (onlyIfMissing) {
+      const present = await call("mcp_secret_present", {
+        hostId: "local",
+        serverId,
+        field,
+      });
+      if (present) return;
+    }
+    await call("mcp_secret_set", {
+      hostId: "local",
+      serverId,
+      field,
+      value,
+    });
+  };
   let migrated = 0;
   let skipped = 0;
   for (const server of legacy) {
     const entry = legacyMcpEntry(server);
-    const existing = registry.entries.find(
-      (item) =>
-        item.hostId === entry.hostId &&
-        (item.serverId === entry.serverId || item.name === entry.name),
+    const existing = known.find(
+      (item) => item.hostId === entry.hostId && item.name === entry.name,
     );
     if (existing) {
       skipped += 1;
       // The legacy server is already registered (possibly under another id or
       // by manual creation); the bundled grant is still made explicit and
-      // revocable on the same grants page as every other backend.
+      // revocable on the same grants page as every other backend. Re-copy any
+      // secret still missing for declared fields so a previously interrupted
+      // migration resumes instead of silently skipping credentials.
       await call("mcp_grant_set", {
         hostId: existing.hostId,
         backendId: BUNDLED_BACKEND_ID,
@@ -405,9 +427,48 @@ export async function migrateLegacyMcpServers(
         serverId: existing.serverId,
         credentialDelivery: null,
       });
+      for (const name of existing.envNames ?? []) {
+        const value = server.env[name];
+        if (value) {
+          await ensureSecret(
+            existing.serverId,
+            `env.${name}`,
+            value,
+            true,
+          );
+        }
+      }
+      for (const name of existing.headerNames ?? []) {
+        const value = server.headers[name];
+        if (value) {
+          await ensureSecret(
+            existing.serverId,
+            `header.${name}`,
+            value,
+            true,
+          );
+        }
+      }
       continue;
     }
+    // Two legacy names can sanitize to the same id; never overwrite a
+    // different registered server while generating an id for a new one.
+    let serverId = entry.serverId;
+    if (known.some((item) => item.hostId === "local" && item.serverId === serverId)) {
+      const base = serverId.slice(0, 54);
+      let suffix = 2;
+      while (
+        known.some(
+          (item) => item.hostId === "local" && item.serverId === `${base}-${suffix}`,
+        )
+      ) {
+        suffix += 1;
+      }
+      serverId = `${base}-${suffix}`;
+    }
+    entry.serverId = serverId;
     await call("mcp_registry_save", { entry });
+    known.push(entry);
     await call("mcp_grant_set", {
       hostId: entry.hostId,
       backendId: BUNDLED_BACKEND_ID,
@@ -417,26 +478,27 @@ export async function migrateLegacyMcpServers(
     });
     for (const [name, value] of Object.entries(server.env)) {
       if (value) {
-        await call("mcp_secret_set", {
-          hostId: entry.hostId,
-          serverId: entry.serverId,
-          field: `env.${name}`,
-          value,
-        });
+        await ensureSecret(entry.serverId, `env.${name}`, value, false);
       }
     }
     for (const [name, value] of Object.entries(server.headers)) {
       if (value) {
-        await call("mcp_secret_set", {
-          hostId: entry.hostId,
-          serverId: entry.serverId,
-          field: `header.${name}`,
-          value,
-        });
+        await ensureSecret(entry.serverId, `header.${name}`, value, false);
       }
     }
     migrated += 1;
   }
+  // All credentials now live in the OS credential manager: keep only the
+  // legacy structure as a rollback record, never plaintext secret values.
+  saveMcpServers(
+    legacy.map((server) => ({
+      ...server,
+      env: Object.fromEntries(Object.keys(server.env).map((key) => [key, ""])),
+      headers: Object.fromEntries(
+        Object.keys(server.headers).map((key) => [key, ""]),
+      ),
+    })),
+  );
   migrationStorage.save({ migrated: true });
   return { migrated, skipped };
 }
@@ -480,11 +542,17 @@ export interface McpImportCandidate {
   headerNames: string[];
   hasSecretValues: boolean;
   trusted: boolean;
+  unsupported?: string;
 }
 
 export interface McpImportSummary {
   imported: number;
   backups: string[];
+}
+
+export interface McpImportScanReport {
+  candidates: McpImportCandidate[];
+  warnings: string[];
 }
 
 export interface McpOAuthStart {

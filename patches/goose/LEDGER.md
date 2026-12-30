@@ -302,3 +302,11 @@
 - **P1 旧会话信任迁移**：0052 的 schema v19 迁移默认 `workspace_trusted DEFAULT 1` 使历史会话成为无限制信任；改为 `DEFAULT 0`，加载时若信任根为空则按当前 `workspace-trust.json` 重新解析（未配置注册表时仍按独立 goose 行为放行）。
 - **P1 命令策略绕过/误伤**：结构化检查覆盖复合命令各段与 git 子命令选项集合；prompt/forbidden 仅匹配命令位置（包装器后仍匹配）；解析失败 fail-closed；选项大小写敏感（Windows `git -C` 不再误报）。
 - **补丁**：仍为 42 个（改 0041/0052/0057/0072/0076，不新增补丁数）；重量基线刷新为 42 / +16,012 / −1,131，私有进程内 27 / +15,500 / −1,010（`scripts/patch-weight-baseline.json` + `check-patch-weight.test.mjs` 期望同步；预算仍由补丁数维度满足，新增行维度缺口记录在案）。
+
+## 2026-12-30 内置 goose 后端审计 P2 修复
+
+- **会话级规则快照**：`CommandPolicyManager` 由进程级单一快照改为按会话 ID 保存（`evaluate_in_session`）；`PermissionInspector` 传 session id，会话加载/重连（`prepare_session_for_activation`）经 `forget_command_policy_session` 丢弃快照后重新加载，符合 FR-014。
+- **子进程 APPDATA 还原**：sidecar 仍以 `APPDATA=goose-home` 定位配置，但宿主把真实 `APPDATA` 写入 `SIDUO_ORIGINAL_APPDATA`；shell/hook/subagent worktree git/MCP stdio 的共同子进程环境入口把 `APPDATA` 还原为用户目录并移除该变量（MCP 条目显式声明 `APPDATA` 时保留用户值）。
+- **脱敏规则热更新**：goose 内自定义 `redaction.yaml` 规则由 `OnceLock` 改为按 (len, mtime) 刷新的缓存，与 Host 侧保持一致。
+- **broker 密钥纳入脱敏集**：`broker_secret` 成功取回密钥值时登记到运行时脱敏集合（`register_secret_value`），工具输出脱敏覆盖不在环境变量中的 provider Key。
+- **测试门禁**：`scripts/test-goose-patches.ps1` 删除已失效的 `test_agent_capabilities_advertise_siduo_deep_contract` 与 `acp::transport::tests` 步骤，`#[cfg(unix)]` 的 exit-zero hook 测试仅在非 Windows 运行；每个过滤套件必须至少运行 1 条测试（0 条匹配即失败）。

@@ -73,7 +73,7 @@ struct BackendsFile {
 
 | 预设 | 类型 | 命令/参数 | 依赖 | 核实版本 | 认证 |
 | --- | --- | --- | --- | --- | --- |
-| Goose | stdio | `goose acp` | `goose` CLI | goose v1.62.0（2026-12-09 规划核对） | goose 自己的 provider 配置 |
+| Goose | stdio | `goose acp` | `goose` CLI | goose v1.64.0（仓库补丁基线，`scripts/build-goose.ps1`；2026-12-09 原核对版本为 v1.62.0） | goose 自己的 provider 配置 |
 | Claude Code | stdio | `npx -y @agentclientprotocol/claude-agent-acp@0.116.0` | Node/npx + Claude CLI | 适配器 0.116.0（2026-12-09） | Claude CLI / Agent SDK 登录 |
 | Codex | stdio | `npx -y @agentclientprotocol/codex-acp@2.13.0` | Node/npx + Codex | 适配器 2.13.0（2026-12-09） | Codex app-server 认证 |
 | Gemini CLI | stdio | `gemini --acp` | Gemini CLI | 以用户安装版本为准（2026-12-09） | Gemini CLI 登录 |

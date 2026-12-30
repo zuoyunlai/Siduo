@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorMessage } from "./errors";
+import { setLanguage } from "./i18n";
 
 describe("errorMessage", () => {
   it("keeps plain error messages unchanged", () => {
@@ -82,5 +83,26 @@ describe("errorMessage", () => {
     expect(errorMessage(new Error("Network error: connection refused"))).toBe(
       "网络连接异常，请检查网络后重试。",
     );
+  });
+
+  it("localizes common MCP command errors for the English UI", () => {
+    try {
+      setLanguage("en");
+      expect(
+        errorMessage(
+          new Error("HTTP MCP 地址必须以 http:// 或 https:// 开头"),
+        ),
+      ).toBe("HTTP MCP address must start with http:// or https://");
+      expect(errorMessage(new Error("未授权的 MCP 条目：files"))).toBe(
+        "Unauthorized MCP entry: files",
+      );
+      expect(
+        errorMessage(
+          new Error("同一 host 下 MCP 服务器名称必须唯一：Files"),
+        ),
+      ).toBe("MCP server names must be unique on a host: Files");
+    } finally {
+      setLanguage("zh");
+    }
   });
 });

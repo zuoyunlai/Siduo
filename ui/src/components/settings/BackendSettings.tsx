@@ -367,7 +367,10 @@ type BackendDraft = {
   credentials: PendingCredentials;
 };
 
-function transportLabel(transport: BackendTransport): string {
+function transportLabel(
+  transport: BackendTransport,
+  t: (source: string) => string,
+): string {
   switch (transport.kind) {
     case "stdio":
       return "stdio";
@@ -376,7 +379,7 @@ function transportLabel(transport: BackendTransport): string {
     case "ssh":
       return "SSH";
     case "terminal":
-      return "终端托管";
+      return t("终端托管");
     case "bundled":
       return "bundled";
   }
@@ -698,7 +701,9 @@ function BackendFormDialog({
         id: trimmedId,
         name: trimmedName,
         transport,
-        trustedHash: editing?.trustedHash ?? null,
+        // A WebSocket profile has no command confirmation (FR-004); keeping a
+        // stdio fingerprint here would make it look stale/untrusted.
+        trustedHash: kind === "webSocket" ? null : editing?.trustedHash ?? null,
         ...(declaredPreset ? { preset: declaredPreset } : {}),
       },
       credentials,
@@ -1106,6 +1111,11 @@ export function BackendSettings(): ReactElement {
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [tests, setTests] = useState<Record<string, TestState>>({});
+  // Rust has one backend-test cancel slot, so only one connection test may run
+  // at a time; concurrent tests would overwrite each other's cancel flag.
+  const anyTesting = Object.values(tests).some(
+    (entry) => entry.phase === "running",
+  );
   const [copied, setCopied] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
   const [form, setForm] = useState<{ editing?: BackendProfile } | null>(null);
@@ -1141,10 +1151,14 @@ export function BackendSettings(): ReactElement {
     setReload((token) => token + 1);
   }, []);
 
-  const activeId = list?.activeId ?? BUNDLED_BACKEND_ID;
-  // Desktop keeps default == active and never sends defaultId; only the
-  // server mode has an independent default worth badge-ing or disabling.
-  const defaultId = list?.defaultId;
+  const listActiveId = list?.activeId ?? BUNDLED_BACKEND_ID;
+  // The desktop list's `activeId` is the file selection (also the default for new
+  // threads); the running backend is `backendStatus.activeId`. Using the list id
+  // for both made "设为默认后端" show the default as running and broke switching.
+  const runtimeActiveId =
+    useAppStore((state) => state.backendStatus?.activeId) ?? listActiveId;
+  const activeId = runtimeActiveId;
+  const defaultId = list?.defaultId ?? listActiveId;
   const profiles = list?.profiles ?? [];
   // The bundled goose backend comes back in the same list flagged `builtin:`;
   // its own card is rendered apart from the editable user profiles.
@@ -1265,9 +1279,10 @@ export function BackendSettings(): ReactElement {
   }
 
   async function runTest(profile: BackendProfile) {
-    // Rust only probes a confirmed profile; asking without one would just be a
-    // static check dressed up as a test.
-    if (!profile.trustedHash) {
+    // Rust only probes a confirmed command; asking without one would just be a
+    // static check dressed up as a test. WebSocket profiles need no command
+    // confirmation (FR-004), so they always go through the command.
+    if (profile.transport.kind !== "webSocket" && !profile.trustedHash) {
       setTests((current) => ({
         ...current,
         [profile.id]: { phase: "unconfirmed" },
@@ -1543,7 +1558,7 @@ export function BackendSettings(): ReactElement {
                   <p className="flex flex-wrap items-center gap-2 font-medium">
                     {profile.name}
                     <span className="rounded border border-border px-1.5 py-0.5 text-[11px] font-normal text-muted-foreground">
-                      {transportLabel(profile.transport)}
+                      {transportLabel(profile.transport, t)}
                     </span>
                     {active ? (
                       <span className="rounded border border-success/40 px-1.5 py-0.5 text-[11px] font-normal text-success">
@@ -1592,7 +1607,7 @@ export function BackendSettings(): ReactElement {
                       aria-label={t("测试 {name} 的连接", {
                         name: profile.name,
                       })}
-                      disabled={busy !== null || test?.phase === "running"}
+                      disabled={busy !== null || anyTesting}
                       onClick={() => void runTest(profile)}
                       className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
                     >

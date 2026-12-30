@@ -66,6 +66,7 @@ function makeController(initial: Partial<AppState> = {}) {
     cwdForSession: () => "C:/ws",
     resolveMcpServers: vi.fn(async () => []),
     snapshotFor: vi.fn(() => undefined),
+    threadIdFor: (sessionId: string) => `t-${sessionId}`,
     drainQueue: vi.fn(async () => undefined),
     isLoadingSession: () => false,
   } satisfies ReconnectHost;
@@ -109,7 +110,7 @@ describe("ReconnectController", () => {
 
     expect(host.ensureConnection).toHaveBeenCalledTimes(1);
     expect(host.loadSessions).toHaveBeenCalledWith(conn, 0);
-    expect(loadSession).toHaveBeenCalledWith("s1", "C:/ws", []);
+    expect(loadSession).toHaveBeenCalledWith("s1", "C:/ws", [], "t-s1");
     expect(state().status).toBe("ready");
     expect(host.drainQueue).toHaveBeenCalledWith("s1");
   });
@@ -133,7 +134,7 @@ describe("ReconnectController", () => {
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(0);
 
-    expect(resumeSession).toHaveBeenCalledWith("s1", "C:/ws", []);
+    expect(resumeSession).toHaveBeenCalledWith("s1", "C:/ws", [], "t-s1");
     expect(loadSession).not.toHaveBeenCalled();
     // Resume keeps the live view instead of clearing it (the interrupted
     // marker is appended to the preserved items, never a fresh empty list).

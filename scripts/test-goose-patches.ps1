@@ -109,145 +109,87 @@ try {
     $Cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
     if (-not (Test-Path $Cargo)) { $Cargo = 'cargo' }
 
-    & $Cargo test -p oi-kit-provider-types --lib
-    if ($LASTEXITCODE -ne 0) { throw "provider-types tests failed" }
+    # Every filtered suite must actually run at least one test. A filter that
+    # matches nothing still exits 0 under `cargo test`, so a stale or renamed
+    # test would otherwise pass silently (audit P2-9).
+    function Invoke-GooseTest {
+        param(
+            [Parameter(Mandatory = $true)][string]$Label,
+            [Parameter(Mandatory = $true)][string]$Package,
+            [string[]]$TestArgs = @()
+        )
+        # Cargo writes warnings to stderr; under ErrorActionPreference=Stop a
+        # captured 2>&1 stream would turn them into terminating errors.
+        $previousErrorAction = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $output = & $Cargo test -p $Package --lib @TestArgs 2>&1
+            $exitCode = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $previousErrorAction
+        }
+        $output | ForEach-Object { Write-Host "$_" }
+        if ($exitCode -ne 0) { throw "$Label failed" }
+        $passed = 0
+        foreach ($line in $output) {
+            if ("$line" -match 'test result: ok\. (\d+) passed') {
+                $passed += [int]$Matches[1]
+            }
+        }
+        if ($passed -lt 1) { throw "$Label matched no tests; update the filter or test name" }
+    }
 
     $Features = 'acp-http,rustls-tls,system-keyring,bundled-mcp,scheduler,tree-sitter,platform-apps,chat-recall,code-mode'
     & $Cargo check -p goose-cli --no-default-features --features $Features
     if ($LASTEXITCODE -ne 0) { throw "goose-cli check with the release features failed" }
 
-    & $Cargo test -p goose --lib -- developer::shell::tests
-    if ($LASTEXITCODE -ne 0) { throw "shell patch tests failed" }
-
-    & $Cargo test -p goose --lib -- developer::edit::tests
-    if ($LASTEXITCODE -ne 0) { throw "edit patch tests failed" }
-
-    & $Cargo test -p goose --lib -- developer::section::tests
-    if ($LASTEXITCODE -ne 0) { throw "read section tests failed" }
-
-    & $Cargo test -p goose --lib -- acp::server::tool_calls::conversion::tests
-    if ($LASTEXITCODE -ne 0) { throw "conversion patch tests failed" }
-
-    & $Cargo test -p goose --lib -- tool_call_labels
-    if ($LASTEXITCODE -ne 0) { throw "tool call label language tests failed" }
-
-    & $Cargo test -p goose --lib -- test_tool_call_label_language_capability
-    if ($LASTEXITCODE -ne 0) { throw "tool call label language capability tests failed" }
-
-    & $Cargo test -p goose --lib -- tool_capabilities::tests
-    if ($LASTEXITCODE -ne 0) { throw "tool capabilities tests failed" }
-
-    & $Cargo test -p goose --lib -- ops_toolcalling::tests
-    if ($LASTEXITCODE -ne 0) { throw "tool parse error escalation tests failed" }
-
-    & $Cargo test -p goose --lib --features acp-http -- acp::transport::tests
-    if ($LASTEXITCODE -ne 0) { throw "ACP transport tests failed" }
-
-    & $Cargo test -p goose --lib -- test_agent_capabilities_advertise_siduo_deep_contract
-    if ($LASTEXITCODE -ne 0) { throw "deep contract handshake tests failed" }
-
-    & $Cargo test -p goose --lib -- permission::command_policy
-    if ($LASTEXITCODE -ne 0) { throw "command policy tests failed" }
-
-    & $Cargo test -p goose --lib -- permission::command_policy_manager
-    if ($LASTEXITCODE -ne 0) { throw "command policy manager tests failed" }
-
-    & $Cargo test -p goose --lib -- permission::permission_inspector
-    if ($LASTEXITCODE -ne 0) { throw "command policy inspector tests failed" }
-
-    & $Cargo test -p oi-kit-providers --lib -- declarative_retry_config_is_applied
-    if ($LASTEXITCODE -ne 0) { throw "provider reliability tests failed" }
-
-    & $Cargo test -p goose --lib -- claude_settings_hooks
-    if ($LASTEXITCODE -ne 0) { throw "Claude settings hooks tests failed" }
-
-    & $Cargo test -p goose --lib -- merges_project_and_local_claude_settings
-    if ($LASTEXITCODE -ne 0) { throw "Claude settings merge tests failed" }
-
-    & $Cargo test -p goose --lib -- hooks::
-    if ($LASTEXITCODE -ne 0) { throw "hook runtime tests failed" }
-
-    & $Cargo test -p goose --lib -- hooks_lifecycle
-    if ($LASTEXITCODE -ne 0) { throw "hook lifecycle tests failed" }
-
-    & $Cargo test -p goose --lib -- frontmatter
-    if ($LASTEXITCODE -ne 0) { throw "frontmatter hook tests failed" }
-
-    & $Cargo test -p oi-kit-agent --lib -- skills::operation::tests
-    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter execution tests failed" }
-
-    & $Cargo test -p goose --lib -- skills::tests::frontmatter_fields_are_kept_in_properties
-    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter capture tests failed" }
-
-    & $Cargo test -p goose --lib -- skills::tests::writes_known_fields_at_top_level
-    if ($LASTEXITCODE -ne 0) { throw "skill frontmatter write tests failed" }
-
-    & $Cargo test -p goose --lib -- skill_slash_command::tests
-    if ($LASTEXITCODE -ne 0) { throw "skill slash command visibility tests failed" }
-
-    & $Cargo test -p goose --lib -- agent_memory
-    if ($LASTEXITCODE -ne 0) { throw "agent memory tests failed" }
-
-    & $Cargo test -p goose --lib -- agents::skill_tool_policy
-    if ($LASTEXITCODE -ne 0) { throw "skill tool policy tests failed" }
-
-    & $Cargo test -p goose --lib -- agents::skill_settings
-    if ($LASTEXITCODE -ne 0) { throw "skill model and effort tests failed" }
-
-    & $Cargo test -p goose --lib -- agent_frontmatter_fields_drive_recipe_and_policy
-    if ($LASTEXITCODE -ne 0) { throw "agent frontmatter tests failed" }
-
-    & $Cargo test -p goose --lib -- preloads_agent_skills_from_workspace
-    if ($LASTEXITCODE -ne 0) { throw "agent skill preload tests failed" }
-
-    & $Cargo test -p goose --lib -- post_compact_hook_fires_with_session_context
-    if ($LASTEXITCODE -ne 0) { throw "post compact hook tests failed" }
-
-    & $Cargo test -p goose --lib -- message_display_hook_carries_the_message
-    if ($LASTEXITCODE -ne 0) { throw "message display hook tests failed" }
-
-    & $Cargo test -p goose --lib -- post_tool_batch_hook_fires
-    if ($LASTEXITCODE -ne 0) { throw "post tool batch hook tests failed" }
-
-    & $Cargo test -p goose --lib -- user_prompt_expansion_hook_fires
-    if ($LASTEXITCODE -ne 0) { throw "user prompt expansion hook tests failed" }
-
-    & $Cargo test -p goose --lib -- instructions_loaded_hook_fires_before_inference
-    if ($LASTEXITCODE -ne 0) { throw "instructions loaded hook tests failed" }
-
-    & $Cargo test -p goose --lib -- permission_request_hook_carries_the_tool
-    if ($LASTEXITCODE -ne 0) { throw "permission request hook tests failed" }
-
-    & $Cargo test -p goose --lib -- elicitation_hooks_fire
-    if ($LASTEXITCODE -ne 0) { throw "elicitation hook tests failed" }
-
-    & $Cargo test -p goose --lib -- subagent_worktree
-    if ($LASTEXITCODE -ne 0) { throw "subagent worktree tests failed" }
-
-    & $Cargo test -p goose --lib -- resolves_agent_definition_for_forked_skill
-    if ($LASTEXITCODE -ne 0) { throw "forked skill agent tests failed" }
-
-    & $Cargo test -p goose --lib -- rejects_invalid_and_unknown_agent_names
-    if ($LASTEXITCODE -ne 0) { throw "agent name validation tests failed" }
-
-    & $Cargo test -p oi-kit-agent --lib -- skills::operation::tests::detects_fork_context
-    if ($LASTEXITCODE -ne 0) { throw "forked skill tests failed" }
-
-    & $Cargo test -p goose --lib -- project_skill_sources_reject_symlinked_base
-    if ($LASTEXITCODE -ne 0) { throw "project skill containment tests failed" }
-
-    & $Cargo test -p goose --lib -- skill_layers_marks_shadowed_entries
-    if ($LASTEXITCODE -ne 0) { throw "skill layer tests failed" }
-
-    & $Cargo test -p goose --lib -- plain_stdout_is_context_for_prompt_and_session_start_only
-    if ($LASTEXITCODE -ne 0) { throw "hook plain context tests failed" }
-
-    & $Cargo test -p goose --lib -- exit_zero_without_a_decision_allows_even_under_block
-    if ($LASTEXITCODE -ne 0) { throw "hook exit-zero tests failed" }
+    Invoke-GooseTest -Label 'provider-types tests' -Package 'oi-kit-provider-types' -TestArgs @()
+    Invoke-GooseTest -Label 'shell patch tests' -Package 'goose' -TestArgs @('--', 'developer::shell::tests')
+    Invoke-GooseTest -Label 'edit patch tests' -Package 'goose' -TestArgs @('--', 'developer::edit::tests')
+    Invoke-GooseTest -Label 'read section tests' -Package 'goose' -TestArgs @('--', 'developer::section::tests')
+    Invoke-GooseTest -Label 'conversion patch tests' -Package 'goose' -TestArgs @('--', 'acp::server::tool_calls::conversion::tests')
+    Invoke-GooseTest -Label 'tool call label language tests' -Package 'goose' -TestArgs @('--', 'tool_call_labels')
+    Invoke-GooseTest -Label 'tool call label language capability tests' -Package 'goose' -TestArgs @('--', 'test_tool_call_label_language_capability')
+    Invoke-GooseTest -Label 'tool capabilities tests' -Package 'goose' -TestArgs @('--', 'tool_capabilities::tests')
+    Invoke-GooseTest -Label 'tool parse error escalation tests' -Package 'goose' -TestArgs @('--', 'ops_toolcalling::tests')
+    Invoke-GooseTest -Label 'command policy tests' -Package 'goose' -TestArgs @('--', 'permission::command_policy')
+    Invoke-GooseTest -Label 'command policy manager tests' -Package 'goose' -TestArgs @('--', 'permission::command_policy_manager')
+    Invoke-GooseTest -Label 'command policy inspector tests' -Package 'goose' -TestArgs @('--', 'permission::permission_inspector')
+    Invoke-GooseTest -Label 'provider reliability tests' -Package 'oi-kit-providers' -TestArgs @('--', 'declarative_retry_config_is_applied')
+    Invoke-GooseTest -Label 'Claude settings hooks tests' -Package 'goose' -TestArgs @('--', 'claude_settings_hooks')
+    Invoke-GooseTest -Label 'Claude settings merge tests' -Package 'goose' -TestArgs @('--', 'merges_project_and_local_claude_settings')
+    Invoke-GooseTest -Label 'hook runtime tests' -Package 'goose' -TestArgs @('--', 'hooks::')
+    Invoke-GooseTest -Label 'hook lifecycle tests' -Package 'goose' -TestArgs @('--', 'hooks_lifecycle')
+    Invoke-GooseTest -Label 'frontmatter hook tests' -Package 'goose' -TestArgs @('--', 'frontmatter')
+    Invoke-GooseTest -Label 'skill frontmatter execution tests' -Package 'oi-kit-agent' -TestArgs @('--', 'skills::operation::tests')
+    Invoke-GooseTest -Label 'skill frontmatter capture tests' -Package 'goose' -TestArgs @('--', 'skills::tests::frontmatter_fields_are_kept_in_properties')
+    Invoke-GooseTest -Label 'skill frontmatter write tests' -Package 'goose' -TestArgs @('--', 'skills::tests::writes_known_fields_at_top_level')
+    Invoke-GooseTest -Label 'skill slash command visibility tests' -Package 'goose' -TestArgs @('--', 'skill_slash_command::tests')
+    Invoke-GooseTest -Label 'agent memory tests' -Package 'goose' -TestArgs @('--', 'agent_memory')
+    Invoke-GooseTest -Label 'skill tool policy tests' -Package 'goose' -TestArgs @('--', 'agents::skill_tool_policy')
+    Invoke-GooseTest -Label 'skill model and effort tests' -Package 'goose' -TestArgs @('--', 'agents::skill_settings')
+    Invoke-GooseTest -Label 'agent frontmatter tests' -Package 'goose' -TestArgs @('--', 'agent_frontmatter_fields_drive_recipe_and_policy')
+    Invoke-GooseTest -Label 'agent skill preload tests' -Package 'goose' -TestArgs @('--', 'preloads_agent_skills_from_workspace')
+    Invoke-GooseTest -Label 'post compact hook tests' -Package 'goose' -TestArgs @('--', 'post_compact_hook_fires_with_session_context')
+    Invoke-GooseTest -Label 'message display hook tests' -Package 'goose' -TestArgs @('--', 'message_display_hook_carries_the_message')
+    Invoke-GooseTest -Label 'post tool batch hook tests' -Package 'goose' -TestArgs @('--', 'post_tool_batch_hook_fires')
+    Invoke-GooseTest -Label 'user prompt expansion hook tests' -Package 'goose' -TestArgs @('--', 'user_prompt_expansion_hook_fires')
+    Invoke-GooseTest -Label 'instructions loaded hook tests' -Package 'goose' -TestArgs @('--', 'instructions_loaded_hook_fires_before_inference')
+    Invoke-GooseTest -Label 'permission request hook tests' -Package 'goose' -TestArgs @('--', 'permission_request_hook_carries_the_tool')
+    Invoke-GooseTest -Label 'elicitation hook tests' -Package 'goose' -TestArgs @('--', 'elicitation_hooks_fire')
+    Invoke-GooseTest -Label 'subagent worktree tests' -Package 'goose' -TestArgs @('--', 'subagent_worktree')
+    Invoke-GooseTest -Label 'forked skill agent tests' -Package 'goose' -TestArgs @('--', 'resolves_agent_definition_for_forked_skill')
+    Invoke-GooseTest -Label 'agent name validation tests' -Package 'goose' -TestArgs @('--', 'rejects_invalid_and_unknown_agent_names')
+    Invoke-GooseTest -Label 'forked skill tests' -Package 'oi-kit-agent' -TestArgs @('--', 'skills::operation::tests::detects_fork_context')
+    Invoke-GooseTest -Label 'project skill containment tests' -Package 'goose' -TestArgs @('--', 'project_skill_sources_reject_symlinked_base')
+    Invoke-GooseTest -Label 'skill layer tests' -Package 'goose' -TestArgs @('--', 'skill_layers_marks_shadowed_entries')
+    Invoke-GooseTest -Label 'hook plain context tests' -Package 'goose' -TestArgs @('--', 'plain_stdout_is_context_for_prompt_and_session_start_only')
+    if ($env:OS -ne 'Windows_NT') {
+        Invoke-GooseTest -Label 'hook exit-zero tests' -Package 'goose' -TestArgs @('--', 'exit_zero_without_a_decision_allows_even_under_block')
+    }
 
     if ($Full) {
-        & $Cargo test -p goose --lib -- --skip gcpauth --skip command_auth --skip claude_code
-        if ($LASTEXITCODE -ne 0) { throw "full goose tests failed" }
+        Invoke-GooseTest -Label 'full goose tests' -Package 'goose' -TestArgs @('--', '--skip', 'gcpauth', '--skip', 'command_auth', '--skip', 'claude_code')
     }
 }
 finally {

@@ -18,6 +18,7 @@ export function buildDiagnosticsExport(input: {
   metrics: LocalMetrics;
   features: Record<string, boolean>;
   contract?: unknown;
+  backendDiagnostics?: unknown;
   now?: Date;
   maxBytes?: number;
 }): string {
@@ -28,6 +29,7 @@ export function buildDiagnosticsExport(input: {
     metrics: input.metrics,
     features: input.features,
     contract: input.contract ?? null,
+    backendDiagnostics: input.backendDiagnostics ?? [],
     diagnostics: input.report,
   };
   let text = redactText(JSON.stringify(base, null, 2));

@@ -189,6 +189,10 @@ pub(crate) fn relay_sidecar(
     // Whichever side stops first, tear down both directions so the other
     // copy cannot block forever on a half-closed socket.
     done.store(true, Ordering::SeqCst);
+    let _ = client.shutdown(Shutdown::Both);
+    let _ = sidecar.shutdown(Shutdown::Both);
+    let _ = to_upstream.join();
+    let _ = to_client.join();
     Ok(())
 }
 
@@ -249,10 +253,6 @@ pub(crate) struct PipeReservation {
 impl PipeReservation {
     fn take(&mut self) -> Option<ChildStdioPipes> {
         self.pipes.take()
-    }
-
-    fn restore(&mut self, pipes: ChildStdioPipes) {
-        self.pipes = Some(pipes);
     }
 }
 
@@ -330,17 +330,37 @@ pub(crate) fn relay_child_stdio(
     // back to the tunnel when the queue closes so a later client can reuse it.
     let (queue_tx, queue_rx) = mpsc::channel::<Vec<u8>>();
     let queued = Arc::new(AtomicUsize::new(0));
-    let (stdin_tx, stdin_rx) = mpsc::channel::<ChildStdin>();
+    // The writer owns the stdin pipe until it has drained the queue; the main
+    // thread hands the stdout pipe over once its pump returns, so recovery does
+    // not depend on a slow child finishing inside a fixed timeout on this thread.
+    let (stdout_tx, stdout_rx) = mpsc::channel::<Option<std::io::BufReader<ChildStdout>>>();
+    let writer_slot = Arc::clone(pipes);
     let writer_queued = Arc::clone(&queued);
     let writer_finish = stop_tx.clone();
     let writer_done = Arc::clone(&done);
-    let stdin_writer = thread::spawn(move || {
+    let _stdin_writer = thread::spawn(move || {
         let (stdin, result) = write_child_stdin(stdin, queue_rx, writer_queued);
         if let Err(error) = result {
             let stop = classify_child_stop(writer_done.load(Ordering::SeqCst), Err(error));
             let _ = writer_finish.send(stop);
         }
-        let _ = stdin_tx.send(stdin);
+        // Wait (bounded) for the stdout half. A slow child may still be reading
+        // queued lines, so this thread is where recovery happens; the tunnel
+        // thread never discards a pipe just because the write took >2s.
+        let stdout = stdout_rx.recv_timeout(STDIN_HAND_BACK).ok().flatten();
+        match stdout {
+            Some(stdout) => {
+                // Dropping the reservation restores both pipes into the slot.
+                let _recovered = PipeReservation {
+                    slot: writer_slot,
+                    pipes: Some(ChildStdioPipes { stdin, stdout }),
+                };
+            }
+            None => crate::log_warn!(
+                "acp-proxy",
+                "stdio upstream stdout was not returned; the child cannot be re-attached"
+            ),
+        }
     });
 
     // Child stdout pump: `pipe_has_data` keeps the read interruptible, and the
@@ -423,19 +443,15 @@ pub(crate) fn relay_child_stdio(
     let _ = client.shutdown(Shutdown::Both);
     drop(queue_tx);
     let _ = client_reader_thread.join();
-    let stdin = stdin_rx.recv_timeout(STDIN_HAND_BACK).ok();
     let stdout = stdout_pump.join().ok();
-    match (stdin, stdout) {
-        (Some(stdin), Some(stdout)) => {
-            let _ = stdin_writer.join();
-            reservation.restore(ChildStdioPipes { stdin, stdout });
-        }
-        // A child that stopped reading its stdin keeps the writer blocked in a
-        // pipe write; the handles are then gone and the tunnel is not reusable.
-        _ => crate::log_warn!(
+    // Hand the stdout half to the writer thread, which restores both pipes into
+    // the slot once the stdin queue has drained (possibly after this tunnel
+    // returns). Sending `None` tells it to give up instead of waiting.
+    if stdout_tx.send(stdout).is_err() {
+        crate::log_warn!(
             "acp-proxy",
-            "stdio upstream pipes were not returned; the child cannot be re-attached"
-        ),
+            "stdio upstream pipe recovery thread ended early; the child cannot be re-attached"
+        );
     }
 
     match stop {

@@ -33,6 +33,31 @@ const MAX_MESSAGES: usize = 200;
 const MAX_GATES: usize = 100;
 
 static APP_HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+static CHANGE_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CHANGE_SIGNAL: std::sync::OnceLock<(std::sync::Mutex<()>, std::sync::Condvar)> =
+    std::sync::OnceLock::new();
+
+fn change_signal() -> &'static (std::sync::Mutex<()>, std::sync::Condvar) {
+    CHANGE_SIGNAL.get_or_init(|| (std::sync::Mutex::new(()), std::sync::Condvar::new()))
+}
+
+/// Monotonic counter bumped after every persisted orchestration mutation.
+pub fn change_generation() -> u64 {
+    CHANGE_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Blocks until the generation differs from `since` or `timeout` elapses.
+pub fn wait_for_change(since: u64, timeout: std::time::Duration) -> bool {
+    let (lock, condvar) = change_signal();
+    let guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if change_generation() != since {
+        return true;
+    }
+    let _ = condvar
+        .wait_timeout(guard, timeout)
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    change_generation() != since
+}
 
 /// Registers the app handle so background Siduo MCP tool calls can wake the UI
 /// immediately instead of waiting for the next poll tick.
@@ -41,6 +66,12 @@ pub fn register_app_handle(handle: tauri::AppHandle) {
 }
 
 fn notify_changed() {
+    CHANGE_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    {
+        let (lock, condvar) = change_signal();
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        condvar.notify_all();
+    }
     if let Some(app) = APP_HANDLE.get() {
         use tauri::Emitter;
         let _ = app.emit(CHANGED_EVENT, ());

@@ -24,6 +24,7 @@ pub(crate) struct ProxyTarget {
     pub(crate) host_id: String,
     pub(crate) server_id: String,
     pub(crate) url: String,
+    pub(crate) target_hash: String,
     order: u64,
 }
 
@@ -54,19 +55,19 @@ static CLIENT: LazyLock<Result<reqwest::blocking::Client, String>> = LazyLock::n
 
 /// Supplies the bearer token per request and refreshes it after a 401.
 pub(crate) trait TokenSource: Send + Sync {
-    fn current(&self, host_id: &str, server_id: &str) -> Option<String>;
-    fn refresh(&self, host_id: &str, server_id: &str) -> Option<String>;
+    fn current(&self, host_id: &str, server_id: &str, target_hash: &str) -> Option<String>;
+    fn refresh(&self, host_id: &str, server_id: &str, target_hash: &str) -> Option<String>;
 }
 
 struct OAuthTokens;
 
 impl TokenSource for OAuthTokens {
-    fn current(&self, host_id: &str, server_id: &str) -> Option<String> {
-        crate::mcp_oauth::token_for_bridge(host_id, server_id)
+    fn current(&self, host_id: &str, server_id: &str, target_hash: &str) -> Option<String> {
+        crate::mcp_oauth::token_for_bridge_for_target(host_id, server_id, target_hash)
     }
 
-    fn refresh(&self, host_id: &str, server_id: &str) -> Option<String> {
-        crate::mcp_oauth::refresh_blocking(host_id, server_id)
+    fn refresh(&self, host_id: &str, server_id: &str, target_hash: &str) -> Option<String> {
+        crate::mcp_oauth::refresh_for_target(host_id, server_id, target_hash)
             .ok()
             .map(|tokens| tokens.access_token)
     }
@@ -107,8 +108,26 @@ impl Drop for ConnectionSlot {
     }
 }
 
-/// Registers (or reuses) a proxy URL for one local OAuth MCP entry.
-pub(crate) fn url_for(host_id: &str, server_id: &str, target_url: &str) -> Result<String, String> {
+/// Drops every proxy URL bound to one host/server pair. Called when the
+/// registry target changes, the entry is deleted or its last grant is revoked,
+/// so a backend still holding an old proxy URL can no longer use current tokens.
+pub(crate) fn invalidate(host_id: &str, server_id: &str) {
+    if let Ok(mut registry) = REGISTRY.lock() {
+        registry
+            .targets
+            .retain(|_, target| !(target.host_id == host_id && target.server_id == server_id));
+    }
+}
+
+/// Registers (or reuses) a proxy URL for one local OAuth MCP entry. Only one
+/// target is kept per host/server: a changed URL or target hash replaces the
+/// previous proxy URL so old URLs stop working immediately.
+pub(crate) fn url_for(
+    host_id: &str,
+    server_id: &str,
+    target_url: &str,
+    target_hash: &str,
+) -> Result<String, String> {
     let mut registry = REGISTRY
         .lock()
         .map_err(|_| "OAuth MCP 代理注册表不可用".to_string())?;
@@ -116,7 +135,10 @@ pub(crate) fn url_for(host_id: &str, server_id: &str, target_url: &str) -> Resul
         .targets
         .iter()
         .find(|(_, target)| {
-            target.host_id == host_id && target.server_id == server_id && target.url == target_url
+            target.host_id == host_id
+                && target.server_id == server_id
+                && target.url == target_url
+                && target.target_hash == target_hash
         })
         .map(|(id, target)| (id.clone(), target.clone()))
     {
@@ -124,6 +146,9 @@ pub(crate) fn url_for(host_id: &str, server_id: &str, target_url: &str) -> Resul
             return Ok(format!("http://127.0.0.1:{port}/mcp/{id}"));
         }
     }
+    registry
+        .targets
+        .retain(|_, target| !(target.host_id == host_id && target.server_id == server_id));
     let port = ensure_port(&mut registry)?;
     if registry.targets.len() >= MAX_ENTRIES {
         if let Some(oldest) = registry
@@ -147,6 +172,7 @@ pub(crate) fn url_for(host_id: &str, server_id: &str, target_url: &str) -> Resul
             host_id: host_id.to_string(),
             server_id: server_id.to_string(),
             url: target_url.to_string(),
+            target_hash: target_hash.to_string(),
             order,
         },
     );
@@ -323,7 +349,8 @@ pub(crate) fn forward_and_respond<W: Write>(
     tokens: &dyn TokenSource,
 ) -> Result<(), String> {
     let client = CLIENT.as_ref().map_err(|error| error.clone())?;
-    let Some(mut token) = tokens.current(&target.host_id, &target.server_id) else {
+    let Some(mut token) = tokens.current(&target.host_id, &target.server_id, &target.target_hash)
+    else {
         write_empty_status(writer, 401, "Unauthorized", "OAuth token unavailable");
         return Ok(());
     };
@@ -335,7 +362,9 @@ pub(crate) fn forward_and_respond<W: Write>(
         }
     };
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Some(refreshed) = tokens.refresh(&target.host_id, &target.server_id) {
+        if let Some(refreshed) =
+            tokens.refresh(&target.host_id, &target.server_id, &target.target_hash)
+        {
             token = refreshed;
             if let Ok(retried) = send_upstream(client, method, head, body, target, &token) {
                 response = retried;
@@ -381,11 +410,11 @@ mod tests {
     }
 
     impl TokenSource for FakeTokens {
-        fn current(&self, _host_id: &str, _server_id: &str) -> Option<String> {
+        fn current(&self, _host_id: &str, _server_id: &str, _target_hash: &str) -> Option<String> {
             Some(self.current.clone())
         }
 
-        fn refresh(&self, _host_id: &str, _server_id: &str) -> Option<String> {
+        fn refresh(&self, _host_id: &str, _server_id: &str, _target_hash: &str) -> Option<String> {
             self.refresh_calls.fetch_add(1, Ordering::SeqCst);
             self.refreshed.clone()
         }
@@ -424,6 +453,7 @@ mod tests {
             host_id: "local".to_string(),
             server_id: "files".to_string(),
             url: format!("http://127.0.0.1:{port}/mcp"),
+            target_hash: "hash-1".to_string(),
             order: 1,
         }
     }
@@ -510,10 +540,10 @@ mod tests {
         // Empty current token is still a token; test the None path with a source.
         struct NoToken;
         impl TokenSource for NoToken {
-            fn current(&self, _host: &str, _server: &str) -> Option<String> {
+            fn current(&self, _host: &str, _server: &str, _target_hash: &str) -> Option<String> {
                 None
             }
-            fn refresh(&self, _host: &str, _server: &str) -> Option<String> {
+            fn refresh(&self, _host: &str, _server: &str, _target_hash: &str) -> Option<String> {
                 None
             }
         }
@@ -527,15 +557,101 @@ mod tests {
                 host_id: "local".to_string(),
                 server_id: "files".to_string(),
                 url: "http://127.0.0.1:1/mcp".to_string(),
+                target_hash: "hash-1".to_string(),
                 order: 1,
             },
             &NoToken,
         )
         .unwrap();
         assert!(String::from_utf8_lossy(&output).starts_with("HTTP/1.1 401 Unauthorized"));
-        let url = url_for("local", "files-test-bounded", "https://mcp.example/mcp").unwrap();
+        let url = url_for(
+            "local",
+            "files-test-bounded",
+            "https://mcp.example/mcp",
+            "hash-1",
+        )
+        .unwrap();
         assert!(url.starts_with("http://127.0.0.1:"));
         assert!(url.contains("/mcp/"));
         let _ = (tokens, url);
+    }
+
+    #[test]
+    fn target_changes_replace_the_proxy_url_and_invalidate_drops_it() {
+        let first = url_for(
+            "local",
+            "files-target-rebind",
+            "https://old.example/mcp",
+            "hash-a",
+        )
+        .unwrap();
+        let same = url_for(
+            "local",
+            "files-target-rebind",
+            "https://old.example/mcp",
+            "hash-a",
+        )
+        .unwrap();
+        assert_eq!(first, same);
+        let new_url = url_for(
+            "local",
+            "files-target-rebind",
+            "https://new.example/mcp",
+            "hash-b",
+        )
+        .unwrap();
+        assert_ne!(first, new_url);
+        let new_hash = url_for(
+            "local",
+            "files-target-rebind",
+            "https://new.example/mcp",
+            "hash-c",
+        )
+        .unwrap();
+        assert_ne!(new_url, new_hash);
+        invalidate("local", "files-target-rebind");
+        let after_invalidate = url_for(
+            "local",
+            "files-target-rebind",
+            "https://new.example/mcp",
+            "hash-c",
+        )
+        .unwrap();
+        assert_ne!(new_hash, after_invalidate);
+    }
+
+    #[test]
+    fn oauth_token_source_receives_the_target_hash() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        struct RecordingTokens {
+            seen: Arc<Mutex<Vec<String>>>,
+        }
+        impl TokenSource for RecordingTokens {
+            fn current(&self, _host: &str, _server: &str, target_hash: &str) -> Option<String> {
+                self.seen.lock().unwrap().push(target_hash.to_string());
+                Some("token".into())
+            }
+            fn refresh(&self, _host: &str, _server: &str, target_hash: &str) -> Option<String> {
+                self.seen.lock().unwrap().push(target_hash.to_string());
+                Some("token".into())
+            }
+        }
+        let (port, _) = upstream(vec![
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+        ]);
+        let tokens = RecordingTokens {
+            seen: Arc::clone(&seen),
+        };
+        let mut output = Vec::new();
+        forward_and_respond(
+            &mut output,
+            "POST",
+            &request_head(2),
+            b"{}",
+            &target(port),
+            &tokens,
+        )
+        .unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec!["hash-1".to_string()]);
     }
 }

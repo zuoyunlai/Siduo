@@ -119,6 +119,14 @@ export function DiagnosticsSettings() {
     setExportedPath(null);
     try {
       const { backendStatus, backendInfo } = useAppStore.getState();
+      let backendDiagnostics: unknown;
+      if (isTauri()) {
+        try {
+          backendDiagnostics = await invoke("backend_diagnostics");
+        } catch {
+          backendDiagnostics = undefined;
+        }
+      }
       const content = buildDiagnosticsExport({
         report,
         metrics: getLocalMetrics(),
@@ -127,6 +135,7 @@ export function DiagnosticsSettings() {
           backendStatus?.kind,
           backendInfo?.agentCapabilities ?? null,
         ),
+        backendDiagnostics,
       });
       const stamp = new Date()
         .toISOString()

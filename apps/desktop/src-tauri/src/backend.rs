@@ -233,7 +233,7 @@ impl RetryPolicy {
 
 /// Sleeps in slices so a cancel lands within one poll instead of after the whole
 /// backoff. Returns false when the cancel flag was raised.
-fn sleep_unless_cancelled(delay: Duration, cancel: &AtomicBool) -> bool {
+pub(crate) fn sleep_unless_cancelled(delay: Duration, cancel: &AtomicBool) -> bool {
     const CANCEL_POLL: Duration = Duration::from_millis(25);
     let deadline = Instant::now() + delay;
     loop {
@@ -309,7 +309,7 @@ const PROBE_POLL: Duration = Duration::from_millis(50);
 const PROBE_CLOSED: &str = "外部后端在握手前关闭了连接";
 const PROBE_TOO_MUCH: &str = "外部后端输出过多";
 const PROBE_NO_PIPE: &str = "外部后端未提供标准输入输出管道";
-const PROBE_BAD_RESPONSE: &str = "无法解析初始化响应";
+const PROBE_BAD_RESPONSE: &str = "无法解析握手响应";
 
 /// What an upstream reported about itself in its `initialize` response. Every
 /// field is optional: a pre-spec agent may omit any of them.
@@ -1006,11 +1006,9 @@ fn first_spawnable_executable(resolved: &[String]) -> Option<String> {
 /// the shim case names the same token.
 pub fn resolve_preset(id: &str) -> Result<ResolvedPresetCommand, String> {
     resolve_preset_with(id, resolve_npx, |token| {
-        probe_preset_dependencies()
-            .into_iter()
-            .find(|probe| probe.token == token)
-            .map(|probe| probe.resolved)
-            .unwrap_or_default()
+        // Probe only the command this preset needs; probing the whole table
+        // sequentially could take up to N × 5s on a hung where.exe.
+        probe_dependency(token).resolved
     })
 }
 
@@ -2144,9 +2142,12 @@ mod tests {
         ));
 
         // An upsert never switches the active backend, not even its own.
+        select_profile(&mut file, "second").unwrap();
+        upsert_profile(&mut file, profile("second", ssh_transport())).unwrap();
+        assert_eq!(file.active_id, "second");
+        // Selecting a Bundled-transport profile normalizes to the bundled id.
         select_profile(&mut file, "first").unwrap();
-        upsert_profile(&mut file, profile("first", ssh_transport())).unwrap();
-        assert_eq!(file.active_id, "first");
+        assert_eq!(file.active_id, BUNDLED_ID);
     }
 
     #[test]
@@ -2212,6 +2213,19 @@ mod tests {
         let mut empty = BackendsFile::default();
         select_profile(&mut empty, BUNDLED_ID).unwrap();
         assert_eq!(empty.active_id, BUNDLED_ID);
+    }
+
+    #[test]
+    fn selecting_a_bundled_transport_profile_normalizes_to_bundled_id() {
+        let mut file = BackendsFile::default();
+        upsert_profile(
+            &mut file,
+            profile("custom-bundled", BackendTransport::Bundled),
+        )
+        .unwrap();
+        select_profile(&mut file, "custom-bundled").unwrap();
+        assert_eq!(file.active_id, BUNDLED_ID);
+        assert_eq!(active_kind(&file), "bundled");
     }
 
     #[test]

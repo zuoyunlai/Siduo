@@ -61,6 +61,21 @@ export class SessionLoader {
           ),
       );
     try {
+      // A backend whose handshake explicitly advertises sessionCapabilities
+      // without `list` would answer -32601; treat it as "no sessions" instead of
+      // surfacing a global error banner. An absent sessionCapabilities block
+      // stays "unknown" and keeps the historical list attempt (compatibility).
+      const caps = this.host.get().backendInfo?.agentCapabilities as
+        | { sessionCapabilities?: { list?: unknown } | null }
+        | null
+        | undefined;
+      if (
+        caps?.sessionCapabilities &&
+        caps.sessionCapabilities.list == null
+      ) {
+        if (!stale()) this.host.set({ sessions: [] });
+        return;
+      }
       if (conn.listAllSessions) {
         const result = await conn.listAllSessions();
         if (stale()) return;

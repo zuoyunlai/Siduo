@@ -36,6 +36,7 @@ import {
 import { newThreadId, threadIdForSession } from "../threadBinding";
 import { markDiscoveryWizardShown } from "../onboarding";
 import { translate } from "../i18n";
+import { confirmDialog, isConfirmHostMounted } from "../components/ConfirmDialog";
 import {
   capabilityIdentity,
   effectiveAvailability,
@@ -812,9 +813,11 @@ function createState(
     scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
     sessionRestoreMethod: () => sessions.restoreMethod(),
     cwdForSession: (sessionId) => sessions.cwdFor(sessionId),
-    resolveMcpServers: () => resolveMcpServers(),
+    resolveMcpServers: (backendId, workspaceId) =>
+      resolveMcpServers(backendId, workspaceId),
     snapshotFor: (sessionId) =>
       takeSnapshot(sessionSnapshots, threadIdFor(sessionId)),
+    threadIdFor: (sessionId) => threadIdFor(sessionId),
     drainQueue: (sessionId) => drainQueue(sessionId),
     isLoadingSession: (key) => sessions.inFlight(key) !== undefined,
   });
@@ -1750,6 +1753,35 @@ function createState(
    * once connected, so the current scope decides it; only the bundled backend
    * inherits the local set (FR-017/AC-018).
    */
+  /**
+   * Switches the active backend through the one user-facing path: a switch
+   * while a reply is streaming asks first, then selects and resets. Returns
+   * false when the user declined or the switch failed (error is reported).
+   */
+  async function selectBackendWithConfirm(target: string): Promise<boolean> {
+    if (target === backendScope()) return true;
+    if (
+      get().status === "streaming" &&
+      isConfirmHostMounted() &&
+      !(await confirmDialog({
+        title: translate("当前正在生成回复，切换后端会中断它；确定继续吗？"),
+        confirmLabel: translate("确认"),
+        destructive: true,
+      }))
+    ) {
+      return false;
+    }
+    try {
+      const core = await import("@tauri-apps/api/core");
+      await core.invoke("backend_select", { id: target });
+      await get().resetBackend();
+      return true;
+    } catch (error) {
+      set({ error: errorMessage(error) });
+      return false;
+    }
+  }
+
   async function resolveMcpServers(
     backendId: string = backendScope(),
     workspaceId?: string,
@@ -2999,8 +3031,7 @@ function createState(
             }
           }
           if (target && target !== backendScope()) {
-            await core.invoke("backend_select", { id: target });
-            await get().resetBackend();
+            if (!(await selectBackendWithConfirm(target))) return;
             if (get().status === "error" || get().error) return;
             sessionEpoch = pool.epoch;
           }
@@ -3247,9 +3278,9 @@ function createState(
           return;
         }
         if (preview.target.backendId !== backendScope() && isTauri()) {
-          const core = await import("@tauri-apps/api/core");
-          await core.invoke("backend_select", { id: preview.target.backendId });
-          await get().resetBackend();
+          if (!(await selectBackendWithConfirm(preview.target.backendId))) {
+            return;
+          }
           await get().init();
           if (get().status === "error" || get().error) return;
         }
@@ -3276,9 +3307,9 @@ function createState(
       set({ handoff: null });
       try {
         if (preview.targetBackendId !== backendScope() && isTauri()) {
-          const core = await import("@tauri-apps/api/core");
-          await core.invoke("backend_select", { id: preview.targetBackendId });
-          await get().resetBackend();
+          if (!(await selectBackendWithConfirm(preview.targetBackendId))) {
+            return;
+          }
           await get().init();
           if (get().status === "error" || get().error) return;
         }
@@ -3407,15 +3438,8 @@ function createState(
         return;
       }
       if (lane.backendId !== backendScope() && isTauri()) {
-        try {
-          const core = await import("@tauri-apps/api/core");
-          await core.invoke("backend_select", { id: lane.backendId });
-          await get().resetBackend();
-          if (get().status === "error" || get().error) return;
-        } catch (error) {
-          set({ error: errorMessage(error) });
-          return;
-        }
+        if (!(await selectBackendWithConfirm(lane.backendId))) return;
+        if (get().status === "error" || get().error) return;
       }
       await get().openSession(lane.sessionId);
     },
@@ -3455,9 +3479,7 @@ function createState(
     async openCollaborationStage(backendId, sessionId) {
       if (!isTauri()) return;
       if (backendScope() !== backendId) {
-        const core = await import("@tauri-apps/api/core");
-        await core.invoke("backend_select", { id: backendId });
-        await get().resetBackend();
+        if (!(await selectBackendWithConfirm(backendId))) return;
       }
       await get().openSession(sessionId);
     },
@@ -4347,20 +4369,24 @@ function createState(
       ) {
         // A resumed session has no replay to collect; resume it so callers
         // (HTML export) keep working without pretending history exists.
+        const cwd = sessions.cwdFor(id);
         await conn.resumeSession!(
           id,
-          sessions.cwdFor(id),
-          await resolveMcpServers(),
+          cwd,
+          await resolveMcpServers(undefined, cwd),
+          threadIdFor(id),
         );
         return [];
       }
       const key = scopedKey(id);
       const items = sessions.captureReplay(key);
       try {
+        const cwd = sessions.cwdFor(id);
         await conn.loadSession(
           id,
-          sessions.cwdFor(id),
-          await resolveMcpServers(),
+          cwd,
+          await resolveMcpServers(undefined, cwd),
+          threadIdFor(id),
         );
         return sessions.takeReplay(key, items);
       } finally {
@@ -4378,15 +4404,9 @@ function createState(
       if (isTauri() && !get().sessions.some((session) => session.sessionId === id)) {
         const owner = await sessionOwnerBackend(id, backendScope());
         if (owner && owner !== backendScope()) {
-          try {
-            const core = await import("@tauri-apps/api/core");
-            await core.invoke("backend_select", { id: owner });
-            await get().resetBackend();
-            if (get().status === "error" || get().error) return;
-            if (get().currentId !== id) await get().openSession(id);
-          } catch (error) {
-            set({ error: errorMessage(error) });
-          }
+          if (!(await selectBackendWithConfirm(owner))) return;
+          if (get().status === "error" || get().error) return;
+          if (get().currentId !== id) await get().openSession(id);
           return;
         }
       }
@@ -4442,6 +4462,10 @@ function createState(
       // connection, so bail out and release the in-flight guard.
       const openEpoch = pool.epoch;
       const openBackendId = backendScope();
+      const stillOpen = () =>
+        openEpoch === pool.epoch &&
+        openBackendId === backendScope() &&
+        get().currentId === id;
       const openThreadId = isTauri() ? await ensureThreadBinding(id) : threadIdFor(id);
       if (openEpoch !== pool.epoch || openBackendId !== backendScope()) {
         release();
@@ -4469,6 +4493,7 @@ function createState(
       try {
         const capabilityTarget = capabilityIdentity();
         const conn = await ensureConnection();
+        if (!stillOpen()) return;
         const useResume =
           sessions.restoreMethod() === "resume" &&
           typeof conn.resumeSession === "function";
@@ -4479,8 +4504,21 @@ function createState(
         }
         const cwd = sessions.cwdFor(id);
         const loaded = useResume
-          ? await conn.resumeSession!(id, cwd, await resolveMcpServers())
-          : await conn.loadSession(id, cwd, await resolveMcpServers());
+          ? await conn.resumeSession!(
+              id,
+              cwd,
+              await resolveMcpServers(openBackendId, cwd),
+              threadIdFor(id, openBackendId),
+            )
+          : await conn.loadSession(
+              id,
+              cwd,
+              await resolveMcpServers(openBackendId, cwd),
+              threadIdFor(id, openBackendId),
+            );
+        // A backend switch (or another open) during the load owns the view now;
+        // writing this backend's replay/modes/caches would corrupt the new scope.
+        if (!stillOpen()) return;
         // Replay updates stream before the load response; apply any text still
         // waiting in a batching window before inspecting items below.
         pool.flush(conn);
@@ -4533,7 +4571,7 @@ function createState(
             }
           }
         }
-        if (get().currentId !== id) return;
+        if (!stillOpen()) return;
         const resumed = sessions.isResumed(key);
         saveBackendModels(backendScope(), configOptions);
         set({
@@ -4560,7 +4598,7 @@ function createState(
           }, 0);
         }
       } catch (error) {
-        if (get().currentId === id) {
+        if (stillOpen()) {
           set({ status: "error", error: errorMessage(error) });
         }
       } finally {
@@ -4948,15 +4986,8 @@ function createState(
         isTauri() &&
         isFeatureEnabled("MultiBackend")
       ) {
-        try {
-          const core = await import("@tauri-apps/api/core");
-          await core.invoke("backend_select", { id: item.backendId });
-          await get().resetBackend();
-          if (get().status === "error" || get().error) return;
-        } catch (error) {
-          set({ error: errorMessage(error) });
-          return;
-        }
+        if (!(await selectBackendWithConfirm(item.backendId))) return;
+        if (get().status === "error" || get().error) return;
       }
       const session = get().sessions.find(
         (entry) => entry.sessionId === item.sessionId,

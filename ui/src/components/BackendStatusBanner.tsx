@@ -1,5 +1,6 @@
 import { AlertTriangle } from "lucide-react";
 import { useT } from "../i18n";
+import { localizeBackendMessage } from "../backendMessages";
 import { redactErrorDetails } from "../redaction";
 import type { BackendStatus } from "../state/store";
 
@@ -34,7 +35,10 @@ export function BackendStatusBanner({
         <span>{t("外部后端不可用")}</span>
         {status.reason ? (
           <span className="ml-2 opacity-80">
-            {redactErrorDetails(status.reason) || t("详细信息已隐去")}
+            {localizeBackendMessage(
+              redactErrorDetails(status.reason) || t("详细信息已隐去"),
+              t,
+            )}
           </span>
         ) : null}
       </span>

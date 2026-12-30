@@ -179,7 +179,7 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 `Text` 与 `resource.text`，命中内置 token 模式（Anthropic、OpenAI、Google、AWS、
 GitHub、Stripe、Slack、JWT）或用户级
 `<GOOSE_PATH_ROOT>/config/redaction.yaml` 中 `patterns` 列表的正则时，替换为等长
-`*`。无法解析的规则文件与非法正则会忽略并记录警告，不影响启动。
+`*`。无法解析的规则文件与非法正则会忽略并记录警告，不影响启动；自定义规则按文件长度/mtime 缓存，`redaction.yaml` 修改后下一次工具输出立即按新规则脱敏。经密钥代理（0051）取回的 provider Key 值会登记进运行时脱敏集合，避免不在环境变量中的自定义密钥泄漏（2026-12-30 审计 P2 修复）。
 
 ```yaml
 patterns:
@@ -216,6 +216,7 @@ patterns:
 - 桌面端启动 sidecar 时额外写入 `SIDUO_SECRET_ENV_NAMES`（所有注入的 provider Key 名 + `GOOSE_SERVER__SECRET_KEY`）；
 - shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
 - 共享清理实现 `shell.rs::secret_env_names_to_scrub` 同时覆盖 hook 子进程与 subagent worktree 的 git 子进程，并额外移除 `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN`，防止项目/插件 hook 经密钥代理取走 provider Key（2026-12-30 审计修复）。
+- 同一子进程环境入口把 sidecar 为隔离配置而覆盖的 `APPDATA` 还原为宿主传入的 `SIDUO_ORIGINAL_APPDATA`（未显式声明 `APPDATA` 的 MCP stdio 子进程同样还原），避免 shell/hook/MCP 中的 `git`/`gh`/`npm` 读写 goose-home 误目录（2026-12-30 审计 P2 修复）。
 
 ## 0039 outcome 覆盖补全
 

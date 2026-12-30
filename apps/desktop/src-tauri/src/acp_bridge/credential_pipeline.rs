@@ -157,9 +157,9 @@ fn inject_siduo_server(
         .entry("mcpServers".to_string())
         .or_insert_with(|| json!([]));
     let Some(list) = servers.as_array_mut() else {
-        *servers = json!([entry]);
-        return serde_json::to_string(&value)
-            .map_err(|error| format!("无法序列化司舵 MCP 注入请求：{error}"));
+        // Never overwrite a malformed `mcpServers` with only the Siduo entry:
+        // the client sent something the bridge cannot validate, so refuse.
+        return Err("mcpServers 必须是数组".to_string());
     };
     match list.iter().position(|server| {
         server.get("name").and_then(Value::as_str) == Some(crate::siduo_mcp::SIDUO_SERVER_ID)
@@ -186,25 +186,133 @@ fn inject_siduo_server(
     serde_json::to_string(&value).map_err(|error| format!("无法序列化司舵 MCP 注入请求：{error}"))
 }
 
+#[derive(Clone)]
+struct CachedSnapshot {
+    registry_sig: Option<(std::time::SystemTime, u64)>,
+    grants_sig: Option<(std::time::SystemTime, u64)>,
+    registry: crate::mcp_registry::McpRegistryFile,
+    grants: crate::mcp_registry::McpGrantsFile,
+}
+
+static SNAPSHOT_CACHE: std::sync::LazyLock<
+    Mutex<std::collections::HashMap<std::path::PathBuf, CachedSnapshot>>,
+> = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+fn file_signature(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok().map(|modified| (modified, meta.len())))
+}
+
+/// Loads registry + grants through a small in-process cache keyed by the two
+/// files' mtime/len. Writes performed by this process change those signatures,
+/// so the next session request still sees the new grants without every message
+/// taking the global file locks.
+fn cached_snapshot(
+    root: &std::path::Path,
+) -> Result<
+    (
+        crate::mcp_registry::McpRegistryFile,
+        crate::mcp_registry::McpGrantsFile,
+    ),
+    String,
+> {
+    let registry_path = crate::mcp_registry::registry_path(root);
+    let grants_path = crate::mcp_registry::grants_path(root);
+    let registry_sig = file_signature(&registry_path);
+    let grants_sig = file_signature(&grants_path);
+    if let Ok(cache) = SNAPSHOT_CACHE.lock() {
+        if let Some(entry) = cache.get(root) {
+            if entry.registry_sig == registry_sig && entry.grants_sig == grants_sig {
+                return Ok((entry.registry.clone(), entry.grants.clone()));
+            }
+        }
+    }
+    let (registry, grants) = crate::mcp_registry::load_snapshot(root)?;
+    if let Ok(mut cache) = SNAPSHOT_CACHE.lock() {
+        cache.insert(
+            root.to_path_buf(),
+            CachedSnapshot {
+                registry_sig,
+                grants_sig,
+                registry: registry.clone(),
+                grants: grants.clone(),
+            },
+        );
+    }
+    Ok((registry, grants))
+}
+
 /// Rewrites one client JSON-RPC line through `mcp_secrets`; unrelated lines
 /// pass through unchanged. Errors name only the server/field.
 pub(crate) fn apply_bridge_credentials(
     line: &str,
     context: &BridgeCredentialContext,
 ) -> Result<String, String> {
-    let (registry, grants) = crate::mcp_registry::load_snapshot(&context.root)?;
+    // Only session creation/loading can carry MCP servers or receive the Siduo
+    // entry. Everything else (prompts, cancels, permission answers) passes
+    // through without touching the registry files: a malformed registry must
+    // not reject unrelated traffic, and the common path should not do disk I/O.
+    let value: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(_) => return Ok(line.to_string()),
+    };
+    let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+    if !matches!(method, "session/new" | "session/load" | "session/resume") {
+        return Ok(line.to_string());
+    }
+    // The bridge context is per runtime, while the session request carries its
+    // workspace as `cwd`. Use the request cwd when no fixed workspace was set
+    // so workspace overrides and workspace-scoped grants actually apply.
+    let mut effective_context = context.clone();
+    if effective_context.workspace_id.is_none() {
+        effective_context.workspace_id = value
+            .pointer("/params/cwd")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|cwd| !cwd.is_empty())
+            .map(str::to_string);
+    }
+    let context = &effective_context;
+    if !crate::features::is_enabled(&context.root, crate::features::SHARED_LIBRARY) {
+        // Shared library off: the client sends its legacy localStorage list
+        // verbatim (plain env/header values for the bundled backend only). The
+        // host registry is not the source of truth here, so registry target
+        // validation must not reject those entries. Siduo MCP injection still
+        // applies when that independent feature is enabled and grants exist.
+        if crate::features::is_enabled(&context.root, crate::features::SIDUO_MCP) {
+            if let Ok((registry, grants)) = cached_snapshot(&context.root) {
+                return inject_siduo_server(line, context, &registry, &grants);
+            }
+        }
+        return Ok(line.to_string());
+    }
+    let (registry, grants) = cached_snapshot(&context.root)?;
     let ctx = crate::mcp_secrets::BridgeContext {
         backend_id: context.backend_id.clone(),
         host_id: context.host_id.clone(),
         workspace_id: context.workspace_id.clone(),
     };
+    let oauth_hashes: std::collections::HashMap<(String, String), String> = registry
+        .entries
+        .iter()
+        .map(|entry| {
+            (
+                (entry.host_id.clone(), entry.server_id.clone()),
+                crate::mcp_registry::target_fingerprint(entry),
+            )
+        })
+        .collect();
     let lookup = |host: &str, server: &str, field: &str| -> Option<String> {
         // Host boundary: never resolve a credential stored for another host.
         if host != context.host_id {
             return None;
         }
         if field == "oauth.token" {
-            crate::mcp_oauth::token_for_bridge(host, server)
+            // A token only flows to the exact registry target it was
+            // authorized for; an edited URL/hash fails closed.
+            let expected = oauth_hashes.get(&(host.to_string(), server.to_string()))?;
+            crate::mcp_oauth::token_for_bridge_for_target(host, server, expected)
         } else {
             crate::secrets::get_mcp_secret(host, server, field)
         }
@@ -235,22 +343,7 @@ mod tests {
     }
 
     fn siduo_registry(root: &std::path::Path) -> McpRegistryEntry {
-        let entry = McpRegistryEntry {
-            server_id: crate::siduo_mcp::SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = crate::siduo_mcp::builtin_siduo_entry();
         upsert_entry(root, entry).unwrap().entries[0].clone()
     }
 
@@ -304,6 +397,61 @@ mod tests {
         assert_eq!(scope.backend_id, "bundled");
         assert_eq!(scope.incarnation, 9);
         assert_eq!(scope.thread_id.as_deref(), Some("t-resume"));
+    }
+
+    #[test]
+    fn cached_snapshot_sees_new_grants_after_a_write() {
+        let root = temp_root("cache");
+        siduo_registry(&root);
+        let (_, before) = cached_snapshot(&root).unwrap();
+        assert!(before.grants.is_empty());
+        grant_set(
+            &root,
+            "local",
+            "bundled",
+            None,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
+            None,
+        )
+        .unwrap();
+        let (_, after) = cached_snapshot(&root).unwrap();
+        assert_eq!(
+            after.grants.len(),
+            1,
+            "stale snapshot survived a grant write"
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_local_mcp_servers_pass_through_when_shared_library_is_off() {
+        let root = temp_root("legacy-off");
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(
+                crate::features::SHARED_LIBRARY.to_string(),
+                false,
+            )]),
+        )
+        .unwrap();
+        let line = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+                "cwd": "C:\\work",
+                "mcpServers": [{
+                    "name": "files",
+                    "command": "npx",
+                    "args": ["-y", "srv"],
+                    "env": [{"name": "API_KEY", "value": "legacy-plain"}]
+                }]
+            }
+        })
+        .to_string();
+        let rewritten = apply_bridge_credentials(&line, &context(&root)).unwrap();
+        assert_eq!(rewritten, line);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -412,6 +560,130 @@ mod tests {
             2
         );
         assert_fresh_token(&siduo_entries(&again_value)[0]);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn oauth_token_only_resolves_for_the_fingerprinted_target() {
+        let root = temp_root("oauth-target");
+        let server = format!("oauth-target-{}", std::process::id());
+        let entry = McpRegistryEntry {
+            server_id: server.clone(),
+            host_id: "local".into(),
+            name: "OAuth Target".into(),
+            transport: "http".into(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: "https://mcp.example.test/mcp".into(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".into(),
+            oauth: true,
+            source: "manual".into(),
+        };
+        upsert_entry(&root, entry.clone()).unwrap();
+        grant_set(&root, "local", "bundled", None, &server, None).unwrap();
+        let future = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        crate::secrets::set_mcp_oauth("local", &server, "token", "access-live").unwrap();
+        crate::secrets::set_mcp_oauth("local", &server, "expires_at", &future.to_string()).unwrap();
+        crate::secrets::set_mcp_oauth("local", &server, "target_hash", "old-target-hash").unwrap();
+        let line = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/new",
+            "params": {
+                "cwd": "C:\\work",
+                "mcpServers": [{
+                    "type": "http",
+                    "name": "OAuth Target",
+                    "url": entry.url,
+                    "headers": []
+                }]
+            }
+        })
+        .to_string();
+        let error = apply_bridge_credentials(&line, &context(&root)).unwrap_err();
+        assert!(error.contains("尚未授权"), "{error}");
+
+        let hash = crate::mcp_registry::target_fingerprint(&entry);
+        crate::secrets::set_mcp_oauth("local", &server, "token", "access-live").unwrap();
+        crate::secrets::set_mcp_oauth("local", &server, "expires_at", &future.to_string()).unwrap();
+        crate::secrets::set_mcp_oauth("local", &server, "target_hash", &hash).unwrap();
+        let out = apply_bridge_credentials(&line, &context(&root)).unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        let url = value["params"]["mcpServers"][0]["url"].as_str().unwrap();
+        assert!(url.starts_with("http://127.0.0.1:"), "{url}");
+        assert!(value["params"]["mcpServers"][0]["headers"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn workspace_scoped_grants_and_overrides_follow_the_session_cwd() {
+        let root = temp_root("workspace-scope");
+        let stdio = |server_id: &str, name: &str| McpRegistryEntry {
+            server_id: server_id.into(),
+            host_id: "local".into(),
+            name: name.into(),
+            transport: "stdio".into(),
+            command: "npx".into(),
+            args: vec!["-y".into(), "srv".into()],
+            cwd: String::new(),
+            url: String::new(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".into(),
+            oauth: false,
+            source: "manual".into(),
+        };
+        upsert_entry(&root, stdio("ws-files", "Files")).unwrap();
+        grant_set(
+            &root,
+            "local",
+            "bundled",
+            Some("C:\\ws-a".to_string()),
+            "ws-files",
+            None,
+        )
+        .unwrap();
+        let line = |cwd: &str, name: &str| {
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "session/new",
+                "params": {
+                    "cwd": cwd,
+                    "mcpServers": [{
+                        "name": name,
+                        "command": "npx",
+                        "args": ["-y", "srv"],
+                        "env": []
+                    }]
+                }
+            })
+            .to_string()
+        };
+        assert!(apply_bridge_credentials(&line("C:\\ws-a", "Files"), &context(&root)).is_ok());
+        assert!(apply_bridge_credentials(&line("C:\\ws-b", "Files"), &context(&root)).is_err());
+
+        let mut guarded = stdio("guarded", "Guarded");
+        guarded.workspace_overrides = vec![crate::mcp_registry::WorkspaceOverride {
+            workspace_id: "C:\\ws-a".into(),
+            enabled: false,
+        }];
+        upsert_entry(&root, guarded).unwrap();
+        grant_set(&root, "local", "bundled", None, "guarded", None).unwrap();
+        assert!(apply_bridge_credentials(&line("C:\\ws-a", "Guarded"), &context(&root)).is_err());
+        assert!(apply_bridge_credentials(&line("C:\\ws-b", "Guarded"), &context(&root)).is_ok());
         fs::remove_dir_all(root).ok();
     }
 }

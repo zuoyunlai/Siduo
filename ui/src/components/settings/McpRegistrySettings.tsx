@@ -16,6 +16,7 @@ import {
   mcpOauthCompletePaste,
   mcpOauthSignOut,
   mcpOauthStatus,
+  mcpPendingCleanupRetry,
   mcpSecretClear,
   mcpSecretPresent,
   mcpSecretSet,
@@ -23,6 +24,7 @@ import {
   scanMcpImports,
   setMcpGrant,
 } from "../../backendAdmin";
+import { confirmDialog } from "../ConfirmDialog";
 import { useAppStore } from "../../state/store";
 import { backendLabel, type BackendProfile } from "../../backendProfiles";
 import {
@@ -158,7 +160,11 @@ export function McpRegistrySettings() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [form, setForm] = useState<EntryForm | null>(null);
+  const [formBaseline, setFormBaseline] = useState("");
   const [workspaceInputs, setWorkspaceInputs] = useState<Record<string, string>>({});
+  const [workspaceGrantBackends, setWorkspaceGrantBackends] = useState<
+    Record<string, string>
+  >({});
   const [secretPresence, setSecretPresence] = useState<Record<string, boolean>>({});
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
   const workspace = useAppStore((state) => state.workspace);
@@ -166,6 +172,7 @@ export function McpRegistrySettings() {
   const [grantConfirm, setGrantConfirm] = useState<{
     entry: McpRegistryEntry;
     backendId: string;
+    deliverToRemote: boolean;
   } | null>(null);
   const [oauthStatus, setOauthStatus] = useState<Record<string, McpOAuthStatus>>({});
   const [oauthPending, setOauthPending] = useState<{
@@ -174,7 +181,13 @@ export function McpRegistrySettings() {
     state: string;
   } | null>(null);
   const [pasteInputs, setPasteInputs] = useState<Record<string, string>>({});
+  const [oauthClients, setOauthClients] = useState<
+    Record<string, { id: string; secret: string }>
+  >({});
   const [imports, setImports] = useState<McpImportCandidate[] | null>(null);
+  const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [pendingCleanupFailures, setPendingCleanupFailures] = useState(0);
+  const [cleanedPending, setCleanedPending] = useState(0);
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
   const [importMode, setImportMode] = useState<"copy" | "move">("copy");
   const [hasLegacy, setHasLegacy] = useState(() => {
@@ -186,34 +199,55 @@ export function McpRegistrySettings() {
   });
 
   const refreshPresence = useCallback(async (entries: McpRegistryEntry[]) => {
-    const next: Record<string, boolean> = {};
+    const checks: Array<Promise<[string, boolean]>> = [];
     for (const entry of entries) {
-      for (const name of entry.envNames) {
-        const field = `env.${name}`;
-        try {
-          next[secretFieldKey(entry.hostId, entry.serverId, field)] = await mcpSecretPresent({
-            hostId: entry.hostId,
-            serverId: entry.serverId,
-            field,
-          });
-        } catch {
-          next[secretFieldKey(entry.hostId, entry.serverId, field)] = false;
-        }
-      }
-      for (const name of entry.headerNames) {
-        const field = `header.${name}`;
-        try {
-          next[secretFieldKey(entry.hostId, entry.serverId, field)] = await mcpSecretPresent({
-            hostId: entry.hostId,
-            serverId: entry.serverId,
-            field,
-          });
-        } catch {
-          next[secretFieldKey(entry.hostId, entry.serverId, field)] = false;
+      for (const [prefix, names] of [
+        ["env.", entry.envNames],
+        ["header.", entry.headerNames],
+      ] as const) {
+        for (const name of names) {
+          const field = `${prefix}${name}`;
+          const key = secretFieldKey(entry.hostId, entry.serverId, field);
+          checks.push(
+            mcpSecretPresent({
+              hostId: entry.hostId,
+              serverId: entry.serverId,
+              field,
+            })
+              .then((present): [string, boolean] => [key, present])
+              .catch((): [string, boolean] => [key, false]),
+          );
         }
       }
     }
+    const next = Object.fromEntries(await Promise.all(checks));
     setSecretPresence(next);
+  }, []);
+
+  const refreshOauthStatuses = useCallback(async (entries: McpRegistryEntry[]) => {
+    const oauthEntries = entries.filter(
+      (entry) => entry.oauth && entry.transport === "http",
+    );
+    const results = await Promise.all(
+      oauthEntries.map(async (entry) => {
+        try {
+          const status = await mcpOauthStatus(entry.hostId, entry.serverId);
+          return [
+            secretFieldKey(entry.hostId, entry.serverId, "oauth"),
+            status,
+          ] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    setOauthStatus((current) => {
+      const next = { ...current };
+      for (const result of results) {
+        if (result) next[result[0]] = result[1];
+      }
+      return next;
+    });
   }, []);
 
   const load = useCallback(async () => {
@@ -227,28 +261,41 @@ export function McpRegistrySettings() {
       setGrants(nextGrants);
       setProfiles(list.profiles);
       setError(null);
-      void refreshPresence(nextRegistry.entries);
-      for (const entry of nextRegistry.entries) {
-        if (entry.oauth && entry.transport === "http") {
-          mcpOauthStatus(entry.hostId, entry.serverId)
-            .then((status) =>
-              setOauthStatus((current) => ({
-                ...current,
-                [secretFieldKey(entry.hostId, entry.serverId, "oauth")]: status,
-              })),
-            )
-            .catch(() => {});
-        }
-      }
+      void Promise.all([
+        refreshPresence(nextRegistry.entries),
+        refreshOauthStatuses(nextRegistry.entries),
+      ]);
     } catch (loadError) {
       logError("mcp-registry-load", loadError);
       setError(errorMessage(loadError));
     }
-  }, [refreshPresence]);
+  }, [refreshPresence, refreshOauthStatuses]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  async function retryPendingCleanups() {
+    try {
+      const report = await mcpPendingCleanupRetry();
+      setPendingCleanupFailures(report.failed.length);
+      if (report.cleaned.length > 0) {
+        setCleanedPending(report.cleaned.length);
+      }
+      if (report.failed.length > 0) {
+        logError(
+          "mcp-pending-cleanup",
+          report.failed.map((item) => item.error).join("; "),
+        );
+      }
+    } catch (retryError) {
+      logError("mcp-pending-cleanup", retryError);
+    }
+  }
+
+  useEffect(() => {
+    void retryPendingCleanups();
+  }, []);
 
   async function run(key: string, action: () => Promise<void>) {
     setBusy(key);
@@ -279,12 +326,12 @@ export function McpRegistrySettings() {
 
   function requestGrantToggle(entry: McpRegistryEntry, backendId: string) {
     setError(null);
-    setGrantConfirm({ entry, backendId });
+    setGrantConfirm({ entry, backendId, deliverToRemote: false });
   }
 
   function confirmGrantToggle() {
     if (!grantConfirm) return;
-    const { entry, backendId } = grantConfirm;
+    const { entry, backendId, deliverToRemote } = grantConfirm;
     setGrantConfirm(null);
     const key = `${entry.serverId}:${backendId}`;
     void run(key, async () => {
@@ -295,10 +342,20 @@ export function McpRegistrySettings() {
           serverId: entry.serverId,
         });
       } else {
+        const scopes = [
+          ...entry.envNames.map((name) => `env.${name}`),
+          ...entry.headerNames.map((name) => `header.${name}`),
+          ...(entry.oauth ? ["oauth.token"] : []),
+        ];
+        const credentialDelivery =
+          entry.hostId !== "local" && scopes.length > 0 && deliverToRemote
+            ? { hostId: entry.hostId, scopes }
+            : undefined;
         await setMcpGrant({
           hostId: entry.hostId,
           backendId,
           serverId: entry.serverId,
+          credentialDelivery,
         });
       }
       if (
@@ -318,9 +375,16 @@ export function McpRegistrySettings() {
   function startOAuth(entry: McpRegistryEntry) {
     setError(null);
     setNotice(null);
+    const key = secretFieldKey(entry.hostId, entry.serverId, "oauth");
+    const client = oauthClients[key] ?? { id: "", secret: "" };
     void (async () => {
       try {
-        const start = await mcpOauthBegin(entry.hostId, entry.serverId);
+        const start = await mcpOauthBegin(
+          entry.hostId,
+          entry.serverId,
+          client.id.trim() || undefined,
+          client.secret || undefined,
+        );
         setOauthPending({
           hostId: entry.hostId,
           serverId: entry.serverId,
@@ -330,16 +394,16 @@ export function McpRegistrySettings() {
           const status = await mcpOauthCompleteLoopback(start.state);
           setOauthStatus((current) => ({
             ...current,
-            [secretFieldKey(entry.hostId, entry.serverId, "oauth")]: status,
+            [key]: status,
           }));
+          setOauthPending((pending) =>
+            pending?.state === start.state ? null : pending,
+          );
           setNotice(t("OAuth 登录完成"));
         } catch (loopbackError) {
           logError("mcp-oauth-loopback", loopbackError);
           setError(errorMessage(loopbackError));
-        } finally {
-          setOauthPending((pending) =>
-            pending?.state === start.state ? null : pending,
-          );
+          // Keep the pending flow so the user can still paste the callback URL.
         }
       } catch (startError) {
         logError("mcp-oauth-start", startError);
@@ -396,6 +460,22 @@ export function McpRegistrySettings() {
     });
   }
 
+  function addWorkspaceGrant(entry: McpRegistryEntry) {
+    const workspaceId = (workspaceInputs[entry.serverId] ?? "").trim();
+    const backendId =
+      workspaceGrantBackends[entry.serverId] ?? backends[0]?.id ?? "";
+    if (!workspaceId || !backendId) return;
+    void run(`${entry.serverId}:ws-grant`, async () => {
+      await setMcpGrant({
+        hostId: entry.hostId,
+        backendId,
+        workspaceId,
+        serverId: entry.serverId,
+      });
+      setWorkspaceInputs((current) => ({ ...current, [entry.serverId]: "" }));
+    });
+  }
+
   function removeWorkspaceOverride(entry: McpRegistryEntry, workspaceId: string) {
     void run(`${entry.serverId}:ws`, async () => {
       await saveMcpRegistryEntry({
@@ -407,12 +487,70 @@ export function McpRegistrySettings() {
     });
   }
 
+  function isFormDirty(): boolean {
+    return form !== null && JSON.stringify(entryFromForm(form)) !== formBaseline;
+  }
+
+  async function confirmDiscardChanges(): Promise<boolean> {
+    if (!isFormDirty()) return true;
+    return confirmDialog({
+      title: t("放弃未保存的修改？"),
+      confirmLabel: t("放弃"),
+      destructive: true,
+    });
+  }
+
+  function closeForm() {
+    if (!isFormDirty()) {
+      setForm(null);
+      setFormBaseline("");
+      return;
+    }
+    void confirmDiscardChanges().then((discard) => {
+      if (!discard) return;
+      setForm(null);
+      setFormBaseline("");
+    });
+  }
+
+  function openFormFor(entry?: McpRegistryEntry) {
+    const open = () => {
+      const next = entry ? formFromEntry(entry) : { ...emptyForm(), hostId: host };
+      setForm(next);
+      setFormBaseline(JSON.stringify(entryFromForm(next)));
+    };
+    if (!isFormDirty()) {
+      open();
+      return;
+    }
+    void confirmDiscardChanges().then((discard) => {
+      if (discard) open();
+    });
+  }
+
+  async function removeEntry(entry: McpRegistryEntry) {
+    if (
+      !(await confirmDialog({
+        title: t("删除 MCP 服务器“{name}”？", { name: entry.name }),
+        description: t("删除后会撤销所有后端授权并清除该服务器的全部凭据。"),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    await run(`${entry.serverId}:delete`, async () => {
+      await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
+    });
+  }
+
   function saveForm() {
     if (!form) return;
     const entry = entryFromForm(form);
     void run("form", async () => {
       await saveMcpRegistryEntry(entry);
       setForm(null);
+      setFormBaseline("");
       setNotice(t("已保存 MCP 服务器"));
     });
   }
@@ -447,17 +585,21 @@ export function McpRegistrySettings() {
 
   function scanImports() {
     void run("import-scan", async () => {
-      const scan = await scanMcpImports(workspace || undefined);
-      setImports(scan);
+      const report = await scanMcpImports(workspace || undefined);
+      setImports(report.candidates);
+      setImportWarnings(report.warnings ?? []);
       setImportSelected({});
       setImportMode("copy");
-      setNotice(t("已扫描到 {count} 个可导入的 MCP 配置").replace("{count}", String(scan.length)));
+      setNotice(t("已扫描到 {count} 个可导入的 MCP 配置").replace("{count}", String(report.candidates.length)));
     });
   }
 
   function selectedImports() {
     return (imports ?? []).filter(
-      (item) => item.trusted && importSelected[item.origin + "|" + item.name],
+      (item) =>
+        item.trusted &&
+        !item.unsupported &&
+        importSelected[item.origin + "|" + item.name],
     );
   }
 
@@ -472,6 +614,7 @@ export function McpRegistrySettings() {
         confirm: true,
       });
       setImports(null);
+      setImportWarnings([]);
       setImportSelected({});
       setImportMode("copy");
       setNotice(
@@ -502,8 +645,19 @@ export function McpRegistrySettings() {
     id: profile.id,
     name: backendLabel(profile, t),
   }));
+  const remoteHosts = profiles
+    .filter(
+      (profile) =>
+        profile.transport.kind === "ssh" ||
+        profile.transport.kind === "webSocket",
+    )
+    .map((profile) => profile.id);
   const hosts = Array.from(
-    new Set([HOST, ...(registry?.entries.map((entry) => entry.hostId) ?? [])]),
+    new Set([
+      HOST,
+      ...remoteHosts,
+      ...(registry?.entries.map((entry) => entry.hostId) ?? []),
+    ]),
   ).sort();
   const hostEntries = (registry?.entries ?? []).filter(
     (entry) => entry.hostId === host,
@@ -514,6 +668,13 @@ export function McpRegistrySettings() {
     : "";
   const grantConfirmRevoking =
     grantConfirm !== null && hasGrant(grantConfirm.entry, grantConfirm.backendId);
+  const grantConfirmNeedsDelivery =
+    grantConfirm !== null &&
+    !grantConfirmRevoking &&
+    grantConfirm.entry.hostId !== "local" &&
+    (grantConfirm.entry.envNames.length > 0 ||
+      grantConfirm.entry.headerNames.length > 0 ||
+      grantConfirm.entry.oauth);
 
   return (
     <section className="space-y-3 rounded-md border border-border bg-background/60 p-3">
@@ -564,7 +725,7 @@ export function McpRegistrySettings() {
           <button
             type="button"
             disabled={busy !== null}
-            onClick={() => setForm(form ? null : { ...emptyForm(), hostId: host })}
+            onClick={() => void (form ? closeForm() : openFormFor())}
             className="rounded border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
           >
             {form ? t("取消") : t("添加服务器")}
@@ -574,6 +735,34 @@ export function McpRegistrySettings() {
       {error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
+        </p>
+      ) : null}
+      {pendingCleanupFailures > 0 ? (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded border border-warning/50 px-2 py-1 text-[11px] text-warning"
+        >
+          <span>
+            {t("存在 {count} 项待清理凭据").replace(
+              "{count}",
+              String(pendingCleanupFailures),
+            )}
+          </span>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void retryPendingCleanups()}
+            className="rounded border border-border px-1.5 py-0.5 text-[10px] disabled:opacity-50"
+          >
+            {t("重试清理")}
+          </button>
+        </div>
+      ) : cleanedPending > 0 ? (
+        <p role="status" className="text-xs text-muted-foreground">
+          {t("已清理 {count} 项待处理凭据").replace(
+            "{count}",
+            String(cleanedPending),
+          )}
         </p>
       ) : null}
       {notice ? (
@@ -605,6 +794,13 @@ export function McpRegistrySettings() {
               {t("移动前会备份原配置文件；只删除你勾选的条目。")}
             </p>
           ) : null}
+          {importWarnings.length > 0 ? (
+            <ul role="note" className="space-y-0.5 text-[11px] text-warning">
+              {importWarnings.map((warning) => (
+                <li key={warning}>{warning}</li>
+              ))}
+            </ul>
+          ) : null}
           {imports.length === 0 ? (
             <p className="text-muted-foreground">{t("没有找到可导入的 MCP 配置")}</p>
           ) : (
@@ -616,8 +812,14 @@ export function McpRegistrySettings() {
                     <input
                       type="checkbox"
                       aria-label={item.name}
-                      disabled={!item.trusted || busy !== null}
-                      checked={Boolean(item.trusted && importSelected[key])}
+                      disabled={
+                        !item.trusted || Boolean(item.unsupported) || busy !== null
+                      }
+                      checked={Boolean(
+                        item.trusted &&
+                          !item.unsupported &&
+                          importSelected[key],
+                      )}
                       onChange={(event) =>
                         setImportSelected((current) => ({
                           ...current,
@@ -641,6 +843,13 @@ export function McpRegistrySettings() {
                           {t("包含私密值，仅导入名称，请导入后重新设置值")}
                         </p>
                       ) : null}
+                      {item.unsupported ? (
+                        <p className="text-[11px] text-destructive">
+                          {t("不支持导入：{reason}", {
+                            reason: item.unsupported,
+                          })}
+                        </p>
+                      ) : null}
                       {!item.trusted ? (
                         <p className="text-[11px] text-destructive">
                           {t("工作区未受信任，不能导入")}
@@ -655,7 +864,10 @@ export function McpRegistrySettings() {
           <div className="flex justify-end gap-1">
             <button
               type="button"
-              onClick={() => setImports(null)}
+              onClick={() => {
+                setImports(null);
+                setImportWarnings([]);
+              }}
               className="rounded border border-border px-2 py-0.5 text-[11px]"
             >
               {t("取消")}
@@ -731,15 +943,17 @@ export function McpRegistrySettings() {
                     className="mt-1 w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px]"
                   />
                 </label>
-                <label className="col-span-2 block">
+                <div className="col-span-2 block">
                   <span>{t("工作目录")}</span>
-                  <input
-                    aria-label={t("工作目录")}
-                    value={form.cwd}
-                    onChange={(event) => setForm({ ...form, cwd: event.target.value })}
-                    className="mt-1 w-full rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[11px]"
-                  />
-                </label>
+                  <p
+                    role="note"
+                    className="mt-1 rounded border border-border bg-muted/30 px-2 py-1 text-[11px] text-muted-foreground"
+                  >
+                    {t(
+                      "当前版本的后端不支持为 stdio MCP 指定工作目录，已保存的值会被忽略。",
+                    )}
+                  </p>
+                </div>
                 <label className="col-span-2 block">
                   <span>{t("环境变量名称（逗号分隔）")}</span>
                   <input
@@ -800,6 +1014,14 @@ export function McpRegistrySettings() {
       ) : (
         <ul className="space-y-2">
           {hostEntries.map((entry) => {
+              const builtin = entry.source === "builtin";
+              const workspaceGrants = (grants?.grants ?? []).filter(
+                (grant) =>
+                  grant.state === "on" &&
+                  grant.hostId === entry.hostId &&
+                  grant.serverId === entry.serverId &&
+                  Boolean(grant.workspaceId),
+              );
               const fields = [
                 ...entry.envNames.map((name) => ({ name, field: `env.${name}` })),
                 ...entry.headerNames.map((name) => ({ name, field: `header.${name}` })),
@@ -818,10 +1040,16 @@ export function McpRegistrySettings() {
                         </span>
                       </p>
                       <p className="truncate font-mono text-[11px] text-muted-foreground">
-                        {entry.transport === "http" ? entry.url : `${entry.command} ${entry.args.join(" ")}`}
+                        {builtin
+                          ? t("内置服务：由司舵注入（回环地址 + 短期令牌）")
+                          : entry.transport === "http"
+                            ? entry.url
+                            : `${entry.command} ${entry.args.join(" ")}`}
                       </p>
                     </div>
                     <div className="flex shrink-0 gap-1">
+                      {builtin ? null : (
+                        <>
                       <button
                         type="button"
                         disabled={busy !== null}
@@ -840,7 +1068,7 @@ export function McpRegistrySettings() {
                       <button
                         type="button"
                         disabled={busy !== null}
-                        onClick={() => setForm(formFromEntry(entry))}
+                        onClick={() => void openFormFor(entry)}
                         className="rounded border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
                       >
                         {t("编辑")}
@@ -848,15 +1076,13 @@ export function McpRegistrySettings() {
                       <button
                         type="button"
                         disabled={busy !== null}
-                        onClick={() =>
-                          void run(`${entry.serverId}:delete`, async () => {
-                            await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
-                          })
-                        }
+                        onClick={() => void removeEntry(entry)}
                         className="rounded border border-border px-2 py-0.5 text-[11px] disabled:opacity-50"
                       >
                         {t("删除")}
                       </button>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -892,9 +1118,11 @@ export function McpRegistrySettings() {
                               .replace("{backend}", grantConfirmBackend)}
                       </p>
                       <p className="truncate font-mono text-muted-foreground">
-                        {entry.transport === "http"
-                          ? entry.url
-                          : `${entry.command} ${entry.args.join(" ")}`}
+                        {entry.source === "builtin"
+                          ? t("内置服务：由司舵注入（回环地址 + 短期令牌）")
+                          : entry.transport === "http"
+                            ? entry.url
+                            : `${entry.command} ${entry.args.join(" ")}`}
                       </p>
                       {[...entry.envNames, ...entry.headerNames].length > 0 ? (
                         <p className="text-muted-foreground">
@@ -907,6 +1135,29 @@ export function McpRegistrySettings() {
                       <p className="text-muted-foreground">
                         {t("密钥值不会显示或写入配置；授权后凭据会在后端进程内存中解析并注入。")}
                       </p>
+                      {grantConfirmNeedsDelivery ? (
+                        <label className="flex items-start gap-1 text-warning">
+                          <input
+                            type="checkbox"
+                            checked={grantConfirm.deliverToRemote}
+                            onChange={(event) =>
+                              setGrantConfirm((current) =>
+                                current
+                                  ? {
+                                      ...current,
+                                      deliverToRemote: event.target.checked,
+                                    }
+                                  : current,
+                              )
+                            }
+                          />
+                          <span>
+                            {t(
+                              "该服务器属于远端 host：确认授权将把所选凭据字段发送到该 host。",
+                            )}
+                          </span>
+                        </label>
+                      ) : null}
                       <div className="flex justify-end gap-1">
                         <button
                           type="button"
@@ -917,7 +1168,11 @@ export function McpRegistrySettings() {
                         </button>
                         <button
                           type="button"
-                          disabled={busy !== null}
+                          disabled={
+                            busy !== null ||
+                            (grantConfirmNeedsDelivery &&
+                              !grantConfirm.deliverToRemote)
+                          }
                           onClick={confirmGrantToggle}
                           className="rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50"
                         >
@@ -955,7 +1210,7 @@ export function McpRegistrySettings() {
                           ) : (
                             <button
                               type="button"
-                              disabled={busy !== null}
+                              disabled={busy !== null || oauthPending !== null}
                               onClick={() => startOAuth(entry)}
                               className="rounded border border-border px-2 py-0.5 disabled:opacity-50"
                             >
@@ -963,6 +1218,53 @@ export function McpRegistrySettings() {
                             </button>
                           )}
                         </div>
+                      </div>
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        <input
+                          aria-label={t("OAuth 客户端 ID（可选）")}
+                          value={
+                            oauthClients[
+                              secretFieldKey(entry.hostId, entry.serverId, "oauth")
+                            ]?.id ?? ""
+                          }
+                          onChange={(event) =>
+                            setOauthClients((current) => ({
+                              ...current,
+                              [secretFieldKey(entry.hostId, entry.serverId, "oauth")]: {
+                                id: event.target.value,
+                                secret:
+                                  current[
+                                    secretFieldKey(entry.hostId, entry.serverId, "oauth")
+                                  ]?.secret ?? "",
+                              },
+                            }))
+                          }
+                          placeholder={t("OAuth 客户端 ID（可选）")}
+                          className="min-w-0 rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[10px]"
+                        />
+                        <input
+                          type="password"
+                          aria-label={t("OAuth 客户端密钥（可选）")}
+                          value={
+                            oauthClients[
+                              secretFieldKey(entry.hostId, entry.serverId, "oauth")
+                            ]?.secret ?? ""
+                          }
+                          onChange={(event) =>
+                            setOauthClients((current) => ({
+                              ...current,
+                              [secretFieldKey(entry.hostId, entry.serverId, "oauth")]: {
+                                id:
+                                  current[
+                                    secretFieldKey(entry.hostId, entry.serverId, "oauth")
+                                  ]?.id ?? "",
+                                secret: event.target.value,
+                              },
+                            }))
+                          }
+                          placeholder={t("OAuth 客户端密钥（可选）")}
+                          className="min-w-0 rounded border border-input bg-background px-1.5 py-0.5 font-mono text-[10px]"
+                        />
                       </div>
                       {oauthPending &&
                       oauthPending.hostId === entry.hostId &&
@@ -996,6 +1298,16 @@ export function McpRegistrySettings() {
                               className="rounded border border-border px-1.5 py-0.5 text-[10px] disabled:opacity-50"
                             >
                               {t("提交回调")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOauthPending(null);
+                                setError(null);
+                              }}
+                              className="rounded border border-border px-1.5 py-0.5 text-[10px]"
+                            >
+                              {t("取消登录")}
                             </button>
                           </div>
                         </div>
@@ -1082,6 +1394,19 @@ export function McpRegistrySettings() {
                       />
                       <button
                         type="button"
+                        disabled={busy !== null || !workspace}
+                        onClick={() =>
+                          setWorkspaceInputs((current) => ({
+                            ...current,
+                            [entry.serverId]: workspace,
+                          }))
+                        }
+                        className="rounded border border-border px-1.5 py-0.5 text-[10px] disabled:opacity-50"
+                      >
+                        {t("使用当前工作区")}
+                      </button>
+                      <button
+                        type="button"
                         disabled={busy !== null}
                         onClick={() => addWorkspaceOverride(entry, false)}
                         className="rounded border border-border px-1.5 py-0.5 text-[10px] disabled:opacity-50"
@@ -1096,6 +1421,77 @@ export function McpRegistrySettings() {
                       >
                         {t("在此工作区启用")}
                       </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                      <span className="text-muted-foreground">
+                        {t("工作区授权")}
+                      </span>
+                      <select
+                        aria-label={t("工作区授权后端")}
+                        value={
+                          workspaceGrantBackends[entry.serverId] ??
+                          backends[0]?.id ??
+                          ""
+                        }
+                        onChange={(event) =>
+                          setWorkspaceGrantBackends((current) => ({
+                            ...current,
+                            [entry.serverId]: event.target.value,
+                          }))
+                        }
+                        className="rounded border border-border bg-background px-1 py-0.5"
+                      >
+                        {backends.map((backend) => (
+                          <option key={backend.id} value={backend.id}>
+                            {backend.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={
+                          busy !== null ||
+                          !(workspaceInputs[entry.serverId] ?? "").trim()
+                        }
+                        onClick={() => addWorkspaceGrant(entry)}
+                        className="rounded border border-border px-1.5 py-0.5 disabled:opacity-50"
+                      >
+                        {t("授予工作区")}
+                      </button>
+                      {workspaceGrants.map((grant) => (
+                        <span
+                          key={`${grant.backendId}:${grant.workspaceId}`}
+                          className="inline-flex items-center gap-1 rounded border border-border px-1"
+                        >
+                          <span className="font-mono">
+                            {backends.find(
+                              (backend) => backend.id === grant.backendId,
+                            )?.name ?? grant.backendId}
+                            {" · "}
+                            {grant.workspaceId}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() =>
+                              void run(
+                                `${entry.serverId}:ws-grant-remove`,
+                                async () => {
+                                  await clearMcpGrant({
+                                    hostId: entry.hostId,
+                                    backendId: grant.backendId,
+                                    workspaceId: grant.workspaceId,
+                                    serverId: entry.serverId,
+                                  });
+                                },
+                              )
+                            }
+                            className="text-muted-foreground"
+                          >
+                            {t("移除")}
+                          </button>
+                        </span>
+                      ))}
                     </div>
                   </div>
                 </li>

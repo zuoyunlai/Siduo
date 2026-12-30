@@ -147,6 +147,11 @@ function getConfirmSnapshot(): PendingConfirm | null {
  * confirms, `false` on cancel / Escape. Replaces synchronous `window.confirm`
  * calls; mount one {@link ConfirmHost} in the app tree.
  */
+/** Whether a ConfirmHost is mounted to answer imperative confirmations. */
+export function isConfirmHostMounted(): boolean {
+  return confirmListeners.size > 0;
+}
+
 export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const superseded = pendingConfirm;

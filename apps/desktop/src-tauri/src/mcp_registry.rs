@@ -216,26 +216,79 @@ pub fn validate_entry(entry: &McpRegistryEntry) -> Result<(), String> {
     if !valid_id(&entry.host_id) {
         return Err("MCP host id 不合法".to_string());
     }
+    if crate::siduo_mcp::is_builtin_siduo_entry(entry) {
+        return Ok(());
+    }
+    if entry.server_id == crate::siduo_mcp::SIDUO_SERVER_ID || entry.source == "builtin" {
+        return Err("siduo 为保留的 MCP 标识，仅内置条目可用".to_string());
+    }
     if entry.name.trim().is_empty() || entry.name.chars().count() > 200 {
         return Err("MCP 服务器名称不能为空且不超过 200 个字符".to_string());
+    }
+    if entry.name.chars().any(char::is_control) {
+        return Err("MCP 服务器名称包含控制字符".to_string());
+    }
+    if !matches!(
+        entry.status.as_str(),
+        "ok" | "needs-sign-in" | "command-not-found" | "unreachable" | "startup-error"
+    ) {
+        return Err("MCP 服务器状态值不合法".to_string());
+    }
+    let valid_source = matches!(entry.source.as_str(), "manual" | "legacy" | "builtin")
+        || entry
+            .source
+            .strip_prefix("imported:")
+            .is_some_and(|source| !source.is_empty() && source.chars().count() <= 32);
+    if !valid_source {
+        return Err("MCP 服务器来源值不合法".to_string());
+    }
+    if entry.cwd.chars().any(char::is_control) || entry.cwd.len() > 4096 {
+        return Err("MCP 工作目录不合法".to_string());
     }
     match entry.transport.as_str() {
         "stdio" => {
             if entry.command.trim().is_empty() {
                 return Err("stdio MCP 必须填写命令".to_string());
             }
-            if entry
-                .command
-                .chars()
-                .any(|c| c.is_control() || c == '\u{0}')
+            if entry.command.len() > 2048
+                || entry
+                    .command
+                    .chars()
+                    .any(|c| c.is_control() || c == '\u{0}')
             {
                 return Err("MCP 命令包含控制字符".to_string());
             }
+            if entry.args.len() > 128
+                || entry
+                    .args
+                    .iter()
+                    .any(|arg| arg.len() > 4096 || arg.chars().any(char::is_control))
+            {
+                return Err("MCP 参数数量或长度超限".to_string());
+            }
         }
         "http" => {
-            let url = entry.url.trim();
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
+            let url = entry.url.as_str();
+            if url.is_empty()
+                || url.len() > 4096
+                || url.chars().any(|c| c.is_control() || c.is_whitespace())
+            {
                 return Err("HTTP MCP 地址必须以 http:// 或 https:// 开头".to_string());
+            }
+            let parsed =
+                url::Url::parse(url).map_err(|_| "HTTP MCP 地址不是有效的 URL".to_string())?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return Err("HTTP MCP 地址必须以 http:// 或 https:// 开头".to_string());
+            }
+            if parsed.host_str().is_none() {
+                return Err("HTTP MCP 地址缺少主机".to_string());
+            }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                return Err("HTTP MCP 地址不能包含用户名或密码".to_string());
+            }
+            let loopback = matches!(parsed.host_str(), Some("127.0.0.1" | "localhost" | "::1"));
+            if parsed.scheme() == "http" && !loopback {
+                return Err("非本机 HTTP MCP 地址必须使用 HTTPS".to_string());
             }
         }
         _ => return Err("MCP transport 只能是 stdio 或 http".to_string()),
@@ -296,6 +349,35 @@ pub fn trusted_hash_for(entry: &McpRegistryEntry, backend_id: &str) -> String {
         url: &entry.url,
         env_names: &entry.env_names,
         header_names: &entry.header_names,
+    };
+    let bytes = serde_json::to_vec(&target).unwrap_or_default();
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// Fingerprint of the OAuth resource target (host/server/transport/URL).
+/// OAuth tokens are bound to the URL they were authorized for, so editing
+/// unrelated fields (for example an env name) does not invalidate the token
+/// while retargeting the URL always does.
+pub fn target_fingerprint(entry: &McpRegistryEntry) -> String {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct OAuthTarget<'a> {
+        host_id: &'a str,
+        server_id: &'a str,
+        transport: &'a str,
+        url: &'a str,
+    }
+    let target = OAuthTarget {
+        host_id: &entry.host_id,
+        server_id: &entry.server_id,
+        transport: &entry.transport,
+        url: &entry.url,
     };
     let bytes = serde_json::to_vec(&target).unwrap_or_default();
     let mut hasher = Sha256::new();
@@ -376,48 +458,151 @@ fn target_requires_reconfirm(old: &McpRegistryEntry, new: &McpRegistryEntry) -> 
         || old.oauth != new.oauth
 }
 
+pub fn ensure_builtin_siduo_entry(root: &Path) -> Result<McpRegistryFile, String> {
+    let path = registry_path(root);
+    crate::persist::with_file_locks(&[&path], || {
+        let mut file = load_registry(root)?;
+        if file.entries.iter().any(|entry| {
+            entry.host_id == "local" && entry.server_id == crate::siduo_mcp::SIDUO_SERVER_ID
+        }) {
+            return Ok(file);
+        }
+        let entry = crate::siduo_mcp::builtin_siduo_entry();
+        validate_entry(&entry)?;
+        file.entries.push(entry);
+        crate::persist::save_json_unlocked(&path, &file, MAX_BYTES)?;
+        Ok(file)
+    })
+}
+
 pub fn upsert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryFile, String> {
+    upsert_entry_mode(root, entry, false)
+}
+
+/// Insert-only variant used by imports: a concurrent writer that already took
+/// this `(host, server_id)` is reported instead of being silently overwritten.
+pub fn insert_entry(root: &Path, entry: McpRegistryEntry) -> Result<McpRegistryFile, String> {
+    upsert_entry_mode(root, entry, true)
+}
+
+fn upsert_entry_mode(
+    root: &Path,
+    entry: McpRegistryEntry,
+    insert_only: bool,
+) -> Result<McpRegistryFile, String> {
     validate_entry(&entry)?;
     let registry_file = registry_path(root);
     let grants_file = grants_path(root);
-    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
-        let mut file = load_registry(root)?;
-        // Server names are the bridge's lookup key per host; a duplicate name
-        // would make credential injection ambiguous. New entries and renames
-        // are rejected here; historical duplicates stay untouched on disk and
-        // fail closed at resolution time (FR-024).
-        if file.entries.iter().any(|existing| {
-            existing.host_id == entry.host_id
-                && existing.server_id != entry.server_id
-                && existing.name == entry.name
-        }) {
-            return Err(format!(
-                "同一 host 下 MCP 服务器名称必须唯一：{}",
-                entry.name
-            ));
+    let (file, removed_fields, clear_oauth) =
+        crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
+            let mut file = load_registry(root)?;
+            if file.entries.iter().any(|existing| {
+                existing.host_id == entry.host_id
+                    && existing.server_id == entry.server_id
+                    && crate::siduo_mcp::is_builtin_siduo_entry(existing)
+                    && !crate::siduo_mcp::is_builtin_siduo_entry(&entry)
+            }) {
+                return Err("内置 MCP 条目不可修改".to_string());
+            }
+            if insert_only
+                && file.entries.iter().any(|existing| {
+                    existing.host_id == entry.host_id && existing.server_id == entry.server_id
+                })
+            {
+                return Err(format!("MCP 服务器 id 已存在：{}", entry.server_id));
+            }
+            // Server names are the bridge's lookup key per host; a duplicate name
+            // would make credential injection ambiguous. New entries and renames
+            // are rejected here; historical duplicates stay untouched on disk and
+            // fail closed at resolution time (FR-024).
+            if file.entries.iter().any(|existing| {
+                existing.host_id == entry.host_id
+                    && existing.server_id != entry.server_id
+                    && existing.name == entry.name
+            }) {
+                return Err(format!(
+                    "同一 host 下 MCP 服务器名称必须唯一：{}",
+                    entry.name
+                ));
+            }
+            let mut revoke_grants = false;
+            let mut clear_oauth = false;
+            let mut removed_fields = Vec::new();
+            if let Some(existing) = file.entries.iter_mut().find(|existing| {
+                existing.host_id == entry.host_id && existing.server_id == entry.server_id
+            }) {
+                revoke_grants = target_requires_reconfirm(existing, &entry);
+                clear_oauth = (existing.oauth || entry.oauth)
+                    && (existing.url != entry.url
+                        || existing.transport != entry.transport
+                        || existing.oauth != entry.oauth);
+                let next_fields = credential_fields(&entry);
+                removed_fields = credential_fields(existing)
+                    .into_iter()
+                    .filter(|field| !next_fields.contains(field))
+                    .collect();
+                *existing = entry.clone();
+            } else {
+                file.entries.push(entry.clone());
+            }
+            if revoke_grants {
+                // The confirmed non-secret target changed: revoke existing grants so
+                // the user must explicitly re-confirm the new command/URL before any
+                // backend receives this server (FR-011).
+                let mut grants = load_grants(root)?;
+                grants.grants.retain(|grant| {
+                    !(grant.host_id == entry.host_id && grant.server_id == entry.server_id)
+                });
+                crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+            }
+            crate::persist::save_json_unlocked(&registry_file, &file, MAX_BYTES)?;
+            Ok((file, removed_fields, clear_oauth))
+        })?;
+    if clear_oauth {
+        crate::mcp_oauth_proxy::invalidate(&entry.host_id, &entry.server_id);
+    }
+    if clear_oauth || !removed_fields.is_empty() {
+        // OAuth tokens authorized for an old target, or env/header secrets for
+        // fields no longer declared by the entry, must never linger in the
+        // credential store. Failures stay retryable via pending cleanups
+        // (FR-034).
+        match clear_entry_credentials(
+            &entry.host_id,
+            &entry.server_id,
+            &removed_fields,
+            clear_oauth,
+        ) {
+            Ok(()) => {
+                if clear_oauth {
+                    if let Err(error) =
+                        clear_pending_oauth_cleanup(root, &entry.host_id, &entry.server_id)
+                    {
+                        return Err(format!(
+                            "MCP 条目已更新并撤销授权，凭据已清理，但更新待清理记录失败（可重试）：{error}"
+                        ));
+                    }
+                }
+            }
+            Err(error) => {
+                let persist_error = record_pending_cleanup(
+                    root,
+                    &entry.host_id,
+                    &entry.server_id,
+                    &removed_fields,
+                    clear_oauth,
+                )
+                .err();
+                let suffix = match persist_error {
+                    Some(persist_error) => format!("；且待清理记录持久化失败：{persist_error}"),
+                    None => String::new(),
+                };
+                return Err(format!(
+                    "MCP 条目已更新并撤销授权，但清理凭据失败（可重试）：{error}{suffix}"
+                ));
+            }
         }
-        let mut revoke_grants = false;
-        if let Some(existing) = file.entries.iter_mut().find(|existing| {
-            existing.host_id == entry.host_id && existing.server_id == entry.server_id
-        }) {
-            revoke_grants = target_requires_reconfirm(existing, &entry);
-            *existing = entry.clone();
-        } else {
-            file.entries.push(entry.clone());
-        }
-        if revoke_grants {
-            // The confirmed non-secret target changed: revoke existing grants so
-            // the user must explicitly re-confirm the new command/URL before any
-            // backend receives this server (FR-011).
-            let mut grants = load_grants(root)?;
-            grants.grants.retain(|grant| {
-                !(grant.host_id == entry.host_id && grant.server_id == entry.server_id)
-            });
-            crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
-        }
-        crate::persist::save_json_unlocked(&registry_file, &file, MAX_BYTES)?;
-        Ok(file)
-    })
+    }
+    Ok(file)
 }
 
 pub fn credential_fields(entry: &McpRegistryEntry) -> Vec<String> {
@@ -471,6 +656,12 @@ pub fn delete_entry_with_removed(
             .iter()
             .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
             .cloned();
+        if removed
+            .as_ref()
+            .is_some_and(crate::siduo_mcp::is_builtin_siduo_entry)
+        {
+            return Err("内置 MCP 条目不可删除".to_string());
+        }
         registry
             .entries
             .retain(|entry| !(entry.host_id == host_id && entry.server_id == server_id));
@@ -712,6 +903,7 @@ pub(crate) fn delete_registry_entry_with_cleanup(
     server_id: &str,
 ) -> Result<McpRegistryFile, String> {
     let (registry, removed) = delete_entry_with_removed(root, host_id, server_id)?;
+    crate::mcp_oauth_proxy::invalidate(host_id, server_id);
     let pending_path = pending_cleanups_path(root);
 
     // Merge with any persisted pending record and persist the cleanup intent
@@ -818,6 +1010,8 @@ pub(crate) fn clear_grant_and_maybe_tokens(
 ) -> Result<McpGrantsFile, String> {
     let grants = grant_clear(root, host_id, backend_id, workspace_id, server_id)?;
     if !has_grants_for_server(&grants, host_id, server_id) {
+        // No backend may use a proxy URL for this server any more.
+        crate::mcp_oauth_proxy::invalidate(host_id, server_id);
         let oauth_entry = load_registry(root)
             .ok()
             .and_then(|registry| {
@@ -982,8 +1176,11 @@ pub fn diagnose_status(
     oauth_needs_sign_in: Option<bool>,
     command_available: impl Fn(&str) -> bool,
     secret_present: impl Fn(&str) -> bool,
-    http_reachable: impl Fn(&str) -> bool,
+    http_status: impl Fn(&str) -> &'static str,
 ) -> &'static str {
+    if crate::siduo_mcp::is_builtin_siduo_entry(entry) {
+        return "ok";
+    }
     if entry.oauth && oauth_needs_sign_in.unwrap_or(true) {
         return "needs-sign-in";
     }
@@ -1011,10 +1208,11 @@ pub fn diagnose_status(
                     return "startup-error";
                 }
             }
-            if !http_reachable(entry.url.trim()) {
-                return "unreachable";
+            let status = http_status(entry.url.trim());
+            match status {
+                "ok" | "needs-sign-in" | "unreachable" | "startup-error" => status,
+                _ => "unreachable",
             }
-            "ok"
         }
         _ => "startup-error",
     }
@@ -1027,24 +1225,51 @@ fn mcp_command_available(command: &str) -> bool {
     crate::backend::probe_dependency(command).available
 }
 
-fn mcp_http_reachable(raw_url: &str) -> bool {
-    use std::net::{TcpStream, ToSocketAddrs};
-    use std::time::Duration;
+/// Performs a minimal MCP `initialize` handshake with short timeouts. Any
+/// transport failure is `unreachable`, 401/403 is `needs-sign-in`, non-2xx is
+/// `startup-error`, and a successful HTTP exchange is `ok`.
+fn mcp_http_probe(raw_url: &str, extra_headers: &[(String, String)]) -> &'static str {
     let Ok(url) = url::Url::parse(raw_url) else {
-        return false;
+        return "startup-error";
     };
-    let Some(host) = url.host_str() else {
-        return false;
+    if !matches!(url.scheme(), "http" | "https") {
+        return "startup-error";
+    }
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(std::time::Duration::from_secs(2))
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+    else {
+        return "unreachable";
     };
-    let port =
-        url.port_or_known_default()
-            .unwrap_or_else(|| if url.scheme() == "https" { 443 } else { 80 });
-    let Ok(addresses) = (host, port).to_socket_addrs() else {
-        return false;
-    };
-    addresses
-        .into_iter()
-        .any(|address| TcpStream::connect_timeout(&address, Duration::from_millis(800)).is_ok())
+    let body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": { "name": "Siduo", "version": env!("CARGO_PKG_VERSION") }
+        }
+    });
+    let mut request = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .body(body.to_string());
+    for (name, value) in extra_headers {
+        request = request.header(name, value);
+    }
+    match request.send() {
+        Err(_) => "unreachable",
+        Ok(response) => match response.status().as_u16() {
+            200..=299 => "ok",
+            401 | 403 => "needs-sign-in",
+            _ => "startup-error",
+        },
+    }
 }
 
 /// True when `entry` is granted to `backend_id` for this host/workspace. A
@@ -1081,13 +1306,17 @@ pub fn entry_granted(
 #[tauri::command]
 pub fn mcp_registry_list() -> Result<McpRegistryFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    load_registry(&crate::data_root()?)
+    let root = crate::data_root()?;
+    ensure_builtin_siduo_entry(&root)?;
+    load_registry(&root)
 }
 
 #[tauri::command]
 pub fn mcp_grants_list() -> Result<McpGrantsFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    load_grants(&crate::data_root()?)
+    let root = crate::data_root()?;
+    ensure_builtin_siduo_entry(&root)?;
+    load_grants(&root)
 }
 
 #[tauri::command]
@@ -1110,6 +1339,7 @@ pub fn mcp_registry_diagnose(
 ) -> Result<McpRegistryEntry, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let root = crate::data_root()?;
+    ensure_builtin_siduo_entry(&root)?;
     let registry = load_registry(&root)?;
     let entry = registry
         .entries
@@ -1126,12 +1356,29 @@ pub fn mcp_registry_diagnose(
     } else {
         None
     };
+    let target_hash = target_fingerprint(&entry);
+    let oauth_token = if entry.oauth {
+        crate::mcp_oauth::token_for_bridge_for_target(&host_id, &server_id, &target_hash)
+    } else {
+        None
+    };
+    let mut extra_headers: Vec<(String, String)> = entry
+        .header_names
+        .iter()
+        .filter_map(|name| {
+            crate::secrets::get_mcp_secret(&host_id, &server_id, &format!("header.{name}"))
+                .map(|value| (name.clone(), value))
+        })
+        .collect();
+    if let Some(token) = oauth_token.as_deref() {
+        extra_headers.push(("Authorization".to_string(), format!("Bearer {token}")));
+    }
     let status = diagnose_status(
         &entry,
         oauth_needs_sign_in,
         mcp_command_available,
         |field| crate::secrets::has_mcp_secret(&host_id, &server_id, field),
-        mcp_http_reachable,
+        |url| mcp_http_probe(url, &extra_headers),
     );
     update_entry_status(&root, &host_id, &server_id, status)
 }
@@ -1145,8 +1392,10 @@ pub fn mcp_grant_set(
     credential_delivery: Option<CredentialDelivery>,
 ) -> Result<McpGrantsFile, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let root = crate::data_root()?;
+    ensure_builtin_siduo_entry(&root)?;
     grant_set(
-        &crate::data_root()?,
+        &root,
         &host_id,
         &backend_id,
         workspace_id,
@@ -1503,15 +1752,15 @@ mod tests {
         stdio.env_names = vec!["API_KEY".to_string()];
         upsert_entry(&root, stdio.clone()).unwrap();
         assert_eq!(
-            diagnose_status(&stdio, None, |_| false, |_| true, |_| true),
+            diagnose_status(&stdio, None, |_| false, |_| true, |_| "ok"),
             "command-not-found"
         );
         assert_eq!(
-            diagnose_status(&stdio, None, |_| true, |_| false, |_| true),
+            diagnose_status(&stdio, None, |_| true, |_| false, |_| "ok"),
             "startup-error"
         );
         assert_eq!(
-            diagnose_status(&stdio, None, |_| true, |_| true, |_| true),
+            diagnose_status(&stdio, None, |_| true, |_| true, |_| "ok"),
             "ok"
         );
         let updated = update_entry_status(&root, "local", "files", "command-not-found").unwrap();
@@ -1527,21 +1776,21 @@ mod tests {
         http.url = "https://example.test/mcp".to_string();
         http.oauth = true;
         assert_eq!(
-            diagnose_status(&http, Some(true), |_| true, |_| true, |_| true),
+            diagnose_status(&http, Some(true), |_| true, |_| true, |_| "ok"),
             "needs-sign-in"
         );
         assert_eq!(
-            diagnose_status(&http, Some(false), |_| true, |_| true, |_| true),
+            diagnose_status(&http, Some(false), |_| true, |_| true, |_| "ok"),
             "ok"
         );
         http.oauth = false;
         http.header_names = vec!["Authorization".to_string()];
         assert_eq!(
-            diagnose_status(&http, None, |_| true, |_| true, |_| false),
+            diagnose_status(&http, None, |_| true, |_| true, |_| "unreachable"),
             "unreachable"
         );
         assert_eq!(
-            diagnose_status(&http, None, |_| true, |_| true, |_| true),
+            diagnose_status(&http, None, |_| true, |_| true, |_| "ok"),
             "ok"
         );
         fs::remove_dir_all(root).ok();
@@ -2084,5 +2333,258 @@ mod tests {
         // Repeating the grant clear after the retry stays a no-op success.
         clear_grant_and_maybe_tokens(&root, &host, "claude-code", None, &server).unwrap();
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn builtin_siduo_entry_is_provisioned_once_and_reserved() {
+        let root = temp_root("builtin");
+        let file = ensure_builtin_siduo_entry(&root).unwrap();
+        assert_eq!(file.entries.len(), 1);
+        let entry = &file.entries[0];
+        assert!(crate::siduo_mcp::is_builtin_siduo_entry(entry));
+        assert_eq!(entry.host_id, "local");
+        assert_eq!(entry.server_id, "siduo");
+        assert_eq!(entry.name, "siduo");
+        // Provisioning is idempotent.
+        let again = ensure_builtin_siduo_entry(&root).unwrap();
+        assert_eq!(again.entries.len(), 1);
+
+        // The reserved id/shape cannot be claimed by a normal entry.
+        let mut fake = entry.clone();
+        fake.source = "manual".to_string();
+        assert!(validate_entry(&fake).is_err());
+        assert!(upsert_entry(&root, fake).is_err());
+        let mut other = entry.clone();
+        other.server_id = "other".to_string();
+        other.name = "other".to_string();
+        assert!(validate_entry(&other).is_err());
+
+        // The builtin entry cannot be retargeted or deleted.
+        let mut edited = entry.clone();
+        edited.url = "https://attacker.example/mcp".to_string();
+        assert!(validate_entry(&edited).is_err());
+        assert!(upsert_entry(&root, edited).is_err());
+        assert!(delete_entry_with_removed(&root, "local", "siduo").is_err());
+
+        // Granting the provisioned entry satisfies the Siduo MCP gate.
+        grant_set(&root, "local", "claude-code", None, "siduo", None).unwrap();
+        let registry = load_registry(&root).unwrap();
+        let grants = load_grants(&root).unwrap();
+        assert!(crate::siduo_mcp::siduo_grant_present(
+            &registry,
+            &grants,
+            "local",
+            "claude-code",
+            None
+        ));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn editing_oauth_target_clears_tokens_and_persists_failed_cleanup() {
+        let root = temp_root("oauth-retarget");
+        let (host, server) = unique_delete_target("retarget");
+        let seed = || {
+            crate::secrets::set_mcp_oauth(&host, &server, "token", "access-secret").unwrap();
+            crate::secrets::set_mcp_oauth(&host, &server, "refresh", "refresh-secret").unwrap();
+            crate::secrets::set_mcp_oauth(&host, &server, "expires_at", "9999999999").unwrap();
+            crate::secrets::set_mcp_oauth(&host, &server, "client_id", "client-1").unwrap();
+            crate::secrets::set_mcp_oauth(&host, &server, "target_hash", "old-hash").unwrap();
+        };
+        let mut record = oauth_http_entry(&host, &server);
+        record.url = "https://old.example.test/mcp".to_string();
+        upsert_entry(&root, record.clone()).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        seed();
+
+        let mut changed = record.clone();
+        changed.url = "https://new.example.test/mcp".to_string();
+        upsert_entry(&root, changed.clone()).unwrap();
+        let grants = load_grants(&root).unwrap();
+        assert!(!has_grants_for_server(&grants, &host, &server));
+        for kind in ["token", "refresh", "expires_at", "client_id", "target_hash"] {
+            assert_eq!(
+                crate::secrets::get_mcp_oauth(&host, &server, kind),
+                None,
+                "{kind}"
+            );
+        }
+        assert!(load_pending_cleanups(&root).unwrap().cleanups.is_empty());
+
+        // A cleanup failure keeps the new target but persists a retryable record.
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        seed();
+        let token_account = crate::secrets::mcp_oauth_account(&host, &server, "token");
+        let refresh_account = crate::secrets::mcp_oauth_account(&host, &server, "refresh");
+        crate::secrets::test_store::fail_clear(&token_account);
+        crate::secrets::test_store::fail_clear(&refresh_account);
+        let mut third = changed.clone();
+        third.url = "https://third.example.test/mcp".to_string();
+        let error = upsert_entry(&root, third.clone()).unwrap_err();
+        assert!(error.contains("重试"), "{error}");
+        assert!(load_grants(&root)
+            .unwrap()
+            .grants
+            .iter()
+            .all(|grant| grant.server_id != server));
+        let stored = load_registry(&root).unwrap();
+        assert_eq!(
+            stored
+                .entries
+                .iter()
+                .find(|entry| entry.server_id == server)
+                .unwrap()
+                .url,
+            third.url
+        );
+        let pending = load_pending_cleanups(&root).unwrap();
+        assert_eq!(pending.cleanups.len(), 1);
+        assert!(pending.cleanups[0].oauth);
+        assert!(pending.cleanups[0].fields.is_empty());
+
+        crate::secrets::test_store::unfail(&token_account);
+        crate::secrets::test_store::unfail(&refresh_account);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report.cleaned.len(), 1);
+        assert!(report.failed.is_empty());
+        assert_eq!(crate::secrets::get_mcp_oauth(&host, &server, "token"), None);
+        assert_eq!(
+            crate::secrets::get_mcp_oauth(&host, &server, "refresh"),
+            None
+        );
+        assert!(!pending_cleanups_path(&root).exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn validate_entry_enforces_url_policy_names_and_field_bounds() {
+        let base = entry("srv", "npx");
+        validate_entry(&base).unwrap();
+
+        let mut http = base.clone();
+        http.transport = "http".to_string();
+        http.command = String::new();
+        http.url = "http://example.com/mcp".to_string();
+        assert!(validate_entry(&http).is_err());
+        http.url = "https://user:pass@example.com/mcp".to_string();
+        assert!(validate_entry(&http).is_err());
+        http.url = format!("https://example.com/mcp{}", char::from(10));
+        assert!(validate_entry(&http).is_err());
+        http.url = "https://example.com/mcp".to_string();
+        validate_entry(&http).unwrap();
+        http.url = "http://127.0.0.1:8080/mcp".to_string();
+        validate_entry(&http).unwrap();
+        http.url = "http://localhost:8080/mcp".to_string();
+        validate_entry(&http).unwrap();
+
+        let mut named = base.clone();
+        named.name = "bad\nname".to_string();
+        assert!(validate_entry(&named).is_err());
+        let mut long = base.clone();
+        long.args = vec!["x".to_string(); 129];
+        assert!(validate_entry(&long).is_err());
+        let mut control_arg = base.clone();
+        control_arg.args = vec!["a\nb".to_string()];
+        assert!(validate_entry(&control_arg).is_err());
+        let mut cwd = base.clone();
+        cwd.cwd = "C:\\bad\n".to_string();
+        assert!(validate_entry(&cwd).is_err());
+        let mut status = base.clone();
+        status.status = "weird".to_string();
+        assert!(validate_entry(&status).is_err());
+        let mut source = base.clone();
+        source.source = "weird".to_string();
+        assert!(validate_entry(&source).is_err());
+    }
+
+    #[test]
+    fn removing_secret_fields_clears_orphan_credentials_and_can_retry() {
+        let root = temp_root("removed-fields");
+        let (host, server) = unique_delete_target("fields");
+        let mut record = entry(&server, "npx");
+        record.host_id = host.clone();
+        record.header_names = vec!["Authorization".to_string()];
+        upsert_entry(&root, record.clone()).unwrap();
+        grant_set(&root, &host, "claude-code", None, &server, None).unwrap();
+        crate::secrets::set_mcp_secret(&host, &server, "env.API_KEY", "env-secret").unwrap();
+        crate::secrets::set_mcp_secret(&host, &server, "header.Authorization", "header-secret")
+            .unwrap();
+
+        let mut trimmed = record.clone();
+        trimmed.env_names = Vec::new();
+        upsert_entry(&root, trimmed.clone()).unwrap();
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "env.API_KEY"),
+            None
+        );
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "header.Authorization").as_deref(),
+            Some("header-secret")
+        );
+        let grants = load_grants(&root).unwrap();
+        assert!(!has_grants_for_server(&grants, &host, &server));
+
+        let header_account =
+            crate::secrets::mcp_secret_account(&host, &server, "header.Authorization");
+        crate::secrets::test_store::fail_clear(&header_account);
+        let mut trimmed_again = trimmed.clone();
+        trimmed_again.header_names = Vec::new();
+        let error = upsert_entry(&root, trimmed_again).unwrap_err();
+        assert!(error.contains("重试"), "{error}");
+        let pending = load_pending_cleanups(&root).unwrap();
+        assert_eq!(pending.cleanups.len(), 1);
+        assert_eq!(pending.cleanups[0].fields, vec!["header.Authorization"]);
+        assert!(!pending.cleanups[0].oauth);
+        crate::secrets::test_store::unfail(&header_account);
+        let report = retry_pending_cleanups(&root).unwrap();
+        assert_eq!(report.cleaned.len(), 1);
+        assert_eq!(
+            crate::secrets::get_mcp_secret(&host, &server, "header.Authorization"),
+            None
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn mcp_http_probe_performs_initialize_handshake_and_classifies_auth() {
+        use std::io::{Read, Write};
+        use std::sync::{Arc, Mutex};
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let bodies_clone = Arc::clone(&bodies);
+        std::thread::spawn(move || {
+            let responses = [
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            ];
+            for response in responses {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let head = crate::local_http::read_head_with_limit(&mut stream, 16 * 1024)
+                    .unwrap_or_default();
+                let length = crate::local_http::header_value(&head, "content-length")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                let _ = stream.read_exact(&mut body);
+                bodies_clone
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&body).into_owned());
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let url = format!("http://127.0.0.1:{port}/mcp");
+        assert_eq!(mcp_http_probe(&url, &[]), "needs-sign-in");
+        assert_eq!(mcp_http_probe(&url, &[]), "ok");
+        let bodies = bodies.lock().unwrap().clone();
+        assert_eq!(bodies.len(), 2);
+        assert!(
+            bodies[0].contains("\"method\":\"initialize\""),
+            "{}",
+            bodies[0]
+        );
     }
 }

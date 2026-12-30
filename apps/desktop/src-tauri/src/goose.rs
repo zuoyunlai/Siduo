@@ -79,6 +79,21 @@ impl BackendRunStatus {
     }
 }
 
+const MAX_BACKEND_DIAGNOSTICS: usize = 200;
+
+/// One structured runtime event (status transition, failure reason). Kept in
+/// a bounded ring buffer on `BackendState` for export/diagnostics.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendDiagnostic {
+    pub at: u64,
+    pub backend_id: String,
+    pub kind: String,
+    pub event: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
 /// Everything the desktop backend needs at runtime: the bundled sidecar fields,
 /// plus which backend is supposed to run and how healthy it is.
 pub struct BackendState {
@@ -123,6 +138,8 @@ pub struct BackendState {
     /// Sanitized SSH stderr for UI display (T011). Only meaningful when
     /// `remote_state` is `Error`.
     pub remote_error_details: std::sync::RwLock<Option<String>>,
+    /// Bounded ring buffer of structured backend runtime events.
+    pub diagnostics: std::sync::Mutex<std::collections::VecDeque<BackendDiagnostic>>,
     /// Canonical root of the workspace the UI currently has open (audit S11).
     /// Synchronized by `workspace_set_active`; local file commands compare the
     /// renderer-supplied root against this value. `None` fails closed.
@@ -216,7 +233,10 @@ impl BackendState {
     }
 
     pub fn set_status(&self, status: BackendRunStatus) {
-        let id = self.active_backend().id().to_string();
+        let active = self.active_backend();
+        let id = active.id().to_string();
+        let event = status.name();
+        let detail = status.reason().map(str::to_string);
         match status {
             BackendRunStatus::Starting => {
                 self.runtimes.ensure(&id);
@@ -234,6 +254,40 @@ impl BackendState {
             .status
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = status;
+        self.record_diagnostic(active.id(), active.kind(), event, detail);
+    }
+
+    pub fn record_diagnostic(
+        &self,
+        backend_id: &str,
+        kind: &str,
+        event: &str,
+        detail: Option<String>,
+    ) {
+        let Ok(mut log) = self.diagnostics.lock() else {
+            return;
+        };
+        while log.len() >= MAX_BACKEND_DIAGNOSTICS {
+            log.pop_front();
+        }
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs())
+            .unwrap_or(0);
+        log.push_back(BackendDiagnostic {
+            at,
+            backend_id: backend_id.to_string(),
+            kind: kind.to_string(),
+            event: event.to_string(),
+            detail,
+        });
+    }
+
+    pub fn diagnostics(&self) -> Vec<BackendDiagnostic> {
+        self.diagnostics
+            .lock()
+            .map(|log| log.iter().cloned().collect())
+            .unwrap_or_default()
     }
 
     /// Public reconnect generation for one backend (P0 T003), via
@@ -276,21 +330,40 @@ impl BackendState {
 
     pub fn try_enter_restart(
         &self,
-        backend_id: &str,
+        _backend_id: &str,
     ) -> Option<crate::backend_runtime::RestartGuard> {
-        self.runtimes.try_enter(backend_id)
+        // One runtime command at a time across all backends: every command
+        // mutates the shared active runtime, and per-id gates let two ids
+        // interleave set_active/set_proxy/teardown.
+        self.runtimes.try_enter_command()
     }
 
     /// The loopback port of the active runtime's bridge, when one is up.
     pub fn proxy_port(&self) -> Option<u16> {
+        if let Some((port, _)) = self.runtimes.remote_proxy_target() {
+            return Some(port);
+        }
         let id = self.active_backend().id().to_string();
         self.runtimes.proxy_port(&id)
     }
 
-    /// What the WebView dials: the bridge port plus its per-run ticket.
+    /// What the WebView dials: the bridge port plus its per-run ticket. A live
+    /// remote workspace session owns the connection surface while it exists;
+    /// dropping it falls back to the active backend's own bridge.
     pub fn acp_target(&self) -> Option<(u16, String)> {
+        if let Some(target) = self.runtimes.remote_proxy_target() {
+            return Some(target);
+        }
         let id = self.active_backend().id().to_string();
         self.runtimes.proxy_target(&id)
+    }
+
+    pub fn set_remote_proxy(&self, bridge: Option<crate::acp_bridge::AcpBridge>) {
+        self.runtimes.set_remote_proxy(bridge);
+    }
+
+    pub fn take_remote_proxy(&self) -> Option<crate::acp_bridge::AcpBridge> {
+        self.runtimes.take_remote_proxy()
     }
 
     pub fn set_proxy(&self, bridge: Option<crate::acp_bridge::AcpBridge>) {
@@ -322,6 +395,9 @@ impl BackendState {
             child.stop();
         }
         if let Some(mut child) = self.runtimes.take_remote_ssh() {
+            child.stop();
+        }
+        if let Some(mut child) = self.runtimes.take_remote_session_ssh() {
             child.stop();
         }
         self.runtimes.drop_all_proxies();
@@ -791,7 +867,14 @@ pub(crate) fn configure_goose_command(
         ])
         // Never start inside a workspace: the sidecar's cwd must not be
         // mistaken for a session's project.
-        .current_dir(home)
+        .current_dir(home);
+    // Keep the real user APPDATA for tools/hooks/MCP children: the sidecar
+    // overrides APPDATA only so goose resolves its config under the isolated
+    // home; child spawns restore it from this variable (audit P2-6).
+    if let Some(original_appdata) = std::env::var_os("APPDATA") {
+        command.env("SIDUO_ORIGINAL_APPDATA", original_appdata);
+    }
+    command
         .env("APPDATA", home)
         .env("GOOSE_DISABLE_TELEMETRY", "1")
         .env("GOOSE_SERVER__SECRET_KEY", token)
@@ -1462,6 +1545,23 @@ mod tests {
 
         assert_eq!(command.get_current_dir(), Some(home.as_path()));
 
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn sidecar_command_preserves_original_appdata_for_children() {
+        let home = temp_root();
+        let command = configure_goose_command(Command::new("goose"), &home, "token", "", "", &[]);
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs.iter().any(|(name, value)| {
+            *name == std::ffi::OsStr::new("APPDATA") && *value == Some(home.as_os_str())
+        }));
+        if let Some(original) = std::env::var_os("APPDATA") {
+            assert!(envs.iter().any(|(name, value)| {
+                *name == std::ffi::OsStr::new("SIDUO_ORIGINAL_APPDATA")
+                    && *value == Some(original.as_os_str())
+            }));
+        }
         fs::remove_dir_all(home).ok();
     }
 

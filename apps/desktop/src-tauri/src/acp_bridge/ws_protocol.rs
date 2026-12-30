@@ -181,6 +181,9 @@ impl ServerFrameRedactor {
             }
             let first = self.pending[0];
             let second = self.pending[1];
+            if first & 0x70 != 0 {
+                return Err(invalid_data("server frame sets reserved bits"));
+            }
             let opcode = first & 0x0f;
             let fin = first & 0x80 != 0;
             let length_code = second & 0x7f;
@@ -205,11 +208,19 @@ impl ServerFrameRedactor {
                 }
                 short => short as u64,
             };
+            // RFC 6455 §5.5: control frames are never fragmented and carry at
+            // most 125 bytes. Enforcing it here keeps a remote from making the
+            // bridge buffer a 64 MiB "control" frame.
+            if opcode >= 0x8 && (!fin || payload_len > 125) {
+                return Err(invalid_data(
+                    "server control frame is fragmented or oversized",
+                ));
+            }
             // Data frames share the 16 MiB message budget with fragmented
             // messages; a single frame cannot exceed it either, so 32
             // connections cannot each buffer a 64 MiB frame at once.
             let data_frame = matches!(opcode, 0x0..=0x2);
-            if payload_len > MAX_FRAME || (data_frame && payload_len > MAX_MESSAGE_BYTES as u64) {
+            if payload_len > MAX_FRAME || data_frame && payload_len > MAX_MESSAGE_BYTES as u64 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "websocket frame too large",
@@ -332,6 +343,11 @@ pub(crate) fn pump_server_frames_redacted<R: Read, W: Write>(
             Err(error) => return Err(error),
         };
         let frames = redactor.feed(&buffer[..read])?;
+        // Any bytes from the remote count as activity, even before a frame is
+        // complete; otherwise a slow large frame could trip the idle watchdog.
+        if let Ok(mut last) = activity.lock() {
+            *last = Instant::now();
+        }
         if frames.is_empty() {
             continue;
         }
@@ -348,9 +364,6 @@ pub(crate) fn pump_server_frames_redacted<R: Read, W: Write>(
         }
         guard.flush()?;
         drop(guard);
-        if let Ok(mut last) = activity.lock() {
-            *last = Instant::now();
-        }
     }
 }
 
@@ -395,6 +408,16 @@ pub(crate) fn build_remote_head(
             request.push_str(&format!("Host: {}\r\n", target.host_header()));
         } else if lower.starts_with("authorization:") {
             continue;
+        } else if lower.starts_with("sec-websocket-extensions:")
+            || lower.starts_with("origin:")
+            || lower.starts_with("cookie:")
+            || lower.starts_with("proxy-authorization:")
+        {
+            // Browser-only or local-session headers must not cross the bridge:
+            // forwarding the WebView's extension offer would let the remote
+            // negotiate permessage-deflate (compressed frames would bypass text
+            // redaction), and its Origin/Cookie belong to the loopback hop.
+            continue;
         } else if lower.starts_with("sec-websocket-protocol:") {
             let (_, value) = line.split_once(':').unwrap_or_default();
             let kept: Vec<&str> = value
@@ -428,15 +451,24 @@ pub(crate) fn remote_upgrade<S: Read + Write>(
     target: &RemoteWsTarget,
     token: Option<&str>,
     head: &str,
+    strip_protocol: Option<&str>,
 ) -> io::Result<bool> {
     let request = build_remote_head(head, target, token);
     stream.write_all(request.as_bytes())?;
     stream.flush()?;
     let response = read_head_stream(stream)?;
     if head_status(&response) == Some(101) {
-        // Verbatim: the accept was computed for the client's key, so nothing
-        // here needs rewriting.
-        client.write_all(&response)?;
+        // The WebView requested `siduo-ticket.<...>` as its only subprotocol.
+        // That item is stripped from the request the remote sees, so the remote
+        // cannot echo it back; without a matching protocol in the 101 the
+        // browser rejects the handshake. Re-insert it (and drop any protocol the
+        // remote picked) before forwarding the head.
+        let response_text = String::from_utf8_lossy(&response);
+        let rewritten = match strip_protocol {
+            Some(protocol) => with_subprotocol(&response_text, protocol),
+            None => response_text.into_owned(),
+        };
+        client.write_all(rewritten.as_bytes())?;
         client.flush()?;
         return Ok(true);
     }
@@ -564,6 +596,9 @@ fn relay_server_frames_io<R: Read, W: Write>(
     loop {
         let mut first = [0u8; 2];
         reader.read_exact(&mut first)?;
+        if first[0] & 0x70 != 0 {
+            return Err(invalid_data("server frame sets reserved bits"));
+        }
         let length_code = first[1] & 0x7f;
         let mut header = first.to_vec();
         let payload_len = match length_code {
@@ -583,6 +618,11 @@ fn relay_server_frames_io<R: Read, W: Write>(
         };
         let opcode = first[0] & 0x0f;
         let fin = first[0] & 0x80 != 0;
+        if opcode >= 0x8 && (!fin || payload_len > 125) {
+            return Err(invalid_data(
+                "server control frame is fragmented or oversized",
+            ));
+        }
         let data_frame = matches!(opcode, 0x0..=0x2);
         if payload_len > MAX_FRAME || (data_frame && payload_len > MAX_MESSAGE_BYTES as u64) {
             return Err(io::Error::new(
@@ -791,7 +831,15 @@ pub(crate) fn spawn_keepalive(
 ) {
     let ping_done = Arc::clone(&done);
     thread::spawn(move || loop {
-        thread::sleep(heartbeat_interval);
+        // Wait in short slices so a closed tunnel releases the thread promptly
+        // instead of lingering for a full heartbeat interval.
+        let ping_deadline = Instant::now() + heartbeat_interval;
+        while Instant::now() < ping_deadline {
+            if ping_done.load(Ordering::SeqCst) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50).min(ping_deadline - Instant::now()));
+        }
         if ping_done.load(Ordering::SeqCst) {
             return;
         }
@@ -817,7 +865,13 @@ pub(crate) fn spawn_keepalive(
     thread::spawn(move || {
         let check = (heartbeat_timeout / 3).max(Duration::from_millis(20));
         loop {
-            thread::sleep(check);
+            let deadline = Instant::now() + check;
+            while Instant::now() < deadline {
+                if done.load(Ordering::SeqCst) || bridge_stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(50).min(deadline - Instant::now()));
+            }
             if done.load(Ordering::SeqCst) {
                 return;
             }
@@ -937,7 +991,7 @@ pub(crate) fn pump_client_frames_with_transform<R: Read, W: Write>(
                 write_server_control_frame(&mut *guard, 0xa, &payload)?;
                 guard.flush()?;
             }
-            ClientFrame::Pong => {}
+            ClientFrame::Pong(_) => {}
             ClientFrame::Close(payload) => {
                 if let Ok(mut guard) = writer.lock() {
                     // Echo the peer's close so both sides agree on the reason.
@@ -983,6 +1037,9 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
             // same rule a truncated JSON-RPC message gets.
             return Ok(());
         }
+        if pending.len().saturating_add(read) > MAX_STDIO_MESSAGE {
+            return Err(invalid_data("stdio upstream line exceeds 8 MiB"));
+        }
         pending.extend_from_slice(&chunk[..read]);
         let mut start = 0;
         let mut lines: Vec<Vec<u8>> = Vec::new();
@@ -993,6 +1050,9 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
                 line.pop();
             }
             start = end + 1;
+            if line.len() > MAX_STDIO_MESSAGE {
+                return Err(invalid_data("stdio upstream line exceeds 8 MiB"));
+            }
             if !line.is_empty() {
                 lines.push(line);
             }
@@ -1010,10 +1070,6 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
             if let Ok(mut last) = activity.lock() {
                 *last = Instant::now();
             }
-        }
-        // A line that never terminates may still not grow past the cap.
-        if pending.len() > MAX_STDIO_MESSAGE {
-            return Err(invalid_data("stdio upstream line exceeds 8 MiB"));
         }
     }
 }
@@ -1110,15 +1166,29 @@ pub(crate) fn rewrite_head(
 }
 
 pub(crate) fn with_subprotocol(head: &str, protocol: &str) -> String {
-    match head.find("\r\n\r\n") {
-        Some(index) => format!(
-            "{}\r\nSec-WebSocket-Protocol: {}{}",
-            &head[..index],
-            protocol,
-            &head[index..]
-        ),
-        None => head.to_string(),
+    // Any `Sec-WebSocket-Protocol` the upstream chose is replaced: the WebView
+    // only offered `siduo-ticket.<...>`, and a duplicate header would itself be
+    // a protocol violation.
+    let Some(index) = head.find("\r\n\r\n") else {
+        return head.to_string();
+    };
+    let headers = &head[..index];
+    let rest = &head[index..];
+    let mut out = String::with_capacity(head.len() + protocol.len() + 32);
+    for line in headers.split("\r\n") {
+        if line
+            .to_ascii_lowercase()
+            .starts_with("sec-websocket-protocol:")
+        {
+            continue;
+        }
+        out.push_str(line);
+        out.push_str("\r\n");
     }
+    out.push_str("Sec-WebSocket-Protocol: ");
+    out.push_str(protocol);
+    out.push_str(rest);
+    out
 }
 
 pub(crate) fn ticket_from_protocol(head: &str) -> Option<(&str, &str)> {

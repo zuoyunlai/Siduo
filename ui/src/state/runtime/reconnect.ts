@@ -20,8 +20,12 @@ export interface ReconnectHost {
   scopedKey: (sessionId: string, backendId?: string) => string;
   sessionRestoreMethod: () => "load" | "resume";
   cwdForSession: (sessionId: string) => string;
-  resolveMcpServers: () => Promise<McpServer[]>;
+  resolveMcpServers: (
+    backendId?: string,
+    workspaceId?: string,
+  ) => Promise<McpServer[]>;
   snapshotFor: (sessionId: string) => SessionSnapshot | undefined;
+  threadIdFor: (sessionId: string) => string;
   drainQueue: (sessionId: string) => Promise<void>;
   isLoadingSession: (key: string) => boolean;
 }
@@ -163,13 +167,21 @@ export class ReconnectController {
               await conn.resumeSession!(
                 currentId,
                 host.cwdForSession(currentId),
-                await host.resolveMcpServers(),
+                await host.resolveMcpServers(
+                  undefined,
+                  host.cwdForSession(currentId),
+                ),
+                host.threadIdFor(currentId),
               );
             } else {
               await conn.loadSession(
                 currentId,
                 host.cwdForSession(currentId),
-                await host.resolveMcpServers(),
+                await host.resolveMcpServers(
+                  undefined,
+                  host.cwdForSession(currentId),
+                ),
+                host.threadIdFor(currentId),
               );
             }
             // Replay chunks may still be inside a batching window; flush

@@ -8,7 +8,7 @@ use super::*;
 pub(crate) enum ClientFrame {
     Text(Vec<u8>),
     Ping(Vec<u8>),
-    Pong,
+    Pong(Vec<u8>),
     Close(Vec<u8>),
 }
 
@@ -80,7 +80,7 @@ impl<R: Read> ClientFrames<R> {
                 return match opcode {
                     0x8 => Ok(ClientFrame::Close(payload)),
                     0x9 => Ok(ClientFrame::Ping(payload)),
-                    0xa => Ok(ClientFrame::Pong),
+                    0xa => Ok(ClientFrame::Pong(payload)),
                     _ => Err(invalid_data("client sent an unknown control frame")),
                 };
             }

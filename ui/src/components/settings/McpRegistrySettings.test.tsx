@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpRegistrySettings } from "./McpRegistrySettings";
 
@@ -26,6 +26,8 @@ const registry = {
 };
 let grants = { version: 1, grants: [] as Array<Record<string, unknown>> };
 let secretPresent = false;
+let cleanupFailures: Array<{ hostId: string; serverId: string; error: string }> =
+  [];
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: unknown) => {
@@ -89,6 +91,10 @@ vi.mock("../../backendAdmin", () => ({
     calls.push(["present", args]);
     return secretPresent;
   }),
+  mcpPendingCleanupRetry: vi.fn(async () => {
+    calls.push(["cleanup-retry", null]);
+    return { cleaned: [], failed: cleanupFailures };
+  }),
   mcpSecretSet: vi.fn(async (args: Record<string, unknown>) => {
     calls.push(["secret-set", args]);
     secretPresent = true;
@@ -97,7 +103,9 @@ vi.mock("../../backendAdmin", () => ({
     calls.push(["secret-clear", args]);
     secretPresent = false;
   }),
-  scanMcpImports: vi.fn(async () => [
+  scanMcpImports: vi.fn(async () => ({
+    warnings: ["C:\\repo\\.mcp.json 不是有效的 JSON"],
+    candidates: [
     {
       source: "claude",
       origin: "/home/.claude.json",
@@ -128,7 +136,8 @@ vi.mock("../../backendAdmin", () => ({
       hasSecretValues: false,
       trusted: false,
     },
-  ]),
+  ],
+  })),
   applyMcpImports: vi.fn(async (args: Record<string, unknown>) => {
     calls.push(["import", args]);
     return { imported: 1, backups: ["/data/mcp-import-backups/1/.claude.json"] };
@@ -152,6 +161,7 @@ describe("McpRegistrySettings (P2 T027)", () => {
     registry.entries[0].status = "needs-sign-in";
     grants = { version: 1, grants: [] };
     secretPresent = false;
+    cleanupFailures = [];
     window.localStorage.clear();
   });
   afterEach(cleanup);
@@ -180,6 +190,45 @@ describe("McpRegistrySettings (P2 T027)", () => {
     fireEvent.click(screen.getByLabelText("Claude"));
     fireEvent.click(screen.getByRole("button", { name: "确认撤销" }));
     await waitFor(() => expect(calls.some(([kind]) => kind === "clear")).toBe(true));
+  });
+
+  it("shows the built-in Siduo server as provisioned and non-editable", async () => {
+    registry.entries.push({
+      serverId: "siduo",
+      hostId: "local",
+      name: "siduo",
+      transport: "http",
+      command: "",
+      args: [],
+      cwd: "",
+      url: "http://127.0.0.1/mcp",
+      envNames: [],
+      headerNames: [],
+      workspaceOverrides: [],
+      status: "ok",
+      oauth: false,
+      source: "builtin",
+    });
+    try {
+      render(<McpRegistrySettings />);
+      const label = await screen.findByText(
+        "内置服务：由司舵注入（回环地址 + 短期令牌）",
+      );
+      const item = label.closest("li")!;
+      expect(within(item).queryByRole("button", { name: "编辑" })).toBeNull();
+      expect(within(item).queryByRole("button", { name: "删除" })).toBeNull();
+      expect(
+        within(item).queryByRole("button", { name: "检查状态" }),
+      ).toBeNull();
+      // Granting the built-in server stays available.
+      fireEvent.click(within(item).getAllByRole("checkbox")[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "确认授予" }));
+      await waitFor(() =>
+        expect(calls.some(([command]) => command === "grant")).toBe(true),
+      );
+    } finally {
+      registry.entries.pop();
+    }
   });
 
   it("shows the legacy-migration grant to goose as a normal revocable grant", async () => {
@@ -344,6 +393,9 @@ describe("McpRegistrySettings (P2 T027)", () => {
     expect(screen.getByText("工作区未受信任，不能导入")).toBeInTheDocument();
     expect(screen.getByLabelText("RepoServer")).toBeDisabled();
     expect(screen.getByText("包含私密值，仅导入名称，请导入后重新设置值")).toBeInTheDocument();
+    expect(
+      screen.getByText("C:\\repo\\.mcp.json 不是有效的 JSON"),
+    ).toBeInTheDocument();
     // Per-item confirmation: nothing is selected until the user checks it.
     expect(screen.getByLabelText("NativeFiles")).not.toBeChecked();
     expect(screen.getByRole("button", { name: "导入所选" })).toBeDisabled();
@@ -424,6 +476,93 @@ describe("McpRegistrySettings (P2 T027)", () => {
         args: ["-y", "srv"],
       } as unknown as (typeof registry.entries)[number];
     }
+  });
+
+  it("retries pending credential cleanups and shows remaining failures", async () => {
+    cleanupFailures = [
+      { hostId: "local", serverId: "files", error: "credential store locked" },
+    ];
+    render(<McpRegistrySettings />);
+    expect(await screen.findByText("存在 1 项待清理凭据")).toBeInTheDocument();
+    const before = calls.filter(([kind]) => kind === "cleanup-retry").length;
+    cleanupFailures = [];
+    fireEvent.click(screen.getByRole("button", { name: "重试清理" }));
+    await waitFor(() =>
+      expect(
+        calls.filter(([kind]) => kind === "cleanup-retry").length,
+      ).toBeGreaterThan(before),
+    );
+  });
+
+  it("requires an explicit credential delivery confirmation for remote hosts", async () => {
+    registry.entries.push({
+      serverId: "remote-files",
+      hostId: "remote-box",
+      name: "RemoteFiles",
+      transport: "http",
+      command: "",
+      args: [],
+      cwd: "",
+      url: "https://remote.example.test/mcp",
+      envNames: [],
+      headerNames: ["Authorization"],
+      workspaceOverrides: [],
+      status: "ok",
+      oauth: false,
+      source: "manual",
+    } as unknown as (typeof registry.entries)[number]);
+    try {
+      render(<McpRegistrySettings />);
+      await screen.findByText("Files");
+      fireEvent.change(screen.getByLabelText("Host"), {
+        target: { value: "remote-box" },
+      });
+      expect(await screen.findByText("RemoteFiles")).toBeInTheDocument();
+      fireEvent.click(screen.getAllByRole("checkbox")[0]);
+      const confirm = await screen.findByRole("button", { name: "确认授予" });
+      expect(confirm).toBeDisabled();
+      fireEvent.click(
+        screen.getByLabelText(
+          "该服务器属于远端 host：确认授权将把所选凭据字段发送到该 host。",
+        ),
+      );
+      expect(confirm).not.toBeDisabled();
+      fireEvent.click(confirm);
+      await waitFor(() =>
+        expect(calls.some(([kind]) => kind === "grant")).toBe(true),
+      );
+      const grant = calls.find(([kind]) => kind === "grant")?.[1] as {
+        credentialDelivery?: { hostId: string; scopes: string[] };
+      };
+      expect(grant.credentialDelivery).toEqual({
+        hostId: "remote-box",
+        scopes: ["header.Authorization"],
+      });
+    } finally {
+      registry.entries.pop();
+    }
+  });
+
+  it("grants a workspace-scoped backend from the workspace controls", async () => {
+    render(<McpRegistrySettings />);
+    await screen.findByText("Files");
+    fireEvent.change(screen.getByLabelText("工作区路径"), {
+      target: { value: "C:\\ws-a" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "授予工作区" }));
+    await waitFor(() =>
+      expect(calls.some(([kind]) => kind === "grant")).toBe(true),
+    );
+    const grant = calls.find(([kind]) => kind === "grant")?.[1] as Record<
+      string,
+      unknown
+    >;
+    expect(grant).toMatchObject({
+      hostId: "local",
+      backendId: "bundled",
+      workspaceId: "C:\\ws-a",
+      serverId: "files",
+    });
   });
 
   it("supports an explicit move import mode with backup warning", async () => {

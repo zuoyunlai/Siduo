@@ -50,7 +50,30 @@ export function McpSettings() {
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
 
+  if (sharedLibrary && desktopHost) {
+    return (
+      <div className="space-y-4 text-sm">
+        <McpRegistrySettings />
+        <p
+          role="note"
+          className="rounded-md border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+        >
+          {t(
+            "共享库已启用：旧版本地配置仅用于迁移与回滚；各后端收到的条目由上方共享库授权决定。",
+          )}
+        </p>
+      </div>
+    );
+  }
+
   function update(next: McpServerConfig[]) {
+    // With the shared registry enabled on desktop, secrets belong to the host
+    // vault; writing them to the legacy localStorage list would leak env/header
+    // values in plaintext (multi-backend NFR-001/SC-003).
+    if (sharedLibrary && desktopHost) {
+      setMessage(t("共享库已启用：请在上方共享库中管理 MCP 服务器"));
+      return;
+    }
     setServers(next);
     saveMcpServers(next);
   }
@@ -488,12 +511,16 @@ export function McpSettings() {
                 </p>
                 {Object.keys(server.headers).length ? (
                   <p className="truncate text-xs text-muted-foreground">
-                    headers: {Object.keys(server.headers).join(", ")}
+                    {t("请求头：{names}", {
+                      names: Object.keys(server.headers).join(", "),
+                    })}
                   </p>
                 ) : null}
                 {Object.keys(server.env).length ? (
                   <p className="truncate text-xs text-muted-foreground">
-                    env: {Object.keys(server.env).join(", ")}
+                    {t("环境变量：{names}", {
+                      names: Object.keys(server.env).join(", "),
+                    })}
                   </p>
                 ) : null}
               </div>

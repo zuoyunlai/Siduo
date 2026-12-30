@@ -12,12 +12,13 @@
 
 ## 方案要点
 
-- 纯函数层解析命令并按段匹配：干净命令从前缀匹配，复合命令在 token 序列中寻找连续子序列（FR-003）。
+- 纯函数层解析命令并按段匹配：干净命令从前缀匹配，复合命令按 shell 分隔符分段并在命令位置（段首、包装器后）寻找连续子序列（FR-003、FR-011）。
 - 首 token 取 basename 并在 Windows 下折叠大小写（FR-004）。
-- prompt 与 forbidden 规则在整条命令的任意 token 位置匹配；allow 规则在干净命令下只锚定首 token（FR-011）。复合命令的 allow 仍由“复杂命令不自动放行”守卫转为 prompt。
-- 结构化检查在 `evaluate` 内实现：`git` 后任意位置的 `-c` 配置覆盖、`find` 的 `-exec`/`-execdir`，返回带固定说明的 prompt（FR-012）。
+- prompt 与 forbidden 规则只在命令位置匹配（行首、shell 分隔符之后、`find -exec`/`xargs`/`env`/`sudo` 等包装器之后），`echo rm` 这类普通参数不误报；allow 规则在干净命令下只锚定首 token（FR-011）。复合命令的 allow 仍由“复杂命令不自动放行”守卫转为 prompt。
+- 选项 token 大小写敏感（`git -C` 不与 `-c` 混同）；shell 引号解析失败时返回 `Prompt`（`matched_pattern = ["unparsed-command"]`），不当作无规则命令放行（NFR-003）。
+- 结构化检查在 `evaluate` 内实现：按 shell 段遍历，`git` 任意位置的 `-c`/`--config-env` 配置覆盖、`find` 的 `-exec`/`-execdir`，以及 `git` 高危子命令的选项集合（reset --hard、clean -f*、push --force/+refspec、branch --delete/-d/-D、restore、checkout --/-f、stash drop/clear、config alias.*），返回带固定说明的 prompt（FR-012）。
 - 规则合并顺序为内置规则、用户规则（人类快照，含旧文件内嵌 `learned` 兼容读取）、项目规则（人类快照）、学习规则（`command_rules_learned.yaml`，每次求值读取）；求值取最严格决策（FR-002）。
-- 人类规则快照：`CommandPolicyManager` 首次求值加载并缓存用户规则与各工作区的项目规则（项目优先 `.siduo/command_rules.yaml`，缺失回退 `.rustcode/command_rules.yaml`），同一管理器实例/会话内不再重读（FR-013、FR-014、NFR-001）。
+- 人类规则快照：`CommandPolicyManager` 按会话 ID 保存快照，会话首次求值加载并缓存用户规则与各工作区的项目规则（项目优先 `.siduo/command_rules.yaml`，缺失回退 `.rustcode/command_rules.yaml`），同一会话内不再重读；新会话使用新快照，会话加载/重连（`prepare_session_for_activation`）调用 `forget_command_policy_session` 清除快照后重新加载（FR-013、FR-014、NFR-001）。
 - 审批检查器在工具级权限之前求值；forbidden 直接拒绝，prompt 在 Auto 模式转拒绝，否则要求审批；allow 仍受工具级拒绝约束（FR-005 至 FR-007）。
 - 学习路径只接受非解释器、非复合命令的前缀，且始终允许时若命中内置 prompt 则不写文件；学习结果写入独立文件 `<config>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），从不读写 `command_rules.yaml` 的人类规则（FR-008）。
 - 规则文件加载：文件缺失视为空；文件存在但读取失败、超过 64 KiB 或 YAML 解析失败时返回 `Forbidden` 的 `PolicyMatch`（`matched_pattern = ["policy-load-error"]`，说明含失败原因），由检查器转 Deny 阻断 shell（fail-closed，FR-009、FR-015）；单条规则解析失败仍跳过该条并记录警告。学习规则文件损坏同样 fail-closed。

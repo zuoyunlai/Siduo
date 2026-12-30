@@ -159,7 +159,12 @@ struct PendingFlow {
     client_id: String,
     client_secret: Option<String>,
     token_endpoint: String,
+    revocation_endpoint: Option<String>,
+    resource: String,
     listener: Option<TcpListener>,
+    /// Fingerprint of the registry entry target the token is authorized for.
+    target_hash: String,
+    in_exchange: bool,
     /// Audit batch 3: flows the user never finished used to keep their PKCE
     /// verifier and bound loopback listener alive until the process exited.
     started_at: std::time::Instant,
@@ -194,6 +199,9 @@ struct FlowSnapshot {
     client_id: String,
     client_secret: Option<String>,
     token_endpoint: String,
+    revocation_endpoint: Option<String>,
+    resource: String,
+    target_hash: String,
 }
 
 fn pending_flows() -> &'static Mutex<HashMap<String, PendingFlow>> {
@@ -292,7 +300,10 @@ fn valid_endpoint(endpoint: &str) -> bool {
     };
     match url.scheme() {
         "https" => true,
-        "http" => matches!(url.host_str(), Some("127.0.0.1" | "localhost" | "::1")),
+        "http" => matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+        ),
         _ => false,
     }
 }
@@ -303,6 +314,7 @@ fn build_authorize_url(
     redirect_uri: &str,
     state: &str,
     challenge: &str,
+    resource: &str,
 ) -> Result<String, String> {
     let mut url = Url::parse(&metadata.authorization_endpoint)
         .map_err(|_| "授权端点不是有效的 URL".to_string())?;
@@ -316,6 +328,9 @@ fn build_authorize_url(
         .append_pair("state", state)
         .append_pair("code_challenge", challenge)
         .append_pair("code_challenge_method", "S256");
+    if !resource.is_empty() {
+        url.query_pairs_mut().append_pair("resource", resource);
+    }
     Ok(url.into())
 }
 
@@ -348,27 +363,34 @@ async fn discover_metadata(client: &reqwest::Client, server_url: &str) -> Result
     if !valid_endpoint(server_url) {
         return Err("MCP 地址必须使用 HTTPS".to_string());
     }
-    let origin = format!(
-        "{}://{}{}",
-        server.scheme(),
-        server.host_str().unwrap_or_default(),
-        server
-            .port()
-            .map(|port| format!(":{port}"))
-            .unwrap_or_default()
-    );
-    let resource_meta_url = format!("{origin}/.well-known/oauth-protected-resource");
-    let issuer = match fetch_json(client, &resource_meta_url).await {
-        Ok(value) => value
-            .get("authorization_servers")
-            .and_then(|servers| servers.as_array())
-            .and_then(|servers| servers.first())
-            .and_then(|server| server.as_str())
-            .map(str::to_string)
-            .unwrap_or_else(|| origin.clone()),
-        Err(_) => origin.clone(),
-    };
-    let issuer = issuer.trim_end_matches('/').to_string();
+    let mut origin_url = server.clone();
+    origin_url.set_path("");
+    origin_url.set_query(None);
+    origin_url.set_fragment(None);
+    let origin = origin_url.as_str().trim_end_matches('/').to_string();
+    let server_path = server.path().trim_matches('/').to_string();
+    let mut resource_urls = Vec::new();
+    if !server_path.is_empty() {
+        resource_urls.push(format!(
+            "{origin}/.well-known/oauth-protected-resource/{server_path}"
+        ));
+    }
+    resource_urls.push(format!("{origin}/.well-known/oauth-protected-resource"));
+    let mut issuer = origin.clone();
+    for resource_meta_url in resource_urls {
+        if let Ok(value) = fetch_json(client, &resource_meta_url).await {
+            if let Some(advertised) = value
+                .get("authorization_servers")
+                .and_then(|servers| servers.as_array())
+                .and_then(|servers| servers.first())
+                .and_then(|server| server.as_str())
+                .filter(|server| !server.trim().is_empty())
+            {
+                issuer = advertised.trim_end_matches('/').to_string();
+            }
+            break;
+        }
+    }
     let candidates = [
         format!("{issuer}/.well-known/oauth-authorization-server"),
         format!("{issuer}/.well-known/openid-configuration"),
@@ -508,7 +530,7 @@ async fn post_token(
 
 /// Every credential kind written for an OAuth MCP server. Sign-out and entry
 /// deletion clear all of them, collecting failures per kind.
-const TOKEN_KINDS: [&str; 7] = [
+const TOKEN_KINDS: [&str; 9] = [
     "token",
     "refresh",
     "expires_at",
@@ -516,6 +538,8 @@ const TOKEN_KINDS: [&str; 7] = [
     "client_secret",
     "token_endpoint",
     "revocation_endpoint",
+    "resource",
+    "target_hash",
 ];
 
 /// Restores one credential field to its previous stored value (`None` clears
@@ -542,8 +566,21 @@ fn restore_oauth_value(
 /// already-written fields back to their previous values. Error messages name
 /// only the field/op, never a token value.
 fn store_tokens(host_id: &str, server_id: &str, tokens: &TokenSet) -> Result<(), String> {
+    store_tokens_with_target(host_id, server_id, tokens, None)
+}
+
+/// Writes a token set and, when `target_hash` is supplied, binds the stored
+/// tokens to the registry target that authorized them. A missing or mismatched
+/// binding fails closed at read time.
+fn store_tokens_with_target(
+    host_id: &str,
+    server_id: &str,
+    tokens: &TokenSet,
+    target_hash: Option<&str>,
+) -> Result<(), String> {
     let previous_token = crate::secrets::get_mcp_oauth(host_id, server_id, "token");
     let previous_refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh");
+    let previous_expiry = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at");
     let rotated_refresh = tokens
         .refresh_token
         .as_deref()
@@ -599,6 +636,32 @@ fn store_tokens(host_id: &str, server_id: &str, tokens: &TokenSet) -> Result<(),
         }
         return Err(message);
     }
+
+    // 4) Target binding last; on failure roll the token triple back so no
+    // token is left unbound to (or bound to the wrong) target.
+    if let Some(hash) = target_hash {
+        if let Err(error) = crate::secrets::set_mcp_oauth(host_id, server_id, "target_hash", hash) {
+            let mut message = format!("写入 OAuth 目标绑定失败：{error}");
+            if let Err(rollback) =
+                restore_oauth_value(host_id, server_id, "token", previous_token.as_deref())
+            {
+                message.push_str(&format!("；回滚访问令牌失败：{rollback}"));
+            }
+            if rotated_refresh.is_some() {
+                if let Err(rollback) =
+                    restore_oauth_value(host_id, server_id, "refresh", previous_refresh.as_deref())
+                {
+                    message.push_str(&format!("；回滚刷新令牌失败：{rollback}"));
+                }
+            }
+            if let Err(rollback) =
+                restore_oauth_value(host_id, server_id, "expires_at", previous_expiry.as_deref())
+            {
+                message.push_str(&format!("；回滚过期时间失败：{rollback}"));
+            }
+            return Err(message);
+        }
+    }
     Ok(())
 }
 
@@ -640,6 +703,16 @@ fn cached_metadata(
     ))
 }
 
+fn is_oauth_callback_target(target: &str) -> bool {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    if path != "/callback" {
+        return false;
+    }
+    query
+        .split('&')
+        .any(|pair| matches!(pair.split('=').next(), Some("code" | "error")))
+}
+
 fn accept_loopback(listener: TcpListener, expected_state: &str) -> Result<String, String> {
     let deadline = std::time::Instant::now() + Duration::from_secs(CALLBACK_TIMEOUT_SECS);
     loop {
@@ -658,6 +731,17 @@ fn accept_loopback(listener: TcpListener, expected_state: &str) -> Result<String
                 let target = crate::local_http::request_line(&head)
                     .map(|(_, target)| target.to_string())
                     .unwrap_or_default();
+                if !is_oauth_callback_target(&target) {
+                    // Browsers probe /favicon.ico and other unrelated URLs on
+                    // the loopback port; never let those abort a pending sign-in.
+                    let body = "Not Found";
+                    let response = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                    continue;
+                }
                 let query = target.split_once('?').map(|(_, query)| query).unwrap_or("");
                 let body =
                     "<!doctype html><meta charset=\"utf-8\"><p>授权完成，可以关闭此窗口。</p>";
@@ -676,14 +760,26 @@ fn accept_loopback(listener: TcpListener, expected_state: &str) -> Result<String
     }
 }
 
-/// Opens a URL in the default browser. Only HTTPS authorization URLs are
-/// accepted so a malformed endpoint can never launch an arbitrary scheme.
+fn browser_url_allowed(url: &Url) -> bool {
+    match url.scheme() {
+        "https" => true,
+        "http" => matches!(
+            url.host_str(),
+            Some("127.0.0.1" | "localhost" | "::1" | "[::1]")
+        ),
+        _ => false,
+    }
+}
+
+/// Opens a URL in the default browser. Only HTTPS or loopback HTTP
+/// authorization URLs are accepted so a malformed endpoint can never launch an
+/// arbitrary scheme.
 #[cfg(windows)]
 pub fn open_browser(url: &str) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     let parsed = Url::parse(url).map_err(|_| "授权地址无效".to_string())?;
-    if parsed.scheme() != "https" {
-        return Err("只允许打开 HTTPS 授权地址".to_string());
+    if !browser_url_allowed(&parsed) {
+        return Err("只允许打开 HTTPS 或本机回环 HTTP 授权地址".to_string());
     }
     let verb: Vec<u16> = "open\0".encode_utf16().collect();
     let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
@@ -710,8 +806,8 @@ pub fn open_browser(url: &str) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn open_browser(url: &str) -> Result<(), String> {
     let parsed = Url::parse(url).map_err(|_| "授权地址无效".to_string())?;
-    if parsed.scheme() != "https" {
-        return Err("只允许打开 HTTPS 授权地址".to_string());
+    if !browser_url_allowed(&parsed) {
+        return Err("只允许打开 HTTPS 或本机回环 HTTP 授权地址".to_string());
     }
     let program = if cfg!(target_os = "macos") {
         "open"
@@ -726,7 +822,12 @@ pub fn open_browser(url: &str) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthStart, String> {
+pub async fn mcp_oauth_begin(
+    host_id: String,
+    server_id: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<AuthStart, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let registry = crate::mcp_registry::load_registry(&crate::data_root()?)?;
     let entry = registry
@@ -737,6 +838,17 @@ pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthS
     if entry.transport != "http" || entry.url.is_empty() {
         return Err("只有 HTTP MCP 服务器支持 OAuth".to_string());
     }
+    let target_hash = crate::mcp_registry::target_fingerprint(entry);
+    let resource = entry.url.clone();
+    let manual_client_id = client_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if let Some(id) = manual_client_id.as_deref() {
+        if id.len() > 512 || id.chars().any(char::is_control) {
+            return Err("OAuth 客户端 ID 不合法".to_string());
+        }
+    }
+    let manual_client_secret = client_secret.filter(|value| !value.is_empty());
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -748,42 +860,53 @@ pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthS
         .map_err(|error| error.to_string())?
         .port();
     let redirect_uri = format!("http://127.0.0.1:{port}/callback");
-    let (client_id, client_secret) = register_client(&client, &metadata, &redirect_uri).await?;
+    let (client_id, client_secret) = match manual_client_id {
+        Some(id) => (id, manual_client_secret),
+        None => register_client(&client, &metadata, &redirect_uri).await?,
+    };
     let (verifier, challenge) = pkce_pair();
     let state = random_state();
-    let auth_url = build_authorize_url(&metadata, &client_id, &redirect_uri, &state, &challenge)?;
-    crate::secrets::set_mcp_oauth(&host_id, &server_id, "client_id", &client_id)?;
-    if let Some(secret) = client_secret.as_deref() {
-        crate::secrets::set_mcp_oauth(&host_id, &server_id, "client_secret", secret)?;
-    }
-    crate::secrets::set_mcp_oauth(
-        &host_id,
-        &server_id,
-        "token_endpoint",
-        &metadata.token_endpoint,
+    let auth_url = build_authorize_url(
+        &metadata,
+        &client_id,
+        &redirect_uri,
+        &state,
+        &challenge,
+        &resource,
     )?;
-    if let Some(revocation) = metadata.revocation_endpoint.as_deref() {
-        crate::secrets::set_mcp_oauth(&host_id, &server_id, "revocation_endpoint", revocation)?;
+    {
+        let mut map = pending_flows()
+            .lock()
+            .map_err(|_| "OAuth 状态锁不可用".to_string())?;
+        sweep_expired_flows(&mut map);
+        // One active flow per server: starting a new sign-in supersedes any
+        // unfinished flow (and drops its loopback listener).
+        map.retain(|_, flow| !(flow.host_id == host_id && flow.server_id == server_id));
+        map.insert(
+            state.clone(),
+            PendingFlow {
+                host_id,
+                server_id,
+                verifier,
+                redirect_uri: redirect_uri.clone(),
+                client_id,
+                client_secret,
+                token_endpoint: metadata.token_endpoint,
+                revocation_endpoint: metadata.revocation_endpoint,
+                resource,
+                listener: Some(listener),
+                target_hash,
+                in_exchange: false,
+                started_at: std::time::Instant::now(),
+            },
+        );
     }
-    let mut map = pending_flows()
-        .lock()
-        .map_err(|_| "OAuth 状态锁不可用".to_string())?;
-    sweep_expired_flows(&mut map);
-    map.insert(
-        state.clone(),
-        PendingFlow {
-            host_id,
-            server_id,
-            verifier,
-            redirect_uri: redirect_uri.clone(),
-            client_id,
-            client_secret,
-            token_endpoint: metadata.token_endpoint,
-            listener: Some(listener),
-            started_at: std::time::Instant::now(),
-        },
-    );
-    open_browser(&auth_url)?;
+    if let Err(error) = open_browser(&auth_url) {
+        if let Ok(mut map) = pending_flows().lock() {
+            map.remove(&state);
+        }
+        return Err(error);
+    }
     Ok(AuthStart {
         auth_url,
         redirect_uri,
@@ -791,14 +914,80 @@ pub async fn mcp_oauth_begin(host_id: String, server_id: String) -> Result<AuthS
     })
 }
 
+fn release_flow_claim(state: &str) {
+    if let Ok(mut guard) = pending_flows().lock() {
+        if let Some(pending) = guard.get_mut(state) {
+            pending.in_exchange = false;
+        }
+    }
+}
+
+fn store_client_metadata(
+    flow: &FlowSnapshot,
+) -> Result<Vec<(&'static str, Option<String>)>, String> {
+    let kinds = [
+        "client_id",
+        "client_secret",
+        "token_endpoint",
+        "revocation_endpoint",
+        "resource",
+    ];
+    let previous: Vec<(&'static str, Option<String>)> = kinds
+        .iter()
+        .map(|kind| {
+            (
+                *kind,
+                crate::secrets::get_mcp_oauth(&flow.host_id, &flow.server_id, kind),
+            )
+        })
+        .collect();
+    let writes: [(&str, Option<&str>); 5] = [
+        ("client_id", Some(flow.client_id.as_str())),
+        ("client_secret", flow.client_secret.as_deref()),
+        ("token_endpoint", Some(flow.token_endpoint.as_str())),
+        ("revocation_endpoint", flow.revocation_endpoint.as_deref()),
+        ("resource", Some(flow.resource.as_str())),
+    ];
+    for (kind, value) in writes {
+        let result = match value {
+            Some(value) => {
+                crate::secrets::set_mcp_oauth(&flow.host_id, &flow.server_id, kind, value)
+            }
+            None => crate::secrets::clear_mcp_oauth(&flow.host_id, &flow.server_id, kind),
+        };
+        if let Err(error) = result {
+            for (previous_kind, previous_value) in &previous {
+                let _ = restore_oauth_value(
+                    &flow.host_id,
+                    &flow.server_id,
+                    previous_kind,
+                    previous_value.as_deref(),
+                );
+            }
+            return Err(format!("写入 OAuth 客户端元数据失败（{kind}）：{error}"));
+        }
+    }
+    Ok(previous)
+}
+
+fn restore_client_metadata(host_id: &str, server_id: &str, previous: &[(&str, Option<String>)]) {
+    for (kind, value) in previous {
+        let _ = restore_oauth_value(host_id, server_id, kind, value.as_deref());
+    }
+}
+
 async fn finish_flow(state: &str, callback: &str) -> Result<OAuthStatus, String> {
     let flow = {
-        let guard = pending_flows()
+        let mut guard = pending_flows()
             .lock()
             .map_err(|_| "OAuth 状态锁不可用".to_string())?;
         let pending = guard
-            .get(state)
+            .get_mut(state)
             .ok_or_else(|| "授权流程已过期或不存在".to_string())?;
+        if pending.in_exchange {
+            return Err("授权回调正在处理中".to_string());
+        }
+        pending.in_exchange = true;
         FlowSnapshot {
             host_id: pending.host_id.clone(),
             server_id: pending.server_id.clone(),
@@ -807,28 +996,67 @@ async fn finish_flow(state: &str, callback: &str) -> Result<OAuthStatus, String>
             client_id: pending.client_id.clone(),
             client_secret: pending.client_secret.clone(),
             token_endpoint: pending.token_endpoint.clone(),
+            revocation_endpoint: pending.revocation_endpoint.clone(),
+            resource: pending.resource.clone(),
+            target_hash: pending.target_hash.clone(),
         }
     };
-    let code = parse_callback(callback, state)?;
-    let client = reqwest::Client::builder()
+    let code = match parse_callback(callback, state) {
+        Ok(code) => code,
+        Err(error) => {
+            release_flow_claim(state);
+            return Err(error);
+        }
+    };
+    let client = match reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| error.to_string())?;
+    {
+        Ok(client) => client,
+        Err(error) => {
+            release_flow_claim(state);
+            return Err(error.to_string());
+        }
+    };
     let form = [
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
         ("redirect_uri", flow.redirect_uri.as_str()),
         ("client_id", flow.client_id.as_str()),
         ("code_verifier", flow.verifier.as_str()),
+        ("resource", flow.resource.as_str()),
     ];
-    let tokens = post_token(
+    let tokens = match post_token(
         &client,
         &flow.token_endpoint,
         &form,
         flow.client_secret.as_deref(),
     )
-    .await?;
-    store_tokens(&flow.host_id, &flow.server_id, &tokens)?;
+    .await
+    {
+        Ok(tokens) => tokens,
+        Err(error) => {
+            release_flow_claim(state);
+            return Err(error);
+        }
+    };
+    let previous_meta = match store_client_metadata(&flow) {
+        Ok(previous) => previous,
+        Err(error) => {
+            release_flow_claim(state);
+            return Err(error);
+        }
+    };
+    if let Err(error) = store_tokens_with_target(
+        &flow.host_id,
+        &flow.server_id,
+        &tokens,
+        Some(&flow.target_hash),
+    ) {
+        restore_client_metadata(&flow.host_id, &flow.server_id, &previous_meta);
+        release_flow_claim(state);
+        return Err(error);
+    }
     pending_flows()
         .lock()
         .map_err(|_| "OAuth 状态锁不可用".to_string())?
@@ -887,6 +1115,7 @@ struct RefreshRequest {
     client_id: String,
     client_secret: Option<String>,
     refresh_token: String,
+    resource: Option<String>,
 }
 
 /// The network half of a refresh; injectable so tests can count requests and
@@ -1069,6 +1298,7 @@ fn perform_refresh(
         client_id,
         client_secret,
         refresh_token: previous_refresh.clone(),
+        resource: crate::secrets::get_mcp_oauth(host_id, server_id, "resource"),
     };
     let tokens = fetch(&request)?;
     // Compare-and-swap on the stored refresh token. If another refresh (or a
@@ -1090,11 +1320,19 @@ fn fetch_refresh_network(request: &RefreshRequest) -> Result<TokenSet, String> {
         .timeout(Duration::from_secs(15))
         .build()
         .map_err(|error| error.to_string())?;
-    let mut builder = client.post(&request.token_endpoint).form(&[
+    let mut form = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", request.refresh_token.as_str()),
         ("client_id", request.client_id.as_str()),
-    ]);
+    ];
+    if let Some(resource) = request
+        .resource
+        .as_deref()
+        .filter(|value| !value.is_empty())
+    {
+        form.push(("resource", resource));
+    }
+    let mut builder = client.post(&request.token_endpoint).form(&form);
     if let Some(secret) = request.client_secret.as_deref() {
         builder = builder.basic_auth(&request.client_id, Some(secret));
     }
@@ -1141,16 +1379,65 @@ fn token_for_bridge_with(
     }
 }
 
-/// Token provider for the ACP bridge: usable tokens are returned as-is;
-/// expired tokens are refreshed first, and an unrecoverable failure resolves to
-/// `None` so the session request is rejected instead of carrying a stale token.
-pub fn token_for_bridge(host_id: &str, server_id: &str) -> Option<String> {
-    token_for_bridge_with(host_id, server_id, Arc::new(fetch_refresh_network))
+fn stored_target_hash(host_id: &str, server_id: &str) -> Option<String> {
+    crate::secrets::get_mcp_oauth(host_id, server_id, "target_hash")
+}
+
+/// Target-bound variant of [`token_for_bridge`]: returns a token only when the
+/// stored OAuth token was authorized for the same registry entry fingerprint.
+pub fn token_for_bridge_for_target(
+    host_id: &str,
+    server_id: &str,
+    target_hash: &str,
+) -> Option<String> {
+    if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
+        return None;
+    }
+    let token = token_for_bridge_with(host_id, server_id, Arc::new(fetch_refresh_network))?;
+    if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
+        return None;
+    }
+    Some(token)
+}
+
+/// Target-bound refresh used by the loopback proxy after an upstream 401.
+pub fn refresh_for_target(
+    host_id: &str,
+    server_id: &str,
+    target_hash: &str,
+) -> Result<TokenSet, String> {
+    if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
+        return Err("OAuth 授权目标已变化，需要重新授权".to_string());
+    }
+    let tokens = refresh_blocking(host_id, server_id)?;
+    if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
+        return Err("OAuth 授权目标已变化，需要重新授权".to_string());
+    }
+    Ok(tokens)
+}
+
+fn require_valid_oauth_target(host_id: &str, server_id: &str) -> Result<(), String> {
+    if !crate::secrets::valid_mcp_id(host_id) || !crate::secrets::valid_mcp_id(server_id) {
+        return Err("MCP OAuth 目标标识不合法".to_string());
+    }
+    Ok(())
+}
+
+fn require_registry_oauth_entry(host_id: &str, server_id: &str) -> Result<(), String> {
+    require_valid_oauth_target(host_id, server_id)?;
+    let registry = crate::mcp_registry::load_registry(&crate::data_root()?)?;
+    registry
+        .entries
+        .iter()
+        .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+        .map(|_| ())
+        .ok_or_else(|| "MCP 服务器不存在".to_string())
 }
 
 #[tauri::command]
 pub fn mcp_oauth_status(host_id: String, server_id: String) -> Result<OAuthStatus, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_registry_oauth_entry(&host_id, &server_id)?;
     status_for(&host_id, &server_id)
 }
 
@@ -1181,6 +1468,7 @@ pub async fn refresh_for(host_id: &str, server_id: &str) -> Result<TokenSet, Str
 #[tauri::command]
 pub async fn mcp_oauth_refresh(host_id: String, server_id: String) -> Result<OAuthStatus, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_registry_oauth_entry(&host_id, &server_id)?;
     refresh_for(&host_id, &server_id).await?;
     status_for(&host_id, &server_id)
 }
@@ -1188,6 +1476,7 @@ pub async fn mcp_oauth_refresh(host_id: String, server_id: String) -> Result<OAu
 #[tauri::command]
 pub async fn mcp_oauth_sign_out(host_id: String, server_id: String) -> Result<(), String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_valid_oauth_target(&host_id, &server_id)?;
     if let (Some(token), Some((_, _, _, Some(revocation)))) = (
         crate::secrets::get_mcp_oauth(&host_id, &server_id, "token"),
         cached_metadata(&host_id, &server_id),
@@ -1284,19 +1573,29 @@ mod tests {
             "http://127.0.0.1:5555/callback",
             "state-1",
             "challenge-1",
+            "https://mcp.example.test/mcp",
         )
         .unwrap();
         assert!(url.contains("code_challenge_method=S256"));
         assert!(url.contains("state=state-1"));
         assert!(url.contains("code_challenge=challenge-1"));
+        assert!(
+            url.contains("resource=https%3A%2F%2Fmcp.example.test%2Fmcp"),
+            "{url}"
+        );
         let insecure = Metadata {
             authorization_endpoint: "http://auth.example.test/authorize".to_string(),
             ..metadata
         };
-        assert!(
-            build_authorize_url(&insecure, "c", "http://127.0.0.1:5555/callback", "s", "ch")
-                .is_err()
-        );
+        assert!(build_authorize_url(
+            &insecure,
+            "c",
+            "http://127.0.0.1:5555/callback",
+            "s",
+            "ch",
+            "https://mcp.example.test/mcp",
+        )
+        .is_err());
         assert!(valid_endpoint("http://127.0.0.1:8080/token"));
         assert!(!valid_endpoint("javascript:alert(1)"));
     }
@@ -2005,6 +2304,167 @@ mod tests {
         assert_eq!(
             stored_oauth(&host, &server, "refresh").as_deref(),
             Some("newer-refresh")
+        );
+    }
+
+    #[test]
+    fn bridge_token_for_target_requires_matching_oauth_target_hash() {
+        let (host, server) = unique_oauth_target("target-bind");
+        let future = now_secs() + 3600;
+        seed_oauth(&host, &server, "access-live", "refresh-live", future);
+        crate::secrets::set_mcp_oauth(&host, &server, "target_hash", "hash-a").unwrap();
+        assert_eq!(
+            token_for_bridge_for_target(&host, &server, "hash-a").as_deref(),
+            Some("access-live")
+        );
+        assert_eq!(token_for_bridge_for_target(&host, &server, "hash-b"), None);
+        let err = refresh_for_target(&host, &server, "hash-b").unwrap_err();
+        assert!(err.contains("目标已变化"), "{err}");
+        // Missing binding fails closed as well.
+        crate::secrets::clear_mcp_oauth(&host, &server, "target_hash").unwrap();
+        assert_eq!(token_for_bridge_for_target(&host, &server, "hash-a"), None);
+    }
+
+    #[test]
+    fn store_tokens_with_target_binds_target_and_rolls_back_on_failure() {
+        let (host, server) = unique_oauth_target("target-store");
+        let future = now_secs() + 3600;
+        seed_oauth(&host, &server, "old-access", "old-refresh", future);
+        let target_account = crate::secrets::mcp_oauth_account(&host, &server, "target_hash");
+        crate::secrets::test_store::fail_set(&target_account);
+        let next = TokenSet {
+            access_token: "new-access".to_string(),
+            refresh_token: Some("new-refresh".to_string()),
+            expires_at: Some(future + 100),
+        };
+        let err = store_tokens_with_target(&host, &server, &next, Some("hash-new")).unwrap_err();
+        assert!(err.contains("目标绑定"), "{err}");
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("old-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "refresh").as_deref(),
+            Some("old-refresh")
+        );
+        let previous_expiry = format!("{future}");
+        assert_eq!(
+            stored_oauth(&host, &server, "expires_at").as_deref(),
+            Some(previous_expiry.as_str())
+        );
+        assert_eq!(stored_oauth(&host, &server, "target_hash"), None);
+
+        crate::secrets::test_store::unfail(&target_account);
+        store_tokens_with_target(&host, &server, &next, Some("hash-new")).unwrap();
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("new-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "target_hash").as_deref(),
+            Some("hash-new")
+        );
+    }
+
+    #[test]
+    fn browser_and_callback_rules_allow_safe_targets_only() {
+        for allowed in [
+            "https://auth.example.test/authorize",
+            "http://127.0.0.1:4000/authorize",
+            "http://localhost:4000/authorize",
+            "http://[::1]:4000/authorize",
+        ] {
+            assert!(
+                browser_url_allowed(&Url::parse(allowed).unwrap()),
+                "{allowed}"
+            );
+        }
+        for rejected in [
+            "http://example.com/authorize",
+            "javascript:alert(1)",
+            "file:///C:/auth",
+        ] {
+            assert!(
+                !browser_url_allowed(&Url::parse(rejected).unwrap()),
+                "{rejected}"
+            );
+        }
+        assert!(is_oauth_callback_target("/callback?code=abc&state=s"));
+        assert!(is_oauth_callback_target("/callback?error=denied"));
+        assert!(!is_oauth_callback_target("/favicon.ico"));
+        assert!(!is_oauth_callback_target("/callback?state=s"));
+        assert!(!is_oauth_callback_target("/other?code=abc"));
+    }
+
+    #[test]
+    fn accept_loopback_ignores_unrelated_probe_connections() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let worker = std::thread::spawn(move || accept_loopback(listener, "state-1").unwrap());
+        let send = |request: &str| {
+            let mut stream = std::net::TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut response = String::new();
+            let _ = stream.read_to_string(&mut response);
+            response
+        };
+        let probe = send("GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(probe.starts_with("HTTP/1.1 404"), "{probe}");
+        let callback =
+            send("GET /callback?code=abc&state=state-1 HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(callback.starts_with("HTTP/1.1 200"), "{callback}");
+        assert_eq!(worker.join().unwrap(), "abc");
+    }
+
+    #[test]
+    fn discovery_uses_path_aware_protected_resource_metadata() {
+        use std::sync::Arc;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_clone = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let head = crate::local_http::read_head(&mut stream).unwrap_or_default();
+                let target = crate::local_http::request_line(&head)
+                    .map(|(_, target)| target.to_string())
+                    .unwrap_or_default();
+                seen_clone.lock().unwrap().push(target.to_string());
+                let body = if target.starts_with("/.well-known/oauth-protected-resource/mcp") {
+                    format!("{{\"authorization_servers\":[\"http://127.0.0.1:{port}\"]}}")
+                } else {
+                    "{\"authorization_endpoint\":\"https://auth.example.test/authorize\",\"token_endpoint\":\"https://auth.example.test/token\"}".to_string()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        let metadata = tauri::async_runtime::block_on(async {
+            discover_metadata(&client, &format!("http://127.0.0.1:{port}/mcp")).await
+        })
+        .unwrap();
+        assert_eq!(
+            metadata.authorization_endpoint,
+            "https://auth.example.test/authorize"
+        );
+        let seen = seen.lock().unwrap().clone();
+        assert!(
+            seen.iter()
+                .any(|target| target == "/.well-known/oauth-protected-resource/mcp"),
+            "{seen:?}"
         );
     }
 }

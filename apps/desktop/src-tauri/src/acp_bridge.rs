@@ -93,6 +93,9 @@ enum Upstream {
         token: Option<String>,
         credentials: Option<Arc<BridgeCredentialContext>>,
         audit: BridgeAudit,
+        /// Called when a tunnel to the remote fails (bad handshake, upstream
+        /// closed). The runtime monitor turns it into `error` + diagnostics.
+        report: Option<Arc<dyn Fn(String) + Send + Sync>>,
     },
 }
 
@@ -107,7 +110,12 @@ pub(crate) struct ChildStdioPipes {
 /// ticket instead of the sidecar secret, and the bridge only forwards `/acp`.
 pub struct AcpBridge {
     pub port: u16,
+    /// Initial per-run ticket (kept public for tests and diagnostics).
     pub ticket: String,
+    /// Current handshake ticket. Equals `ticket` unless the runtime enabled
+    /// one-time tickets, in which case each successful handshake rotates it.
+    handshake_ticket: Arc<Mutex<String>>,
+    one_time_ticket: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     _handle: JoinHandle<()>,
 }
@@ -131,6 +139,21 @@ impl Drop for AcpBridge {
 }
 
 impl AcpBridge {
+    /// Current handshake ticket (rotates after each use when one-time mode is on).
+    pub fn current_ticket(&self) -> String {
+        self.handshake_ticket
+            .lock()
+            .map(|ticket| ticket.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone())
+    }
+
+    /// Consume-on-use tickets for production runtimes: after a successful
+    /// handshake the ticket rotates, so a leaked ticket cannot open a second
+    /// connection; `bootstrap` hands the UI the rotated value for reconnects.
+    pub fn enable_one_time_ticket(&self) {
+        self.one_time_ticket.store(true, Ordering::SeqCst);
+    }
+
     pub fn start(port: Arc<AtomicU16>, secret: String) -> io::Result<Self> {
         Self::start_with(
             Upstream::Sidecar {
@@ -206,7 +229,7 @@ impl AcpBridge {
     /// resolved token (EB T019 supplies the value; until then it is `None`).
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn start_remote_ws(url: &str, token: Option<String>) -> io::Result<Self> {
-        Self::start_remote_ws_inner(url, token, None)
+        Self::start_remote_ws_inner(url, token, None, None)
     }
 
     /// Remote WebSocket bridge with the MCP credential hook enabled (P2 T029).
@@ -215,13 +238,23 @@ impl AcpBridge {
         token: Option<String>,
         credentials: BridgeCredentialContext,
     ) -> io::Result<Self> {
-        Self::start_remote_ws_inner(url, token, Some(Arc::new(credentials)))
+        Self::start_remote_ws_inner(url, token, Some(Arc::new(credentials)), None)
+    }
+
+    pub(crate) fn start_remote_ws_with_credentials_and_report(
+        url: &str,
+        token: Option<String>,
+        credentials: BridgeCredentialContext,
+        report: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> io::Result<Self> {
+        Self::start_remote_ws_inner(url, token, Some(Arc::new(credentials)), Some(report))
     }
 
     fn start_remote_ws_inner(
         url: &str,
         token: Option<String>,
         credentials: Option<Arc<BridgeCredentialContext>>,
+        report: Option<Arc<dyn Fn(String) + Send + Sync>>,
     ) -> io::Result<Self> {
         let target = validate_remote_ws(url)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
@@ -246,6 +279,7 @@ impl AcpBridge {
                 token,
                 credentials,
                 audit,
+                report,
             },
             HEARTBEAT_INTERVAL,
             HEARTBEAT_TIMEOUT,
@@ -258,12 +292,15 @@ impl AcpBridge {
         heartbeat_timeout: Duration,
     ) -> io::Result<Self> {
         let ticket = crate::goose::generate_token();
+        let handshake_ticket = Arc::new(Mutex::new(ticket.clone()));
+        let one_time_ticket = Arc::new(AtomicBool::new(false));
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(false)?;
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let accept_stop = Arc::clone(&stop);
-        let accept_ticket = ticket.clone();
+        let accept_ticket = Arc::clone(&handshake_ticket);
+        let accept_one_time = Arc::clone(&one_time_ticket);
         let active = Arc::new(AtomicUsize::new(0));
         let handle = thread::spawn(move || {
             while !accept_stop.load(Ordering::SeqCst) {
@@ -288,7 +325,8 @@ impl AcpBridge {
                             continue;
                         }
                         let slot = ActiveSlot(Arc::clone(&active));
-                        let ticket = accept_ticket.clone();
+                        let ticket = Arc::clone(&accept_ticket);
+                        let one_time = Arc::clone(&accept_one_time);
                         let upstream = upstream.clone();
                         // The connection thread gets its own handle on the *same*
                         // stop the accept loop reads, so `Drop` reaches a tunnel that
@@ -300,6 +338,7 @@ impl AcpBridge {
                                 stream,
                                 &upstream,
                                 &ticket,
+                                &one_time,
                                 heartbeat_interval,
                                 heartbeat_timeout,
                                 conn_stop,
@@ -331,6 +370,8 @@ impl AcpBridge {
         Ok(Self {
             port,
             ticket,
+            handshake_ticket,
+            one_time_ticket,
             stop,
             _handle: handle,
         })
@@ -390,7 +431,8 @@ fn origin_headers_allowed(head: &str) -> bool {
 fn handle_client(
     mut client: TcpStream,
     upstream: &Upstream,
-    ticket: &str,
+    ticket: &Arc<Mutex<String>>,
+    one_time: &Arc<AtomicBool>,
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
     bridge_stop: Arc<AtomicBool>,
@@ -422,14 +464,27 @@ fn handle_client(
     let presented =
         crate::query::decode_query_value(query_param(target, "token").unwrap_or_default());
     let protocol_ticket = ticket_from_protocol(&head);
+    let expected = ticket.lock().map(|guard| guard.clone()).unwrap_or_default();
     let (authorized, strip_protocol) = match protocol_ticket {
-        Some((ticket_value, protocol)) if constant_time_eq(ticket_value, ticket) => {
+        Some((ticket_value, protocol)) if constant_time_eq(ticket_value, &expected) => {
             (true, Some(protocol))
         }
-        _ => (constant_time_eq(&presented, ticket), None),
+        _ => (constant_time_eq(&presented, &expected), None),
     };
     if !authorized {
         return respond_empty(&mut client, 403, "Forbidden");
+    }
+    if one_time.load(Ordering::SeqCst) {
+        // Consume the ticket atomically so two simultaneous handshakes cannot
+        // both pass with the same value.
+        let next = crate::goose::generate_token();
+        if let Ok(mut guard) = ticket.lock() {
+            if constant_time_eq(&guard, &expected) {
+                *guard = next;
+            } else {
+                return respond_empty(&mut client, 403, "Forbidden");
+            }
+        }
     }
 
     match upstream {
@@ -472,17 +527,27 @@ fn handle_client(
             token,
             credentials,
             audit,
-        } => relay_remote_ws(
-            client,
-            target,
-            token.as_deref(),
-            credentials.as_deref(),
-            audit,
-            &head,
-            heartbeat_interval,
-            heartbeat_timeout,
-            bridge_stop,
-        ),
+            report,
+        } => {
+            let result = relay_remote_ws(
+                client,
+                target,
+                token.as_deref(),
+                credentials.as_deref(),
+                audit,
+                &head,
+                strip_protocol,
+                heartbeat_interval,
+                heartbeat_timeout,
+                bridge_stop,
+            );
+            if let Err(error) = &result {
+                if let Some(report) = report {
+                    report(error.to_string());
+                }
+            }
+            result
+        }
     }
 }
 
@@ -555,7 +620,7 @@ fn pump_ws_client_frames<R: Read>(
                 forward(0x1, &forwarded)?;
             }
             ClientFrame::Ping(payload) => forward(0x9, &payload)?,
-            ClientFrame::Pong => forward(0xa, &[])?,
+            ClientFrame::Pong(payload) => forward(0xa, &payload)?,
             ClientFrame::Close(payload) => {
                 // A permission request is a server→client request still waiting
                 // for the browser's answer. Forwarding the Close frame would
@@ -1956,6 +2021,10 @@ mod tests {
             "wss://example.com/acp?access_token=abc",
             "wss://example.com/acp?secret=abc",
             "wss://example.com/acp?TOKEN=abc",
+            "wss://example.com/acp?api_key=abc",
+            "wss://example.com/acp?accessToken=abc",
+            "wss://example.com/acp?ticket=abc",
+            "wss://example.com/acp?auth=abc",
         ] {
             let error = rejection(url);
             assert!(error.contains("query parameter"), "{error}");
@@ -2045,6 +2114,57 @@ mod tests {
             "{}",
             redacted(&built)
         );
+    }
+
+    #[test]
+    fn redactor_rejects_reserved_bits_and_oversized_control_frames() {
+        let mut redactor = ServerFrameRedactor::new();
+        let mut reserved = server_frame(b"{}");
+        reserved[0] |= 0x40;
+        let error = redactor.feed(&reserved).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+
+        let mut redactor = ServerFrameRedactor::new();
+        let mut oversized_ping = vec![0x89, 126, 0, 126];
+        oversized_ping.extend(std::iter::repeat_n(0u8, 126));
+        let error = redactor.feed(&oversized_ping).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn rewrites_the_remote_101_subprotocol_back_to_the_ticket_item() {
+        let remote_101 = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: abc\r\n\r\n";
+        let rewritten = with_subprotocol(remote_101, "siduo-ticket.t1");
+        assert!(rewritten.starts_with("HTTP/1.1 101"), "{rewritten}");
+        assert!(
+            rewritten
+                .to_ascii_lowercase()
+                .contains("\r\nsec-websocket-protocol: siduo-ticket.t1\r\n"),
+            "{rewritten}"
+        );
+        assert!(rewritten.ends_with("\r\n\r\n"), "{rewritten}");
+        let remote_other = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nSec-WebSocket-Protocol: acp.v1\r\n\r\n";
+        let rewritten = with_subprotocol(remote_other, "siduo-ticket.t1");
+        let count = rewritten
+            .to_ascii_lowercase()
+            .matches("sec-websocket-protocol:")
+            .count();
+        assert!(count == 1, "{rewritten}");
+        assert!(!rewritten.contains("acp.v1"), "{rewritten}");
+    }
+
+    #[test]
+    fn strips_browser_only_headers_before_forwarding_to_the_remote() {
+        let target = accepted("wss://example.com/acp");
+        let head = remote_client_head(
+            "Sec-WebSocket-Extensions: permessage-deflate\r\nOrigin: http://tauri.localhost\r\nCookie: sid=a\r\n",
+        );
+        let built = build_remote_head(&head, &target, Some("token"));
+        let lower = built.to_ascii_lowercase();
+        assert!(!lower.contains("sec-websocket-extensions"), "{lower}");
+        assert!(!lower.contains("\r\norigin:"), "{lower}");
+        assert!(!lower.contains("\r\ncookie:"), "{lower}");
+        assert!(lower.contains("authorization: bearer token"), "{lower}");
     }
 
     #[test]
@@ -2275,6 +2395,81 @@ mod tests {
             Err(error) => assert_eq!(error.kind(), io::ErrorKind::WouldBlock, "{error}"),
             Ok(_) => panic!("the bridge dialled the remote for a rejected head"),
         }
+    }
+
+    #[test]
+    fn one_time_ticket_rotates_after_use() {
+        let bridge = AcpBridge::start(Arc::new(AtomicU16::new(0)), "secret".to_string()).unwrap();
+        bridge.enable_one_time_ticket();
+        let first = bridge.current_ticket();
+
+        let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        client
+            .write_all(handshake(bridge.port, &first).as_bytes())
+            .unwrap();
+        let response = read_test_head(&mut client);
+        assert!(response.starts_with("HTTP/1.1 503"), "{response}");
+
+        let second = bridge.current_ticket();
+        assert_ne!(first, second, "the ticket did not rotate after a handshake");
+        assert_eq!(
+            first, bridge.ticket,
+            "the public ticket is the initial ticket"
+        );
+
+        let mut replay = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        replay
+            .write_all(handshake(bridge.port, &first).as_bytes())
+            .unwrap();
+        let replay_response = read_test_head(&mut replay);
+        assert!(
+            replay_response.starts_with("HTTP/1.1 403"),
+            "a consumed ticket was accepted again: {replay_response}"
+        );
+
+        let mut fresh = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
+        fresh
+            .write_all(handshake(bridge.port, &second).as_bytes())
+            .unwrap();
+        let fresh_response = read_test_head(&mut fresh);
+        assert!(
+            fresh_response.starts_with("HTTP/1.1 503"),
+            "the rotated ticket was rejected: {fresh_response}"
+        );
+    }
+
+    #[test]
+    fn concurrent_handshakes_with_one_ticket_allow_exactly_one_connection() {
+        let bridge = AcpBridge::start(Arc::new(AtomicU16::new(0)), "secret".to_string()).unwrap();
+        bridge.enable_one_time_ticket();
+        let ticket = bridge.current_ticket();
+        let port = bridge.port;
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let barrier = Arc::clone(&barrier);
+                let ticket = ticket.clone();
+                thread::spawn(move || {
+                    barrier.wait();
+                    let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    client
+                        .write_all(handshake(port, &ticket).as_bytes())
+                        .unwrap();
+                    read_test_head(&mut client)
+                })
+            })
+            .collect();
+        let responses: Vec<String> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let accepted = responses
+            .iter()
+            .filter(|response| !response.starts_with("HTTP/1.1 403"))
+            .count();
+        let rejected = responses
+            .iter()
+            .filter(|response| response.starts_with("HTTP/1.1 403"))
+            .count();
+        assert_eq!(accepted, 1, "{responses:?}");
+        assert_eq!(rejected, 7, "{responses:?}");
     }
 
     #[test]
@@ -2581,6 +2776,7 @@ mod tests {
                 None,
                 &BridgeAudit::memory("test"),
                 &head,
+                None,
                 Duration::from_secs(9),
                 Duration::from_secs(9),
                 relay_stop,
@@ -2600,6 +2796,10 @@ mod tests {
             matches!(outcome_rx.try_recv(), Err(mpsc::TryRecvError::Empty)),
             "the WS tunnel ended on its own before the bridge was stopped"
         );
+        // Let the upstream deliver at least one more tick before we stop the
+        // bridge: the stop is now observed within a poll slice rather than a
+        // whole watchdog tick, so frames sent every 250 ms can no longer race in.
+        thread::sleep(Duration::from_millis(600));
 
         bridge_stop.store(true, Ordering::SeqCst);
         let started = Instant::now();
@@ -2893,22 +3093,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: crate::siduo_mcp::SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = crate::siduo_mcp::builtin_siduo_entry();
         crate::mcp_registry::upsert_entry(&root, entry).unwrap();
         let context = BridgeCredentialContext {
             root: root.clone(),

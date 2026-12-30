@@ -274,6 +274,7 @@ fn resolve_server(
         let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
             .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
         crate::redaction::register_secret(&token);
+        let target_hash = crate::mcp_registry::target_fingerprint(entry);
         if ctx.host_id == "local" {
             // Keep the token out of the backend's config: point the server at
             // the loopback proxy, which injects a fresh bearer per request and
@@ -283,7 +284,12 @@ fn resolve_server(
                 .and_then(Value::as_str)
                 .ok_or_else(|| "MCP 条目缺少 url".to_string())?
                 .to_string();
-            let proxy_url = crate::mcp_oauth_proxy::url_for(&ctx.host_id, &entry.server_id, &url)?;
+            let proxy_url = crate::mcp_oauth_proxy::url_for(
+                &ctx.host_id,
+                &entry.server_id,
+                &url,
+                &target_hash,
+            )?;
             let server = server
                 .as_object_mut()
                 .ok_or_else(|| "MCP 条目必须是对象".to_string())?;
@@ -333,13 +339,22 @@ pub fn rewrite_value(
     if !is_rewrite_method(&method) {
         return Ok(value);
     }
-    let Some(servers) = value
-        .get_mut("params")
-        .and_then(|params| params.get_mut("mcpServers"))
-        .and_then(Value::as_array_mut)
-    else {
+    let Some(params) = value.get_mut("params").and_then(Value::as_object_mut) else {
         return Ok(value);
     };
+    let Some(mcp_servers) = params.get("mcpServers") else {
+        return Ok(value);
+    };
+    // A malformed `mcpServers` must be rejected, not passed through: forwarding
+    // an object/string the bridge never validated would bypass FR-024's
+    // target-and-grant check if the backend parses it leniently.
+    if !mcp_servers.is_array() {
+        return Err("mcpServers 必须是数组".to_string());
+    }
+    let servers = params
+        .get_mut("mcpServers")
+        .and_then(Value::as_array_mut)
+        .expect("checked array above");
     for server in servers.iter_mut() {
         resolve_server(server, ctx, registry, grants, lookup)?;
     }
@@ -366,13 +381,17 @@ pub fn rewrite_client_message(
         return Ok(line.to_string());
     }
     // Messages without mcpServers also pass through byte-for-byte, preserving
-    // the client's JSON formatting/order.
-    if value
+    // the client's JSON formatting/order. A present non-array value is refused.
+    let servers = match value
         .get("params")
         .and_then(|params| params.get("mcpServers"))
-        .and_then(Value::as_array)
-        .is_none_or(|servers| servers.is_empty())
     {
+        None => return Ok(line.to_string()),
+        Some(servers) => servers
+            .as_array()
+            .ok_or_else(|| "mcpServers 必须是数组".to_string())?,
+    };
+    if servers.is_empty() {
         return Ok(line.to_string());
     }
     let rewritten = rewrite_value(value, ctx, registry, grants, lookup)?;

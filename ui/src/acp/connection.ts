@@ -182,11 +182,13 @@ export interface AcpConnection {
     sessionId: string,
     cwd: string,
     mcpServers?: McpServer[],
+    siduoThreadId?: string,
   ): Promise<LoadSessionResponse>;
   resumeSession?: (
     sessionId: string,
     cwd: string,
     mcpServers?: McpServer[],
+    siduoThreadId?: string,
   ) => Promise<ResumeSessionResponse>;
   forkSession?: (
     sessionId: string,
@@ -674,7 +676,12 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       }
       return created;
     },
-    loadSession: async (sessionId, cwd, mcpServers = []) => {
+    loadSession: async (
+      sessionId,
+      cwd,
+      mcpServers = [],
+      siduoThreadId,
+    ) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
       const loaded = await controlRequest<LoadSessionResponse>(
@@ -683,6 +690,9 @@ const sessionCommands = new Map<string, SlashCommand[]>();
           sessionId,
           cwd,
           mcpServers,
+          ...(siduoThreadId
+            ? { _meta: { siduo: { threadId: siduoThreadId } } }
+            : {}),
           ...(instruction && transport === "standard"
             ? { systemPrompt: standardSystemPrompt(instruction) }
             : {}),
@@ -698,7 +708,12 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       }
       return loaded;
     },
-    resumeSession: async (sessionId, cwd, mcpServers = []) => {
+    resumeSession: async (
+      sessionId,
+      cwd,
+      mcpServers = [],
+      siduoThreadId,
+    ) => {
       const instruction = promptInstruction();
       const transport = promptTransport();
       const resumed = await controlRequest<ResumeSessionResponse>(
@@ -707,6 +722,9 @@ const sessionCommands = new Map<string, SlashCommand[]>();
           sessionId,
           cwd,
           mcpServers,
+          ...(siduoThreadId
+            ? { _meta: { siduo: { threadId: siduoThreadId } } }
+            : {}),
           ...(instruction && transport === "standard"
             ? { systemPrompt: standardSystemPrompt(instruction) }
             : {}),

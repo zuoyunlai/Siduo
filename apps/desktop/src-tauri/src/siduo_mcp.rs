@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
@@ -97,8 +97,27 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
+const MAX_CALLER_TOKENS: usize = 512;
+const MAX_SERVER_CONNECTIONS: usize = 64;
+
 impl CallerTokens {
+    fn prune(&mut self, now: u64) {
+        self.tokens.retain(|_, entry| entry.expires_at > now);
+        while self.tokens.len() >= MAX_CALLER_TOKENS {
+            let Some(oldest) = self
+                .tokens
+                .iter()
+                .min_by_key(|(_, entry)| entry.expires_at)
+                .map(|(token, _)| token.clone())
+            else {
+                break;
+            };
+            self.tokens.remove(&oldest);
+        }
+    }
+
     pub fn issue(&mut self, scope: CallerScope, now: u64, ttl_secs: u64) -> String {
+        self.prune(now);
         let token = crate::goose::generate_token();
         self.tokens.insert(
             token.clone(),
@@ -122,6 +141,7 @@ impl CallerTokens {
         now: u64,
         ttl_secs: u64,
     ) -> String {
+        self.prune(now);
         let token = crate::goose::generate_token();
         self.tokens.insert(
             token.clone(),
@@ -167,6 +187,10 @@ impl CallerTokens {
                 entry.root.clone(),
             )
         };
+        if scope.thread_id.is_none() && !is_master_scope(&scope) {
+            self.tokens.remove(token);
+            return None;
+        }
         if let Some(host_id) = host_id {
             let root_path = root.as_deref()?;
             if !crate::features::is_enabled(root_path, crate::features::SIDUO_MCP) {
@@ -196,6 +220,46 @@ impl CallerTokens {
     fn len(&self) -> usize {
         self.tokens.len()
     }
+}
+
+/// Canonical registry entry for the built-in Siduo MCP server. It is
+/// provisioned automatically (never created by hand) and uses the server id
+/// and name `siduo` so the bridge replaces it with the injected loopback entry.
+pub fn builtin_siduo_entry() -> crate::mcp_registry::McpRegistryEntry {
+    crate::mcp_registry::McpRegistryEntry {
+        server_id: SIDUO_SERVER_ID.to_string(),
+        host_id: "local".to_string(),
+        name: SIDUO_SERVER_ID.to_string(),
+        transport: "http".to_string(),
+        command: String::new(),
+        args: Vec::new(),
+        cwd: String::new(),
+        url: "http://127.0.0.1/mcp".to_string(),
+        env_names: Vec::new(),
+        header_names: Vec::new(),
+        workspace_overrides: Vec::new(),
+        status: "ok".to_string(),
+        oauth: false,
+        source: "builtin".to_string(),
+    }
+}
+
+/// True only for the exact non-secret target of the built-in Siduo MCP
+/// server. Workspace overrides and diagnostic status are allowed to vary.
+pub fn is_builtin_siduo_entry(entry: &crate::mcp_registry::McpRegistryEntry) -> bool {
+    let canonical = builtin_siduo_entry();
+    entry.server_id == canonical.server_id
+        && entry.host_id == canonical.host_id
+        && entry.name == canonical.name
+        && entry.transport == canonical.transport
+        && entry.command == canonical.command
+        && entry.args == canonical.args
+        && entry.cwd == canonical.cwd
+        && entry.url == canonical.url
+        && entry.env_names == canonical.env_names
+        && entry.header_names == canonical.header_names
+        && entry.oauth == canonical.oauth
+        && entry.source == canonical.source
 }
 
 /// Fingerprint the non-secret Siduo MCP target a grant confirms.
@@ -265,11 +329,15 @@ pub fn injection_entry(
     {
         return None;
     }
+    // Caller tokens are always thread-scoped: without a valid thread id the
+    // backend would otherwise receive a token that cannot be authorized and
+    // must never be treated as unbounded.
+    let thread_id = thread_id.filter(|id| valid_thread_scope(id))?;
     let token = tokens.issue_bound(
         CallerScope {
             backend_id: backend_id.to_string(),
             incarnation,
-            thread_id,
+            thread_id: Some(thread_id),
             cross_backend: false,
         },
         root,
@@ -385,6 +453,15 @@ fn tool_descriptor(name: &str) -> Value {
                     },
                     "permissionMode": {
                         "type": "string",
+                        "enum": [
+                            "read-only",
+                            "plan",
+                            "default",
+                            "ask",
+                            "accept-edits",
+                            "workspace-write",
+                            "full-access"
+                        ],
                         "description": "Optional permission mode (read-only, plan, default, ask, accept-edits, workspace-write, full-access). It must not be wider than the parent thread's permission mode."
                     },
                     "mode": {
@@ -473,11 +550,13 @@ fn tool_descriptor(name: &str) -> Value {
                     "gateId": id_schema(),
                     "question": {
                         "type": "string",
-                        "minLength": 1
+                        "minLength": 1,
+                        "maxLength": 4000
                     },
                     "options": {
                         "type": "array",
-                        "items": { "type": "string" }
+                        "maxItems": 16,
+                        "items": { "type": "string", "maxLength": 500 }
                     }
                 }),
                 &["taskId", "gateId", "question"],
@@ -490,7 +569,8 @@ fn tool_descriptor(name: &str) -> Value {
                     "gateId": id_schema(),
                     "answer": {
                         "type": "string",
-                        "minLength": 1
+                        "minLength": 1,
+                        "maxLength": 2000
                     }
                 }),
                 &["gateId", "answer"],
@@ -753,6 +833,14 @@ pub struct SiduoMcpServer {
     handle: Option<JoinHandle<()>>,
 }
 
+struct ConnectionSlot(Arc<AtomicUsize>);
+
+impl Drop for ConnectionSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 fn serve_connection(
     mut stream: TcpStream,
     accept_tokens: Arc<std::sync::Mutex<CallerTokens>>,
@@ -811,11 +899,7 @@ fn serve_connection(
     let root = caller_root
         .or(fixed_root)
         .unwrap_or_else(|| crate::data_root().unwrap_or_default());
-    let context = ServiceContext::new(
-        root.clone(),
-        load_delegate_targets(&root),
-        &now_secs().to_string(),
-    );
+    let context = ServiceContext::for_root(root.clone(), &now_secs().to_string());
     match handle_rpc_with_service(&body, &caller, &context) {
         Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
         None => respond(&mut stream, "202 Accepted", ""),
@@ -843,15 +927,23 @@ impl SiduoMcpServer {
         let accept_ticket = ticket.clone();
         let accept_tokens = Arc::new(std::sync::Mutex::new(CallerTokens::default()));
         let server_tokens = Arc::clone(&accept_tokens);
+        let active_connections = Arc::new(AtomicUsize::new(0));
         let handle = thread::spawn(move || {
             while !accept_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        if active_connections.load(Ordering::SeqCst) >= MAX_SERVER_CONNECTIONS {
+                            drop(stream);
+                            continue;
+                        }
+                        active_connections.fetch_add(1, Ordering::SeqCst);
                         let tokens = Arc::clone(&accept_tokens);
                         let ticket = accept_ticket.clone();
                         let fixed = fixed_root.clone();
                         let conn_stop = Arc::clone(&accept_stop);
+                        let slot = ConnectionSlot(Arc::clone(&active_connections));
                         thread::spawn(move || {
+                            let _slot = slot;
                             serve_connection(stream, tokens, ticket, fixed, conn_stop);
                         });
                     }
@@ -964,6 +1056,7 @@ pub struct DelegateTarget {
 
 /// Loads the delegation allowlist (`orchestration-policy.json`). Missing or
 /// malformed files yield an empty list, so nothing becomes delegable by default.
+#[cfg(test)]
 pub fn load_delegate_targets(root: &std::path::Path) -> Vec<DelegateTarget> {
     let Ok(file) = crate::orchestration::load_policy(root) else {
         return Vec::new();
@@ -1011,6 +1104,53 @@ impl ServiceContext {
             now_iso: now_iso.to_string(),
         }
     }
+
+    /// Production constructor: reads `orchestration-policy.json` exactly once
+    /// per request and derives both the delegation targets and limits from it.
+    pub fn for_root(root: std::path::PathBuf, now_iso: &str) -> Self {
+        let (targets, limits, allow_cross_backend_threads) =
+            match crate::orchestration::load_policy(&root) {
+                Ok(file) => (
+                    file.targets
+                        .into_iter()
+                        .map(|target| DelegateTarget {
+                            backend_id: target.backend_id,
+                            trusted: target.trusted,
+                            enabled: target.enabled,
+                            delegable: target.delegable,
+                            models: target.models,
+                        })
+                        .collect(),
+                    file.limits,
+                    file.allow_cross_backend_threads,
+                ),
+                Err(_) => (Vec::new(), Default::default(), false),
+            };
+        Self {
+            root,
+            targets,
+            limits,
+            allow_cross_backend_threads,
+            parent_busy: false,
+            requires_human: false,
+            now_iso: now_iso.to_string(),
+        }
+    }
+}
+
+fn valid_thread_scope(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Only the in-process master ticket gets an unscoped, cross-backend scope.
+/// Bound caller tokens always carry a thread id and must never be treated as
+/// master.
+fn is_master_scope(scope: &CallerScope) -> bool {
+    scope.backend_id == "master" && scope.cross_backend && scope.thread_id.is_none()
 }
 
 fn cross_backend_allowed(context: &ServiceContext, scope: &CallerScope) -> bool {
@@ -1029,6 +1169,29 @@ fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
 const MAX_WAKE_RESULT_CHARS: usize = 2_000;
 const MAX_BODY_CHARS: usize = 2_000;
 const MAX_SPEC_CHARS: usize = 4_000;
+const MAX_GATE_QUESTION_CHARS: usize = 4_000;
+const MAX_GATE_OPTION_CHARS: usize = 500;
+const MAX_GATE_OPTIONS: usize = 16;
+const MAX_GATE_ANSWER_CHARS: usize = 2_000;
+
+fn reserved_message_id(value: &str) -> bool {
+    ["wake-", "answer-", "gate-answer-", "interrupt-"]
+        .iter()
+        .any(|prefix| value.starts_with(prefix))
+}
+
+fn valid_permission_mode(mode: &str) -> bool {
+    matches!(
+        mode,
+        "read-only"
+            | "plan"
+            | "default"
+            | "ask"
+            | "accept-edits"
+            | "workspace-write"
+            | "full-access"
+    )
+}
 
 fn truncate_chars(value: &str, max_chars: usize) -> String {
     if value.chars().count() <= max_chars {
@@ -1140,7 +1303,7 @@ fn authorize_coordinator(
         .ok_or_else(|| format!("任务不存在：{task_id}"))?;
     match task.parent_thread_id.as_deref() {
         Some(parent) if scope.thread_id.as_deref() == Some(parent) => Ok(task.clone()),
-        None if scope.thread_id.is_none() => Ok(task.clone()),
+        None if is_master_scope(scope) => Ok(task.clone()),
         _ => Err("越权：只有协调者线程可以执行该操作".to_string()),
     }
 }
@@ -1232,6 +1395,11 @@ fn tool_delegate_task(
         return Err("越权：调用者与父线程后端不一致".to_string());
     }
     let requested_permission = opt_str(args, "permissionMode");
+    if let Some(mode) = requested_permission.as_deref() {
+        if !valid_permission_mode(mode) {
+            return Err("permissionMode 不合法".to_string());
+        }
+    }
     if permission_rank(requested_permission.as_deref())
         > permission_rank(parent.permission_mode.as_deref())
     {
@@ -1257,8 +1425,11 @@ fn tool_delegate_task(
             return Err(format!("同步等待预算不能超过 {MAX_SYNC_BUDGET_SECS} 秒"));
         }
     }
-    let child_thread_id =
-        opt_str(args, "childThreadId").unwrap_or_else(|| format!("{task_id}-child"));
+    let child_thread_id = opt_str(args, "childThreadId").unwrap_or_else(|| {
+        const SUFFIX: &str = "-child";
+        let base: String = task_id.chars().take(64 - SUFFIX.len()).collect();
+        format!("{base}{SUFFIX}")
+    });
     let context_id = opt_str(args, "contextId");
     let reference_task_ids = match args.get("referenceTaskIds") {
         Some(value) => value
@@ -1381,6 +1552,7 @@ fn tool_delegate_task(
     if mode == "sync" {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(wait_budget_secs);
         loop {
+            let observed = crate::orchestration::change_generation();
             let file = crate::orchestration::load(&context.root)?;
             if let Some(task) = file.tasks.iter().find(|task| task.task_id == task_id) {
                 let finished = matches!(
@@ -1432,10 +1604,10 @@ fn tool_delegate_task(
                 break;
             }
             let remaining = deadline.saturating_duration_since(now);
-            std::thread::sleep(std::cmp::min(
-                remaining,
-                std::time::Duration::from_millis(20),
-            ));
+            crate::orchestration::wait_for_change(
+                observed,
+                std::cmp::min(remaining, std::time::Duration::from_millis(500)),
+            );
         }
         return Ok(json!({
             "taskId": task_id,
@@ -1553,8 +1725,19 @@ fn tool_task_ask(
     let dispatch_id = arg_str(args, "dispatchId")?;
     let task_id = arg_str(args, "taskId")?;
     let message_id = arg_str(args, "messageId")?;
+    if reserved_message_id(message_id) {
+        return Err("messageId 使用了系统保留前缀".to_string());
+    }
     let body = truncate_chars(arg_str(args, "body")?, MAX_BODY_CHARS);
     authorize_worker(&context.root, scope, task_id, dispatch_id)?;
+    let parent_thread_id = crate::orchestration::load(&context.root)
+        .ok()
+        .and_then(|file| {
+            file.tasks
+                .iter()
+                .find(|task| task.task_id == task_id)
+                .and_then(|task| task.parent_thread_id.clone())
+        });
     crate::orchestration::record_message(
         &context.root,
         crate::orchestration::Message {
@@ -1565,21 +1748,21 @@ fn tool_task_ask(
             body: body.to_string(),
             answer: None,
             answered_by: None,
-            parent_thread_id: crate::orchestration::load(&context.root)
-                .ok()
-                .and_then(|file| {
-                    file.tasks
-                        .iter()
-                        .find(|task| task.task_id == task_id)
-                        .and_then(|task| task.parent_thread_id.clone())
-                }),
+            parent_thread_id: parent_thread_id.clone(),
             delivery_state: None,
             delivery_attempts: None,
             delivered_at: None,
             revision: 0,
         },
     )?;
-    let delivery = if context.parent_busy || context.requires_human {
+    // A live parent thread receives the question; a missing/inactive parent
+    // (or an explicit policy requiring a human) surfaces it as a UI card.
+    let delivery = if context.parent_busy
+        || context.requires_human
+        || !matches!(
+            delivery_mode(context, parent_thread_id.as_deref()),
+            "prompt" | "queued"
+        ) {
         "ui_card"
     } else {
         "parent_thread"
@@ -1596,17 +1779,29 @@ fn tool_task_gate_create(
     authorize_coordinator(&context.root, scope, task_id)?;
     let gate_id = arg_str(args, "gateId")?;
     let question = arg_str(args, "question")?;
-    let options = args
-        .get("options")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
+    if question.chars().count() > MAX_GATE_QUESTION_CHARS {
+        return Err("决策门问题过长".to_string());
+    }
+    let options = match args.get("options") {
+        None => Vec::new(),
+        Some(value) => value
+            .as_array()
+            .ok_or_else(|| "options 必须是字符串数组".to_string())?
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| "options 必须是字符串数组".to_string())
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    if options.len() > MAX_GATE_OPTIONS
+        || options
+            .iter()
+            .any(|option| option.is_empty() || option.chars().count() > MAX_GATE_OPTION_CHARS)
+    {
+        return Err("决策门选项数量或长度超限".to_string());
+    }
     let gate = crate::orchestration::create_gate(
         &context.root,
         crate::orchestration::Gate {
@@ -1629,6 +1824,9 @@ fn tool_task_gate_resolve(
 ) -> Result<Value, String> {
     let gate_id = arg_str(args, "gateId")?;
     let answer = arg_str(args, "answer")?;
+    if answer.chars().count() > MAX_GATE_ANSWER_CHARS {
+        return Err("决策门决议过长".to_string());
+    }
     let file = crate::orchestration::load(&context.root)?;
     let gate = file
         .gates
@@ -1680,7 +1878,7 @@ fn tool_task_status(
         .cloned()
         .collect();
     let authorized = match scope.thread_id.as_deref() {
-        None => true,
+        None => is_master_scope(scope),
         Some(thread) => {
             task.parent_thread_id.as_deref() == Some(thread)
                 || dispatches.iter().any(|dispatch| {
@@ -1830,6 +2028,9 @@ pub fn call_tool(
         "thread_send" => {
             let thread_id = arg_str(args, "threadId")?;
             let message_id = arg_str(args, "messageId")?;
+            if reserved_message_id(message_id) {
+                return Err("messageId 使用了系统保留前缀".to_string());
+            }
             let body = truncate_chars(arg_str(args, "body")?, MAX_BODY_CHARS);
             let thread = authorize_thread(context, scope, thread_id)?;
             if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
@@ -2205,7 +2406,7 @@ mod tests {
     #[test]
     fn t038_default_no_injection_then_grant_and_short_lived_token_validation() {
         use crate::mcp_registry::{
-            grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
+            grant_clear, grant_set, load_grants, load_registry, upsert_entry,
         };
         let root = std::env::temp_dir().join(format!(
             "siduo-siduo-mcp-{}-{}",
@@ -2213,22 +2414,7 @@ mod tests {
             now_secs()
         ));
         std::fs::create_dir_all(&root).unwrap();
-        let entry = McpRegistryEntry {
-            server_id: SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = builtin_siduo_entry();
         upsert_entry(&root, entry).unwrap();
         let registry = load_registry(&root).unwrap();
         let mut tokens = CallerTokens::default();
@@ -2335,7 +2521,7 @@ mod tests {
             "claude-code",
             3,
             None,
-            None,
+            Some("t1".to_string()),
             200,
         )
         .unwrap();
@@ -2391,7 +2577,7 @@ mod tests {
     #[test]
     fn bound_caller_token_is_revalidated_against_grant_and_trusted_hash_per_request() {
         use crate::mcp_registry::{
-            grant_clear, grant_set, load_grants, load_registry, upsert_entry, McpRegistryEntry,
+            grant_clear, grant_set, load_grants, load_registry, upsert_entry,
         };
         let root = std::env::temp_dir().join(format!(
             "siduo-siduo-mcp-ensure-{}-{}",
@@ -2401,22 +2587,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
             .unwrap();
-        let entry = McpRegistryEntry {
-            server_id: SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = builtin_siduo_entry();
         upsert_entry(&root, entry.clone()).unwrap();
         grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
         crate::features::set_flags(
@@ -2455,19 +2626,39 @@ mod tests {
             "p1"
         );
 
-        // Changing the confirmed target hash invalidates the bound token.
+        // Simulate on-disk drift of the confirmed target (the builtin entry
+        // itself is immutable through the API): the bound token fails closed.
         let mut changed = entry.clone();
         changed.url = "http://127.0.0.1:2/mcp".to_string();
-        upsert_entry(&root, changed).unwrap();
+        let mut file = load_registry(&root).unwrap();
+        for item in &mut file.entries {
+            if item.server_id == SIDUO_SERVER_ID {
+                *item = changed.clone();
+            }
+        }
+        crate::persist::save_json(
+            &crate::mcp_registry::registry_path(&root),
+            &file,
+            crate::mcp_registry::MAX_BYTES,
+        )
+        .unwrap();
         let rejected = post(server.port, &token, body);
         assert!(rejected.starts_with("HTTP/1.1 401"), "{rejected}");
 
-        // Re-issue after restoring the target, then revoke the grant.
-        let mut restored = entry;
-        restored.url = "http://127.0.0.1:1/mcp".to_string();
-        upsert_entry(&root, restored).unwrap();
-        // Target edits revoke grants; restoring the target needs fresh confirmation.
-        assert!(load_grants(&root).unwrap().grants.is_empty());
+        // Restore the original target on disk, then revoke the grant.
+        let mut file = load_registry(&root).unwrap();
+        for item in &mut file.entries {
+            if item.server_id == SIDUO_SERVER_ID {
+                *item = entry.clone();
+            }
+        }
+        crate::persist::save_json(
+            &crate::mcp_registry::registry_path(&root),
+            &file,
+            crate::mcp_registry::MAX_BYTES,
+        )
+        .unwrap();
+        // Restoring the original target makes the existing grant valid again.
         grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
         let registry = load_registry(&root).unwrap();
         let grants = load_grants(&root).unwrap();
@@ -2619,22 +2810,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         crate::thread_store::upsert(&root, test_thread("p1", "claude-code", None, "Parent"))
             .unwrap();
-        let entry = crate::mcp_registry::McpRegistryEntry {
-            server_id: SIDUO_SERVER_ID.to_string(),
-            host_id: "local".to_string(),
-            name: "Siduo".to_string(),
-            transport: "http".to_string(),
-            command: String::new(),
-            args: Vec::new(),
-            cwd: String::new(),
-            url: "http://127.0.0.1:1/mcp".to_string(),
-            env_names: Vec::new(),
-            header_names: Vec::new(),
-            workspace_overrides: Vec::new(),
-            status: "ok".to_string(),
-            oauth: false,
-            source: "manual".to_string(),
-        };
+        let entry = builtin_siduo_entry();
         crate::mcp_registry::upsert_entry(&root, entry).unwrap();
         crate::mcp_registry::grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None)
             .unwrap();
@@ -4392,5 +4568,294 @@ mod tests {
         assert!(!repo.join(".worktrees").exists());
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn siduo_injection_requires_thread_scope_and_unscoped_caller_is_denied() {
+        use crate::mcp_registry::{grant_set, load_grants, load_registry, upsert_entry};
+        let root = service_root(
+            "unscoped-scope",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let entry = builtin_siduo_entry();
+        upsert_entry(&root, entry).unwrap();
+        grant_set(&root, "local", "claude-code", None, SIDUO_SERVER_ID, None).unwrap();
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([(crate::features::SIDUO_MCP.to_string(), true)]),
+        )
+        .unwrap();
+        let registry = load_registry(&root).unwrap();
+        let grants = load_grants(&root).unwrap();
+        let mut tokens = CallerTokens::default();
+
+        // A session without a thread scope gets no Siduo MCP injection.
+        assert!(injection_entry(
+            &root,
+            &registry,
+            &grants,
+            &mut tokens,
+            4321,
+            "local",
+            "claude-code",
+            3,
+            None,
+            None,
+            100
+        )
+        .is_none());
+        assert_eq!(tokens.len(), 0);
+
+        let injected = injection_entry(
+            &root,
+            &registry,
+            &grants,
+            &mut tokens,
+            4321,
+            "local",
+            "claude-code",
+            3,
+            None,
+            Some("p1".to_string()),
+            100,
+        )
+        .expect("a scoped session receives the entry");
+        let token = injected["headers"][0]["value"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            tokens
+                .validate_request(&token, 101)
+                .expect("scoped token validates")
+                .0
+                .thread_id
+                .as_deref(),
+            Some("p1")
+        );
+
+        // Even if an unscoped bound token exists in the table, validation rejects it.
+        let bad = tokens.issue_bound(
+            CallerScope {
+                backend_id: "claude-code".to_string(),
+                incarnation: 3,
+                thread_id: None,
+                cross_backend: false,
+            },
+            &root,
+            "local",
+            None,
+            100,
+            60,
+        );
+        assert!(tokens.validate_request(&bad, 101).is_none());
+
+        // A non-master scope without a thread must not read or cancel a top-level task.
+        crate::orchestration::create_dispatched_task_limited(
+            &root,
+            "t-top",
+            "spec",
+            None,
+            None,
+            Vec::new(),
+            "d-top",
+            "claude-code",
+            "p1",
+            "t-top:d-top",
+            None,
+            None,
+            "1",
+            &crate::orchestration::DelegateLimits::default(),
+        )
+        .unwrap();
+        let context = ServiceContext::new(root.clone(), test_targets(), "2");
+        let unscoped = CallerScope {
+            backend_id: "claude-code".to_string(),
+            incarnation: 1,
+            thread_id: None,
+            cross_backend: false,
+        };
+        let status = call_tool(
+            &context,
+            &unscoped,
+            "task_status",
+            &json!({"taskId": "t-top"}),
+        )
+        .unwrap_err();
+        assert!(status.contains("无权访问"), "{status}");
+        let cancel = call_tool(
+            &context,
+            &unscoped,
+            "task_cancel",
+            &json!({"taskId": "t-top"}),
+        )
+        .unwrap_err();
+        assert!(cancel.contains("越权"), "{cancel}");
+
+        // The explicit master ticket scope keeps access to top-level tasks.
+        let master = CallerScope {
+            backend_id: "master".to_string(),
+            incarnation: 1,
+            thread_id: None,
+            cross_backend: true,
+        };
+        assert!(call_tool(
+            &context,
+            &master,
+            "task_status",
+            &json!({"taskId": "t-top"}),
+        )
+        .is_ok());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn siduo_tool_input_boundaries_reject_reserved_ids_oversized_text_and_unknown_modes() {
+        let root = service_root(
+            "tool-bounds",
+            &[test_thread("p1", "claude-code", None, "Parent")],
+        );
+        let context = ServiceContext::new(root.clone(), test_targets(), "30");
+        let scope = parent_scope();
+        let task = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args("t1", "d1", json!({"childThreadId": "c1"})),
+        )
+        .unwrap();
+        assert_eq!(task["threadId"], "c1");
+
+        let worker = CallerScope {
+            backend_id: "codex".to_string(),
+            incarnation: 1,
+            thread_id: Some("c1".to_string()),
+            cross_backend: false,
+        };
+        let reserved = call_tool(
+            &context,
+            &worker,
+            "task_ask",
+            &json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "messageId": "wake-t1-d1",
+                "body": "question"
+            }),
+        )
+        .unwrap_err();
+        assert!(reserved.contains("保留"), "{reserved}");
+        assert!(call_tool(
+            &context,
+            &worker,
+            "task_ask",
+            &json!({
+                "taskId": "t1",
+                "dispatchId": "d1",
+                "messageId": "ask-1",
+                "body": "question"
+            }),
+        )
+        .is_ok());
+
+        let long_question = "q".repeat(MAX_GATE_QUESTION_CHARS + 1);
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({"taskId": "t1", "gateId": "g1", "question": long_question}),
+        )
+        .is_err());
+        let too_many_options: Vec<String> = (0..17).map(|index| format!("o{index}")).collect();
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({
+                "taskId": "t1",
+                "gateId": "g1",
+                "question": "choose",
+                "options": too_many_options
+            }),
+        )
+        .is_err());
+        let long_option = "o".repeat(MAX_GATE_OPTION_CHARS + 1);
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({
+                "taskId": "t1",
+                "gateId": "g1",
+                "question": "choose",
+                "options": [long_option]
+            }),
+        )
+        .is_err());
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_gate_create",
+            &json!({"taskId": "t1", "gateId": "g1", "question": "choose", "options": ["a", "b"]}),
+        )
+        .is_ok());
+        let long_answer = "a".repeat(MAX_GATE_ANSWER_CHARS + 1);
+        assert!(call_tool(
+            &context,
+            &scope,
+            "task_gate_resolve",
+            &json!({"gateId": "g1", "answer": long_answer}),
+        )
+        .is_err());
+
+        let bad_mode = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &delegate_args(
+                "t-bad-mode",
+                "d-bad-mode",
+                json!({"permissionMode": "bypass"}),
+            ),
+        )
+        .unwrap_err();
+        assert!(bad_mode.contains("permissionMode"), "{bad_mode}");
+
+        // A 100-char taskId still yields a valid <=64-char default child id.
+        let long_task_id = "t".repeat(100);
+        let receipt = call_tool(
+            &context,
+            &scope,
+            "delegate_task",
+            &json!({
+                "taskId": long_task_id,
+                "dispatchId": "d-long",
+                "spec": "long task",
+                "backendId": "codex"
+            }),
+        )
+        .unwrap();
+        let child_id = receipt["threadId"].as_str().unwrap();
+        assert!(child_id.len() <= 64, "{child_id}");
+        assert!(child_id.ends_with("-child"), "{child_id}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn caller_tokens_prune_expired_entries_and_cap_map_growth() {
+        let mut tokens = CallerTokens::default();
+        let scope = CallerScope {
+            backend_id: "claude-code".to_string(),
+            incarnation: 1,
+            thread_id: Some("p1".to_string()),
+            cross_backend: false,
+        };
+        for _ in 0..(MAX_CALLER_TOKENS + 32) {
+            tokens.issue(scope.clone(), 100, 60);
+        }
+        assert!(tokens.len() <= MAX_CALLER_TOKENS, "{}", tokens.len());
+        // Once the old tokens expire, issuing a new one drops all of them.
+        tokens.issue(scope, 1_000, 60);
+        assert_eq!(tokens.len(), 1);
     }
 }

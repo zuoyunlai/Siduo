@@ -186,6 +186,16 @@ pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String
 /// seen the payload internally.
 pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(payload).ok()?;
+    // Parse-aware path first: JSON escapes (`\u0061` etc.) hide a token from a
+    // raw-text regex, but after deserializing the string value contains the real
+    // token and `redact_if_secret` can mask it. Only re-serialize when something
+    // actually changed so untouched frames keep their byte-exact fast path.
+    if let Some(json_redacted) = redact_json_payload(text) {
+        if let Some(annotated) = crate::bridge_policy::annotate_permission_request(&json_redacted) {
+            return Some(annotated.into_bytes());
+        }
+        return Some(json_redacted.into_bytes());
+    }
     let redacted = crate::redaction::redact_if_secret(text);
     if let Some(annotated) = crate::bridge_policy::annotate_permission_request(redacted.as_ref()) {
         return Some(annotated.into_bytes());
@@ -193,6 +203,43 @@ pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     match redacted {
         std::borrow::Cow::Borrowed(_) => None,
         std::borrow::Cow::Owned(redacted) => Some(redacted.into_bytes()),
+    }
+}
+
+/// Redacts every string value inside a parsed JSON payload. Returns a new
+/// compact encoding only when at least one string changed.
+fn redact_json_payload(text: &str) -> Option<String> {
+    let mut value: Value = serde_json::from_str(text).ok()?;
+    if !redact_json_value(&mut value) {
+        return None;
+    }
+    serde_json::to_string(&value).ok()
+}
+
+fn redact_json_value(value: &mut Value) -> bool {
+    match value {
+        Value::String(text) => match crate::redaction::redact_if_secret(text) {
+            std::borrow::Cow::Owned(redacted) => {
+                *text = redacted;
+                true
+            }
+            std::borrow::Cow::Borrowed(_) => false,
+        },
+        Value::Array(items) => {
+            let mut changed = false;
+            for item in items.iter_mut() {
+                changed |= redact_json_value(item);
+            }
+            changed
+        }
+        Value::Object(map) => {
+            let mut changed = false;
+            for entry in map.values_mut() {
+                changed |= redact_json_value(entry);
+            }
+            changed
+        }
+        _ => false,
     }
 }
 
@@ -214,6 +261,21 @@ mod tests {
         })
         .to_string()
         .into_bytes()
+    }
+
+    #[test]
+    fn redacts_a_token_hidden_behind_json_unicode_escapes() {
+        let token = format!("sk-ant-{}", "a".repeat(20));
+        let escaped = token.replace('a', "\\u0061");
+        // Build the raw JSON text by hand so the escape sequence stays in the wire.
+        let text = format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"text\":\"{escaped}\"}}}}"
+        );
+        let transformed = transform_server_payload(text.as_bytes()).expect("changed");
+        let parsed: Value = serde_json::from_slice(&transformed).unwrap();
+        let output = parsed["params"]["text"].as_str().unwrap();
+        assert!(!output.contains("sk-ant-"), "{output}");
+        assert!(output.contains("********"), "{output}");
     }
 
     #[test]

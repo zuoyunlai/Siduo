@@ -378,9 +378,34 @@ pub(crate) fn valid_token_ref(reference: &str) -> bool {
 }
 
 pub(crate) fn is_token_query_key(key: &str) -> bool {
-    TOKEN_QUERY_KEYS
+    if TOKEN_QUERY_KEYS
         .iter()
         .any(|forbidden| key.eq_ignore_ascii_case(forbidden))
+    {
+        return true;
+    }
+    // Broader credential-like query names: `api_key`, `accessToken`, `ticket`,
+    // `auth`, `sig`, ... must not be persisted in backends.json or sent on the
+    // wire either (FR-011: token-class query keys are always refused).
+    let compact: String = key
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|character| *character != '_' && *character != '-')
+        .collect();
+    const CONTAINS: [&str; 8] = [
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "apikey",
+        "accesskey",
+        "authorization",
+        "ticket",
+    ];
+    if CONTAINS.iter().any(|needle| compact.contains(needle)) || compact.contains("signature") {
+        return true;
+    }
+    matches!(compact.as_str(), "key" | "auth" | "sig" | "credential")
 }
 
 /// Every reason a profile may not be saved, as user-facing sentences (the UI
@@ -668,10 +693,21 @@ pub fn delete_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
 
 /// `bundled` is always selectable and needs no profile entry.
 pub fn select_profile(file: &mut BackendsFile, id: &str) -> Result<(), String> {
-    if id != BUNDLED_ID && !file.profiles.iter().any(|profile| profile.id == id) {
-        return Err(format!("不存在的后端配置 id：{id}"));
+    let mut bundled_transport = false;
+    if id != BUNDLED_ID {
+        let Some(profile) = file.profiles.iter().find(|profile| profile.id == id) else {
+            return Err(format!("不存在的后端配置 id：{id}"));
+        };
+        bundled_transport = matches!(profile.transport, BackendTransport::Bundled);
     }
-    file.active_id = id.to_string();
+    // A profile that declares the bundled transport runs the built-in sidecar,
+    // whose runtime identity is always `"bundled"`; persisting the custom id
+    // would split the file's activeId from the runtime's.
+    file.active_id = if bundled_transport {
+        BUNDLED_ID.to_string()
+    } else {
+        id.to_string()
+    };
     Ok(())
 }
 

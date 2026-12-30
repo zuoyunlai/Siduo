@@ -316,16 +316,70 @@ pub fn clear_provider_key(provider: &str) -> Result<(), String> {
 
 /// Per-server MCP credential account (P2 T025): values live only in the
 /// Windows credential manager; the registry stores names, never values.
+///
+/// v2 account names length-prefix host/server ids so ids containing dots can
+/// never collide across different `(host, server)` pairs. Reads still fall
+/// back to the legacy dot-joined account for credentials stored before v2.
 pub fn mcp_secret_account(host_id: &str, server_id: &str, field: &str) -> String {
+    format!(
+        "{SERVICE}.mcp.v2.{}.{host_id}.{}.{server_id}.secret.{field}",
+        host_id.len(),
+        server_id.len()
+    )
+}
+
+fn legacy_mcp_secret_account(host_id: &str, server_id: &str, field: &str) -> String {
     format!("{SERVICE}.mcp.{host_id}.{server_id}.{field}")
 }
 
 pub fn mcp_oauth_account(host_id: &str, server_id: &str, kind: &str) -> String {
+    format!(
+        "{SERVICE}.mcp.v2.{}.{host_id}.{}.{server_id}.oauth.{kind}",
+        host_id.len(),
+        server_id.len()
+    )
+}
+
+fn legacy_mcp_oauth_account(host_id: &str, server_id: &str, kind: &str) -> String {
     format!("{SERVICE}.mcp.{host_id}.{server_id}.oauth.{kind}")
 }
 
+pub(crate) fn valid_mcp_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+}
+
+fn valid_mcp_field(field: &str) -> bool {
+    let Some(name) = field
+        .strip_prefix("env.")
+        .or_else(|| field.strip_prefix("header."))
+    else {
+        return false;
+    };
+    !name.is_empty()
+        && field.len() <= 128
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+}
+
+fn valid_mcp_oauth_kind(kind: &str) -> bool {
+    !kind.is_empty()
+        && kind.len() <= 64
+        && kind
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+}
+
 pub fn get_mcp_secret(host_id: &str, server_id: &str, field: &str) -> Option<String> {
-    let value = get_service_key(&mcp_secret_account(host_id, server_id, field))?;
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) || !valid_mcp_field(field) {
+        return None;
+    }
+    let value = get_service_key(&mcp_secret_account(host_id, server_id, field))
+        .or_else(|| get_service_key(&legacy_mcp_secret_account(host_id, server_id, field)))?;
     crate::redaction::register_secret(&value);
     Some(value)
 }
@@ -336,11 +390,33 @@ pub fn set_mcp_secret(
     field: &str,
     value: &str,
 ) -> Result<(), String> {
-    set_service_key(&mcp_secret_account(host_id, server_id, field), value)
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) {
+        return Err("MCP 凭据目标标识不合法".to_string());
+    }
+    if !valid_mcp_field(field) {
+        return Err("MCP 凭据字段不合法".to_string());
+    }
+    set_service_key(&mcp_secret_account(host_id, server_id, field), value)?;
+    let legacy = legacy_mcp_secret_account(host_id, server_id, field);
+    if get_service_key(&legacy).is_some() {
+        let _ = clear_service_key(&legacy);
+    }
+    Ok(())
 }
 
 pub fn clear_mcp_secret(host_id: &str, server_id: &str, field: &str) -> Result<(), String> {
-    clear_service_key(&mcp_secret_account(host_id, server_id, field))
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) || !valid_mcp_field(field) {
+        return Err("MCP 凭据目标不合法".to_string());
+    }
+    let legacy = legacy_mcp_secret_account(host_id, server_id, field);
+    let legacy_present = get_service_key(&legacy).is_some();
+    let primary = clear_service_key(&mcp_secret_account(host_id, server_id, field));
+    let legacy_result = if legacy_present {
+        clear_service_key(&legacy)
+    } else {
+        Ok(())
+    };
+    primary.and(legacy_result)
 }
 
 pub fn has_mcp_secret(host_id: &str, server_id: &str, field: &str) -> bool {
@@ -348,7 +424,11 @@ pub fn has_mcp_secret(host_id: &str, server_id: &str, field: &str) -> bool {
 }
 
 pub fn get_mcp_oauth(host_id: &str, server_id: &str, kind: &str) -> Option<String> {
-    let value = get_service_key(&mcp_oauth_account(host_id, server_id, kind))?;
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) || !valid_mcp_oauth_kind(kind) {
+        return None;
+    }
+    let value = get_service_key(&mcp_oauth_account(host_id, server_id, kind))
+        .or_else(|| get_service_key(&legacy_mcp_oauth_account(host_id, server_id, kind)))?;
     if matches!(kind, "token" | "refresh" | "client_secret") {
         crate::redaction::register_secret(&value);
     }
@@ -361,11 +441,30 @@ pub fn set_mcp_oauth(
     kind: &str,
     value: &str,
 ) -> Result<(), String> {
-    set_service_key(&mcp_oauth_account(host_id, server_id, kind), value)
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) || !valid_mcp_oauth_kind(kind) {
+        return Err("MCP OAuth 凭据目标不合法".to_string());
+    }
+    set_service_key(&mcp_oauth_account(host_id, server_id, kind), value)?;
+    let legacy = legacy_mcp_oauth_account(host_id, server_id, kind);
+    if get_service_key(&legacy).is_some() {
+        let _ = clear_service_key(&legacy);
+    }
+    Ok(())
 }
 
 pub fn clear_mcp_oauth(host_id: &str, server_id: &str, kind: &str) -> Result<(), String> {
-    clear_service_key(&mcp_oauth_account(host_id, server_id, kind))
+    if !valid_mcp_id(host_id) || !valid_mcp_id(server_id) || !valid_mcp_oauth_kind(kind) {
+        return Err("MCP OAuth 凭据目标不合法".to_string());
+    }
+    let legacy = legacy_mcp_oauth_account(host_id, server_id, kind);
+    let legacy_present = get_service_key(&legacy).is_some();
+    let primary = clear_service_key(&mcp_oauth_account(host_id, server_id, kind));
+    let legacy_result = if legacy_present {
+        clear_service_key(&legacy)
+    } else {
+        Ok(())
+    };
+    primary.and(legacy_result)
 }
 
 #[cfg(test)]
@@ -426,6 +525,51 @@ mod tests {
         assert!(!has_backend_token(""));
 
         assert!(clear_backend_credentials("", &[]).is_err());
+    }
+
+    #[test]
+    fn mcp_secret_targets_validate_ids_and_field_prefix() {
+        let host = format!("mcp-validate-{}", std::process::id());
+        assert!(set_mcp_secret("local", "foo", "oauth.token", "x").is_err());
+        assert!(get_mcp_secret("local", "foo", "oauth.token").is_none());
+        assert!(set_mcp_secret("bad host", "foo", "env.API_KEY", "x").is_err());
+        assert!(set_mcp_secret("local", "bad/server", "env.API_KEY", "x").is_err());
+        assert!(set_mcp_secret("local", "foo", "env.", "x").is_err());
+        assert!(set_mcp_secret("local", "foo", "env.A B", "x").is_err());
+        assert!(set_mcp_secret("local", "foo", "header.Authorization", "x").is_ok());
+        assert!(set_mcp_secret(&host, "foo", "env.API_KEY", "x").is_ok());
+
+        // Length-prefixed v2 accounts cannot collide across id/field splits.
+        assert_ne!(
+            mcp_secret_account("a.b", "c", "env.X"),
+            mcp_secret_account("a", "b.c", "env.X")
+        );
+        assert_ne!(
+            mcp_secret_account("local", "foo", "oauth.token"),
+            mcp_oauth_account("local", "foo", "token")
+        );
+        assert!(get_mcp_oauth("bad host", "foo", "token").is_none());
+        assert!(set_mcp_oauth("local", "foo", "bad kind!", "x").is_err());
+
+        // Credentials written before v2 remain readable and migrate on write.
+        let field = "env.LEGACY_KEY";
+        let legacy = format!("{SERVICE}.mcp.{host}.foo.{field}");
+        set_service_key(&legacy, "legacy-value").unwrap();
+        assert_eq!(
+            get_mcp_secret(&host, "foo", field).as_deref(),
+            Some("legacy-value")
+        );
+        set_mcp_secret(&host, "foo", field, "new-value").unwrap();
+        assert_eq!(
+            get_mcp_secret(&host, "foo", field).as_deref(),
+            Some("new-value")
+        );
+        assert_eq!(get_service_key(&legacy), None);
+        clear_mcp_secret(&host, "foo", field).unwrap();
+        assert_eq!(
+            get_service_key(&mcp_secret_account(&host, "foo", field)),
+            None
+        );
     }
 
     #[test]

@@ -23,21 +23,65 @@ pub(crate) fn spawn_external_backend_monitor(app: &tauri::App) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let state = handle.state::<BackendState>();
-        if state.active_backend().kind() != "stdio" || state.run_status() != BackendRunStatus::Ready
-        {
+        // Hold the runtime apply lock across observation + cleanup so a switch
+        // cannot change the active backend between the check and the status write.
+        let _guard = crate::bootstrap::lock_runtime();
+        // Bridge-reported failures (WebSocket handshake rejection / upstream
+        // close) become the same visible error + diagnostics as a dead child.
+        for (id, reason) in state.runtimes.take_upstream_errors() {
+            if state.active_backend().id() != id || state.run_status() != BackendRunStatus::Ready {
+                continue;
+            }
+            drop(state.runtimes.take_proxy(&id));
+            crate::log_error!("backend", "upstream reported failure for backend {id}");
+            state.set_status(BackendRunStatus::error(reason));
+            state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
+            state.bump_generation(&id);
+            crate::bootstrap::emit_backend_changed(&handle, &state);
+        }
+        if state.run_status() != BackendRunStatus::Ready {
             continue;
         }
-        // Drop the supervisor when its child is gone; dropping reaps the child
-        // and closes its job object before the status is published.
-        if !state.runtimes.take_exited_active_external() {
+        let kind = state.active_backend().kind();
+        if kind == "stdio" {
+            // Drop the supervisor when its child is gone; dropping reaps the child
+            // and closes its job object before the status is published.
+            if !state.runtimes.take_exited_active_external() {
+                continue;
+            }
+            let active_id = state.active_backend().id().to_string();
+            // Detach the bridge too: a live loopback listener pointing at a dead
+            // child would keep accepting reconnects against an empty upstream.
+            drop(state.runtimes.take_proxy(&active_id));
+            crate::log_error!("backend", "external backend exited on its own");
+            state.set_status(BackendRunStatus::error("外部后端已退出"));
+            state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
+            state.bump_generation(&active_id);
+            crate::bootstrap::emit_backend_changed(&handle, &state);
             continue;
         }
-        crate::log_error!("backend", "external backend exited on its own");
-        state.set_status(BackendRunStatus::error("外部后端已退出"));
-        state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
-        let active_id = state.active_backend().id().to_string();
-        state.bump_generation(&active_id);
-        crate::bootstrap::emit_backend_changed(&handle, &state);
+        if kind == "ssh" {
+            let Some(mut supervisor) = state.runtimes.take_dead_remote_ssh() else {
+                continue;
+            };
+            // The child's own stderr carries the reason (missing remote command,
+            // auth failure, host key); classify and sanitize it before showing.
+            let stderr = supervisor.drain_exit_stderr();
+            let detail = crate::remote_ssh::sanitize_stderr(&stderr);
+            let reason = if detail.trim().is_empty() {
+                "SSH 后端已退出".to_string()
+            } else {
+                format!("SSH 后端已退出：{}", detail.trim())
+            };
+            let active_id = state.active_backend().id().to_string();
+            drop(state.runtimes.take_proxy(&active_id));
+            drop(supervisor);
+            crate::log_error!("backend", "ssh backend exited on its own");
+            state.set_status(BackendRunStatus::error(reason));
+            state.mark_active_liveness(crate::backend_runtime::Liveness::Exited);
+            state.bump_generation(&active_id);
+            crate::bootstrap::emit_backend_changed(&handle, &state);
+        }
     });
 }
 
@@ -48,6 +92,7 @@ pub(crate) fn spawn_extra_runtime_monitor(app: &tauri::App) {
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
         let state = handle.state::<BackendState>();
+        let _guard = crate::bootstrap::lock_runtime();
         let exited = state.runtimes.take_exited_pooled();
         for id in exited {
             drop(state.runtimes.take_proxy(&id));

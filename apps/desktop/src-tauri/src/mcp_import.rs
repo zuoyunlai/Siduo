@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const MAX_CONFIG_BYTES: usize = crate::persist::DEFAULT_MAX_BYTES;
+pub const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -34,6 +34,10 @@ pub struct ImportCandidate {
     pub header_names: Vec<String>,
     pub has_secret_values: bool,
     pub trusted: bool,
+    /// Set when the native entry cannot be imported faithfully (legacy SSE,
+    /// disabled entry, unexpanded `${env:...}` placeholder, unknown transport).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsupported: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -41,6 +45,25 @@ pub struct ImportCandidate {
 pub struct ImportSummary {
     pub imported: usize,
     pub backups: Vec<String>,
+}
+
+/// Tolerant scan result: candidates from every readable source plus a warning
+/// for each source that could not be read/parsed, so one bad or oversized
+/// config never hides the others.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportScanReport {
+    pub candidates: Vec<ImportCandidate>,
+    pub warnings: Vec<String>,
+}
+
+impl ImportScanReport {
+    fn absorb(&mut self, result: Result<Vec<ImportCandidate>, String>) {
+        match result {
+            Ok(candidates) => self.candidates.extend(candidates),
+            Err(warning) => self.warnings.push(warning),
+        }
+    }
 }
 
 fn sanitize_id(name: &str) -> String {
@@ -113,6 +136,35 @@ fn object_keys(value: Option<&Json>) -> (Vec<String>, bool) {
     (names, has_values)
 }
 
+fn unsupported_reason(
+    declared: &str,
+    url: &str,
+    command: &str,
+    args: &[String],
+    disabled: bool,
+) -> Option<String> {
+    let declared_lower = declared.to_ascii_lowercase();
+    if matches!(declared_lower.as_str(), "sse" | "websocket" | "ws") {
+        return Some("旧式 SSE/WebSocket 传输暂不支持".to_string());
+    }
+    if !matches!(
+        declared_lower.as_str(),
+        "" | "http" | "stdio" | "streamable-http" | "streamable_http" | "streamablehttp"
+    ) {
+        return Some(format!("不支持的传输类型：{declared}"));
+    }
+    if disabled {
+        return Some("已在原生配置中停用".to_string());
+    }
+    if url.contains("${env:")
+        || command.contains("${env:")
+        || args.iter().any(|arg| arg.contains("${env:"))
+    {
+        return Some("包含未展开的 ${env:...} 变量占位符".to_string());
+    }
+    None
+}
+
 fn candidate_from_json(
     source: &str,
     origin: &Path,
@@ -128,16 +180,31 @@ fn candidate_from_json(
         .and_then(Json::as_str)
         .unwrap_or("")
         .to_string();
+    let command = spec
+        .get("command")
+        .and_then(Json::as_str)
+        .unwrap_or("")
+        .to_string();
+    let args = strings(spec.get("args"));
     let declared = spec
         .get("type")
         .or_else(|| spec.get("transport"))
         .and_then(Json::as_str)
         .unwrap_or("");
-    let transport = if declared.eq_ignore_ascii_case("http") || url.starts_with("http") {
+    let disabled = spec
+        .get("disabled")
+        .and_then(Json::as_bool)
+        .unwrap_or(false)
+        || spec.get("enabled").and_then(Json::as_bool) == Some(false);
+    let transport = if declared.eq_ignore_ascii_case("http")
+        || declared.eq_ignore_ascii_case("sse")
+        || url.starts_with("http")
+    {
         "http"
     } else {
         "stdio"
     };
+    let unsupported = unsupported_reason(declared, &url, &command, &args, disabled);
     let (env_names, env_secret) = object_keys(spec.get("env"));
     let (header_names, header_secret) = object_keys(spec.get("headers"));
     Some(ImportCandidate {
@@ -146,12 +213,8 @@ fn candidate_from_json(
         server_id: sanitize_id(name),
         name: name.to_string(),
         transport: transport.to_string(),
-        command: spec
-            .get("command")
-            .and_then(Json::as_str)
-            .unwrap_or("")
-            .to_string(),
-        args: strings(spec.get("args")),
+        command,
+        args,
         cwd: spec
             .get("cwd")
             .and_then(Json::as_str)
@@ -162,6 +225,7 @@ fn candidate_from_json(
         header_names,
         has_secret_values: env_secret || header_secret,
         trusted,
+        unsupported,
     })
 }
 
@@ -234,7 +298,26 @@ fn scan_codex_toml(path: &Path) -> Result<Vec<ImportCandidate>, String> {
                 .and_then(toml::Value::as_str)
                 .unwrap_or("")
                 .to_string();
-            let transport = if url.starts_with("http") {
+            let command = table
+                .get("command")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let args = toml_strings(table.get("args"));
+            let declared = table
+                .get("type")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("");
+            let disabled = table
+                .get("disabled")
+                .and_then(toml::Value::as_bool)
+                .unwrap_or(false)
+                || table.get("enabled").and_then(toml::Value::as_bool) == Some(false);
+            let unsupported = unsupported_reason(declared, &url, &command, &args, disabled);
+            let transport = if declared.eq_ignore_ascii_case("http")
+                || declared.eq_ignore_ascii_case("sse")
+                || url.starts_with("http")
+            {
                 "http"
             } else {
                 "stdio"
@@ -247,12 +330,8 @@ fn scan_codex_toml(path: &Path) -> Result<Vec<ImportCandidate>, String> {
                 server_id: sanitize_id(name),
                 name: name.clone(),
                 transport: transport.to_string(),
-                command: table
-                    .get("command")
-                    .and_then(toml::Value::as_str)
-                    .unwrap_or("")
-                    .to_string(),
-                args: toml_strings(table.get("args")),
+                command,
+                args,
                 cwd: table
                     .get("cwd")
                     .and_then(toml::Value::as_str)
@@ -263,6 +342,7 @@ fn scan_codex_toml(path: &Path) -> Result<Vec<ImportCandidate>, String> {
                 header_names,
                 has_secret_values: env_secret || header_secret,
                 trusted: true,
+                unsupported,
             })
         })
         .collect())
@@ -270,10 +350,41 @@ fn scan_codex_toml(path: &Path) -> Result<Vec<ImportCandidate>, String> {
 
 /// Scans home-level native configs (`~/.claude.json`, `~/.codex/config.toml`).
 /// Home configs belong to the local host and are trusted for import.
+fn scan_home_configs_report(home: &Path) -> ImportScanReport {
+    let mut report = ImportScanReport::default();
+    report.absorb(scan_json_mcp_servers(
+        "claude",
+        &home.join(".claude.json"),
+        true,
+    ));
+    report.absorb(scan_codex_toml(&home.join(".codex/config.toml")));
+    report
+}
+
+fn scan_workspace_configs_report(workspace: &Path, trusted: bool) -> ImportScanReport {
+    let mut report = ImportScanReport::default();
+    report.absorb(scan_workspace_json_config(
+        workspace,
+        ".mcp.json",
+        "mcp-json",
+        trusted,
+    ));
+    report.absorb(scan_workspace_json_config(
+        workspace,
+        ".cursor/mcp.json",
+        "cursor",
+        trusted,
+    ));
+    report
+}
+
+#[cfg(test)]
 pub fn scan_home_configs(home: &Path) -> Result<Vec<ImportCandidate>, String> {
-    let mut out = scan_json_mcp_servers("claude", &home.join(".claude.json"), true)?;
-    out.extend(scan_codex_toml(&home.join(".codex/config.toml"))?);
-    Ok(out)
+    let report = scan_home_configs_report(home);
+    if let Some(warning) = report.warnings.into_iter().next() {
+        return Err(warning);
+    }
+    Ok(report.candidates)
 }
 
 /// Scans repository configs. Entries are marked `trusted` according to the
@@ -307,18 +418,16 @@ fn scan_workspace_json_config(
     scan_json_mcp_servers(source, &canonical, trusted)
 }
 
+#[cfg(test)]
 pub fn scan_workspace_configs(
     workspace: &Path,
     trusted: bool,
 ) -> Result<Vec<ImportCandidate>, String> {
-    let mut out = scan_workspace_json_config(workspace, ".mcp.json", "mcp-json", trusted)?;
-    out.extend(scan_workspace_json_config(
-        workspace,
-        ".cursor/mcp.json",
-        "cursor",
-        trusted,
-    )?);
-    Ok(out)
+    let report = scan_workspace_configs_report(workspace, trusted);
+    if let Some(warning) = report.warnings.into_iter().next() {
+        return Err(warning);
+    }
+    Ok(report.candidates)
 }
 
 fn unique_id(base: &str, used: &mut HashSet<String>) -> String {
@@ -397,16 +506,20 @@ fn remove_toml_server(origin: &Path, name: &str) -> Result<(), String> {
     let Some(text) = read_limited(origin)? else {
         return Ok(());
     };
-    let mut parsed: toml::Value =
-        toml::from_str(&text).map_err(|_| format!("{} 不是有效的 TOML", origin.display()))?;
-    if let Some(servers) = parsed
-        .get_mut("mcp_servers")
-        .and_then(toml::Value::as_table_mut)
-    {
-        servers.remove(name);
+    // toml_edit preserves comments, key order and formatting of the rest of
+    // the user's Codex config instead of re-serializing a parsed Value.
+    let mut doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|_| format!("{} 不是有效的 TOML", origin.display()))?;
+    if let Some(servers) = doc.get_mut("mcp_servers") {
+        if let Some(table) = servers.as_table_mut() {
+            table.remove(name);
+        } else if let Some(inline) = servers.as_inline_table_mut() {
+            inline.remove(name);
+        }
     }
-    let bytes = toml::to_string_pretty(&parsed).map_err(|error| error.to_string())?;
-    crate::fsutil::atomic_write(origin, bytes.as_bytes()).map_err(|error| error.to_string())
+    crate::fsutil::atomic_write(origin, doc.to_string().as_bytes())
+        .map_err(|error| error.to_string())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -540,6 +653,7 @@ fn candidate_matches(a: &ImportCandidate, b: &ImportCandidate) -> bool {
         && a.env_names == b.env_names
         && a.header_names == b.header_names
         && a.has_secret_values == b.has_secret_values
+        && a.unsupported == b.unsupported
 }
 
 /// Imports the confirmed candidates into the local host registry. Each
@@ -570,6 +684,12 @@ pub fn import_candidates(
         .map(|entry| entry.server_id.clone())
         .collect();
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
+    let mut names: HashSet<String> = registry
+        .entries
+        .iter()
+        .filter(|entry| entry.host_id == "local")
+        .map(|entry| entry.name.clone())
+        .collect();
     let mut planned: Vec<(VerifiedOrigin, ImportCandidate, McpRegistryEntry)> = Vec::new();
     for candidate in candidates {
         let origin = verify_origin(
@@ -585,6 +705,18 @@ pub fn import_candidates(
             .into_iter()
             .find(|item| candidate_matches(item, candidate))
             .ok_or_else(|| "来源配置已变化，请重新扫描后再导入".to_string())?;
+        if let Some(reason) = authoritative.unsupported.as_deref() {
+            return Err(format!(
+                "导入候选不可用：{}（{reason}）",
+                authoritative.name
+            ));
+        }
+        if !names.insert(authoritative.name.clone()) {
+            return Err(format!(
+                "同一 host 下 MCP 服务器名称已存在或重复：{}",
+                authoritative.name
+            ));
+        }
         let server_id = unique_id(&authoritative.server_id, &mut used);
         let entry = entry_from_candidate(&authoritative, server_id);
         mcp_registry::validate_entry(&entry)?;
@@ -602,15 +734,20 @@ pub fn import_candidates(
     }
     let mut imported = 0;
     for (origin, authoritative, entry) in planned {
-        mcp_registry::upsert_entry(root, entry)?;
+        mcp_registry::insert_entry(root, entry.clone())?;
         if mode == "move" {
-            match origin.kind {
-                OriginKind::CodexToml => {
-                    remove_toml_server(&origin.canonical, &authoritative.name)?
-                }
+            let removed = match origin.kind {
+                OriginKind::CodexToml => remove_toml_server(&origin.canonical, &authoritative.name),
                 OriginKind::ClaudeJson | OriginKind::WorkspaceJson => {
-                    remove_json_server(&origin.canonical, &authoritative.name)?
+                    remove_json_server(&origin.canonical, &authoritative.name)
                 }
+            };
+            if let Err(error) = removed {
+                // Compensate the just-inserted entry so the registry never
+                // claims a server that still lives in the native config.
+                let _ =
+                    mcp_registry::delete_entry_with_removed(root, &entry.host_id, &entry.server_id);
+                return Err(error);
             }
         }
         imported += 1;
@@ -640,17 +777,19 @@ fn require_mcp_scan_scope(
 pub fn mcp_import_scan(
     workspace: Option<String>,
     state: tauri::State<'_, crate::goose::BackendState>,
-) -> Result<Vec<ImportCandidate>, String> {
+) -> Result<ImportScanReport, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
     let workspace = workspace.filter(|path| !path.trim().is_empty());
     require_mcp_scan_scope(&state, workspace.as_deref())?;
     let home = dirs::home_dir().ok_or_else(|| "无法定位用户目录".to_string())?;
-    let mut out = scan_home_configs(&home)?;
+    let mut report = scan_home_configs_report(&home);
     if let Some(workspace) = workspace.as_deref() {
         let trusted = workspace_trusted(&state, workspace);
-        out.extend(scan_workspace_configs(Path::new(workspace), trusted)?);
+        let workspace_report = scan_workspace_configs_report(Path::new(workspace), trusted);
+        report.candidates.extend(workspace_report.candidates);
+        report.warnings.extend(workspace_report.warnings);
     }
-    Ok(out)
+    Ok(report)
 }
 
 #[tauri::command]
@@ -788,6 +927,60 @@ mod tests {
         fs::remove_dir_all(home).ok();
         fs::remove_dir_all(root).ok();
         fs::remove_dir_all(oversized).ok();
+    }
+
+    #[test]
+    fn move_preserves_toml_comments_and_duplicate_names_fail_before_writes() {
+        let home = temp_dir("home-toml-comments");
+        let root = temp_dir("root-toml-comments");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(
+            home.join(".codex/config.toml"),
+            "# keep comment\nmodel = \"x\"\n\n[mcp_servers.Codex]\n# server comment\ncommand = \"npx\"\n\n[other]\nkey = 1\n",
+        )
+        .unwrap();
+        let candidates: Vec<_> = scan_home_configs(&home)
+            .unwrap()
+            .into_iter()
+            .filter(|item| item.name == "Codex")
+            .collect();
+        import_candidates(&root, &home, &candidates, "move", true, &|_| true).unwrap();
+        let remaining = fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+        assert!(remaining.contains("# keep comment"), "{remaining}");
+        assert!(remaining.contains("model = \"x\""), "{remaining}");
+        assert!(!remaining.contains("[mcp_servers.Codex]"), "{remaining}");
+        assert!(remaining.contains("[other]"), "{remaining}");
+
+        // Duplicate names across origins are rejected before any backup/write.
+        let workspace = temp_dir("workspace-dup");
+        let empty_home = temp_dir("home-empty");
+        let dup_root = temp_dir("root-dup");
+        fs::write(
+            workspace.join(".mcp.json"),
+            r#"{"mcpServers":{"Dup":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(workspace.join(".cursor")).unwrap();
+        fs::write(
+            workspace.join(".cursor/mcp.json"),
+            r#"{"mcpServers":{"Dup":{"command":"node"}}}"#,
+        )
+        .unwrap();
+        let duplicates = scan_workspace_configs(&workspace, true).unwrap();
+        assert_eq!(duplicates.len(), 2);
+        let error = import_candidates(&dup_root, &empty_home, &duplicates, "copy", true, &|_| true)
+            .unwrap_err();
+        assert!(error.contains("名称"), "{error}");
+        assert!(mcp_registry::load_registry(&dup_root)
+            .unwrap()
+            .entries
+            .is_empty());
+        assert!(!dup_root.join("mcp-import-backups").exists());
+        fs::remove_dir_all(home).ok();
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(workspace).ok();
+        fs::remove_dir_all(empty_home).ok();
+        fs::remove_dir_all(dup_root).ok();
     }
 
     #[cfg(windows)]
@@ -931,5 +1124,108 @@ mod tests {
             .next()
             .unwrap();
         dir.path().join(base)
+    }
+
+    #[test]
+    fn import_scan_report_keeps_other_sources_and_accepts_large_claude_config() {
+        let root = temp_dir("scan-report");
+        let home = root.join("home");
+        let workspace = root.join("ws");
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::create_dir_all(workspace.join(".cursor")).unwrap();
+        fs::write(
+            home.join(".codex/config.toml"),
+            "[mcp_servers.codex-one]\ncommand = \"npx\"\n",
+        )
+        .unwrap();
+        let padding = "x".repeat(1_500_000);
+        fs::write(
+            home.join(".claude.json"),
+            format!(
+                "{{\"mcpServers\":{{\"claude-one\":{{\"command\":\"npx\"}}}},\"padding\":\"{padding}\"}}"
+            ),
+        )
+        .unwrap();
+        let report = scan_home_configs_report(&home);
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+        let names: Vec<_> = report
+            .candidates
+            .iter()
+            .map(|candidate| candidate.name.as_str())
+            .collect();
+        assert!(names.contains(&"claude-one"), "{names:?}");
+        assert!(names.contains(&"codex-one"), "{names:?}");
+
+        // A broken source becomes a warning; other sources still surface.
+        fs::write(home.join(".claude.json"), "{not json").unwrap();
+        let report = scan_home_configs_report(&home);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains(".claude.json"));
+        assert!(report
+            .candidates
+            .iter()
+            .any(|candidate| candidate.name == "codex-one"));
+
+        fs::write(workspace.join(".mcp.json"), "{broken").unwrap();
+        fs::write(
+            workspace.join(".cursor/mcp.json"),
+            "{\"mcpServers\":{\"cursor-one\":{\"command\":\"npx\"}}}",
+        )
+        .unwrap();
+        let report = scan_workspace_configs_report(&workspace, true);
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains(".mcp.json"));
+        assert!(report
+            .candidates
+            .iter()
+            .any(|candidate| candidate.name == "cursor-one"));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn scan_marks_unsupported_entries_and_import_rejects_them() {
+        let home = temp_dir("home-unsupported");
+        let root = temp_dir("root-unsupported");
+        fs::write(
+            home.join(".claude.json"),
+            r#"{
+                "mcpServers": {
+                    "Legacy": {"type": "sse", "url": "https://sse.example.test/mcp"},
+                    "Off": {"command": "npx", "disabled": true},
+                    "Vars": {"command": "npx", "args": ["${env:TOKEN}"]},
+                    "Ok": {"command": "npx"}
+                }
+            }"#,
+        )
+        .unwrap();
+        let scanned = scan_home_configs(&home).unwrap();
+        let by_name = |name: &str| {
+            scanned
+                .iter()
+                .find(|candidate| candidate.name == name)
+                .unwrap()
+        };
+        assert!(by_name("Legacy")
+            .unsupported
+            .as_deref()
+            .unwrap()
+            .contains("SSE"));
+        assert!(by_name("Off")
+            .unsupported
+            .as_deref()
+            .unwrap()
+            .contains("停用"));
+        assert!(by_name("Vars")
+            .unsupported
+            .as_deref()
+            .unwrap()
+            .contains("占位符"));
+        assert!(by_name("Ok").unsupported.is_none());
+
+        let legacy = vec![by_name("Legacy").clone()];
+        let error = import_candidates(&root, &home, &legacy, "copy", true, &|_| true).unwrap_err();
+        assert!(error.contains("不可用"), "{error}");
+        fs::remove_dir_all(home).ok();
+        fs::remove_dir_all(root).ok();
     }
 }

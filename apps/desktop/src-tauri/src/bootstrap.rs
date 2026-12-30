@@ -333,7 +333,10 @@ pub fn start_bundled_bridge(state: &BackendState) -> Result<(), String> {
         state.token.clone(),
         credentials,
     ) {
-        Ok(bridge) => bridge,
+        Ok(bridge) => {
+            bridge.enable_one_time_ticket();
+            bridge
+        }
         Err(error) => {
             let reason = format!("无法启动 ACP 票据代理：{error}");
             state.set_status(BackendRunStatus::error(reason.clone()));
@@ -385,6 +388,13 @@ fn restart_runtime(
         // bridge reads the port through the shared `Arc<AtomicU16>` on every
         // connection, so the WebView's URL and ticket stay valid (FR-002).
         start_bundled_sidecar(state)?;
+        // Normally the bridge survived the restart (it reads the port through
+        // the shared Arc), but after a failed initial bridge start or a remote
+        // session that took the proxy slot it can be missing; recreate it so a
+        // retry can actually recover instead of publishing Ready with no URL.
+        if state.runtimes.proxy_target(backend::BUNDLED_ID).is_none() {
+            start_bundled_bridge(state)?;
+        }
         state.set_status(BackendRunStatus::Ready);
         return Ok(());
     }
@@ -494,6 +504,13 @@ pub fn app_diagnostics(state: State<'_, BackendState>) -> Diagnostics {
     build_diagnostics(&state.home)
 }
 
+/// Structured runtime diagnostics ring (status transitions and failure
+/// reasons), newest last. Consumed by the diagnostics export.
+#[tauri::command]
+pub fn backend_diagnostics(state: State<'_, BackendState>) -> Vec<crate::goose::BackendDiagnostic> {
+    state.diagnostics()
+}
+
 /// Emitted after a save/delete/select and after every runtime status change.
 /// The payload is exactly [`BackendStatusView`], so the UI can refresh its
 /// status from one event.
@@ -530,18 +547,25 @@ pub struct BackendListEntry {
 
 impl BackendListEntry {
     fn from_profile(profile: &backend::BackendProfile) -> Self {
-        let trusted_hash = profile
+        let stored_hash = profile
             .trusted_hash
             .as_deref()
             .map(str::trim)
             .filter(|hash| !hash.is_empty())
             .map(str::to_string);
+        // A stored hash only vouches for the target it was computed from; if the
+        // command/args/URL changed since then the profile needs confirmation again.
+        // WebSocket profiles have no command-confirmation step at all (FR-004).
+        let trusted = match &profile.transport {
+            backend::BackendTransport::WebSocket { .. } => true,
+            _ => stored_hash.as_deref() == Some(backend::profile_fingerprint(profile).as_str()),
+        };
         Self {
             id: profile.id.clone(),
             name: profile.name.clone(),
             transport: profile.transport.clone(),
-            trusted: trusted_hash.is_some(),
-            trusted_hash,
+            trusted,
+            trusted_hash: stored_hash,
             builtin: false,
             provider_config: false,
             preset: backend::effective_preset(profile).map(str::to_string),
@@ -747,6 +771,19 @@ pub fn backend_save(
     state: State<'_, BackendState>,
 ) -> Result<BackendListView, String> {
     crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
+    // A draft may be saved with no confirmation yet (`trusted_hash: None`), but a
+    // stored hash must name the profile as submitted; a mismatched hash is a UI
+    // bug or a hand-edited file and must not be silently persisted as "trusted".
+    if let Some(stored) = profile
+        .trusted_hash
+        .as_deref()
+        .map(str::trim)
+        .filter(|hash| !hash.is_empty())
+    {
+        if stored != backend::profile_fingerprint(&profile) {
+            return Err("后端配置的信任指纹与当前命令/目标不一致，请重新确认".to_string());
+        }
+    }
     let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
     if changed {
         let active_id = file.active_id.clone();
@@ -841,11 +878,20 @@ pub fn backend_delete(
         // meant a second source of truth for a fact the bridge already owns
         // (AGENTS.md hard constraint 6).
         if state.active_backend().id() == profile.id {
-            stop_running(&state);
-            // `delete_profile` decided this for the file; the in-memory pointer has to
-            // follow or `remote_scope_declared` keeps answering "remote" for a profile
-            // that no longer exists -- and every local path command stays refused.
-            state.set_active(ActiveBackend::Bundled);
+            {
+                let _guard = lock_runtime();
+                stop_running(&state);
+                // `delete_profile` decided this for the file; the in-memory pointer has to
+                // follow or `remote_scope_declared` keeps answering "remote" for a profile
+                // that no longer exists -- and every local path command stays refused.
+                state.set_active(ActiveBackend::Bundled);
+                // The removed runtime is gone and bundled is not running yet; publish
+                // Starting before releasing the lock so the monitor/UI never read
+                // `ready` over a missing bridge.
+                state.set_status(BackendRunStatus::Starting);
+            }
+            // Start bundled so delete no longer leaves the runtime empty.
+            let _ = start_bundled(&state);
         }
         // Pooled runtimes for the deleted profile must not outlive its config.
         stop_extra_runtime(&state, &profile.id);
@@ -991,11 +1037,34 @@ pub enum StartupPlan {
 ///
 /// A profile that no longer validates — the file can be hand-edited — is
 /// reported as [`StartupPlan::Blocked`] instead of being started unvalidated.
+/// Every reason a profile may not be used to start a runtime (FR-012). Static
+/// validation is not enough: the file is hand-editable, so the stored
+/// `trusted_hash` must vouch for exactly the current command/args/URL/SSH target.
+fn trust_problem(profile: &backend::BackendProfile) -> Option<String> {
+    // Bundled needs nothing and WebSocket backends do not go through the
+    // command-confirmation flow (FR-004).
+    if matches!(
+        profile.transport,
+        backend::BackendTransport::Bundled | backend::BackendTransport::WebSocket { .. }
+    ) {
+        return None;
+    }
+    let expected = backend::profile_fingerprint(profile);
+    if profile.trusted_hash.as_deref() == Some(expected.as_str()) {
+        None
+    } else {
+        Some("后端配置尚未确认信任，或命令/目标已变更，请先重新确认后再使用".to_string())
+    }
+}
+
 pub fn startup_plan(file: &backend::BackendsFile) -> StartupPlan {
     let Some(profile) = active_profile(file) else {
         return StartupPlan::Bundled;
     };
-    let problems = backend::validate_profile(profile);
+    let mut problems = backend::validate_profile(profile);
+    if let Some(problem) = trust_problem(profile) {
+        problems.push(problem);
+    }
     if problems.is_empty() {
         StartupPlan::External(Box::new(profile.clone()))
     } else {
@@ -1034,6 +1103,9 @@ fn resolve_switch_target(file: &backend::BackendsFile, id: &str) -> Result<Switc
     if !problems.is_empty() {
         return Err(problems.join("；"));
     }
+    if let Some(problem) = trust_problem(profile) {
+        return Err(problem);
+    }
     Ok(SwitchTarget::External(Box::new(profile.clone())))
 }
 
@@ -1066,7 +1138,7 @@ pub fn is_superseded(error: &str) -> bool {
 /// lock — is what keeps a late startup store out of a runtime a switch took over.
 static RUNTIME_APPLY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn lock_runtime() -> std::sync::MutexGuard<'static, ()> {
     RUNTIME_APPLY
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1112,22 +1184,34 @@ fn stop_running(state: &BackendState) {
     if let Some(mut supervisor) = taken {
         supervisor.stop();
     }
+    // An SSH backend owns its ssh.exe through the `remote_ssh` slot, not the
+    // stdio supervisor; it must be torn down on switch/delete too (FR-009).
+    let remote = state.runtimes.take_remote_ssh();
+    if let Some(mut child) = remote {
+        child.stop();
+    }
 
-    // Never hand the sidecar secret to a port that is about to be reused.
-    state.runtimes.sidecar_port_store(0);
-    let previous = state.runtimes.take_sidecar_child();
-    if let Some(mut child) = previous {
-        let _ = child.kill();
-        let _ = child.wait();
+    // Only touch the bundled sidecar when it is the runtime being torn down.
+    // With MultiBackend enabled bundled can stay alive as a pooled runtime while
+    // an external backend is active; killing it here would silently break that
+    // pooled runtime and its bridge.
+    if state.active_backend().id() == backend::BUNDLED_ID {
+        // Never hand the sidecar secret to a port that is about to be reused.
+        state.runtimes.sidecar_port_store(0);
+        let previous = state.runtimes.take_sidecar_child();
+        if let Some(mut child) = previous {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        // A restart may have spawned a replacement that is not in `child` yet; its
+        // pid file is the only handle to it.
+        if let Err(error) = crate::platform::kill_stale_sidecar(&state.pid_file) {
+            crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
+        }
+        crate::platform::clear_sidecar_pid(&state.pid_file);
+        // No child of ours is left in the job, so closing it only drops the handle.
+        crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
     }
-    // A restart may have spawned a replacement that is not in `child` yet; its
-    // pid file is the only handle to it.
-    if let Err(error) = crate::platform::kill_stale_sidecar(&state.pid_file) {
-        crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
-    }
-    crate::platform::clear_sidecar_pid(&state.pid_file);
-    // No child of ours is left in the job, so closing it only drops the handle.
-    crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
 }
 
 /// Starts the external backend described by `profile` and records the outcome in
@@ -1191,6 +1275,16 @@ fn apply_external_locked(
             } else {
                 None
             };
+            // Probe the remote endpoint before declaring Ready: the bridge dials
+            // lazily on each WebView connection, so without this an unreachable
+            // host or a rejected handshake would look healthy until first use.
+            if let Err(error) = crate::acp_bridge::probe_remote_ws(url, token.as_deref()) {
+                return Err(fail_start(
+                    state,
+                    expected_apply_epoch,
+                    format!("无法连接 WebSocket 后端：{error}"),
+                ));
+            }
             let incarnation = state.ensure_started_incarnation(
                 &profile.id,
                 backend::transport_kind(&profile.transport),
@@ -1211,8 +1305,20 @@ fn apply_external_locked(
                     ))
                 }
             };
-            match AcpBridge::start_remote_ws_with_credentials(url, token, credentials) {
+            let report_runtimes = std::sync::Arc::clone(&state.runtimes);
+            let report_backend_id = profile.id.clone();
+            let report: std::sync::Arc<dyn Fn(String) + Send + Sync> =
+                std::sync::Arc::new(move |reason: String| {
+                    report_runtimes.report_upstream_error(&report_backend_id, reason);
+                });
+            match AcpBridge::start_remote_ws_with_credentials_and_report(
+                url,
+                token,
+                credentials,
+                report,
+            ) {
                 Ok(bridge) => {
+                    bridge.enable_one_time_ticket();
                     // A superseded start drops the bridge, which closes its
                     // listener; nothing is stored and no status is written.
                     if superseded(state, expected_apply_epoch) {
@@ -1328,8 +1434,19 @@ fn apply_external_stdio(
 
     let incarnation =
         state.ensure_started_incarnation(&profile.id, backend::transport_kind(&profile.transport));
+    let root = match crate::data_root() {
+        Ok(root) => root,
+        Err(error) => {
+            supervisor.stop();
+            return Err(fail_start(
+                state,
+                expected_apply_epoch,
+                format!("无法启动 ACP 票据代理：{error}"),
+            ));
+        }
+    };
     let credentials = crate::acp_bridge::BridgeCredentialContext {
-        root: crate::data_root()?,
+        root,
         backend_id: profile.id.clone(),
         host_id: "local".to_string(),
         workspace_id: None,
@@ -1342,7 +1459,10 @@ fn apply_external_stdio(
         },
         credentials,
     ) {
-        Ok(bridge) => bridge,
+        Ok(bridge) => {
+            bridge.enable_one_time_ticket();
+            bridge
+        }
         Err(error) => {
             supervisor.stop();
             return Err(fail_start(
@@ -1479,41 +1599,62 @@ fn switch_runtime_preserving_runtimes(
     if previous_id == target_id {
         return switch_runtime(state, target);
     }
-    let apply_epoch = {
+    // Phase A performs the epoch bump, the demotion and (when a pooled runtime
+    // can be promoted) the promotion under the same lock, so a startup apply or
+    // monitor cannot observe a half-switched runtime.
+    let (apply_epoch, promoted) = {
         let _guard = lock_runtime();
-        state.apply_epoch.fetch_add(1, Ordering::SeqCst) + 1
-    };
-    demote_active_runtime(state);
-
-    let outcome =
-        if pooled_target_is_running(state, target) && promote_pooled_runtime(state, target) {
+        let apply_epoch = state.apply_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        demote_active_runtime(state);
+        let promoted =
+            pooled_target_is_running(state, target) && promote_pooled_runtime(state, target);
+        if promoted {
             state.set_status(BackendRunStatus::Ready);
-            Ok(())
-        } else {
-            match target {
-                SwitchTarget::Bundled => {
-                    state.set_active(ActiveBackend::Bundled);
-                    state.set_status(BackendRunStatus::Starting);
-                    start_bundled(state)
-                }
-                SwitchTarget::External(profile) => {
-                    // A stale pooled entry for this id must not outlive the fresh
-                    // runtime; `pooled_target_is_running` already rejected a live one.
-                    if let Some(mut supervisor) = state.runtimes.take_pooled_external(&profile.id) {
-                        supervisor.stop();
-                    }
-                    if let Some(mut child) = state.runtimes.take_pooled_ssh(&profile.id) {
-                        child.stop();
-                    }
-                    state.set_active(ActiveBackend::External {
-                        id: profile.id.clone(),
-                        kind: backend::transport_kind(&profile.transport),
-                    });
-                    state.set_status(BackendRunStatus::Starting);
-                    apply_external(state, profile, apply_epoch)
-                }
+        }
+        (apply_epoch, promoted)
+    };
+    if promoted {
+        let _guard = lock_runtime();
+        state.bump_generation(&target_id);
+        return Ok(());
+    }
+
+    let outcome = {
+        let _guard = lock_runtime();
+        match target {
+            SwitchTarget::Bundled => {
+                state.set_active(ActiveBackend::Bundled);
+                state.set_status(BackendRunStatus::Starting);
+                // `start_bundled` does its own locking inside apply paths; release
+                // before starting so a slow sidecar spawn does not hold the lock.
+                None
             }
-        };
+            SwitchTarget::External(profile) => {
+                // A stale pooled entry for this id must not outlive the fresh
+                // runtime; `pooled_target_is_running` already rejected a live one.
+                if let Some(mut supervisor) = state.runtimes.take_pooled_external(&profile.id) {
+                    supervisor.stop();
+                }
+                if let Some(mut child) = state.runtimes.take_pooled_ssh(&profile.id) {
+                    child.stop();
+                }
+                state.set_active(ActiveBackend::External {
+                    id: profile.id.clone(),
+                    kind: backend::transport_kind(&profile.transport),
+                });
+                state.set_status(BackendRunStatus::Starting);
+                Some(profile.clone())
+            }
+        }
+    };
+    let outcome = match (target, outcome) {
+        (SwitchTarget::Bundled, _) => start_bundled(state),
+        (SwitchTarget::External(profile), Some(selected)) => {
+            let _ = profile;
+            apply_external(state, &selected, apply_epoch)
+        }
+        (SwitchTarget::External(_), None) => unreachable!("external target selects a profile"),
+    };
 
     {
         let _guard = lock_runtime();
@@ -1558,19 +1699,24 @@ fn switch_runtime(state: &BackendState, target: &SwitchTarget) -> Result<(), Str
     // Phase B: start the target without holding the lock here; an external start
     // takes it inside `apply_external`, around its spawn/dial. The apply guard,
     // not the lock, is what keeps a late startup store out.
+    // Record the intent under the same lock as the epoch bump so a startup
+    // apply or monitor cannot see an old active id with a new epoch.
+    {
+        let _guard = lock_runtime();
+        state.set_active(match target {
+            SwitchTarget::Bundled => ActiveBackend::Bundled,
+            SwitchTarget::External(profile) => ActiveBackend::External {
+                id: profile.id.clone(),
+                kind: backend::transport_kind(&profile.transport),
+            },
+        });
+    }
     let outcome = match target {
         SwitchTarget::Bundled => {
-            // Record the intent before starting, exactly like the external arm: a
-            // failed switch must still leave `active` naming what the user chose.
             // `start_bundled` records the outcome (`error` plus the reason).
-            state.set_active(ActiveBackend::Bundled);
             start_bundled(state)
         }
         SwitchTarget::External(profile) => {
-            state.set_active(ActiveBackend::External {
-                id: profile.id.clone(),
-                kind: backend::transport_kind(&profile.transport),
-            });
             // The epoch this switch just bumped: its own store can never
             // supersede itself, while a startup apply still can be refused.
             apply_external(state, profile, apply_epoch)
@@ -1758,6 +1904,7 @@ fn ensure_bundled_pooled_runtime(state: &BackendState) -> Result<(), String> {
         credentials,
     )
     .map_err(|error| format!("无法启动 ACP 票据代理：{error}"))?;
+    bridge.enable_one_time_ticket();
     state.runtimes.set_proxy(backend::BUNDLED_ID, Some(bridge));
     state
         .runtimes
@@ -1809,7 +1956,10 @@ fn start_pooled_profile_runtime(
                 },
                 credentials,
             ) {
-                Ok(bridge) => bridge,
+                Ok(bridge) => {
+                    bridge.enable_one_time_ticket();
+                    bridge
+                }
                 Err(error) => {
                     supervisor.stop();
                     return Err(format!("无法启动 ACP 票据代理：{error}"));
@@ -1839,6 +1989,7 @@ fn start_pooled_profile_runtime(
             };
             let bridge = AcpBridge::start_remote_ws_with_credentials(url, token, credentials)
                 .map_err(|error| format!("无法连接 WebSocket 后端：{error}"))?;
+            bridge.enable_one_time_ticket();
             state.runtimes.set_proxy(&profile.id, Some(bridge));
             Ok(())
         }
@@ -2253,7 +2404,7 @@ pub fn backend_test(profile: backend::BackendProfile) -> BackendTestView {
 /// becomes a spawnable command (the `npx.cmd` wrapper is EB T030).
 #[tauri::command(async)]
 pub fn backend_probe_presets() -> Vec<backend::DependencyProbe> {
-    backend::probe_preset_dependencies()
+    backend::probe_preset_dependencies_parallel()
 }
 
 /// Prefills one built-in adapter preset (FR-016, AC-017) — EB T031.
@@ -2296,13 +2447,18 @@ mod tests {
     }
 
     fn profile(id: &str, transport: BackendTransport) -> BackendProfile {
-        BackendProfile {
+        let mut profile = BackendProfile {
             id: id.to_string(),
             name: "测试后端".to_string(),
             transport,
             trusted_hash: None,
             preset: None,
-        }
+        };
+        // Tests exercise the launch/switch paths, which require a confirmed
+        // fingerprint; tests that need an unconfirmed profile clear it explicitly.
+        let fingerprint = backend::profile_fingerprint(&profile);
+        profile.trusted_hash = Some(fingerprint);
+        profile
     }
 
     /// The command's arguments would create a marker file if anything spawned it,
@@ -2312,7 +2468,7 @@ mod tests {
     fn backend_test_is_static_and_spawns_nothing() {
         let root = temp_root("static");
         let marker = root.join("spawned.txt");
-        let report = backend_test(profile(
+        let mut static_profile = profile(
             "static",
             BackendTransport::Stdio {
                 command: system32("cmd.exe").to_string_lossy().into_owned(),
@@ -2324,7 +2480,10 @@ mod tests {
                 cwd: root.to_string_lossy().into_owned(),
                 env_names: vec!["GOOSE_MODE".to_string()],
             },
-        ));
+        );
+        // This test pins the unconfirmed path: static validation only.
+        static_profile.trusted_hash = None;
+        let report = backend_test(static_profile);
 
         assert!(report.ok, "{:?}", report.problems);
         assert!(report.problems.is_empty(), "{:?}", report.problems);
@@ -2916,7 +3075,7 @@ mod tests {
             include_str!("bootstrap.rs")
         ));
 
-        let connect = body_of(&source, "pub async fn remote_connect(");
+        let connect = body_of(&source, "pub fn remote_connect(");
         assert!(
             connect.contains("let cancel = register_test_cancel();"),
             "remote_connect stopped registering in the shared cancel slot, so the \
@@ -2956,7 +3115,7 @@ mod tests {
             .find("if cancel.load(Ordering::SeqCst)")
             .expect("remote_connect does not re-read the cancel before storing");
         let store = connect
-            .find("set_remote_ssh(Some(supervisor))")
+            .find("set_remote_session_ssh(Some(supervisor))")
             .expect("remote_connect never stores the child");
         assert!(
             stored_at < store,
@@ -3044,10 +3203,13 @@ mod tests {
             include_str!("bootstrap/remote.rs"),
             include_str!("bootstrap.rs")
         ));
-        for signature in ["fn stop_running(", "fn retire_remote_session("] {
+        for (signature, take) in [
+            ("fn stop_running(", "take_proxy()"),
+            ("fn retire_remote_session(", "take_remote_proxy()"),
+        ] {
             let body = body_of(&source, signature);
             let dropped = body
-                .find("take_proxy()")
+                .find(take)
                 .unwrap_or_else(|| panic!("{signature} no longer drops the bridge"));
             let stopped = ["supervisor.stop()", "child.kill()"]
                 .iter()
@@ -3121,7 +3283,7 @@ mod tests {
             include_str!("bootstrap/remote.rs"),
             include_str!("bootstrap.rs")
         ));
-        let connect = body_of(&source, "pub async fn remote_connect(");
+        let connect = body_of(&source, "pub fn remote_connect(");
         // Comments go first, then whitespace folds: a mention of the field in prose must
         // not be able to stand in for the write, and `cargo fmt` may break the statement
         // across lines without it ceasing to be that statement.
@@ -3614,7 +3776,7 @@ mod tests {
         };
         let mut trusted = profile("local", custom());
         trusted.name = "Zulu".to_string();
-        trusted.trusted_hash = Some("abc123".to_string());
+        let trusted_fingerprint = backend::profile_fingerprint(&trusted);
         let mut unconfirmed = profile("pending", custom());
         unconfirmed.name = "Alpha".to_string();
         unconfirmed.trusted_hash = Some("   ".to_string());
@@ -3639,7 +3801,10 @@ mod tests {
         assert!(local.trusted);
         assert!(!local.provider_config);
         assert_eq!(local.preset, None);
-        assert_eq!(local.trusted_hash.as_deref(), Some("abc123"));
+        assert_eq!(
+            local.trusted_hash.as_deref(),
+            Some(trusted_fingerprint.as_str())
+        );
 
         let pending = by_id("pending");
         assert!(!pending.builtin);
@@ -3858,6 +4023,7 @@ mod tests {
             remote_profile_id: std::sync::RwLock::new(None),
             remote_error_type: std::sync::RwLock::new(None),
             remote_error_details: std::sync::RwLock::new(None),
+            diagnostics: std::sync::Mutex::new(std::collections::VecDeque::new()),
             active_workspace: std::sync::RwLock::new(None),
         }
     }
@@ -4151,11 +4317,28 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn startup_and_select_refuse_a_profile_without_a_matching_fingerprint() {
+        let mut unconfirmed = profile("local", stdio("goose.exe"));
+        unconfirmed.trusted_hash = None;
+        let file = backends_file("local", vec![unconfirmed]);
+        assert!(matches!(startup_plan(&file), StartupPlan::Blocked(_)));
+        assert!(resolve_switch_target(&file, "local")
+            .err()
+            .is_some_and(|error| error.contains("确认")));
+
+        let mut stale = profile("local", stdio("goose.exe"));
+        stale.trusted_hash = Some("0".repeat(64));
+        let file = backends_file("local", vec![stale]);
+        assert!(matches!(startup_plan(&file), StartupPlan::Blocked(_)));
+        assert!(resolve_switch_target(&file, "local").is_err());
+    }
+
     /// A stdio child that keeps running (and writing) without speaking ACP, so a
     /// switch has a live process and a live bridge to tear down.
     #[cfg(windows)]
     fn long_lived_profile(id: &str, cwd: &std::path::Path) -> BackendProfile {
-        BackendProfile {
+        let mut profile = BackendProfile {
             id: id.to_string(),
             name: "长驻后端".to_string(),
             transport: BackendTransport::Stdio {
@@ -4173,7 +4356,10 @@ mod tests {
             },
             trusted_hash: None,
             preset: None,
-        }
+        };
+        let fingerprint = backend::profile_fingerprint(&profile);
+        profile.trusted_hash = Some(fingerprint);
+        profile
     }
 
     #[cfg(windows)]
@@ -5132,7 +5318,7 @@ mod tests {
     #[cfg(windows)]
     fn mark_connected(state: &BackendState, supervisor: crate::remote_ssh::SshSupervisor) -> u32 {
         let pid = supervisor.pid().expect("the stand-in has a pid");
-        state.runtimes.set_remote_ssh(Some(supervisor));
+        state.runtimes.set_remote_session_ssh(Some(supervisor));
         *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
         set_remote_state(state, RemoteConnectionState::Connected, None);
         pid
@@ -5151,6 +5337,38 @@ mod tests {
     /// this proves with a live child and a live bridge.
     #[cfg(windows)]
     #[test]
+    fn remote_session_bridge_does_not_replace_the_active_bridge() {
+        let root = temp_root("remote-proxy-slot");
+        let state = test_state(&root);
+        let active = AcpBridge::start(
+            std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            "secret".to_string(),
+        )
+        .expect("active bridge");
+        let active_port = active.port;
+        state.set_proxy(Some(active));
+        let remote = AcpBridge::start(
+            std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            "secret".to_string(),
+        )
+        .expect("remote bridge");
+        let remote_port = remote.port;
+        state.set_remote_proxy(Some(remote));
+
+        assert_eq!(state.proxy_port(), Some(remote_port));
+        assert_eq!(state.acp_target().map(|(port, _)| port), Some(remote_port));
+
+        assert!(retire_remote_session(&state));
+        assert_eq!(
+            state.proxy_port(),
+            Some(active_port),
+            "retiring the remote session must leave the active backend bridge alone"
+        );
+        assert_eq!(state.acp_target().map(|(port, _)| port), Some(active_port));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn retiring_a_remote_session_ends_the_bridge_and_moves_the_epoch() {
         let root = temp_root("remote-retire");
         let state = test_state(&root);
@@ -5165,7 +5383,7 @@ mod tests {
             stdout: std::io::BufReader::new(stdout),
         })
         .expect("a bridge over the stand-in");
-        state.set_proxy(Some(bridge));
+        state.set_remote_proxy(Some(bridge));
         let pid = mark_connected(&state, supervisor);
         assert!(state.proxy_port().is_some(), "the premise: a live session");
         assert_eq!(remote_status_view(&state).state, "connected");
@@ -5188,7 +5406,7 @@ mod tests {
             "the reconnect epoch did not move with the runtime"
         );
         assert!(
-            !state.runtimes.has_remote_ssh(),
+            !state.runtimes.has_remote_session_ssh(),
             "the supervisor stayed in the shared slot"
         );
         assert!(
@@ -5237,7 +5455,7 @@ mod tests {
         let body_of_compact = |signature: &str| compact(&body_of(&source, signature));
 
         for (command, signature) in [
-            ("remote_connect", "pub async fn remote_connect("),
+            ("remote_connect", "pub fn remote_connect("),
             ("remote_disconnect", "pub fn remote_disconnect("),
         ] {
             let body = body_of_compact(signature);
@@ -5272,13 +5490,13 @@ mod tests {
             "the epoch bump is no longer gated on there having been a session"
         );
 
-        let connect = body_of_compact("pub async fn remote_connect(");
+        let connect = body_of_compact("pub fn remote_connect(");
         assert!(
             connect.contains("ifretire_remote_session(&state){bump_reconnect_epoch(&state);"),
             "replacing a session no longer invalidates the one being replaced"
         );
         assert!(
-            connect.contains("state.set_proxy(Some(bridge));bump_reconnect_epoch(&state);"),
+            connect.contains("state.set_remote_proxy(Some(bridge));bump_reconnect_epoch(&state);"),
             "the installed session does not move the epoch, so a stale tab re-attaches \
              to the new bridge"
         );
@@ -5287,7 +5505,7 @@ mod tests {
         // the child, never the reverse.
         let retire = body_of_compact("fn retire_remote_session(");
         let proxy = retire
-            .find("state.take_proxy()")
+            .find("state.take_remote_proxy()")
             .expect("retire_remote_session does not hand the bridge back");
         let child = retire
             .find("supervisor.stop()")
@@ -5368,7 +5586,7 @@ mod tests {
 
         // The corpse left the slot and the process is gone: dropping the supervisor
         // closed the job object, which is what takes the tree with it.
-        assert!(!state.runtimes.has_remote_ssh());
+        assert!(!state.runtimes.has_remote_session_ssh());
         assert!(
             wait_until(|| !process_alive(pid)),
             "the ssh.exe stand-in {pid} outlived the degrade"
@@ -5436,7 +5654,7 @@ mod tests {
         );
         assert_eq!(view.reason, None, "the raw text never existed to display");
         assert_eq!(view.profile_id.as_deref(), Some("ssh-dev"));
-        assert!(!state.runtimes.has_remote_ssh());
+        assert!(!state.runtimes.has_remote_session_ssh());
         assert!(
             wait_until(|| !process_alive(pid)),
             "the silent ssh.exe stand-in {pid} outlived the degrade"
@@ -5467,7 +5685,7 @@ mod tests {
         // Reconcile removes corpses only; stealing a running supervisor would end a
         // healthy session's process on a status read.
         assert!(
-            state.runtimes.has_remote_ssh(),
+            state.runtimes.has_remote_session_ssh(),
             "reconcile took a live child out of the slot"
         );
 
@@ -5478,7 +5696,7 @@ mod tests {
         // `MutexGuard` alive for the whole body (edition 2021), so the direct form would
         // hold the slot lock across `stop()` -- the shape `reconcile_remote_liveness`'s
         // lock order exists to avoid, and which this test must not model as normal.
-        let taken = state.runtimes.take_remote_ssh();
+        let taken = state.runtimes.take_remote_session_ssh();
         if let Some(mut supervisor) = taken {
             supervisor.stop();
         }
@@ -5528,12 +5746,12 @@ mod tests {
             "reconcile classified a corpse no `connected` claim asked about"
         );
         assert!(
-            state.runtimes.has_remote_ssh(),
+            state.runtimes.has_remote_session_ssh(),
             "reconcile took the slot while the state was not connected"
         );
 
         // Same local-binding cleanup as `reconcile_leaves_a_live_child_connected`.
-        let taken = state.runtimes.take_remote_ssh();
+        let taken = state.runtimes.take_remote_session_ssh();
         if let Some(mut supervisor) = taken {
             supervisor.stop();
         }
@@ -5866,13 +6084,41 @@ mod tests {
     }
 
     #[test]
+    fn status_transitions_are_recorded_in_the_bounded_diagnostics_ring() {
+        let root = temp_root("diagnostics-ring");
+        let state = test_state(&root);
+        state.set_status(BackendRunStatus::Starting);
+        state.set_status(BackendRunStatus::Ready);
+        state.set_status(BackendRunStatus::error("远端握手失败"));
+        let log = state.diagnostics();
+        let events: Vec<&str> = log.iter().map(|entry| entry.event.as_str()).collect();
+        assert!(events.contains(&"starting"), "{events:?}");
+        assert!(events.contains(&"ready"), "{events:?}");
+        assert!(
+            log.iter()
+                .any(|entry| entry.event == "error"
+                    && entry.detail.as_deref() == Some("远端握手失败"))
+        );
+        for index in 0..250 {
+            state.record_diagnostic("prod", "stdio", "status", Some(format!("entry {index}")));
+        }
+        let bounded = state.diagnostics();
+        assert_eq!(bounded.len(), 200);
+        assert_eq!(
+            bounded.last().and_then(|e| e.detail.as_deref()),
+            Some("entry 249")
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn restart_gate_rejects_overlapping_restart() {
         let state = crate::workspace_scope::test_backend_state();
         let first = state.try_enter_restart("a").expect("first enter");
         assert!(state.try_enter_restart("a").is_none());
         assert!(
-            state.try_enter_restart("b").is_some(),
-            "other backends stay independent"
+            state.try_enter_restart("b").is_none(),
+            "runtime commands serialize across backend ids"
         );
         drop(first);
         assert!(state.try_enter_restart("a").is_some());

@@ -22,6 +22,7 @@ import type {
 import type {
   McpGrantsFile,
   McpImportCandidate,
+  McpImportScanReport,
   McpImportSummary,
   McpOAuthStart,
   McpOAuthStatus,
@@ -231,6 +232,15 @@ export function clearMcpGrant(args: {
   return invoke<McpGrantsFile>("mcp_grant_clear", args);
 }
 
+export interface McpPendingCleanupReport {
+  cleaned: Array<{ hostId: string; serverId: string }>;
+  failed: Array<{ hostId: string; serverId: string; error: string }>;
+}
+
+export function mcpPendingCleanupRetry(): Promise<McpPendingCleanupReport> {
+  return invoke<McpPendingCleanupReport>("mcp_pending_cleanup_retry");
+}
+
 export function mcpSecretSet(args: {
   hostId: string;
   serverId: string;
@@ -256,8 +266,8 @@ export function mcpSecretPresent(args: {
   return invoke<boolean>("mcp_secret_present", args);
 }
 
-export function scanMcpImports(workspace?: string): Promise<McpImportCandidate[]> {
-  return invoke<McpImportCandidate[]>("mcp_import_scan", {
+export function scanMcpImports(workspace?: string): Promise<McpImportScanReport> {
+  return invoke<McpImportScanReport>("mcp_import_scan", {
     workspace: workspace ?? null,
   });
 }
@@ -270,8 +280,18 @@ export function applyMcpImports(args: {
   return invoke<McpImportSummary>("mcp_import_apply", args);
 }
 
-export function mcpOauthBegin(hostId: string, serverId: string): Promise<McpOAuthStart> {
-  return invoke<McpOAuthStart>("mcp_oauth_begin", { hostId, serverId });
+export function mcpOauthBegin(
+  hostId: string,
+  serverId: string,
+  clientId?: string,
+  clientSecret?: string,
+): Promise<McpOAuthStart> {
+  return invoke<McpOAuthStart>("mcp_oauth_begin", {
+    hostId,
+    serverId,
+    clientId: clientId ?? null,
+    clientSecret: clientSecret ?? null,
+  });
 }
 
 export function mcpOauthCompleteLoopback(state: string): Promise<McpOAuthStatus> {

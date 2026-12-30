@@ -22,6 +22,8 @@ describe("SettingsDialog", () => {
     window.localStorage.removeItem("siduo.updateChannel");
     setUpdateChannel("stable");
     setFeatureEnabled("ExternalBackend", false);
+    // Local MCP edits only persist while the shared registry is off.
+    setFeatureEnabled("SharedLibrary", false);
     invoke.mockReset();
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") {
@@ -474,7 +476,7 @@ describe("SettingsDialog", () => {
     expect(
       await screen.findByText("https://example.com/mcp"),
     ).toBeInTheDocument();
-    expect(screen.getByText(/headers: Authorization/)).toBeInTheDocument();
+    expect(screen.getByText(/请求头：Authorization/)).toBeInTheDocument();
   });
 
   it("hides the backend section while the external backend flag is off", () => {

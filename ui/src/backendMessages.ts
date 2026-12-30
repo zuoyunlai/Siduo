@@ -72,6 +72,23 @@ const EXACT_MESSAGES: string[] = [
   "SSH 终端缺少后端配置引用",
   "终端缓冲不可用",
   "未找到 OpenSSH 客户端：PATH 中没有 ssh.exe，请安装 Windows OpenSSH 客户端后重试",
+  "测试连接超时（5 秒）",
+  "测试已取消",
+  "测试连接暂不支持该传输（WebSocket 凭据接入后启用）",
+  "测试连接暂不支持该传输（SSH 在 remote-workspace 规格中启用）",
+  "终端托管后端不使用 ACP 测试连接，请在原始终端中确认 CLI 可用",
+  "goose（内置）无需测试连接",
+  "终端托管后端的命令不能为空",
+  "终端托管后端的命令包含控制字符",
+  "终端托管后端的工作目录包含控制字符",
+  "后端正在切换或重启，请稍候",
+  "应用正在退出",
+  "WebSocket 后端缺少凭据：请先在设置中保存 token",
+  "外部后端已退出",
+  "SSH 后端已退出",
+  "后端配置尚未确认信任，或命令/目标已变更，请先重新确认后再使用",
+  "后端配置的信任指纹与当前命令/目标不一致，请重新确认",
+  "找不到 SSH 后端配置",
 ].sort((left, right) => right.length - left.length);
 
 const PATTERN_MESSAGES: Matcher[] = [
@@ -149,6 +166,26 @@ const PATTERN_MESSAGES: Matcher[] = [
     pattern: /^无法写入后端配置：(.+?)(?=$|；)/,
     key: "无法写入后端配置：{error}",
     params: (match) => ({ error: match[1] }),
+  },
+  {
+    pattern: /^无法连接 WebSocket 后端：(.+?)(?=$|；)/,
+    key: "无法连接 WebSocket 后端：{error}",
+    params: (match) => ({ error: match[1] }),
+  },
+  {
+    pattern: /^SSH 后端启动失败：(.+?)(?=$|；)/,
+    key: "SSH 后端启动失败：{error}",
+    params: (match) => ({ error: match[1] }),
+  },
+  {
+    pattern: /^SSH 后端已退出：(.+?)(?=$|；)/,
+    key: "SSH 后端已退出：{error}",
+    params: (match) => ({ error: match[1] }),
+  },
+  {
+    pattern: /^终端托管后端的第 (\d+) 个参数包含控制字符(?=$|；)/,
+    key: "终端托管后端的第 {index} 个参数包含控制字符",
+    params: (match) => ({ index: match[1] }),
   },
   {
     pattern: /^外部后端启动失败：(.+?)(?=$|；)/,

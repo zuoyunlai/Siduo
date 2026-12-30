@@ -129,6 +129,7 @@ export function availability(
       const metaGoose = (
         caps as { _meta?: { goose?: unknown } } | null
       )?._meta?.goose;
+      if (metaGoose === false) return "off";
       if (metaGoose != null) return "on";
       return "unknown";
     }

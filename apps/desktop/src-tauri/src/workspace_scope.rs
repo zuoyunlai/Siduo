@@ -110,6 +110,7 @@ pub(crate) fn test_backend_state() -> BackendState {
         remote_profile_id: std::sync::RwLock::new(None),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),
+        diagnostics: std::sync::Mutex::new(std::collections::VecDeque::new()),
         active_workspace: std::sync::RwLock::new(None),
     }
 }

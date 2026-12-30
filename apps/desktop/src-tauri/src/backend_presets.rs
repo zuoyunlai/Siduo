@@ -147,14 +147,14 @@ pub const BACKEND_PRESETS: [BackendPreset; 9] = [
         command: "goose",
         args: &["acp"],
         // Pins the tag link below from the in-repo patch pin
-        // `patches/goose/README.md` (tag v1.62.0).
-        verified_version: "v1.62.0",
-        min_version: "v1.62.0",
+        // `patches/goose/README.md` (tag v1.64.0).
+        verified_version: "v1.64.0",
+        min_version: "v1.64.0",
         surface: "structured",
         verified_status: "verified",
         verified_at: "2026-12-10",
         dependencies: &[Dependency::Goose],
-        source_url: "https://github.com/aaif-goose/goose/tree/v1.62.0",
+        source_url: "https://github.com/aaif-goose/goose/tree/v1.64.0",
         auth_hint: AuthHint::GooseProviderConfig,
     },
     BackendPreset {

@@ -84,13 +84,18 @@ struct RuntimePools {
 #[derive(Default)]
 pub struct RuntimeRegistry {
     entries: Mutex<HashMap<String, BackendRuntime>>,
-    gates: Mutex<HashMap<String, Arc<AtomicBool>>>,
     /// The active stdio supervisor (bundled has its own sidecar handle).
     /// Owned here so promotion/demotion and the death monitor go through one
     /// registry instead of locking a `BackendState` field.
     active_external: Mutex<Option<crate::backend::StdioSupervisor>>,
     /// The SSH child for the active remote workspace connection (T004).
     remote_ssh: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
+    /// The SSH child started by `remote_connect`; kept apart from `remote_ssh`
+    /// so a remote session never steals or kills the active SSH backend's child.
+    remote_session_ssh: Mutex<Option<crate::remote_ssh::SshSupervisor>>,
+    /// The loopback bridge used by `remote_connect`. `acp_target()` prefers it
+    /// while present, without displacing the active backend's own bridge.
+    remote_proxy: Mutex<Option<crate::acp_bridge::AcpBridge>>,
     /// Bundled sidecar's readiness port, child handle and Job Object handle.
     sidecar_port: Arc<AtomicU16>,
     sidecar_child: Mutex<Option<std::process::Child>>,
@@ -99,6 +104,13 @@ pub struct RuntimeRegistry {
     /// The registry is the single owner of these maps; callers go through the
     /// methods below instead of locking fields on `BackendState`.
     pools: Mutex<RuntimePools>,
+    /// Bridge-reported upstream failures waiting for the monitor to publish
+    /// (backend id -> sanitized reason).
+    upstream_errors: Mutex<HashMap<String, String>>,
+    /// Cross-backend command gate: select/restart/delete/remote connect all
+    /// mutate the single active runtime, so they must not overlap even when
+    /// their per-backend ids differ.
+    command_gate: Arc<AtomicBool>,
 }
 
 impl RuntimeRegistry {
@@ -170,7 +182,7 @@ impl RuntimeRegistry {
             entry
                 .proxy
                 .as_ref()
-                .map(|bridge| (bridge.port, bridge.ticket.clone()))
+                .map(|bridge| (bridge.port, bridge.current_ticket()))
         })
     }
 
@@ -181,7 +193,13 @@ impl RuntimeRegistry {
     }
 
     pub fn set_proxy(&self, backend_id: &str, bridge: Option<crate::acp_bridge::AcpBridge>) {
-        self.with_entry(backend_id, |entry| entry.proxy = bridge);
+        // Swap under the lock, then drop the old bridge outside it: AcpBridge's
+        // Drop connects to its loopback port (up to 100 ms) and would otherwise
+        // stall every other registry operation.
+        let old = self.with_entry(backend_id, |entry| {
+            std::mem::replace(&mut entry.proxy, bridge)
+        });
+        drop(old);
     }
 
     /// Takes the bridge out of this backend runtime; dropping it closes the
@@ -204,6 +222,12 @@ impl RuntimeRegistry {
                 .collect()
         };
         drop(proxies);
+        let remote = self
+            .remote_proxy
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take());
+        drop(remote);
     }
 
     pub fn snapshot(&self, backend_id: &str) -> RuntimeSnapshot {
@@ -216,27 +240,37 @@ impl RuntimeRegistry {
         })
     }
 
-    fn gate(&self, backend_id: &str) -> Arc<AtomicBool> {
-        self.gates
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entry(backend_id.to_string())
-            .or_insert_with(|| Arc::new(AtomicBool::new(false)))
-            .clone()
-    }
-
-    /// Claims the one runtime command slot for `backend_id`. Other backends keep
-    /// their own slots.
-    pub fn try_enter(&self, backend_id: &str) -> Option<RestartGuard> {
-        let gate = self.gate(backend_id);
-        gate.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+    /// Claims the single runtime-command slot shared by every backend. Runtime
+    /// commands touch the active runtime as a whole, so two ids running at once
+    /// could interleave `set_active`/`set_proxy`/teardown.
+    pub fn try_enter_command(&self) -> Option<RestartGuard> {
+        self.command_gate
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .ok()
-            .map(|_| RestartGuard { gate })
+            .map(|_| RestartGuard {
+                gate: Arc::clone(&self.command_gate),
+            })
     }
 
     #[cfg(test)]
-    pub fn is_gate_held(&self, backend_id: &str) -> bool {
-        self.gate(backend_id).load(Ordering::SeqCst)
+    pub fn is_command_gate_held(&self) -> bool {
+        self.command_gate.load(Ordering::SeqCst)
+    }
+
+    /// Records that a live tunnel for `backend_id` failed (remote handshake
+    /// rejection or upstream close). The runtime monitor turns it into the
+    /// public `error` status + event.
+    pub fn report_upstream_error(&self, backend_id: &str, reason: String) {
+        if let Ok(mut errors) = self.upstream_errors.lock() {
+            errors.entry(backend_id.to_string()).or_insert(reason);
+        }
+    }
+
+    pub fn take_upstream_errors(&self) -> Vec<(String, String)> {
+        self.upstream_errors
+            .lock()
+            .map(|mut errors| errors.drain().collect())
+            .unwrap_or_default()
     }
 
     fn pools(&self) -> std::sync::MutexGuard<'_, RuntimePools> {
@@ -322,8 +356,74 @@ impl RuntimeRegistry {
             .is_some()
     }
 
+    pub fn set_remote_proxy(&self, bridge: Option<crate::acp_bridge::AcpBridge>) {
+        let old = self
+            .remote_proxy
+            .lock()
+            .ok()
+            .map(|mut slot| std::mem::replace(&mut *slot, bridge));
+        drop(old);
+    }
+
+    pub fn take_remote_proxy(&self) -> Option<crate::acp_bridge::AcpBridge> {
+        self.remote_proxy
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+
+    pub fn remote_proxy_target(&self) -> Option<(u16, String)> {
+        self.remote_proxy.lock().ok().and_then(|slot| {
+            slot.as_ref()
+                .map(|bridge| (bridge.port, bridge.current_ticket()))
+        })
+    }
+
+    fn remote_session_slot(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<crate::remote_ssh::SshSupervisor>> {
+        self.remote_session_ssh
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn set_remote_session_ssh(&self, child: Option<crate::remote_ssh::SshSupervisor>) {
+        let old = {
+            let mut slot = self.remote_session_slot();
+            std::mem::replace(&mut *slot, child)
+        };
+        drop(old);
+    }
+
+    pub fn take_remote_session_ssh(&self) -> Option<crate::remote_ssh::SshSupervisor> {
+        self.remote_session_slot().take()
+    }
+
+    /// Removes and returns the remote-session SSH child when it is missing or
+    /// its process is no longer running.
+    pub fn take_dead_remote_session_ssh(&self) -> Option<crate::remote_ssh::SshSupervisor> {
+        let mut slot = self.remote_session_slot();
+        let alive = slot
+            .as_mut()
+            .is_some_and(|supervisor| supervisor.is_running());
+        if alive {
+            None
+        } else {
+            slot.take()
+        }
+    }
+
+    #[cfg(test)]
+    pub fn has_remote_session_ssh(&self) -> bool {
+        self.remote_session_slot().is_some()
+    }
+
     pub fn set_remote_ssh(&self, child: Option<crate::remote_ssh::SshSupervisor>) {
-        *self.remote_ssh_slot() = child;
+        let old = {
+            let mut slot = self.remote_ssh_slot();
+            std::mem::replace(&mut *slot, child)
+        };
+        drop(old);
     }
 
     pub fn take_remote_ssh(&self) -> Option<crate::remote_ssh::SshSupervisor> {
@@ -511,17 +611,24 @@ mod tests {
     }
 
     #[test]
-    fn restart_gate_is_per_backend_and_released_on_drop() {
+    fn upstream_failure_reports_are_drained_once() {
         let registry = RuntimeRegistry::new();
-        let guard_a = registry.try_enter("a").expect("first claim on a");
-        assert!(registry.try_enter("a").is_none());
-        assert!(registry.is_gate_held("a"));
-        // Another backend is not blocked by A's in-flight command.
-        let guard_b = registry.try_enter("b").expect("b is independent");
-        assert!(registry.is_gate_held("b"));
-        drop(guard_a);
-        assert!(!registry.is_gate_held("a"));
-        assert!(registry.try_enter("a").is_some());
-        drop(guard_b);
+        registry.report_upstream_error("remote", "remote upstream closed".into());
+        registry.report_upstream_error("remote", "second".into());
+        let drained = registry.take_upstream_errors();
+        assert_eq!(drained.len(), 1);
+        assert!(drained[0].1.contains("remote upstream closed"));
+        assert!(registry.take_upstream_errors().is_empty());
+    }
+
+    #[test]
+    fn restart_gate_serialises_runtime_commands_and_releases_on_drop() {
+        let registry = RuntimeRegistry::new();
+        let guard = registry.try_enter_command().expect("first claim");
+        assert!(registry.is_command_gate_held());
+        assert!(registry.try_enter_command().is_none());
+        drop(guard);
+        assert!(!registry.is_command_gate_held());
+        assert!(registry.try_enter_command().is_some());
     }
 }
