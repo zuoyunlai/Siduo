@@ -1,0 +1,100 @@
+{
+  "annotations": [
+    {
+      "id": "index-01",
+      "page": "index.html",
+      "type": "state",
+      "title": "舵轮节点只是可接入候选",
+      "detail": "轮盘上的八个节点表示可发现或可配置接入的后端，以及各自的接入方式；不代表当前在线、已安装、已信任或可被委派。实际状态取决于本机配置。",
+      "selector": "#wheelStage",
+      "anchorLabel": "首屏舵轮",
+      "fallbackText": "可接入编队 · 点击或悬停节点",
+      "source": "README.md（后端发现向导、外部后端）",
+      "tags": ["示意", "多后端"]
+    },
+    {
+      "id": "index-02",
+      "page": "index.html",
+      "type": "rule",
+      "title": "审批台使用示例规则",
+      "detail": "审批台演示使用示例策略：`git status` 为 allow、`git push` 为 prompt、`rm` 为内置 forbidden 硬底线。真实判定读取用户级、项目级规则与会话快照；项目级只能收紧，规则文件损坏或超限时 shell 调用 fail-closed。",
+      "selector": "#approvalConsole",
+      "anchorLabel": "命令审批演示",
+      "fallbackText": "命令审批",
+      "source": "README.md（命令规则）、docs/specs/command-policy",
+      "tags": ["安全", "规则"]
+    },
+    {
+      "id": "index-03",
+      "page": "index.html",
+      "type": "rule",
+      "title": "保护范围按后端类型区分",
+      "detail": "桥层基线适用于三类后端；对内置 goose 的深度补丁（工作区信任、命令策略、输出脱敏与密钥代理等）不被外部 ACP 后端继承；终端托管是实验性降级形态。实际范围以应用内保护矩阵为准。",
+      "selector": ".matrix-band",
+      "anchorLabel": "保护矩阵",
+      "fallbackText": "保护范围，不打包票。",
+      "source": "README.md（外部后端与远程工作区、已知限制）、docs/specs/differentiation-visibility",
+      "tags": ["安全", "边界"]
+    },
+    {
+      "id": "index-04",
+      "page": "index.html",
+      "type": "logic",
+      "title": "三阶段编队仅作预览",
+      "detail": "这里的选择只预览「计划 → 执行 → 审查」的编队，不会创建真实任务。真实协作模板需要开启多后端，并至少有两个已信任的非 SSH ACP 后端；默认每阶段独立 worktree，产出以不可信引用块传递。",
+      "selector": "#formationPanel",
+      "anchorLabel": "协作模板预览",
+      "fallbackText": "协作模板",
+      "source": "README.md（多后端并发、协作模板）",
+      "tags": ["示意", "协作"]
+    },
+    {
+      "id": "index-05",
+      "page": "index.html",
+      "type": "data",
+      "title": "协作面板数据为演示值",
+      "detail": "面板中的方案摘要、耗时、token、改动行数均为演示数据，不来自真实运行。真实对比中，未结束的一路只显示运行中，不展示未经确认的输出；不可用数据要如实标注为不可用。",
+      "selector": ".collab-panel",
+      "anchorLabel": "协作交付演示",
+      "fallbackText": "并行扇出",
+      "source": "docs/specs/fanout-compare、docs/specs/task-review-package",
+      "tags": ["示意", "数据口径"]
+    },
+    {
+      "id": "index-06",
+      "page": "index.html",
+      "type": "rule",
+      "title": "协作能力依赖显式开关",
+      "detail": "委派子线程与并行扇出依赖默认关闭的「司舵 MCP 协作」高级开关；跨后端接力与结果综合必须由用户显式发起，引用块逐路标注来源并限长，不提升为系统指令。",
+      "selector": "#collab",
+      "anchorLabel": "多 Agent 协作",
+      "fallbackText": "一个人提问，一支船队交付。",
+      "source": "README.md（外部后端与远程工作区）、docs/specs/fanout-compare",
+      "tags": ["协作", "权限"]
+    },
+    {
+      "id": "index-07",
+      "page": "index.html",
+      "type": "state",
+      "title": "下载与配对的限制",
+      "detail": "当前仅支持 Windows x64；安装包暂未签名，SmartScreen 可能提示，请只从 GitHub Releases 下载。局域网配对当前面向内置 goose 会话且无 TLS；活动后端为外部后端时会拒绝并说明原因。",
+      "selector": "#faq",
+      "anchorLabel": "常见问题",
+      "fallbackText": "你可能还想问。",
+      "source": "README.md（已知限制、浏览器/手机配对）、docs/specs/read-only-pairing",
+      "tags": ["分发", "限制"]
+    },
+    {
+      "id": "index-08",
+      "page": "index.html",
+      "type": "rule",
+      "title": "对比表不是竞品评测",
+      "detail": "对比描述的是常见工具拼装方式，不是对任何单一工具的完整评价。司舵不提供模型网关或 provider 配额池，模型能力、订阅与费用仍由接入的后端与模型提供商决定。",
+      "selector": "#compare",
+      "anchorLabel": "对比表",
+      "fallbackText": "多一个工具，还是少一堆窗口？",
+      "source": "docs/product-strategy.md、README.md",
+      "tags": ["对比", "边界"]
+    }
+  ]
+}

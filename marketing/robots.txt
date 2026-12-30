@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://sd.peger.cn/sitemap.xml

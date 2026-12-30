@@ -1,0 +1,1182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="dsh-design" content="web 1440x900">
+  <title>司舵 Siduo — 多 AI 编码智能体桌面总控台｜Windows</title>
+  <meta name="description" content="司舵是面向 Windows 的 AI 编码总控台：一个界面调度 Claude Code、Codex、Gemini CLI 与内置 goose，支持多后端并行、命令级审批、多 Agent 协作与共享 MCP。">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+  <meta name="author" content="Siduo contributors">
+  <meta name="theme-color" content="#031722">
+  <link rel="canonical" href="https://sd.peger.cn/">
+  <link rel="alternate" hreflang="zh-CN" href="https://sd.peger.cn/">
+  <link rel="alternate" hreflang="en" href="https://sd.peger.cn/en/">
+  <link rel="alternate" hreflang="x-default" href="https://sd.peger.cn/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="司舵 Siduo">
+  <meta property="og:locale" content="zh_CN">
+  <meta property="og:locale:alternate" content="en_US">
+  <meta property="og:title" content="司舵 Siduo — 多 AI 编码智能体桌面总控台">
+  <meta property="og:description" content="面向 Windows 的 AI 编码总控台：多后端并行、命令级审批、多 Agent 协作、共享 MCP 与中文优先体验。">
+  <meta property="og:url" content="https://sd.peger.cn/">
+  <meta property="og:image" content="https://sd.peger.cn/assets/og-zh.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="司舵 Siduo：一个舵盘，指挥整支 AI 编码船队">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="司舵 Siduo — 多 AI 编码智能体桌面总控台">
+  <meta name="twitter:description" content="面向 Windows 的 AI 编码总控台：多后端并行、命令级审批、多 Agent 协作、共享 MCP 与中文优先体验。">
+  <meta name="twitter:image" content="https://sd.peger.cn/assets/og-zh.jpg">
+  <meta name="twitter:image:alt" content="司舵 Siduo：一个舵盘，指挥整支 AI 编码船队">
+  <link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+  <link rel="icon" href="assets/favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="tokens.css?v=20261230">
+  <link rel="stylesheet" href="styles.css?v=20261230b">
+  <noscript><style>[data-reveal]{opacity:1!important;transform:none!important}</style></noscript>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "WebSite",
+        "@id": "https://sd.peger.cn/#website",
+        "url": "https://sd.peger.cn/",
+        "name": "司舵 Siduo",
+        "alternateName": "Siduo",
+        "description": "面向 Windows 的 AI 编码智能体桌面总控台。",
+        "inLanguage": ["zh-CN", "en"],
+        "sameAs": ["https://github.com/zuoyunlai/Siduo"]
+      },
+      {
+        "@type": "WebPage",
+        "@id": "https://sd.peger.cn/#webpage",
+        "url": "https://sd.peger.cn/",
+        "name": "司舵 Siduo — 多 AI 编码智能体桌面总控台",
+        "description": "司舵是面向 Windows 的 AI 编码总控台：一个界面调度 Claude Code、Codex、Gemini CLI 与内置 goose，支持多后端并行、命令级审批、多 Agent 协作与共享 MCP。",
+        "isPartOf": { "@id": "https://sd.peger.cn/#website" },
+        "about": { "@id": "https://sd.peger.cn/#software" },
+        "inLanguage": "zh-CN",
+        "primaryImageOfPage": {
+          "@type": "ImageObject",
+          "url": "https://sd.peger.cn/assets/og-zh.jpg",
+          "width": 1200,
+          "height": 630
+        }
+      },
+      {
+        "@type": "SoftwareApplication",
+        "@id": "https://sd.peger.cn/#software",
+        "name": "司舵（Siduo）",
+        "alternateName": "Siduo",
+        "url": "https://sd.peger.cn/",
+        "description": "安全可控地调度、协作与治理多个 AI 编码后端的 Windows 桌面总控台。",
+        "applicationCategory": "DeveloperApplication",
+        "applicationSubCategory": "AI coding agent desktop console",
+        "operatingSystem": "Windows x64",
+        "softwareVersion": "0.6.1",
+        "isAccessibleForFree": true,
+        "license": "https://opensource.org/license/mit",
+        "downloadUrl": "https://github.com/zuoyunlai/Siduo/releases",
+        "codeRepository": "https://github.com/zuoyunlai/Siduo",
+        "sameAs": ["https://github.com/zuoyunlai/Siduo"],
+        "featureList": [
+          "Multi-backend AI coding threads",
+          "Command-level approvals and workspace trust",
+          "Multi-agent delegation and parallel fan-out",
+          "Shared MCP and skill library",
+          "Windows Credential Manager and local-first metrics"
+        ],
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true" focusable="false">
+  <symbol id="ic-tabler-shield-check-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06"/><path d="M15 19l2 2l4 -4"/></symbol>
+  <symbol id="ic-tabler-download-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></symbol>
+  <symbol id="ic-tabler-lock-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6"/><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0"/><path d="M8 11v-4a4 4 0 1 1 8 0v4"/></symbol>
+  <symbol id="ic-tabler-chart-bar-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v6a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -6"/><path d="M15 9a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -10"/><path d="M9 5a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v14a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -14"/><path d="M4 20h14"/></symbol>
+  <symbol id="ic-tabler-user-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7a4 4 0 1 0 8 0a4 4 0 0 0 -8 0"/><path d="M6 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2"/></symbol>
+  <symbol id="ic-tabler-clock-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 7v5l3 3"/></symbol>
+  <symbol id="ic-tabler-file-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/></symbol>
+  <symbol id="ic-tabler-check-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5l10 -10"/></symbol>
+  <symbol id="ic-tabler-menu-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l16 0"/><path d="M4 16l16 0"/></symbol>
+  <symbol id="ic-tabler-world-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M11.5 3a17 17 0 0 0 0 18"/><path d="M12.5 3a17 17 0 0 1 0 18"/></symbol>
+  <symbol id="ic-tabler-settings-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/></symbol>
+  </svg>
+  
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <div class="scroll-progress" aria-hidden="true"><span id="progressBar"></span></div>
+
+  <header class="site-header" id="siteHeader">
+    <div class="nav-shell">
+      <a class="brand" href="#top" aria-label="司舵 Siduo 首页">
+        <img src="assets/logo.svg" alt="" width="38" height="38">
+        <span class="brand-cn">司舵</span>
+        <span class="brand-en">SIDUO</span>
+      </a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#why">为什么</a>
+        <a href="#trust">安全</a>
+        <a href="#multi">多后端</a>
+        <a href="#collab">协作</a>
+        <a href="#china">本地化</a>
+        <a href="#more">能力</a>
+        <a href="#compare">对比</a>
+        <a href="#faq">常见问题</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="lang-switch" href="en/index.html" hreflang="en" lang="en" aria-label="Switch to English">
+          <svg class="icon" aria-hidden="true"><use href="#ic-tabler-world-outline"></use></svg>
+          EN
+        </a>
+        <a class="btn btn-primary btn-sm nav-download" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+          <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+          下载 Windows 版
+        </a>
+        <button class="nav-toggle" id="navToggle" type="button" aria-controls="mobileMenu" aria-expanded="false" aria-label="打开导航菜单">
+          <svg class="icon icon-open" aria-hidden="true"><use href="#ic-tabler-menu-outline"></use></svg>
+          <svg class="icon icon-close" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="mobile-menu" id="mobileMenu" hidden>
+      <nav aria-label="移动端导航">
+        <a href="#why">为什么是司舵 <span>01</span></a>
+        <a href="#trust">安全与信任 <span>02</span></a>
+        <a href="#multi">多后端统一 <span>03</span></a>
+        <a href="#collab">多 Agent 协作 <span>04</span></a>
+        <a href="#china">中国开发者优先 <span>05</span></a>
+        <a href="#more">完整能力清单 <span>06</span></a>
+        <a href="#compare">对比 <span>07</span></a>
+        <a href="#faq">常见问题 <span>08</span></a>
+      </nav>
+      <a class="btn btn-primary" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+        <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+        下载司舵 · Windows x64
+      </a>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- 首屏 -->
+    <section class="hero" id="top" aria-labelledby="heroTitle">
+      <div class="hero-chart" aria-hidden="true">
+        <svg viewBox="0 0 1400 900" preserveAspectRatio="xMidYMid slice" fill="none">
+          <g stroke="currentColor" stroke-width="1">
+            <path d="M-80 730 C180 660 360 742 610 648 S980 548 1190 630 S1440 556 1580 612"/>
+            <path d="M-80 790 C240 718 410 796 660 710 S1010 612 1230 690 S1450 624 1590 672"/>
+            <path d="M-80 850 C290 780 470 846 720 770 S1040 676 1280 748 S1470 692 1600 736"/>
+            <path d="M-80 910 C330 848 520 900 780 838 S1080 748 1330 814 S1500 760 1620 800"/>
+            <path d="M520 -40 C560 160 760 250 860 430 S980 650 1120 950"/>
+            <path d="M980 -40 C960 140 1060 280 1140 470 S1250 700 1340 950"/>
+          </g>
+          <g stroke="currentColor" stroke-width="1" opacity=".55">
+            <path d="M0 120H1400M0 520H1400M340 0V900M1080 0V900"/>
+          </g>
+          <g fill="currentColor" opacity=".7">
+            <circle cx="610" cy="648" r="3"/><circle cx="860" cy="430" r="3"/><circle cx="1190" cy="630" r="3"/><circle cx="340" cy="520" r="3"/>
+          </g>
+        </svg>
+      </div>
+
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="hero-meta">
+            <span>Windows x64 桌面端</span>
+            <span>v0.6.1</span>
+            <span>MIT 开源</span>
+          </p>
+          <h1 id="heroTitle">一个舵盘，<br>指挥整支<br><span class="hero-title-line">AI 编码船队。</span></h1>
+          <p class="hero-lede">
+            司舵是面向 Windows 的 AI 编码总控台：把 Claude Code、Codex、Gemini CLI 与内置 goose 收进同一个工作台，多后端并行、命令级审批、共享 MCP 与技能、带证据的协作交付。模型随你选，舵在你手里。
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+              <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+              下载司舵
+            </a>
+            <a class="btn btn-ghost btn-lg" href="#why">
+              看它如何掌舵
+              <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>
+            </a>
+          </div>
+          <ul class="hero-proof" aria-label="产品要点">
+            <li><span class="proof-dot"></span>多后端并发</li>
+            <li><span class="proof-dot"></span>命令级安全策略</li>
+            <li><span class="proof-dot"></span>数据本地优先</li>
+            <li><span class="proof-dot"></span>中文优先</li>
+          </ul>
+        </div>
+
+        <div class="hero-visual">
+          <div class="wheel-stage" id="wheelStage">
+            <div class="stage-caption">
+              <span class="caption-signal" aria-hidden="true"></span>
+              <span class="caption-desktop">可接入编队 · 点击或悬停节点</span>
+              <span class="caption-mobile">可接入编队 · 点下方名称切换</span>
+            </div>
+            <div class="wheel" id="helmWheel" role="group" aria-label="可接入的后端轮盘">
+              <div class="wheel-sweep" aria-hidden="true"></div>
+              <svg class="wheel-lines" viewBox="0 0 600 600" aria-hidden="true" focusable="false">
+                <circle cx="300" cy="300" r="290" class="wheel-ticks"/>
+                <circle cx="300" cy="300" r="258" class="wheel-ring wheel-ring-main"/>
+                <circle cx="300" cy="300" r="230" class="wheel-ring wheel-ring-faint"/>
+                <circle cx="300" cy="300" r="146" class="wheel-ring"/>
+                <g class="wheel-spokes">
+                  <line x1="300" y1="154" x2="300" y2="84"/>
+                  <line x1="403.2" y1="196.8" x2="452.7" y2="147.3"/>
+                  <line x1="446" y1="300" x2="516" y2="300"/>
+                  <line x1="403.2" y1="403.2" x2="452.7" y2="452.7"/>
+                  <line x1="300" y1="446" x2="300" y2="516"/>
+                  <line x1="196.8" y1="403.2" x2="147.3" y2="452.7"/>
+                  <line x1="154" y1="300" x2="84" y2="300"/>
+                  <line x1="196.8" y1="196.8" x2="147.3" y2="147.3"/>
+                </g>
+                <g class="wheel-marks" aria-hidden="true">
+                  <line x1="300" y1="22" x2="300" y2="8"/>
+                  <line x1="578" y1="300" x2="592" y2="300"/>
+                  <line x1="300" y1="578" x2="300" y2="592"/>
+                  <line x1="8" y1="300" x2="22" y2="300"/>
+                </g>
+                <circle cx="300" cy="300" r="5" class="wheel-pin"/>
+              </svg>
+
+              <button class="backend-node node-0 is-active" type="button" data-backend="goose" aria-pressed="true" aria-label="goose（内置）：预装桌面后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">goose <small>内置</small></span>
+              </button>
+              <button class="backend-node node-1" type="button" data-backend="claude" aria-pressed="false" aria-label="Claude Code：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Claude Code</span>
+              </button>
+              <button class="backend-node node-2" type="button" data-backend="codex" aria-pressed="false" aria-label="Codex：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Codex</span>
+              </button>
+              <button class="backend-node node-3" type="button" data-backend="gemini" aria-pressed="false" aria-label="Gemini CLI：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Gemini CLI</span>
+              </button>
+              <button class="backend-node node-4" type="button" data-backend="kimi" aria-pressed="false" aria-label="Kimi Code：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Kimi Code</span>
+              </button>
+              <button class="backend-node node-5" type="button" data-backend="qwen" aria-pressed="false" aria-label="Qwen Code：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Qwen Code</span>
+              </button>
+              <button class="backend-node node-6" type="button" data-backend="qoder" aria-pressed="false" aria-label="Qoder：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">Qoder</span>
+              </button>
+              <button class="backend-node node-7" type="button" data-backend="codebuddy" aria-pressed="false" aria-label="CodeBuddy：外部 ACP 后端">
+                <span class="node-dot" aria-hidden="true"></span><span class="node-label">CodeBuddy</span>
+              </button>
+
+              <div class="wheel-hub" aria-live="off">
+                <div class="hub-top"><span class="hub-signal" aria-hidden="true"></span><span id="hubTop">内置后端 · 开箱即用</span></div>
+                <div class="hub-name" id="hubName">goose（内置）</div>
+                <div class="hub-kind" id="hubKind">预装桌面后端</div>
+                <p class="hub-detail" id="hubDetail">随司舵启动，继承 goose 深度补丁：工作区信任、命令策略、输出脱敏与密钥代理。</p>
+                <div class="hub-foot"><span id="hubIndex">01</span><span class="hub-foot-line" aria-hidden="true"></span><span>共 08 个候选</span></div>
+              </div>
+            </div>
+
+            <div class="mobile-picks" id="mobilePicks" role="group" aria-label="选择要查看的后端">
+              <button type="button" class="pick is-active" data-backend="goose" aria-pressed="true">goose</button>
+              <button type="button" class="pick" data-backend="claude" aria-pressed="false">Claude Code</button>
+              <button type="button" class="pick" data-backend="codex" aria-pressed="false">Codex</button>
+              <button type="button" class="pick" data-backend="gemini" aria-pressed="false">Gemini CLI</button>
+              <button type="button" class="pick" data-backend="kimi" aria-pressed="false">Kimi Code</button>
+              <button type="button" class="pick" data-backend="qwen" aria-pressed="false">Qwen Code</button>
+              <button type="button" class="pick" data-backend="qoder" aria-pressed="false">Qoder</button>
+              <button type="button" class="pick" data-backend="codebuddy" aria-pressed="false">CodeBuddy</button>
+            </div>
+
+            <div class="wheel-readout" aria-label="三阶段协作示意">
+              <span class="readout-label">编队示意</span>
+              <span class="readout-flow"><b>计划</b> Claude Code</span>
+              <span class="readout-dot" aria-hidden="true"></span>
+              <span class="readout-flow"><b>执行</b> goose（内置）</span>
+              <span class="readout-dot" aria-hidden="true"></span>
+              <span class="readout-flow"><b>审查</b> Codex</span>
+            </div>
+            <p class="visual-note">轮盘展示可接入的候选后端；实际在线与可用范围取决于你的配置。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="hero-rail-wrap">
+        <div class="container hero-rail">
+          <span class="rail-index">NAV / 001</span>
+          <span class="rail-text">你负责决定方向，司舵负责让每一支船队按你的规则航行。</span>
+          <span class="rail-coords">31°14′N · 121°29′E</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- 为什么 -->
+    <section class="section section-paper why" id="why" aria-labelledby="whyTitle">
+      <div class="container">
+        <div class="section-head split-head">
+          <div>
+            <p class="kicker"><span>序</span> 为什么是司舵</p>
+            <h2 id="whyTitle">工具已经够多。<br>缺的是一个指挥位。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">每多一个模型、多一个 CLI，就多一套会话、授权和配置。司舵不制造第 N 个模型，它把这些能力收进同一套工作台，让选择变多，注意力不被切碎。</p>
+            <p class="head-note">四个支点，也是四条产品底线。</p>
+          </div>
+        </div>
+
+        <div class="pillars" data-reveal>
+          <a class="pillar" href="#trust">
+            <span class="pillar-no">01</span>
+            <span class="pillar-word">敢用</span>
+            <span class="pillar-sub">安全与信任</span>
+            <p>命令先过策略，执行等你点头；每一类后端能保护到哪一步，界面里写明。</p>
+            <span class="pillar-link">看安全设计 <span aria-hidden="true">↓</span></span>
+          </a>
+          <a class="pillar" href="#multi">
+            <span class="pillar-no">02</span>
+            <span class="pillar-word">选你</span>
+            <span class="pillar-sub">多后端统一</span>
+            <p>一个线程绑定一个后端，多个后端同时在线；已有 CLI 不必推倒重来。</p>
+            <span class="pillar-link">看后端编队 <span aria-hidden="true">↓</span></span>
+          </a>
+          <a class="pillar" href="#collab">
+            <span class="pillar-no">03</span>
+            <span class="pillar-word">离不开</span>
+            <span class="pillar-sub">多 Agent 协作</span>
+            <p>把大任务拆给多个 agent：委派、并行扇出、计划到审查，交付留下证据。</p>
+            <span class="pillar-link">看协作交付 <span aria-hidden="true">↓</span></span>
+          </a>
+          <a class="pillar" href="#china">
+            <span class="pillar-no">04</span>
+            <span class="pillar-word">适合我</span>
+            <span class="pillar-sub">中国开发者优先</span>
+            <p>Windows 优先、中文优先，六家国产模型预置；数据边界不说糊涂话。</p>
+            <span class="pillar-link">看本地化细节 <span aria-hidden="true">↓</span></span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- 01 敢用：安全 -->
+    <section class="section section-paper section-tight-top" id="trust" aria-labelledby="trustTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>01</span> 敢用 · 安全与信任</p>
+            <h2 id="trustTitle">先谈安全，<br>再谈效率。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">把真实仓库交给 AI，靠的不是一句「放心」。司舵把信任、规则、审批与脱敏放进每一次工具调用之前，也把不同后端的保护范围直接写出来。</p>
+          </div>
+        </div>
+
+        <div class="security-grid">
+          <div class="security-points" data-reveal>
+            <article class="point">
+              <span class="point-index">01</span>
+              <div>
+                <h3>工作区信任门</h3>
+                <p>打开工作区先问一句。选择不信任时，项目里的 AGENTS.md、技能、hooks、插件、MCP、agents、配方与 checks 都不会加载；全局内容仍照常加载。信任决定可随时改，只对之后新建的会话生效。</p>
+              </div>
+            </article>
+            <article class="point">
+              <span class="point-index">02</span>
+              <div>
+                <h3>命令级规则，不只靠感觉</h3>
+                <p>用户级规则可放行、询问或禁止；项目级规则只能收紧，不能私自放行。内置破坏性命令是用户 <code>allow</code> 也覆盖不了的硬底线，关键规则在整条命令的任意 token 位置匹配。</p>
+              </div>
+            </article>
+            <article class="point">
+              <span class="point-index">03</span>
+              <div>
+                <h3>输出脱敏，密钥不进会话</h3>
+                <p>工具输出里的敏感环境变量值会替换为 <code>[redacted]</code>；密钥保存在 Windows 凭据管理器，shell 与 MCP stdio 子进程启动前会移除注入的密钥环境变量。规则文件损坏或超限时直接拒绝 shell 执行，fail-closed。</p>
+              </div>
+            </article>
+            <article class="point">
+              <span class="point-index">04</span>
+              <div>
+                <h3>只读配对，递出去的是「看」</h3>
+                <p>可以生成只读配对链接：对方能查看会话内容，但输入框隐藏，所有写方法被网关拒绝；只读标记由网关与令牌决定，客户端改不回来。写权限链接也可以按客户端单独断开。</p>
+              </div>
+            </article>
+          </div>
+
+          <div class="approval-console" id="approvalConsole" data-verdict="allow" data-reveal>
+            <div class="console-top">
+              <span class="console-title"><svg class="icon" aria-hidden="true"><use href="#ic-tabler-lock-outline"></use></svg> 命令审批</span>
+              <span class="console-status"><i aria-hidden="true"></i> 策略引擎在线</span>
+            </div>
+            <div class="console-inner">
+              <p class="console-label">选一条命令，看它如何被放行、拦截或交给你决定</p>
+              <div class="cmd-tabs" role="group" aria-label="示例命令">
+                <button class="cmd-chip is-active" type="button" aria-pressed="true" data-cmd="status">git status</button>
+                <button class="cmd-chip" type="button" aria-pressed="false" data-cmd="push">git push origin main</button>
+                <button class="cmd-chip" type="button" aria-pressed="false" data-cmd="rm">rm -rf ./build</button>
+              </div>
+              <div class="cmd-screen" aria-live="polite">
+                <div class="cmd-line"><span class="cmd-prompt">PS&gt;</span><code id="cmdText">git status</code></div>
+                <div class="verdict-row">
+                  <span class="verdict" id="verdict">放行</span>
+                  <span class="rule-tag" id="ruleTag">allow · 只读命令</span>
+                </div>
+                <p class="verdict-desc" id="verdictDesc">你在用户级规则里把 git status 设为 allow。allow 只锚定命令名，不会顺带放行其他 git 子命令。</p>
+                <div class="approval-actions" id="approvalActions" hidden>
+                  <button class="btn btn-primary btn-sm" type="button" id="btnApprove">允许本次</button>
+                  <button class="btn btn-outline-light btn-sm" type="button" id="btnDeny">拒绝</button>
+                </div>
+                <p class="approval-result" id="approvalResult" hidden></p>
+              </div>
+              <div class="console-meta">
+                <span>决策强度 <code>forbidden &gt; prompt &gt; allow</code></span>
+                <span>规则按会话快照加载</span>
+              </div>
+            </div>
+            <p class="console-foot">交互基于示例规则演示，实际判定以你的 <code>command_rules.yaml</code> 为准。命令规则用于防误操作，不是隔离沙箱。</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 保护矩阵（暗色内嵌带） -->
+      <div class="matrix-band">
+        <div class="container">
+          <div class="matrix-head" data-reveal>
+            <div>
+              <p class="kicker kicker-dark"><span>保护矩阵</span> 不打包票</p>
+              <h2>保护范围，<br>不打包票。</h2>
+            </div>
+            <p class="lede lede-dark">所有后端共享桥层基线；司舵对内置 goose 的深度补丁、外部后端的桥层保障、终端托管的降级形态，在引导、设置页与线程页保持一致展示。哪一层负责什么，不靠猜。</p>
+          </div>
+          <div class="matrix-wrap" tabindex="0" aria-label="后端保护范围对比表，可横向滚动" data-reveal>
+            <table class="matrix-table" aria-label="内置 goose、外部 ACP 后端与终端托管后端的保护范围对比">
+              <thead>
+                <tr>
+                  <th scope="col">保障范围</th>
+                  <th scope="col"><span class="th-name">goose（内置）</span><span class="th-badge th-badge-full">完整</span></th>
+                  <th scope="col"><span class="th-name">外部 ACP 后端</span><span class="th-badge th-badge-part">部分</span></th>
+                  <th scope="col"><span class="th-name">终端托管后端</span><span class="th-badge th-badge-down">降级 · 实验</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">桥层基线<span>凭据经桥解析、不写入日志；按后端隔离的审批路由；MCP 授权</span></th>
+                  <td data-label="goose（内置）">具备</td>
+                  <td data-label="外部 ACP 后端">具备</td>
+                  <td data-label="终端托管后端">具备</td>
+                </tr>
+                <tr>
+                  <th scope="row">司舵对 goose 的深度补丁<span>工作区信任、命令策略、输出脱敏与密钥代理等</span></th>
+                  <td data-label="goose（内置）"><strong>继承</strong></td>
+                  <td data-label="外部 ACP 后端">不继承 goose 深度补丁；以桥层保障与应用内标注为准</td>
+                  <td data-label="终端托管后端">不提供结构化保障</td>
+                </tr>
+                <tr>
+                  <th scope="row">结构化审批卡、能力探测、工具卡<span>把执行过程摆到界面上</span></th>
+                  <td data-label="goose（内置）"><strong>完整</strong></td>
+                  <td data-label="外部 ACP 后端">取决于后端自身的 ACP 能力</td>
+                  <td data-label="终端托管后端">无，需在终端里直接回答提示</td>
+                </tr>
+                <tr>
+                  <th scope="row">更适合<span>按你的场景选择</span></th>
+                  <td data-label="goose（内置）">想在一次安装里获得完整保护与开箱体验</td>
+                  <td data-label="外部 ACP 后端">想保留已经熟悉的 CLI 与账号体系</td>
+                  <td data-label="终端托管后端">没有 ACP 实现时的兜底</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="boundaries" data-reveal>
+            <p class="boundaries-title">同样要写在明处的边界</p>
+            <div class="boundaries-grid">
+              <p><strong>不是沙箱。</strong>命令规则与审批用于防误伤，不能替代隔离环境；解释器内嵌等绕过面靠审批模式与每轮快照兜底。</p>
+              <p><strong>远程不等于隔离。</strong>SSH 远程工作区以该 SSH 用户的权限执行，司舵不加第二层隔离；路径收敛只防工作区内的意外越界。</p>
+              <p><strong>局域网没有 TLS。</strong>配对链接包含令牌，只读链接也会暴露会话内容；请在可信网络使用，用完即停止配对。</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 02 选你：多后端 -->
+    <section class="section section-dark multi" id="multi" aria-labelledby="multiTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>02</span> 选你 · 多后端统一</p>
+            <h2 id="multiTitle">你的后端，<br>不必二选一。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">内置 goose 开箱即用；本机已有的 Claude Code、Codex、Gemini CLI、Kimi Code、Qwen Code、Qoder、CodeBuddy 也能被发现并接进来。每个线程绑定一个后端，多个后端同时在线，各自流式生成、审批与用量互不干扰。</p>
+          </div>
+        </div>
+
+        <div class="multi-grid">
+          <div class="multi-points" data-reveal>
+            <article class="multi-point">
+              <span class="multi-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M19.1 4.9l-2.8 2.8M7.7 16.3l-2.8 2.8"/></svg>
+              </span>
+              <h3>自动发现，不替你乱启动</h3>
+              <p>发现向导自动探测本机已有的 agent 候选，走「检测 → 选择 → 确认 → 完成」四步。探测阶段不启动任何进程、不读认证内容、不访问网络；确认命令与参数后才写入配置。改过命令，就要重新确认。</p>
+            </article>
+            <article class="multi-point">
+              <span class="multi-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/><path d="M18 13v-1M18 20v-1"/></svg>
+              </span>
+              <h3>按线程调度，不互相串号</h3>
+              <p>新建线程时选择后端，任意已确认后端都可以设为默认。切换默认后端不会清空其他后端的线程；会话、草稿、归档与工作区按后端隔离。审批只能回到发起请求的连接，用量与错误都带着后端与线程归属。</p>
+            </article>
+            <article class="multi-point">
+              <span class="multi-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
+              </span>
+              <h3>共享资产，一次配置多端可用</h3>
+              <p>MCP 服务器按 host 集中注册，再按后端与工作区授权；秘密只存 Windows 凭据管理器，由桥在会话建立或恢复前解析注入。技能库把规范技能投影到各后端目录，计划先行、替换前备份，只动司舵写入且未改动的副本。</p>
+            </article>
+            <p class="inline-note">多后端并发、共享资产库与外部 ACP 后端默认开启；远程工作区与司舵 MCP 协作是默认关闭的高级开关，终端托管后端是默认关闭的实验开关。</p>
+          </div>
+
+          <div class="formation-panel" id="formationPanel" data-reveal>
+            <div class="console-top">
+              <span class="console-title"><svg class="icon" aria-hidden="true"><use href="#ic-tabler-world-outline"></use></svg> 协作模板</span>
+              <span class="console-status"><i aria-hidden="true"></i> 交互预览</span>
+            </div>
+            <div class="console-inner">
+              <p class="panel-label">选三个后端，预览一条从计划到审查的航线</p>
+              <div class="stage-controls">
+                <div class="stage-control">
+                  <div class="stage-head"><span class="stage-no">阶段 01</span><h3>计划</h3></div>
+                  <label for="planBackend">由谁拆解任务</label>
+                  <select id="planBackend" class="backend-select">
+                    <option value="Claude Code" selected>Claude Code</option>
+                    <option value="goose（内置）">goose（内置）</option>
+                    <option value="Codex">Codex</option>
+                    <option value="Gemini CLI">Gemini CLI</option>
+                    <option value="Kimi Code">Kimi Code</option>
+                    <option value="Qwen Code">Qwen Code</option>
+                    <option value="Qoder">Qoder</option>
+                    <option value="CodeBuddy">CodeBuddy</option>
+                  </select>
+                  <p>写下目标、约束与验收标准。</p>
+                </div>
+                <div class="stage-control">
+                  <div class="stage-head"><span class="stage-no">阶段 02</span><h3>执行</h3></div>
+                  <label for="execBackend">由谁动手实现</label>
+                  <select id="execBackend" class="backend-select">
+                    <option value="Claude Code">Claude Code</option>
+                    <option value="goose（内置）" selected>goose（内置）</option>
+                    <option value="Codex">Codex</option>
+                    <option value="Gemini CLI">Gemini CLI</option>
+                    <option value="Kimi Code">Kimi Code</option>
+                    <option value="Qwen Code">Qwen Code</option>
+                    <option value="Qoder">Qoder</option>
+                    <option value="CodeBuddy">CodeBuddy</option>
+                  </select>
+                  <p>在独立 worktree 里修改与自测。</p>
+                </div>
+                <div class="stage-control">
+                  <div class="stage-head"><span class="stage-no">阶段 03</span><h3>审查</h3></div>
+                  <label for="reviewBackend">由谁独立审查</label>
+                  <select id="reviewBackend" class="backend-select">
+                    <option value="Claude Code">Claude Code</option>
+                    <option value="goose（内置）">goose（内置）</option>
+                    <option value="Codex" selected>Codex</option>
+                    <option value="Gemini CLI">Gemini CLI</option>
+                    <option value="Kimi Code">Kimi Code</option>
+                    <option value="Qwen Code">Qwen Code</option>
+                    <option value="Qoder">Qoder</option>
+                    <option value="CodeBuddy">CodeBuddy</option>
+                  </select>
+                  <p>对照任务契约与变更找问题。</p>
+                </div>
+              </div>
+              <div class="formation-summary" aria-live="polite">
+                <span class="summary-label">本次编队</span>
+                <div class="route-line">
+                  <span><b id="routePlan">Claude Code</b><small>计划</small></span>
+                  <i aria-hidden="true"></i>
+                  <span><b id="routeExec">goose（内置）</b><small>执行</small></span>
+                  <i aria-hidden="true"></i>
+                  <span><b id="routeReview">Codex</b><small>审查</small></span>
+                </div>
+                <p id="formationNote">默认每阶段独立 worktree；阶段产出以不可信引用块传递，结果页可查看各阶段状态、耗时与 token。</p>
+              </div>
+            </div>
+            <p class="console-foot">协作模板需开启多后端并至少有两个已信任的非 SSH ACP 后端；具体条件以应用内提示为准。此处为交互示意，不会启动真实任务。</p>
+          </div>
+        </div>
+
+        <div class="fleet" data-reveal>
+          <div class="fleet-head">
+            <p class="fleet-label">可发现 / 可接入</p>
+            <p class="fleet-note">已有 CLI 保留自己的模型与凭据配置；是否可接入取决于其提供的 ACP 能力。</p>
+          </div>
+          <ul class="fleet-list">
+            <li class="fleet-item fleet-item-builtin"><span class="monogram" aria-hidden="true">go</span><div><strong>goose（内置）</strong><small>预装 · 随应用启动</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">CC</span><div><strong>Claude Code</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">CX</span><div><strong>Codex</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">GE</span><div><strong>Gemini CLI</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">KM</span><div><strong>Kimi Code</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">QW</span><div><strong>Qwen Code</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">QD</span><div><strong>Qoder</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item"><span class="monogram" aria-hidden="true">CD</span><div><strong>CodeBuddy</strong><small>本机 CLI · ACP</small></div></li>
+            <li class="fleet-item fleet-item-more"><span class="monogram" aria-hidden="true">＋</span><div><strong>任意 ACP</strong><small>stdio / WSS / SSH</small></div></li>
+            <li class="fleet-item fleet-item-more"><span class="monogram" aria-hidden="true">▸</span><div><strong>终端托管</strong><small>实验 · 降级兜底</small></div></li>
+          </ul>
+        </div>
+
+        <div class="asset-grid" data-reveal>
+          <article class="asset-item">
+            <h3>MCP 一次登记，按后端发放</h3>
+            <p>集中管理服务器配置与逐后端授权，支持扫描原生配置并按确认导入、HTTP MCP 的 OAuth 登录与刷新。没被授予的后端不会收到条目，授权可查看可撤销。</p>
+          </article>
+          <article class="asset-item">
+            <h3>技能写一份，投影到各自目录</h3>
+            <p>规范技能放在工作区 <code>.siduo/library/skills</code>，按后端 preset 投影到 <code>.agents/skills</code>、<code>.claude/skills</code> 等已核实目录。写入前给计划，替换前留备份。</p>
+          </article>
+          <article class="asset-item">
+            <h3>团队资产包，只带走配方不带密钥</h3>
+            <p>把命令规则、共享技能、配方、上下文与本地 MCP 非秘密结构打成一个版本化包。导入前逐项预览，冲突默认跳过，逐项确认后先备份再替换；<code>${secret:...}</code> 引用保持为引用。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 03 离不开：协作 -->
+    <section class="section section-paper collab" id="collab" aria-labelledby="collabTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>03</span> 离不开 · 多 Agent 协作</p>
+            <h2 id="collabTitle">一个人提问，<br>一支船队交付。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">把任务拆开，交给合适的后端并行推进，再把结果收回到同一张任务桌上。委派、扇出、三阶段协作与审查包，每一步都有记录、有边界、有你可以检查的证据。</p>
+          </div>
+        </div>
+
+        <div class="collab-grid">
+          <div class="collab-points" data-reveal>
+            <article class="collab-point">
+              <span class="collab-no">A</span>
+              <div>
+                <h3>委派子线程，审批冒泡回父线程</h3>
+                <p>父线程通过本机司舵 MCP 把任务交给受控子线程，异步返回结果；权限审批、结构化提问会冒泡到父线程，父线程空闲时自动唤醒。任务与派发状态持久化，目标后端必须已信任、已启用并显式允许被委派。</p>
+              </div>
+            </article>
+            <article class="collab-point">
+              <span class="collab-no">B</span>
+              <div>
+                <h3>并行扇出，把「哪个方案更好」摆在桌上</h3>
+                <p>同一个问题同时交给多个后端，各自独立线程与工作区，默认各自独立 worktree。结束后并排对比最终回答、耗时与 token，git 工作区还能看到各路改动规模；可以看完整转录，也可以让指定后端综合各路答案——每路来源单独标注，按不可信引用传入。</p>
+              </div>
+            </article>
+            <article class="collab-point">
+              <span class="collab-no">C</span>
+              <div>
+                <h3>计划 → 执行 → 审查，三阶段各有角色</h3>
+                <p>三阶段协作模板逐阶段选择后端与可选模型，默认每阶段独立 worktree。阶段产出以不可信引用块传递，不会变成系统指令；结果页展示各阶段状态、耗时与 token，并能打开对应阶段线程复核。</p>
+              </div>
+            </article>
+            <article class="collab-point">
+              <span class="collab-no">D</span>
+              <div>
+                <h3>审查包与验收单，把「做完了吗」变成事实</h3>
+                <p>有 base/head 的任务可一键生成审查包与验收单，写入工作区 <code>.siduo/sdd/reviews/</code>。验收单把任务契约、变更事实、执行证据、审批轨迹、用量与未验证清单摆在一起；缺失或观测不到的内容如实标注，不把 agent 自述当作司舵观测。</p>
+              </div>
+            </article>
+            <p class="inline-note">委派与扇出依赖「司舵 MCP 协作」开关（高级、默认关闭）；三阶段模板需要多后端开启且至少有两个已信任的非 SSH ACP 后端。具体启用条件以应用内提示为准。</p>
+          </div>
+
+          <div class="collab-panel" data-reveal>
+            <div class="panel-head">
+              <div class="tab-list" role="tablist" aria-label="协作交付演示">
+                <button class="tab-btn is-active" type="button" role="tab" id="tab-fanout" aria-selected="true" aria-controls="panel-fanout" tabindex="0">并行扇出</button>
+                <button class="tab-btn" type="button" role="tab" id="tab-stages" aria-selected="false" aria-controls="panel-stages" tabindex="-1">三阶段协作</button>
+                <button class="tab-btn" type="button" role="tab" id="tab-review" aria-selected="false" aria-controls="panel-review" tabindex="-1">审查包</button>
+              </div>
+              <span class="demo-badge">界面示意 · 演示数据</span>
+            </div>
+
+            <div class="tab-panel" id="panel-fanout" role="tabpanel" aria-labelledby="tab-fanout">
+              <div class="demo-task">
+                <span>同一个任务</span>
+                <code>给结算服务加幂等键，并补齐并发测试</code>
+              </div>
+              <div class="fan-grid">
+                <article class="fan-col">
+                  <header><span class="fan-avatar" aria-hidden="true">CC</span><strong>Claude Code</strong><span class="fan-state">已结束</span></header>
+                  <h4>方案 A · Redis 分布式锁</h4>
+                  <p>以订单号做键，提交前抢占锁；覆盖并发重放，但多引入一个 Redis 依赖。</p>
+                  <div class="fan-meta"><span>42s</span><span>3.1k tokens</span><span class="diff-add">+128</span><span class="diff-del">−36</span></div>
+                </article>
+                <article class="fan-col">
+                  <header><span class="fan-avatar" aria-hidden="true">CX</span><strong>Codex</strong><span class="fan-state">已结束</span></header>
+                  <h4>方案 B · 数据库唯一约束</h4>
+                  <p>给幂等键加唯一索引，冲突时回读已有结果；改动最小，但需要迁移脚本。</p>
+                  <div class="fan-meta"><span>31s</span><span>2.4k tokens</span><span class="diff-add">+86</span><span class="diff-del">−22</span></div>
+                </article>
+                <article class="fan-col">
+                  <header><span class="fan-avatar" aria-hidden="true">go</span><strong>goose（内置）</strong><span class="fan-state">已结束</span></header>
+                  <h4>方案 C · 状态机 + 幂等表</h4>
+                  <p>把请求状态与幂等键分开存，重试路径更清晰；改动适中，测试覆盖最好。</p>
+                  <div class="fan-meta"><span>28s</span><span>2.0k tokens</span><span class="diff-add">+104</span><span class="diff-del">−18</span></div>
+                </article>
+              </div>
+              <div class="fan-synth">
+                <span class="synth-label">综合</span>
+                <p>把三路最终回答交给 <strong>goose（内置）</strong> 汇总结论；引用块逐路标注来源并限长截断，写入新线程，不覆盖任何原线程。</p>
+              </div>
+              <div class="panel-footline">
+                <span>只看最终回答</span><span>看完整转录</span><span>跳转到对应线程</span>
+              </div>
+            </div>
+
+            <div class="tab-panel" id="panel-stages" role="tabpanel" aria-labelledby="tab-stages" hidden>
+              <div class="stage-flow">
+                <div class="stage-node">
+                  <span class="stage-tag">阶段 01</span>
+                  <strong>计划</strong>
+                  <p><b>Claude Code</b> 拆解目标、约束与验收标准，产出任务简报。</p>
+                  <div class="stage-state"><i class="state-ok" aria-hidden="true"></i> 已完成 · 38s · 1.8k tokens</div>
+                </div>
+                <div class="stage-node">
+                  <span class="stage-tag">阶段 02</span>
+                  <strong>执行</strong>
+                  <p><b>goose（内置）</b> 在独立 worktree 里实现并自测，写入 diff。</p>
+                  <div class="stage-state"><i class="state-run" aria-hidden="true"></i> 进行中 · 2m 14s</div>
+                </div>
+                <div class="stage-node">
+                  <span class="stage-tag">阶段 03</span>
+                  <strong>审查</strong>
+                  <p><b>Codex</b> 对照任务契约检查变更，指出遗漏与风险。</p>
+                  <div class="stage-state"><i class="state-wait" aria-hidden="true"></i> 等待执行阶段</div>
+                </div>
+              </div>
+              <div class="fan-synth">
+                <span class="synth-label">边界</span>
+                <p>阶段之间的产出只作为<strong>不可信引用块</strong>传递，不提升为系统指令；每个阶段可单独打开线程复核，结果页汇总状态、耗时与 token。</p>
+              </div>
+              <div class="panel-footline">
+                <span>默认每阶段独立 worktree</span><span>逐阶段选后端与模型</span><span>结果页可打开阶段线程</span>
+              </div>
+            </div>
+
+            <div class="tab-panel" id="panel-review" role="tabpanel" aria-labelledby="tab-review" hidden>
+              <div class="file-head">
+                <span class="file-dot" aria-hidden="true"></span>
+                <code>.siduo/sdd/reviews/task-042.evidence.md</code>
+                <span class="file-state">验收单 · 输出结构示意</span>
+              </div>
+              <ul class="review-list">
+                <li><span>任务契约</span><em>标题、状态、任务简报；缺失时写明缺失</em><b class="ok">已收录</b></li>
+                <li><span>变更事实</span><em>base/head、提交、统计、差异与截断情况</em><b class="ok">已生成</b></li>
+                <li><span>执行事实</span><em>工具调用、状态、结构化 outcome、退出码</em><b class="ok">已观测</b></li>
+                <li><span>审批轨迹</span><em>本次运行内捕获的允许 / 拒绝 / 取消</em><b class="ok">已记录</b></li>
+                <li><span>未验证清单</span><em>缺少测试、证据截断、结论未经独立核验…</em><b class="warn">明确列出</b></li>
+              </ul>
+              <div class="fan-synth">
+                <span class="synth-label">注意</span>
+                <p>验收单不是正确性证明，也不把 agent 自述当成司舵观测到的执行证据。它把「验证到哪一步」写清楚，方便人做最后的判断。</p>
+              </div>
+              <div class="panel-footline">
+                <span>写入 .siduo/sdd/reviews/</span><span>不改写任务账本</span><span>不自动贴回主对话</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="attention-strip" data-reveal>
+          <div class="attention-copy">
+            <p class="kicker"><span>另外</span> 注意力中心</p>
+            <h3>后台在等你审批？<br>不用一个窗口一个窗口找。</h3>
+          </div>
+          <div class="attention-visual" aria-label="通知中心示意">
+            <div class="notice"><span class="notice-dot notice-warn" aria-hidden="true"></span><div><strong>等待审批</strong><small>后端 · Claude Code · 线程「支付模块重构」</small></div><span class="notice-act">处理</span></div>
+            <div class="notice"><span class="notice-dot notice-ok" aria-hidden="true"></span><div><strong>已完成</strong><small>后端 · goose（内置） · 线程「补齐并发测试」</small></div><span class="notice-time">刚刚</span></div>
+            <div class="notice"><span class="notice-dot notice-err" aria-hidden="true"></span><div><strong>执行出错</strong><small>后端 · Codex · 线程「依赖升级评估」</small></div><span class="notice-time">2 分钟前</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 04 适合我：中国开发者 -->
+    <section class="section section-paper china" id="china" aria-labelledby="chinaTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>04</span> 适合我 · 中国开发者优先</p>
+            <h2 id="chinaTitle">为中国开发者，<br>把细节磨进日常。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">Windows 是主战场，中文是默认语言。六家国产模型来源已写好预设，常用设置落在本机；需要远程、手机或自动化时，开关和边界也摆在明面上。</p>
+          </div>
+        </div>
+
+        <div class="china-top">
+          <div class="provider-block" data-reveal>
+            <div class="block-head">
+              <h3>模型，就用手边这一家</h3>
+              <p>内置 goose 预置六家国产 provider 与模型目录；也可以添加任意 OpenAI 兼容服务。</p>
+            </div>
+            <div class="provider-grid">
+              <div class="provider"><span class="provider-mark" aria-hidden="true">DS</span><strong>DeepSeek</strong><small>预置 provider</small></div>
+              <div class="provider"><span class="provider-mark" aria-hidden="true">QW</span><strong>通义千问</strong><small>Qwen · 预置 provider</small></div>
+              <div class="provider"><span class="provider-mark" aria-hidden="true">GL</span><strong>智谱 GLM</strong><small>预置 provider</small></div>
+              <div class="provider"><span class="provider-mark" aria-hidden="true">KM</span><strong>Kimi</strong><small>预置 provider</small></div>
+              <div class="provider"><span class="provider-mark" aria-hidden="true">DB</span><strong>豆包</strong><small>火山方舟 · 预置 provider</small></div>
+              <div class="provider"><span class="provider-mark" aria-hidden="true">MM</span><strong>MiniMax</strong><small>编程套餐 · 预置 provider</small></div>
+              <div class="provider provider-custom"><span class="provider-mark" aria-hidden="true">＋</span><strong>自定义接口</strong><small>任意 OpenAI 兼容服务</small></div>
+            </div>
+            <ul class="provider-notes">
+              <li>Key 按厂商存入 Windows 凭据管理器，不写进仓库或日志。</li>
+              <li>保存 provider 配置或密钥后，内置后端自动重启并重连，不用退出应用；有回合进行中时延后到结束后执行。</li>
+              <li>会话内切换厂商，模型下拉随服务端配置刷新，并按 provider 记住上次选择。</li>
+              <li>外部后端的模型与凭据由各自 CLI 管理，司舵展示其上次会话返回的模型列表。</li>
+            </ul>
+          </div>
+
+          <div class="china-side" data-reveal>
+            <article class="china-card">
+              <span class="china-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v14H4z"/><path d="M4 9h16M8 13h3M8 16h6"/></svg></span>
+              <h3>中文优先，但不翻译你的内容</h3>
+              <p>界面外壳、聊天、对话框与设置页中英文成对；用户内容、工具输出和模型回复保持原文。界面语言、聊天宽度、字号都能在设置里调。</p>
+            </article>
+            <article class="china-card">
+              <span class="china-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="1.5"/><path d="M8 8h8v8H8zM12 2v2M12 20v2M2 12h2M20 12h2"/></svg></span>
+              <h3>Windows 上的细活</h3>
+              <p>内置中文编码修复；单实例运行，重复启动只唤回已有窗口；恢复上次窗口大小、位置与最大化状态；主题跟随系统，快捷键可查、可改、可恢复默认。</p>
+            </article>
+            <article class="china-card">
+              <span class="china-card-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 4.4-2.8 7.5-7 9-4.2-1.5-7-4.6-7-9V7l7-4z"/><path d="M9 12l2 2 4-4"/></svg></span>
+              <h3>数据留在本机，是默认值</h3>
+              <p>本地指标只存本机、可清除、不自动上传；诊断包由你显式触发导出，不含密钥、prompt 正文或文件内容。司舵本身不设自动上报。</p>
+            </article>
+          </div>
+        </div>
+
+        <div class="reach-head" data-reveal>
+          <h3>走到哪，都能接着掌舵</h3>
+          <p>三项高级能力，按需打开。它们扩展了工作半径，也各自有明确边界。</p>
+        </div>
+        <div class="reach-grid" data-reveal>
+          <article class="reach-card">
+            <div class="reach-top"><span class="reach-tag">高级 · 默认关闭</span><span class="reach-no">01</span></div>
+            <h3>SSH 远程工作区</h3>
+            <p>管理 SSH 配置并测试、连接、断开；远程文件可只读浏览，终端面板可新建 <code>SSH: &lt;名称&gt;</code> 标签，终端输出不会发送给模型。使用密钥文件或 agent 认证，没有密码输入框。</p>
+            <p class="reach-foot">主机密钥由系统 <code>ssh.exe</code> 校验；远程工作区不是沙箱，命令以 SSH 用户权限执行。</p>
+          </article>
+          <article class="reach-card">
+            <div class="reach-top"><span class="reach-tag">内置 goose · 局域网</span><span class="reach-no">02</span></div>
+            <h3>手机浏览器接着看</h3>
+            <p>手机与电脑在同一局域网时，用浏览器打开配对链接，就能看到同一会话。可以生成只读链接，也可以按客户端单独断开连接；配对服务随应用退出结束。</p>
+            <p class="reach-foot">当前配对代理面向内置 goose 会话；活动后端为外部后端时会拒绝并说明原因。局域网内无 TLS，请只在可信网络使用。</p>
+          </article>
+          <article class="reach-card">
+            <div class="reach-top"><span class="reach-tag">默认关闭 · 可分组</span><span class="reach-no">03</span></div>
+            <h3>本地控制 API 与事件流</h3>
+            <p>让本机脚本通过回环 JSON-RPC 驱动会话与审批。只监听 <code>127.0.0.1</code> 的随机端口，要求 Bearer token，并拒绝带浏览器 <code>Origin</code> 的请求；能力可按会话、提示词、审批、定时分组启停，支持只读模式。</p>
+            <p class="reach-foot">事件流覆盖回合与工具的开始、结束及错误，输出按现有规则递归脱敏并限长。</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 能力清单 -->
+    <section class="section section-light more" id="more" aria-labelledby="moreTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>清单</span> 完整能力</p>
+            <h2 id="moreTitle">整条工作流，<br>不必切出司舵。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">从打开仓库、带入上下文、审批工具调用，到对比、验收与导出——除模型能力由后端提供外，司舵负责把这整条工作流留在同一个窗口里。</p>
+          </div>
+        </div>
+
+        <div class="more-list" data-reveal>
+          <article class="more-item">
+            <span class="more-no">01</span>
+            <div>
+              <h3>会话与注意力</h3>
+              <p>会话恢复、重命名、置顶、搜索与 Markdown / JSON 导出；后台会话的审批、完成与错误进入通知中心，点击即可切换处理。生成过程中仍可输入：Enter 排队，插话立即插入，后端不支持 steer 时自动转排队。</p>
+              <div class="more-tags"><span>会话恢复</span><span>消息排队 / 插话</span><span>导出</span><span>通知中心</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">02</span>
+            <div>
+              <h3>工作区与上下文</h3>
+              <p>懒加载项目树、文件搜索、文本编辑；图片、PDF、音视频与 HTML 可在面板内预览，HTML 在沙箱 iframe 中加载。输入框支持拖入、粘贴或选择附件；<code>@文件#标题</code> 能把 Markdown 的一节直接带入上下文。</p>
+              <div class="more-tags"><span>项目树</span><span>附件</span><span>@ 文件与标题</span><span>内置预览</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">03</span>
+            <div>
+              <h3>工具、审批与 diff</h3>
+              <p>工具调用以卡片呈现，并带有已拒绝、策略拒绝、参数解析失败、工具不可用、未执行、执行失败等结构化结果标签。审批卡展示完整参数；内置 goose 的 write / edit 会回传结构化 diff。斜杠命令带补全与参数提示。</p>
+              <div class="more-tags"><span>完整参数审批</span><span>结构化 diff</span><span>斜杠命令</span><span>结果标签</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">04</span>
+            <div>
+              <h3>可复用资产</h3>
+              <p>配方支持参数、子配方、YAML / JSON 导入与定时计划；技能可保存在项目或全局；MCP 支持 OAuth；应用库可导入与预览 HTML 应用；团队资产包可导出 / 导入且不含密钥值。定时计划只在应用运行期间生效，错过的不会补跑。</p>
+              <div class="more-tags"><span>配方</span><span>技能</span><span>MCP</span><span>定时计划</span><span>团队资产包</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">05</span>
+            <div>
+              <h3>成本与上下文护栏</h3>
+              <p>显示上下文用量、token 与估算成本；接近上下文阈值或超过会话 / 单轮预算时，在聊天上方给出提示与「压缩上下文」「新建会话」动作。它不会自动压缩、不会自动新建会话，也不会阻止你发送消息。</p>
+              <div class="more-tags"><span>上下文占比</span><span>token / 成本估算</span><span>会话与单轮预算</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">06</span>
+            <div>
+              <h3>自动化与集成</h3>
+              <p>本地控制 API、事件流与 <code>scripts/siduoctl.ps1</code> 让脚本驱动会话和审批；SSH 远程工作区延伸文件与终端；浏览器 / 手机配对扩展查看入口；关于页可检查 GitHub 最新发布并提供下载入口。</p>
+              <div class="more-tags"><span>本地控制 API</span><span>事件流</span><span>SSH 远程</span><span>浏览器配对</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">07</span>
+            <div>
+              <h3>主题、快捷键与界面</h3>
+              <p>亮色 / 暗色 / 跟随系统三种主题，支持 Ztheme <code>cssVars</code> 导入；聊天宽度与界面字号可调；快捷键统一注册，可查找、重新绑定与恢复默认；<code>Ctrl+K</code> 命令面板显示快捷键。界面中英文可切换。</p>
+              <div class="more-tags"><span>三种主题</span><span>Ztheme 导入</span><span>快捷键重绑</span><span>中英文</span></div>
+            </div>
+          </article>
+          <article class="more-item">
+            <span class="more-no">08</span>
+            <div>
+              <h3>信任与分发</h3>
+              <p>MIT 开源；密钥存 Windows 凭据管理器；本地指标与诊断包由用户显式导出并复用脱敏规则；发布使用签名更新清单。项目上下文会读取 <code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>.goosehints</code>，这些文件只在受信任的工作区加载。</p>
+              <div class="more-tags"><span>MIT</span><span>凭据管理器</span><span>脱敏诊断包</span><span>签名更新</span></div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 对比 -->
+    <section class="section section-dark compare" id="compare" aria-labelledby="compareTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>对比</span> 掌舵与划桨的区别</p>
+            <h2 id="compareTitle">多一个工具，<br>还是少一堆窗口？</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede lede-dark">司舵不替代模型的能力，也不替你做决定。它把调度、权限、协作与观测收进一个控制面，让你从「人肉路由」回到「掌舵」。</p>
+          </div>
+        </div>
+
+        <div class="compare-wrap" tabindex="0" aria-label="常见做法与司舵的对比表，可横向滚动" data-reveal>
+          <table class="compare-table" aria-label="常见工具拼装方式与使用司舵的对比">
+            <thead>
+              <tr><th scope="col">同样的需求</th><th scope="col">常见做法</th><th scope="col">在司舵里</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">同时用多个后端</th>
+                <td data-label="常见做法">在不同 CLI 窗口之间切换、复制上下文</td>
+                <td data-label="在司舵里">同一窗口按线程绑定后端，多后端并行，会话与审批不串号</td>
+              </tr>
+              <tr>
+                <th scope="row">守住执行边界</th>
+                <td data-label="常见做法">每个工具各有一套授权与审批习惯</td>
+                <td data-label="在司舵里">工作区信任、命令级规则、输出脱敏；内置深度保护与桥层保障分开展示</td>
+              </tr>
+              <tr>
+                <th scope="row">让多个 agent 一起干</th>
+                <td data-label="常见做法">自己当人肉路由，手动粘贴答案与总结</td>
+                <td data-label="在司舵里">委派子线程、并行扇出、计划到审查模板，审查包与验收单留证</td>
+              </tr>
+              <tr>
+                <th scope="row">复用 MCP 与技能</th>
+                <td data-label="常见做法">每个后端重复配置，版本与权限各说各话</td>
+                <td data-label="在司舵里">共享库一次登记，按后端授权或投影；计划先行、替换前备份</td>
+              </tr>
+              <tr>
+                <th scope="row">掌握上下文与花费</th>
+                <td data-label="常见做法">跑完才去看用量，进程内难以刹车</td>
+                <td data-label="在司舵里">上下文占比、token 与成本估算；阈值与预算护栏，提醒但不擅自拦截</td>
+              </tr>
+              <tr>
+                <th scope="row">数据和密钥放哪</th>
+                <td data-label="常见做法">不确定哪里存了 Key、哪里上传了指标</td>
+                <td data-label="在司舵里">Key 进系统凭据管理器，指标只存本机，诊断手动导出且不含密钥 / prompt / 文件正文</td>
+              </tr>
+              <tr>
+                <th scope="row">适应中国开发环境</th>
+                <td data-label="常见做法">迁就英文界面、平台差异与额外配置</td>
+                <td data-label="在司舵里">Windows x64、中文优先、六家国产模型预置、任意 OpenAI 兼容接口</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="compare-foot" data-reveal>对比描述的是常见使用方式，不是对任何单一工具的完整评价。司舵不是模型网关或配额池，模型能力、订阅与费用仍由你和你的提供商决定。</p>
+      </div>
+    </section>
+
+    <!-- 开始使用 -->
+    <section class="section section-paper start" id="start" aria-labelledby="startTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>开始</span> 把舵盘拿在手里</p>
+            <h2 id="startTitle">三步，<br>从下载到第一条指令。</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">不需要先改掉你的工作习惯。内置后端几分钟内可以开始；已经装好的 CLI，也可以一键发现并接进来。</p>
+            <p class="head-note">当前版本 v0.6.1 · Windows x64 · MIT 开源</p>
+          </div>
+        </div>
+
+        <div class="steps" data-reveal>
+          <article class="step">
+            <span class="step-no">01</span>
+            <h3>下载并安装</h3>
+            <p>从 GitHub Releases 获取 NSIS 安装包并完成安装。应用内可检查更新；当前安装包暂未签名，Windows SmartScreen 可能提示，请只从官方 Releases 页面下载。</p>
+          </article>
+          <article class="step">
+            <span class="step-no">02</span>
+            <h3>接上模型或已有 CLI</h3>
+            <p>使用内置 goose 时，从六家国产 provider 或自定义 OpenAI 兼容接口里选择一个，填入 Key；已有 Claude Code、Codex 等 CLI 时，用发现向导确认识别与接入。</p>
+          </article>
+          <article class="step">
+            <span class="step-no">03</span>
+            <h3>打开工作区，发出第一条指令</h3>
+            <p>首次打开工作区会先确认是否信任。发送一条真实任务，在审批卡上看到完整参数，再检查 diff。跟内置的 3 分钟示例工作区，可以完整走一遍「打开 → 发送 → 审批 → 查看 diff」。</p>
+          </article>
+        </div>
+
+        <div class="start-actions" data-reveal>
+          <a class="btn btn-primary btn-lg" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+            <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+            前往 GitHub Releases 下载
+          </a>
+          <a class="btn btn-outline-dark btn-lg" href="https://github.com/zuoyunlai/Siduo" target="_blank" rel="noopener">阅读源码与文档</a>
+        </div>
+
+        <div class="faq-head" id="faq" data-reveal>
+          <p class="kicker"><span>FAQ</span> 常见问题</p>
+          <h2>你可能还想问。</h2>
+        </div>
+        <div class="faq-list" data-reveal>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q1" aria-expanded="true" aria-controls="faq-a1">司舵是一个模型，还是模型网关？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a1" role="region" aria-labelledby="faq-q1"><p>都不是。司舵是 Windows 桌面控制台：模型、工具、MCP、会话存储与技能等能力由接入的后端提供。司舵负责界面、调度、安全边界、共享资产授权与进程生命周期，不售卖模型，也不是 provider 配额池。模型订阅或 API 费用由你和你的提供商结算。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q2" aria-expanded="false" aria-controls="faq-a2">我可以用我已有的 Claude Code、Codex 或 Gemini CLI 吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a2" role="region" aria-labelledby="faq-q2" hidden><p>可以。通过「外部 ACP 后端」或自动发现向导接入本机 CLI，保留它们自己的模型与凭据配置。需要知道的是：外部后端共享桥层基线，但不继承司舵对内置 goose 的深度补丁；界面会按后端类型展示实际保障范围。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q3" aria-expanded="false" aria-controls="faq-a3">哪些能力默认开启，哪些需要手动打开？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a3" role="region" aria-labelledby="faq-q3" hidden><p>多后端并发、共享资产库与外部 ACP 后端默认开启。远程工作区与司舵 MCP 协作是默认关闭的高级开关，终端托管后端是默认关闭的实验开关。委派子线程、并行扇出等协作能力依赖对应开关；三阶段模板还需要至少两个已信任的非 SSH ACP 后端。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q4" aria-expanded="false" aria-controls="faq-a4">我的代码和数据会被上传吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a4" role="region" aria-labelledby="faq-q4" hidden><p>模型请求会发送给你选择并配置的模型服务，这是任务本身的一部分；外部 CLI 的数据行为遵从其自身策略。司舵本身不自动上报使用指标：本地指标只存在本机、可清除；诊断包只有在你显式导出时才生成，并复用脱敏规则，不包含密钥、prompt 正文或文件内容。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q5" aria-expanded="false" aria-controls="faq-a5">它是沙箱吗？我可以放心让 AI 执行任何命令吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a5" role="region" aria-labelledby="faq-q5" hidden><p>不是。命令规则与审批是为了防止误操作和在关键时刻让人介入，不提供强隔离；解释器内嵌、编码执行等绕过面需要靠审批模式与每轮快照兜底。SSH 远程工作区以该 SSH 用户的权限执行命令。运行不可信代码时，请使用虚拟机或容器等真正的隔离环境。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q6" aria-expanded="false" aria-controls="faq-a6">安装包为什么可能被 Windows SmartScreen 提示？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a6" role="region" aria-labelledby="faq-q6" hidden><p>当前安装包暂未签名，Windows 可能因此显示未知发布者提示。请只从官方 GitHub Releases 页面下载安装包，并核对版本号；不要使用来源不明的转载包。签名与分发体验仍在完善中。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q7" aria-expanded="false" aria-controls="faq-a7">支持 macOS 或 Linux 吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a7" role="region" aria-labelledby="faq-q7" hidden><p>目前仅支持 Windows x64。密钥存储、单实例与文件监听目前没有其他平台的完整实现，所以不做跨平台承诺。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q8" aria-expanded="false" aria-controls="faq-a8">手机能接着看会话吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a8" role="region" aria-labelledby="faq-q8" hidden><p>可以，在同一局域网内用手机浏览器打开配对链接，就能看到同一 ACP 会话；还可以生成只读链接，对方只能看、不能发送或审批。当前配对代理面向内置 goose 会话，活动后端为外部后端时会拒绝并说明原因；局域网内没有 TLS，请只在可信网络使用，用完停止配对。</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q9" aria-expanded="false" aria-controls="faq-a9">需要自己从源码构建吗？<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a9" role="region" aria-labelledby="faq-q9" hidden><p>不需要。普通用户下载安装包即可使用。Node.js、Rust、goose 源码与构建脚本只面向从源码开发或自行打包的贡献者，具体版本与命令见仓库 README。</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 收尾 CTA -->
+    <section class="section section-dark final-cta" aria-labelledby="ctaTitle">
+      <div class="final-wheel" aria-hidden="true"><img src="assets/logo.svg" alt="" width="1024" height="1024" decoding="async"></div>
+      <div class="container final-inner">
+        <p class="kicker kicker-dark"><span>掌舵</span> 从第一条指令开始</p>
+        <h2 id="ctaTitle">舵盘已在你手边。</h2>
+        <p>把选哪家模型、用哪个后端、交多少权限的决定，都拿回自己手里。</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary btn-lg" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+            <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+            下载司舵 · Windows x64
+          </a>
+          <a class="btn btn-ghost btn-lg" href="#trust">再看一遍安全边界</a>
+        </div>
+        <p class="final-note">v0.6.1 · MIT 开源 · 安装包暂未签名，请只从 GitHub Releases 下载</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="#top" aria-label="回到顶部">
+            <img src="assets/logo.svg" alt="" width="40" height="40">
+            <span class="brand-cn">司舵</span><span class="brand-en">SIDUO</span>
+          </a>
+          <p>安全可控地调度、协作与治理多个 AI 编码后端的 Windows 桌面总控台。</p>
+        </div>
+        <div class="footer-col">
+          <h3>了解</h3>
+          <a href="#why">为什么是司舵</a>
+          <a href="#trust">安全与保护矩阵</a>
+          <a href="#multi">多后端统一</a>
+          <a href="#collab">多 Agent 协作</a>
+          <a href="#compare">对比</a>
+        </div>
+        <div class="footer-col">
+          <h3>资源</h3>
+          <a href="https://github.com/zuoyunlai/Siduo" target="_blank" rel="noopener">GitHub 仓库</a>
+          <a href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">Releases 下载</a>
+          <a href="https://github.com/zuoyunlai/Siduo/issues" target="_blank" rel="noopener">问题反馈</a>
+          <a href="https://github.com/zuoyunlai/Siduo/blob/master/README.md" target="_blank" rel="noopener">README 文档</a>
+          <a href="en/index.html" hreflang="en" lang="en">English version</a>
+        </div>
+        <div class="footer-col">
+          <h3>版本</h3>
+          <span>v0.6.1 · Windows x64</span>
+          <span>MIT License</span>
+          <span>界面示意不代表实时数据</span>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span>© 2026 Siduo contributors</span>
+        <span>产品信息依据 v0.6.1 仓库 README、规格与产品战略文档整理；界面演示为示意，功能与边界以实际应用为准。</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js?v=20261230" defer></script>
+</body>
+</html>
