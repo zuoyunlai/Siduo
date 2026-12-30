@@ -1,3 +1,5 @@
+import providersManifest from "./settings/providers.json";
+
 export interface ModelMetadata {
   contextLimit: number;
   family: string;
@@ -11,6 +13,13 @@ interface MetadataEntry {
   family: string;
   badge: string;
   tone: string;
+}
+
+interface BundledProvider {
+  family: string;
+  badge: string;
+  tone: string;
+  preset: { models?: Array<{ name: string; context_limit?: number }> };
 }
 
 // Facts bundled for offline use; users can always override the field. Badges
@@ -61,7 +70,24 @@ const MINIMAX = {
   tone: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
 };
 
-const MODEL_METADATA: readonly MetadataEntry[] = [
+// Bundled providers come from the single manifest that also drives the Rust
+// presets (ui/src/settings/providers.json), so context limits cannot drift.
+const BUNDLED_MODELS: MetadataEntry[] = (
+  providersManifest.providers as unknown as BundledProvider[]
+).flatMap((provider) =>
+  (provider.preset.models ?? [])
+    .filter((model) => typeof model.context_limit === "number")
+    .map((model) => ({
+      match: model.name.toLowerCase(),
+      contextLimit: model.context_limit as number,
+      family: provider.family,
+      badge: provider.badge,
+      tone: provider.tone,
+    })),
+);
+
+// Common third-party and alias model ids users type into custom providers.
+const EXTRA_MODELS: MetadataEntry[] = [
   { match: "claude-opus-5", contextLimit: 200_000, ...CLAUDE },
   { match: "claude-sonnet-5", contextLimit: 200_000, ...CLAUDE },
   { match: "claude-haiku-5", contextLimit: 200_000, ...CLAUDE },
@@ -72,17 +98,21 @@ const MODEL_METADATA: readonly MetadataEntry[] = [
   { match: "o3", contextLimit: 200_000, ...GPT },
   { match: "gemini-2.5-pro", contextLimit: 1_048_576, ...GEMINI },
   { match: "gemini-2.5-flash", contextLimit: 1_048_576, ...GEMINI },
-  { match: "deepseek-flash", contextLimit: 1_048_576, ...DEEPSEEK },
-  { match: "deepseek-v4-pro", contextLimit: 1_048_576, ...DEEPSEEK },
-  { match: "qwen-max", contextLimit: 32_768, ...QWEN },
-  { match: "qwen-plus", contextLimit: 131_072, ...QWEN },
+  { match: "deepseek-chat", contextLimit: 131_072, ...DEEPSEEK },
+  { match: "deepseek-reasoner", contextLimit: 131_072, ...DEEPSEEK },
   { match: "qwen3", contextLimit: 131_072, ...QWEN },
-  { match: "glm-4.5", contextLimit: 131_072, ...GLM },
+  { match: "glm-4.6", contextLimit: 131_072, ...GLM },
   { match: "glm-4", contextLimit: 131_072, ...GLM },
+  { match: "kimi-k2.5", contextLimit: 131_072, ...KIMI },
   { match: "kimi-k2", contextLimit: 131_072, ...KIMI },
   { match: "moonshot-v1", contextLimit: 131_072, ...KIMI },
   { match: "doubao", contextLimit: 131_072, ...DOUBAO },
   { match: "minimax", contextLimit: 1_048_576, ...MINIMAX },
+];
+
+const MODEL_METADATA: readonly MetadataEntry[] = [
+  ...BUNDLED_MODELS,
+  ...EXTRA_MODELS,
 ];
 
 function normalizeModelId(modelId: string): string {

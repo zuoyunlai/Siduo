@@ -659,6 +659,7 @@ const EN: Record<string, string> = {
   "环境变量名不能使用保留变量：{detail}":
     "Environment variable name cannot be a reserved variable: {detail}",
   "模型数量超过上限：{detail}": "Too many models (limit: {detail})",
+  "模型数量超过上限": "Too many models",
   "模型名称重复：{detail}": "Duplicate model name: {detail}",
   "上下文上限必须大于 0：{detail}":
     "Context limit must be greater than 0: {detail}",
@@ -680,6 +681,27 @@ const EN: Record<string, string> = {
     "Provider configuration is missing its name (name)",
   "该供应商配置有效，请从供应商列表删除":
     "This provider configuration is valid; delete it from the provider list instead",
+  "只有内置供应商可以恢复预置默认：{detail}":
+    "Only built-in providers can be reset to preset defaults: {detail}",
+  "导入的供应商配置格式无效：{detail}":
+    "Imported provider configuration is invalid: {detail}",
+  "一次最多导入 {detail} 个供应商":
+    "At most {detail} providers can be imported at once",
+  "导出供应商配置": "Export provider configuration",
+  "导入供应商配置": "Import provider configuration",
+  "供应商配置已复制到剪贴板（不含密钥）":
+    "Provider configuration copied to the clipboard (keys excluded)",
+  "无法写入剪贴板": "Could not write to the clipboard",
+  "粘贴供应商配置 JSON": "Paste provider configuration JSON",
+  "确认导入": "Import",
+  "已导入 {count} 个供应商": "Imported {count} providers",
+  "已跳过 {count} 个已存在的供应商":
+    "Skipped {count} existing providers",
+  "恢复默认": "Reset to defaults",
+  "恢复 {name} 的默认配置": "Reset {name} to defaults",
+  "恢复 {name} 的预置默认配置？":
+    "Reset {name} to its preset defaults?",
+  "恢复预置默认": "Reset to preset defaults",
   "损坏的供应商配置文件": "Corrupt provider configuration files",
   "以下文件无法解析，对应的供应商不会出现在列表中；可删除后重新创建。":
     "These files cannot be parsed, so their providers are hidden from the list. Delete a file and recreate the provider.",
@@ -706,12 +728,17 @@ const EN: Record<string, string> = {
   "默认供应商": "Default provider",
   "设为默认": "Set as default",
   "默认模型已更新": "Default model updated",
+  "默认供应商已不存在，已回落为 {provider} / {model}":
+    "The default provider no longer exists; fell back to {provider} / {model}",
+  "默认模型已不存在，已回落为 {provider} / {model}":
+    "The default model no longer exists; fell back to {provider} / {model}",
   "放弃未保存的更改？": "Discard unsaved changes?",
   "放弃": "Discard",
   "默认供应商无可用密钥，已切换到 {provider}":
     "The default provider has no API key; switched to {provider}",
   "保存 API 密钥失败：{detail}": "Failed to save the API key: {detail}",
   "清除 API 密钥失败：{detail}": "Failed to clear the API key: {detail}",
+  "API 密钥不能为空": "API key cannot be empty",
   "API 地址无效": "Invalid API address",
   "API 地址必须使用 http 或 https": "API address must use http or https",
   "API 地址缺少主机名": "API address is missing a host name",
@@ -740,6 +767,12 @@ const EN: Record<string, string> = {
   "重试退避初始值不能大于上限":
     "Initial retry backoff must not exceed the maximum backoff",
   "默认模型": "Default model",
+  "从模板新建：": "Start from a template:",
+  "需要 API 密钥": "Requires API key",
+  "本地模型服务可关闭；关闭后无需保存密钥。":
+    "Can be turned off for local model servers; no key is needed then.",
+  "本机回环地址允许使用明文 http；密钥只会发往本机。":
+    "Plain http is allowed for loopback addresses; the key is only sent to this machine.",
   "添加自定义供应商": "Add custom provider",
   "保存自定义供应商": "Save custom provider",
   "密钥已保存，但重连内置后端失败：{message}；可重试":
@@ -1314,6 +1347,9 @@ const EN: Record<string, string> = {
     "user-invocable, disable-model-invocation, paths, allowed-tools, model, effort, context: fork and agent are enforced by the backend.",
   "子代理": "Subagents",
   "任务账本": "Task ledger",
+  "还没有任务账本": "No task ledger yet",
+  "加载 sdd 技能后，Agent 会在 .siduo/sdd/ledger.json 维护任务；审查包与验收单的入口在账本任务上。":
+    "After the sdd skill is loaded, the agent maintains tasks in .siduo/sdd/ledger.json; the review package and acceptance sheet entries live on ledger tasks.",
   "{count} 个阻塞": "{count} blocked",
   "阻塞": "Blocked",
   "审查": "Review",
@@ -1637,6 +1673,9 @@ const EN: Record<string, string> = {
   "完整文件修改能力，可自由编辑、创建和删除文件。":
     "Full file editing, including creating and deleting files.",
   "手动": "Manual",
+  "接口返回": "From API",
+  "本地建议": "Suggested",
+  "保留的手改字段：{fields}": "Preserved hand-edited fields: {fields}",
   "所有工具、扩展和文件修改都需要人工批准。":
     "Every tool, extension, and file change needs approval.",
   "智能": "Smart",
@@ -1735,7 +1774,6 @@ const EN: Record<string, string> = {
   "提示词内容": "Prompt content",
   "当前使用内置提示词。输入自定义内容并保存后将覆盖内置模板。":
     "The built-in prompt is in use. Enter custom content and save to override it.",
-  "恢复默认": "Reset to default",
   "自定义提示词不能为空": "A custom prompt cannot be empty",
   "已恢复内置提示词，重启应用后生效":
     "Restored the built-in prompt. Restart the app to apply.",
@@ -1858,7 +1896,19 @@ const EN: Record<string, string> = {
   "保存并继续": "Save and continue",
   "稍后配置": "Set up later",
   "连接成功，返回 {count} 个模型": "Connected; {count} models returned",
+  "连接成功（{ms} ms，{count} 个模型）":
+    "Connected ({ms} ms, {count} models)",
+  "鉴权失败，请检查 API 密钥": "Authentication failed; check the API key",
+  "请求超时": "Request timed out",
+  "证书校验失败": "TLS certificate verification failed",
+  "网络不可达": "Network unreachable",
+  "响应不是有效的 JSON": "Response is not valid JSON",
+  "读取响应失败": "Failed to read the response",
+  "服务返回错误状态：HTTP {status}":
+    "Server returned error status: HTTP {status}",
+  "连接失败（HTTP {status}）": "Connection failed (HTTP {status})",
   "连接失败：{message}": "Connection failed: {message}",
+  "连接失败：{reason}": "Connection failed: {reason}",
   "选择默认模型": "Choose a default model",
   "暂无可用模型，可稍后在设置中填写。":
     "No models available yet; you can fill them in later in Settings.",
@@ -1939,7 +1989,6 @@ const EN: Record<string, string> = {
   "包中没有可导入的条目": "The package has no importable items",
   "新增": "Added",
   "确认覆盖（先备份）": "Confirm overwrite (backup first)",
-  "确认导入": "Confirm import",
   "导出团队资产包仅在桌面应用中可用":
     "Exporting team asset packages is only available in the desktop app",
   "请先选择工作区": "Choose a workspace first",

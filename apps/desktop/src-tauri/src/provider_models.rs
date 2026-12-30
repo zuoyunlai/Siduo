@@ -17,6 +17,10 @@ pub struct ModelEntry {
     pub original_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thinking_preservation_format: Option<String>,
+    /// Hand-edited per-model keys kept in the file (e.g. `supports_vision`,
+    /// `request_params`), exposed read-only so the settings page can show them.
+    #[serde(skip_deserializing, default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_fields: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -37,6 +41,7 @@ pub struct ProviderSummary {
     pub max_retry_interval_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preserves_thinking: Option<bool>,
+    pub requires_auth: bool,
 }
 
 /// A provider JSON file that could not be loaded, reported instead of being
@@ -78,25 +83,45 @@ pub struct ProviderInput {
     pub max_retry_interval_ms: Option<u64>,
     #[serde(default)]
     pub preserves_thinking: Option<bool>,
+    #[serde(default)]
+    pub requires_auth: Option<bool>,
 }
 
-const PRESETS: &[(&str, &str, &str)] = &[
-    ("deepseek", "deepseek.json", "siduo-deepseek"),
-    ("qwen", "qwen.json", "siduo-qwen"),
-    ("glm", "glm.json", "siduo-glm"),
-    ("kimi", "kimi.json", "siduo-kimi"),
-    ("doubao", "doubao.json", "siduo-doubao"),
-    ("minimax", "minimax.json", "siduo-minimax"),
-];
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BundledProvider {
+    short: String,
+    id: String,
+    file: String,
+    api_key_env: String,
+    #[serde(default)]
+    preset: Value,
+}
 
-const BUILTIN_API_KEY_ENVS: &[(&str, &str)] = &[
-    ("deepseek", "DEEPSEEK_API_KEY"),
-    ("qwen", "DASHSCOPE_API_KEY"),
-    ("glm", "ZHIPU_API_KEY"),
-    ("kimi", "MOONSHOT_API_KEY"),
-    ("doubao", "ARK_API_KEY"),
-    ("minimax", "MINIMAX_API_KEY"),
-];
+#[derive(Debug, Deserialize)]
+struct ProvidersManifest {
+    #[allow(dead_code)]
+    version: u32,
+    providers: Vec<BundledProvider>,
+}
+
+const PROVIDERS_JSON: &str = include_str!("../../../../ui/src/settings/providers.json");
+
+fn builtin_providers() -> &'static [BundledProvider] {
+    static BUILTIN: std::sync::OnceLock<Vec<BundledProvider>> = std::sync::OnceLock::new();
+    BUILTIN.get_or_init(|| {
+        serde_json::from_str::<ProvidersManifest>(PROVIDERS_JSON)
+            .map(|manifest| manifest.providers)
+            .unwrap_or_default()
+    })
+}
+
+pub(crate) fn builtin_provider_envs() -> Vec<(&'static str, &'static str)> {
+    builtin_providers()
+        .iter()
+        .map(|provider| (provider.short.as_str(), provider.api_key_env.as_str()))
+        .collect()
+}
 
 const RESERVED_API_KEY_ENVS: &[&str] = &[
     "TYPESAFE_API_KEY",
@@ -106,11 +131,49 @@ const RESERVED_API_KEY_ENVS: &[&str] = &[
     "SIDUO_SECRET_ENV_NAMES",
 ];
 
-const MAX_PROVIDER_FILE_BYTES: usize = 1024 * 1024;
-const MAX_PROVIDER_MODELS: usize = 500;
-const MAX_TIMEOUT_SECONDS: u64 = 86_400;
-const MAX_RETRIES: u64 = 20;
-const MAX_RETRY_INTERVAL_MS: u64 = 3_600_000;
+const VALIDATION_CASES_JSON: &str =
+    include_str!("../../../../ui/src/settings/providerValidationCases.json");
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct RangeRule {
+    min: u64,
+    max: u64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct NumberRules {
+    timeout: RangeRule,
+    retries: RangeRule,
+    #[serde(rename = "retryInterval")]
+    retry_interval: RangeRule,
+    #[serde(rename = "contextLimitMin")]
+    context_limit_min: u64,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LimitRules {
+    max_models: usize,
+    max_file_bytes: usize,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+struct ValidationRules {
+    numbers: NumberRules,
+    limits: LimitRules,
+}
+
+fn validation_rules() -> &'static ValidationRules {
+    static RULES: std::sync::OnceLock<ValidationRules> = std::sync::OnceLock::new();
+    RULES.get_or_init(|| {
+        serde_json::from_str::<ValidationRules>(VALIDATION_CASES_JSON)
+            .expect("providerValidationCases.json must be valid")
+    })
+}
+
+fn max_file_bytes() -> usize {
+    validation_rules().limits.max_file_bytes
+}
 
 const ERROR_PREFIX: &str = "siduo.provider.";
 const ERROR_DETAIL_SEPARATOR: char = '\u{1f}';
@@ -135,7 +198,7 @@ fn with_raw_detail(code: &str, error: String) -> String {
 }
 
 fn read_provider_text(path: &std::path::Path) -> Result<String, String> {
-    match crate::fsutil::read_capped(path, MAX_PROVIDER_FILE_BYTES) {
+    match crate::fsutil::read_capped(path, max_file_bytes()) {
         Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes)
             .map_err(|error| provider_error_with("config_unreadable", error)),
         Ok(crate::fsutil::CappedRead::TooLarge) => Err(provider_error("config_too_large")),
@@ -157,21 +220,21 @@ fn providers_dir() -> Result<PathBuf, String> {
 }
 
 fn preset_for_file(file: &str) -> Option<(&'static str, &'static str)> {
-    PRESETS
+    builtin_providers()
         .iter()
-        .find(|(_, preset_file, _)| *preset_file == file)
-        .map(|(short, _, name)| (*short, *name))
+        .find(|provider| provider.file == file)
+        .map(|provider| (provider.short.as_str(), provider.id.as_str()))
 }
 
 fn preset_for_name(name: &str) -> Option<(&'static str, &'static str)> {
-    PRESETS
+    builtin_providers()
         .iter()
-        .find(|(_, _, preset_name)| *preset_name == name)
-        .map(|(short, file, _)| (*short, *file))
+        .find(|provider| provider.id == name)
+        .map(|provider| (provider.short.as_str(), provider.file.as_str()))
 }
 
-fn key_for(account: &str) -> Option<String> {
-    crate::secrets::get_service_key(account)
+fn key_for(account: &str) -> Option<zeroize::Zeroizing<String>> {
+    crate::secrets::get_service_key_secret(account)
 }
 
 const RESERVED_KEY_ACCOUNTS: [&str; 2] = ["asr-openai", "typesafe"];
@@ -203,6 +266,22 @@ fn parse_models(value: &Value) -> Option<Vec<ModelEntry>> {
         let Some(name) = model.get("name").and_then(Value::as_str) else {
             continue;
         };
+        let mut extra_fields: Vec<String> = model
+            .as_object()
+            .map(|object| {
+                object
+                    .keys()
+                    .filter(|key| {
+                        !matches!(
+                            key.as_str(),
+                            "name" | "context_limit" | "thinking_preservation_format"
+                        )
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        extra_fields.sort();
         parsed.push(ModelEntry {
             name: name.to_string(),
             context_limit: model.get("context_limit").and_then(|limit| limit.as_u64()),
@@ -211,6 +290,7 @@ fn parse_models(value: &Value) -> Option<Vec<ModelEntry>> {
                 .get("thinking_preservation_format")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            extra_fields,
         });
     }
     Some(parsed)
@@ -258,6 +338,10 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
             .and_then(|v| v.as_u64()),
         max_retry_interval_ms: value.get("max_retry_interval_ms").and_then(|v| v.as_u64()),
         preserves_thinking: Some(preserves_thinking),
+        requires_auth: value
+            .get("requires_auth")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
     })
 }
 
@@ -272,12 +356,18 @@ fn read_provider_summary(
     let mut summary =
         summary_from_value(&value, short).ok_or_else(|| provider_error("config_name_missing"))?;
     summary.file = file.to_string();
-    summary.has_key = key_for(&summary.key_account).is_some();
     Ok(summary)
 }
 
 fn scan_dir(
     directory: &Path,
+) -> Result<(Vec<ProviderSummary>, Vec<InvalidProviderSummary>), String> {
+    scan_dir_with(directory, true)
+}
+
+fn scan_dir_with(
+    directory: &Path,
+    check_keys: bool,
 ) -> Result<(Vec<ProviderSummary>, Vec<InvalidProviderSummary>), String> {
     if !directory.is_dir() {
         return Ok((Vec::new(), Vec::new()));
@@ -294,7 +384,12 @@ fn scan_dir(
         let file = entry.file_name().to_string_lossy().into_owned();
         let short = preset_for_file(&file).map(|(short, _)| short);
         match read_provider_summary(&path, &file, short) {
-            Ok(summary) => providers.push(summary),
+            Ok(mut summary) => {
+                if check_keys {
+                    summary.has_key = key_for(&summary.key_account).is_some();
+                }
+                providers.push(summary);
+            }
             Err(reason) => {
                 crate::log_error!("providers", "skipping provider file {file}: {reason}");
                 invalid.push(InvalidProviderSummary { file, reason });
@@ -303,13 +398,14 @@ fn scan_dir(
     }
 
     providers.sort_by(|left, right| {
-        let left_order = PRESETS
+        let defs = builtin_providers();
+        let left_order = defs
             .iter()
-            .position(|(_, _, name)| *name == left.id)
+            .position(|provider| provider.id == left.id)
             .unwrap_or(usize::MAX);
-        let right_order = PRESETS
+        let right_order = defs
             .iter()
-            .position(|(_, _, name)| *name == right.id)
+            .position(|provider| provider.id == right.id)
             .unwrap_or(usize::MAX);
         left_order
             .cmp(&right_order)
@@ -321,6 +417,38 @@ fn scan_dir(
 
 fn scan_providers() -> Result<(Vec<ProviderSummary>, Vec<InvalidProviderSummary>), String> {
     scan_dir(&providers_dir()?)
+}
+
+fn metadata_cache() -> &'static std::sync::Mutex<Option<Vec<ProviderSummary>>> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<Option<Vec<ProviderSummary>>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Drops the cached provider metadata after any save/delete/import/reset.
+fn invalidate_provider_cache() {
+    let mut guard = metadata_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    *guard = None;
+}
+
+/// Metadata-only provider list (no keyring reads) for broker lookups, cached
+/// until a provider file changes.
+fn cached_provider_metadata() -> Vec<ProviderSummary> {
+    let mut guard = metadata_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(list) = guard.as_ref() {
+        return list.clone();
+    }
+    let list = providers_dir()
+        .ok()
+        .and_then(|directory| scan_dir_with(&directory, false).ok())
+        .map(|(providers, _)| providers)
+        .unwrap_or_default();
+    *guard = Some(list.clone());
+    list
 }
 
 pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
@@ -379,6 +507,7 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
     if input.base_url.trim().is_empty() {
         return Err(provider_error("base_url_required"));
     }
+    models_endpoint(input.base_url.trim())?;
     if input.api_key_env.trim().is_empty() {
         return Err(provider_error("env_required"));
     }
@@ -397,16 +526,22 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
     if input.models.is_empty() {
         return Err(provider_error("models_required"));
     }
-    if input.models.len() > MAX_PROVIDER_MODELS {
-        return Err(provider_error_with("models_too_many", MAX_PROVIDER_MODELS));
+    let rules = validation_rules();
+    if input.models.len() > rules.limits.max_models {
+        return Err(provider_error_with(
+            "models_too_many",
+            rules.limits.max_models,
+        ));
     }
     if let Some(timeout) = input.timeout_seconds {
-        if timeout == 0 || timeout > MAX_TIMEOUT_SECONDS {
+        let rule = rules.numbers.timeout;
+        if timeout < rule.min || timeout > rule.max {
             return Err(provider_error("timeout_invalid"));
         }
     }
     if let Some(retries) = input.max_retries {
-        if retries > MAX_RETRIES {
+        let rule = rules.numbers.retries;
+        if retries < rule.min || retries > rule.max {
             return Err(provider_error("retries_invalid"));
         }
     }
@@ -414,7 +549,8 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
         .into_iter()
         .flatten()
     {
-        if interval == 0 || interval > MAX_RETRY_INTERVAL_MS {
+        let rule = rules.numbers.retry_interval;
+        if interval < rule.min || interval > rule.max {
             return Err(provider_error("retry_interval_invalid"));
         }
     }
@@ -434,8 +570,10 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
         if !seen.insert(name.to_string()) {
             return Err(provider_error_with("model_duplicate", name));
         }
-        if model.context_limit == Some(0) {
-            return Err(provider_error_with("context_limit_invalid", name));
+        if let Some(limit) = model.context_limit {
+            if limit < validation_rules().numbers.context_limit_min {
+                return Err(provider_error_with("context_limit_invalid", name));
+            }
         }
         if let Some(format) = model.thinking_preservation_format.as_deref() {
             if !format.is_empty()
@@ -533,10 +671,11 @@ fn validate_api_key_env(
     api_key_env: &str,
 ) -> Result<(), String> {
     let env_name = api_key_env.trim();
-    if let Some((owner_short, _)) = BUILTIN_API_KEY_ENVS
+    if let Some(owner) = builtin_providers()
         .iter()
-        .find(|(_, env)| env.eq_ignore_ascii_case(env_name))
+        .find(|provider| provider.api_key_env.eq_ignore_ascii_case(env_name))
     {
+        let owner_short = owner.short.as_str();
         let editing_short = current_path
             .and_then(|path| path.file_name())
             .and_then(|file| file.to_str())
@@ -597,9 +736,12 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
                 return Err(provider_error_with("builtin_conflict", id));
             }
             let stem = id.trim_end_matches(".json");
-            let collides = PRESETS.iter().any(|(short, file, _)| {
-                stem.eq_ignore_ascii_case(short)
-                    || file.trim_end_matches(".json").eq_ignore_ascii_case(stem)
+            let collides = builtin_providers().iter().any(|provider| {
+                stem.eq_ignore_ascii_case(&provider.short)
+                    || provider
+                        .file
+                        .trim_end_matches(".json")
+                        .eq_ignore_ascii_case(stem)
             });
             if collides {
                 return Err(provider_error_with("builtin_conflict", stem));
@@ -702,11 +844,14 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
         if let Some(preserves) = input.preserves_thinking {
             object.insert("preserves_thinking".to_string(), json!(preserves));
         }
+        if let Some(requires_auth) = input.requires_auth {
+            object.insert("requires_auth".to_string(), json!(requires_auth));
+        }
     }
 
     let output = serde_json::to_string_pretty(&value)
         .map_err(|error| provider_error_with("write_failed", error))?;
-    if output.len() + 1 > MAX_PROVIDER_FILE_BYTES {
+    if output.len() + 1 > max_file_bytes() {
         return Err(provider_error("config_too_large_write"));
     }
     if overwrite_invalid && path.exists() {
@@ -715,6 +860,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
         std::fs::copy(&path, std::path::PathBuf::from(&backup))
             .map_err(|error| provider_error_with("backup_failed", error))?;
     }
+    invalidate_provider_cache();
     write_provider_file(&path, &format!("{output}\n"))
 }
 
@@ -753,6 +899,201 @@ fn remove_invalid_provider(directory: &Path, file: &str) -> Result<(), String> {
         return Err(provider_error("file_not_invalid"));
     }
     std::fs::remove_file(&path).map_err(|error| provider_error_with("delete_failed", error))
+}
+
+fn builtin_preset_contents(file: &str) -> Option<String> {
+    let provider = builtin_providers()
+        .iter()
+        .find(|provider| provider.file == file)?;
+    let text = serde_json::to_string_pretty(&provider.preset).ok()?;
+    Some(format!("{text}\n"))
+}
+
+/// Backs up a file next to itself with a non-`.json` extension so the
+/// providers scanner ignores it.
+fn backup_provider_file(path: &Path, suffix: &str) {
+    if !path.exists() {
+        return;
+    }
+    let mut backup = path.as_os_str().to_os_string();
+    backup.push(suffix);
+    if let Err(error) = std::fs::copy(path, PathBuf::from(&backup)) {
+        crate::log_error!(
+            "providers",
+            "failed to back up provider file {}: {error}",
+            path.display()
+        );
+    }
+}
+
+fn export_providers_from(directory: &Path) -> Result<String, String> {
+    let (providers, _) = scan_dir(directory)?;
+    let exported: Vec<Value> = providers
+        .into_iter()
+        .filter(|provider| !provider.builtin)
+        .map(|provider| {
+            json!({
+                "id": provider.id,
+                "displayName": provider.display_name,
+                "baseUrl": provider.base_url,
+                "apiKeyEnv": provider.api_key_env,
+                "models": provider.models.iter().map(|model| json!({
+                    "name": model.name,
+                    "contextLimit": model.context_limit,
+                    "thinkingPreservationFormat": model
+                        .thinking_preservation_format
+                        .clone()
+                        .unwrap_or_default(),
+                })).collect::<Vec<_>>(),
+                "timeoutSeconds": provider.timeout_seconds,
+                "maxRetries": provider.max_retries,
+                "initialRetryIntervalMs": provider.initial_retry_interval_ms,
+                "maxRetryIntervalMs": provider.max_retry_interval_ms,
+                "preservesThinking": provider.preserves_thinking.unwrap_or(false),
+                "requiresAuth": provider.requires_auth,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&json!({ "version": 1, "providers": exported }))
+        .map_err(|error| provider_error_with("write_failed", error))
+}
+
+const MAX_IMPORT_PROVIDERS: usize = 50;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub imported: usize,
+    pub skipped: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedProvider {
+    id: String,
+    display_name: String,
+    base_url: String,
+    api_key_env: String,
+    models: Vec<ImportedModel>,
+    #[serde(default)]
+    timeout_seconds: Option<u64>,
+    #[serde(default)]
+    max_retries: Option<u64>,
+    #[serde(default)]
+    initial_retry_interval_ms: Option<u64>,
+    #[serde(default)]
+    max_retry_interval_ms: Option<u64>,
+    #[serde(default)]
+    preserves_thinking: Option<bool>,
+    #[serde(default)]
+    requires_auth: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportedModel {
+    name: String,
+    #[serde(default)]
+    context_limit: Option<u64>,
+    #[serde(default)]
+    thinking_preservation_format: Option<String>,
+}
+
+fn import_providers_into(directory: &Path, payload: &str) -> Result<ImportSummary, String> {
+    if payload.len() > max_file_bytes() {
+        return Err(provider_error("config_too_large"));
+    }
+    let value: Value = serde_json::from_str(payload)
+        .map_err(|error| provider_error_with("config_unparsable", error))?;
+    let items = value
+        .get("providers")
+        .and_then(Value::as_array)
+        .or_else(|| value.as_array())
+        .ok_or_else(|| provider_error("import_invalid"))?;
+    if items.len() > MAX_IMPORT_PROVIDERS {
+        return Err(provider_error_with("import_too_many", MAX_IMPORT_PROVIDERS));
+    }
+    let mut inputs = Vec::new();
+    let mut skipped = Vec::new();
+    for item in items {
+        let imported: ImportedProvider = serde_json::from_value(item.clone())
+            .map_err(|error| provider_error_with("import_invalid", error))?;
+        let input = ProviderInput {
+            id: imported.id,
+            original_file: None,
+            display_name: imported.display_name,
+            base_url: imported.base_url,
+            api_key_env: imported.api_key_env,
+            models: imported
+                .models
+                .into_iter()
+                .map(|model| ModelEntry {
+                    name: model.name,
+                    context_limit: model.context_limit,
+                    original_name: None,
+                    thinking_preservation_format: model.thinking_preservation_format,
+                    extra_fields: Vec::new(),
+                })
+                .collect(),
+            timeout_seconds: imported.timeout_seconds,
+            max_retries: imported.max_retries,
+            initial_retry_interval_ms: imported.initial_retry_interval_ms,
+            max_retry_interval_ms: imported.max_retry_interval_ms,
+            preserves_thinking: imported.preserves_thinking,
+            requires_auth: imported.requires_auth,
+        };
+        validate_input(&input)?;
+        let path = provider_path(directory, input.id.trim());
+        if path.exists() {
+            let usable = read_provider_text(&path)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+                .and_then(|value| value.get("name").and_then(Value::as_str).map(|_| ()))
+                .is_some();
+            if usable {
+                skipped.push(input.id.trim().to_string());
+                continue;
+            }
+        }
+        inputs.push(input);
+    }
+    for input in &inputs {
+        save_to_dir(directory, input)?;
+    }
+    invalidate_provider_cache();
+    Ok(ImportSummary {
+        imported: inputs.len(),
+        skipped,
+    })
+}
+
+fn reset_builtin_provider_in(directory: &Path, file: &str) -> Result<(), String> {
+    let name = file.trim();
+    if preset_for_file(name).is_none() {
+        return Err(provider_error_with("provider_not_builtin", name));
+    }
+    let contents = builtin_preset_contents(name)
+        .ok_or_else(|| provider_error_with("provider_unknown", name))?;
+    let path = directory.join(name);
+    backup_provider_file(&path, ".bak");
+    let written = write_provider_file(&path, &contents);
+    invalidate_provider_cache();
+    written
+}
+
+#[tauri::command]
+pub fn export_model_providers() -> Result<String, String> {
+    export_providers_from(&providers_dir()?)
+}
+
+#[tauri::command]
+pub fn import_model_providers(payload: String) -> Result<ImportSummary, String> {
+    import_providers_into(&providers_dir()?, &payload)
+}
+
+#[tauri::command]
+pub fn reset_model_provider(file: String) -> Result<(), String> {
+    reset_builtin_provider_in(&providers_dir()?, &file)
 }
 
 #[tauri::command]
@@ -838,6 +1179,7 @@ pub fn save_model_provider(provider: ProviderInput) -> Result<(), String> {
 /// aside first, so a failed credential clear can put the file back instead of
 /// leaving a visible provider whose key is already gone.
 fn delete_provider_file(path: &Path, account: &str, reserved: bool) -> Result<(), String> {
+    backup_provider_file(path, ".bak");
     let mut staged = path.as_os_str().to_os_string();
     staged.push(".deleting");
     let staged = PathBuf::from(staged);
@@ -851,7 +1193,10 @@ fn delete_provider_file(path: &Path, account: &str, reserved: bool) -> Result<()
             return Err(with_raw_detail("delete_key_clear_failed", detail));
         }
     }
-    std::fs::remove_file(&staged).map_err(|error| provider_error_with("delete_failed", error))
+    let removed =
+        std::fs::remove_file(&staged).map_err(|error| provider_error_with("delete_failed", error));
+    invalidate_provider_cache();
+    removed
 }
 
 #[tauri::command]
@@ -882,8 +1227,17 @@ fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String
         .ok_or_else(|| provider_error_with("provider_unknown", id))
 }
 
+fn validate_provider_key(key: &str) -> Result<zeroize::Zeroizing<String>, String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return Err(provider_error("key_required"));
+    }
+    Ok(zeroize::Zeroizing::new(trimmed.to_string()))
+}
+
 #[tauri::command]
 pub fn set_model_provider_key(id: String, key: String, file: Option<String>) -> Result<(), String> {
+    let key = validate_provider_key(&key)?;
     let provider = find_provider(&id, file.as_deref())?;
     set_key(&provider.key_account, &key).map_err(|error| with_raw_detail("key_save_failed", error))
 }
@@ -912,17 +1266,13 @@ pub fn env_key(name: &str) -> Option<String> {
     if name == "TYPESAFE_API_KEY" {
         return crate::secrets::get_service_key("typesafe");
     }
-    let providers = list_providers().unwrap_or_default();
+    let providers = cached_provider_metadata();
     let provider = provider_for_env(&providers, name)?;
-    if !provider.has_key {
-        return None;
-    }
-    key_for(&provider.key_account)
+    key_for(&provider.key_account).map(|key| key.to_string())
 }
 
 pub fn all_env_names() -> Vec<String> {
-    let mut names: Vec<String> = list_providers()
-        .unwrap_or_default()
+    let mut names: Vec<String> = cached_provider_metadata()
         .into_iter()
         .map(|provider| provider.api_key_env)
         .filter(|name| !name.is_empty())
@@ -938,6 +1288,19 @@ pub fn all_env_names() -> Vec<String> {
 pub struct FetchedModel {
     pub id: String,
     pub context_limit: Option<u64>,
+}
+
+/// Outcome of `test_model_provider_connection`: an authentication probe that
+/// is separate from fetching the model list so the UI can show latency and a
+/// classified failure reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub status: Option<u16>,
+    pub error_kind: Option<String>,
+    pub model_count: usize,
 }
 
 pub(crate) fn host_is_loopback(url: &url::Url) -> bool {
@@ -975,6 +1338,21 @@ pub fn models_endpoint(base_url: &str) -> Result<String, String> {
         return Err(provider_error("url_credentials"));
     }
     let path = url.path().trim_end_matches('/').to_string();
+    if let Some(prefix) = path.find("/openai/deployments/") {
+        let base = &path[..prefix];
+        let api_version = url
+            .query_pairs()
+            .find(|(key, _)| key == "api-version")
+            .map(|(_, value)| value.into_owned());
+        let mut next = url.clone();
+        next.set_path(&format!("{base}/openai/models"));
+        next.set_query(None);
+        next.set_fragment(None);
+        if let Some(version) = api_version {
+            next.query_pairs_mut().append_pair("api-version", &version);
+        }
+        return Ok(next.to_string());
+    }
     let models_path = if let Some(prefix) = path.strip_suffix("/chat/completions") {
         format!("{prefix}/models")
     } else if path.ends_with("/models") {
@@ -1084,6 +1462,97 @@ async fn read_capped_response(
     Ok(bytes)
 }
 
+fn classify_status_error(status: reqwest::StatusCode) -> Option<&'static str> {
+    if status.is_success() {
+        None
+    } else if matches!(status.as_u16(), 401 | 403) {
+        Some("unauthorized")
+    } else {
+        Some("http")
+    }
+}
+
+fn classify_request_error(error: &reqwest::Error) -> &'static str {
+    if error.is_timeout() {
+        "timeout"
+    } else if error.is_connect()
+        && error
+            .to_string()
+            .to_ascii_lowercase()
+            .contains("certificate")
+    {
+        "tls"
+    } else {
+        "network"
+    }
+}
+
+async fn test_connection_with_client(
+    client: &reqwest::Client,
+    base_url: &str,
+    key: Option<&str>,
+) -> Result<ConnectionTestResult, String> {
+    let endpoint = models_endpoint(base_url)?;
+    let started = std::time::Instant::now();
+    let mut request = client
+        .get(&endpoint)
+        .header(reqwest::header::ACCEPT, "application/json");
+    if let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) {
+        request = request.bearer_auth(key);
+    }
+    let elapsed = |started: std::time::Instant| started.elapsed().as_millis() as u64;
+    match request.send().await {
+        Err(error) => Ok(ConnectionTestResult {
+            ok: false,
+            latency_ms: elapsed(started),
+            status: None,
+            error_kind: Some(classify_request_error(&error).to_string()),
+            model_count: 0,
+        }),
+        Ok(response) => {
+            let status = response.status();
+            let status_code = Some(status.as_u16());
+            if let Some(kind) = classify_status_error(status) {
+                return Ok(ConnectionTestResult {
+                    ok: false,
+                    latency_ms: elapsed(started),
+                    status: status_code,
+                    error_kind: Some(kind.to_string()),
+                    model_count: 0,
+                });
+            }
+            let bytes = match read_capped_response(response, MAX_MODELS_RESPONSE_BYTES).await {
+                Ok(bytes) => bytes,
+                Err(_) => {
+                    return Ok(ConnectionTestResult {
+                        ok: false,
+                        latency_ms: elapsed(started),
+                        status: status_code,
+                        error_kind: Some("response".to_string()),
+                        model_count: 0,
+                    })
+                }
+            };
+            match serde_json::from_slice::<Value>(&bytes) {
+                Ok(value) => Ok(ConnectionTestResult {
+                    ok: true,
+                    latency_ms: elapsed(started),
+                    status: status_code,
+                    error_kind: None,
+                    model_count: parse_fetched_models(&value).len(),
+                }),
+                Err(_) => Ok(ConnectionTestResult {
+                    ok: false,
+                    latency_ms: elapsed(started),
+                    status: status_code,
+                    error_kind: Some("invalid_response".to_string()),
+                    model_count: 0,
+                }),
+            }
+        }
+    }
+}
+
 async fn fetch_models_with_client(
     client: &reqwest::Client,
     base_url: &str,
@@ -1140,9 +1609,9 @@ fn resolve_fetch_target(
     base_url: &str,
     key: Option<String>,
     provider: Option<&ProviderSummary>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<zeroize::Zeroizing<String>>, String> {
     if let Some(key) = key
-        .map(|key| key.trim().to_string())
+        .map(|key| zeroize::Zeroizing::new(key.trim().to_string()))
         .filter(|key| !key.is_empty())
     {
         return Ok(Some(key));
@@ -1153,11 +1622,44 @@ fn resolve_fetch_target(
     if !same_provider_endpoint(&provider.base_url, base_url) {
         return Err(provider_error("saved_endpoint_mismatch"));
     }
-    Ok(key_for(&provider.key_account))
+    let key = key_for(&provider.key_account);
+    if key.is_some() {
+        record_borrowed_key_fetch(provider, base_url);
+    }
+    Ok(key)
+}
+
+/// Audit trail for borrowing a stored credential: only the provider id and
+/// host are recorded, never the key value.
+fn record_borrowed_key_fetch(provider: &ProviderSummary, base_url: &str) {
+    let host = url::Url::parse(base_url.trim())
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_string))
+        .unwrap_or_else(|| "unknown".to_string());
+    let method = format!("provider.fetch_models.stored_key.{}@{host}", provider.id);
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0);
+    crate::audit::record_method("provider-models", &method, at);
 }
 
 fn same_provider_endpoint(saved: &str, requested: &str) -> bool {
     saved.trim().trim_end_matches('/') == requested.trim().trim_end_matches('/')
+}
+
+fn fetch_provider_lookup(
+    provider_id: Option<&str>,
+    file: Option<&str>,
+    typed_key: bool,
+) -> Option<ProviderSummary> {
+    if typed_key {
+        return None;
+    }
+    provider_id
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .and_then(|id| find_provider(id, file).ok())
 }
 
 #[tauri::command]
@@ -1167,21 +1669,34 @@ pub async fn fetch_provider_models(
     provider_id: Option<String>,
     file: Option<String>,
 ) -> Result<Vec<FetchedModel>, String> {
-    let provider = if key
+    let typed_key = key
         .as_deref()
         .map(str::trim)
-        .is_some_and(|key| !key.is_empty())
-    {
-        None
-    } else {
-        provider_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|id| !id.is_empty())
-            .and_then(|id| find_provider(id, file.as_deref()).ok())
-    };
+        .is_some_and(|key| !key.is_empty());
+    let provider = fetch_provider_lookup(provider_id.as_deref(), file.as_deref(), typed_key);
     let resolved = resolve_fetch_target(&base_url, key, provider.as_ref())?;
-    fetch_provider_models_from(&base_url, resolved.as_deref()).await
+    fetch_provider_models_from(&base_url, resolved.as_deref().map(String::as_str)).await
+}
+
+#[tauri::command]
+pub async fn test_model_provider_connection(
+    base_url: String,
+    key: Option<String>,
+    provider_id: Option<String>,
+    file: Option<String>,
+) -> Result<ConnectionTestResult, String> {
+    let typed_key = key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|key| !key.is_empty());
+    let provider = fetch_provider_lookup(provider_id.as_deref(), file.as_deref(), typed_key);
+    let resolved = resolve_fetch_target(&base_url, key, provider.as_ref())?;
+    let client = reqwest::Client::builder()
+        .timeout(FETCH_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| provider_error_with("http_client_init_failed", error))?;
+    test_connection_with_client(&client, &base_url, resolved.as_deref().map(String::as_str)).await
 }
 
 #[cfg(test)]
@@ -1213,12 +1728,14 @@ mod tests {
                 context_limit: Some(1024),
                 original_name: None,
                 thinking_preservation_format: None,
+                extra_fields: Vec::new(),
             }],
             timeout_seconds: Some(600),
             max_retries: Some(3),
             initial_retry_interval_ms: Some(1500),
             max_retry_interval_ms: Some(45000),
             preserves_thinking: None,
+            requires_auth: None,
         }
     }
 
@@ -1384,6 +1901,7 @@ mod tests {
             context_limit: None,
             original_name: None,
             thinking_preservation_format: None,
+            extra_fields: Vec::new(),
         });
         assert!(save_to_dir(&dir, &invalid).is_err());
 
@@ -1607,6 +2125,29 @@ mod tests {
     }
 
     #[test]
+    fn exposes_hand_edited_model_fields_read_only() {
+        let value = json!({
+            "name": "mixed",
+            "models": [{
+                "name": "vision-model",
+                "context_limit": 4096,
+                "supports_vision": true,
+                "request_params": {"temperature": 0.2},
+                "max_output_tokens": 1024
+            }]
+        });
+        let summary = summary_from_value(&value, None).unwrap();
+        assert_eq!(
+            summary.models[0].extra_fields,
+            vec![
+                "max_output_tokens".to_string(),
+                "request_params".to_string(),
+                "supports_vision".to_string()
+            ]
+        );
+    }
+
+    #[test]
     fn keeps_valid_models_when_a_sibling_is_malformed() {
         let dir = temp_dir();
         std::fs::write(
@@ -1637,7 +2178,7 @@ mod tests {
     fn rejects_an_oversized_provider_file() {
         let dir = temp_dir();
         let path = dir.join("huge.json");
-        std::fs::write(&path, vec![b'x'; MAX_PROVIDER_FILE_BYTES + 1]).unwrap();
+        std::fs::write(&path, vec![b'x'; max_file_bytes() + 1]).unwrap();
         assert!(read_provider_text(&path).is_err());
         std::fs::remove_dir_all(dir).ok();
     }
@@ -1725,6 +2266,7 @@ mod tests {
         delete_provider_file(&path, account, false).unwrap();
         assert!(!path.exists());
         assert!(!dir.join("demo.json.deleting").exists());
+        assert!(dir.join("demo.json.bak").exists());
         assert!(crate::secrets::get_service_key(account).is_none());
 
         std::fs::remove_dir_all(dir).ok();
@@ -1757,6 +2299,96 @@ mod tests {
             save_to_dir(&dir, &valid).unwrap();
         }
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn exports_custom_providers_without_secrets_and_imports_them_into_another_dir() {
+        let source = temp_dir();
+        save_to_dir(&source, &input("demo")).unwrap();
+        let exported = export_providers_from(&source).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        let providers = value["providers"].as_array().unwrap();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0]["id"], "demo");
+        assert_eq!(providers[0]["apiKeyEnv"], "DEMO_API_KEY");
+        assert!(!exported.contains("sk-"));
+        assert!(providers[0].get("keyAccount").is_none());
+
+        let destination = temp_dir();
+        let summary = import_providers_into(&destination, &exported).unwrap();
+        assert_eq!(summary.imported, 1);
+        assert!(summary.skipped.is_empty());
+        let model: Value =
+            serde_json::from_str(&std::fs::read_to_string(destination.join("demo.json")).unwrap())
+                .unwrap();
+        assert_eq!(model["name"], "demo");
+        assert_eq!(model["timeout_seconds"], 600);
+
+        let again = import_providers_into(&destination, &exported).unwrap();
+        assert_eq!(again.imported, 0);
+        assert_eq!(again.skipped, vec!["demo".to_string()]);
+
+        std::fs::remove_dir_all(source).ok();
+        std::fs::remove_dir_all(destination).ok();
+    }
+
+    #[test]
+    fn rejects_invalid_import_payloads() {
+        let dir = temp_dir();
+        assert!(import_providers_into(&dir, "not json")
+            .unwrap_err()
+            .starts_with("siduo.provider.config_unparsable"));
+        assert!(import_providers_into(&dir, r#"{"providers":[{"id":"x"}]}"#)
+            .unwrap_err()
+            .starts_with("siduo.provider.import_invalid"));
+        let payload = json!({"providers": [{
+            "id": "bad-import",
+            "displayName": "Bad",
+            "baseUrl": "https://example.com/v1/chat/completions",
+            "apiKeyEnv": "BAD-ENV",
+            "models": [{"name": "m1"}]
+        }]})
+        .to_string();
+        assert_eq!(
+            import_providers_into(&dir, &payload).unwrap_err(),
+            provider_error_with("env_invalid", "BAD-ENV")
+        );
+        assert!(!dir.join("bad-import.json").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn resetting_a_builtin_provider_restores_the_manifest_preset_and_keeps_a_backup() {
+        let dir = temp_dir();
+        let path = dir.join("deepseek.json");
+        std::fs::write(
+            &path,
+            r#"{"name":"siduo-deepseek","display_name":"Edited"}"#,
+        )
+        .unwrap();
+        reset_builtin_provider_in(&dir, "deepseek.json").unwrap();
+        let restored: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(restored["display_name"], "DeepSeek");
+        assert_eq!(restored["models"][0]["name"], "deepseek-flash");
+        let backup: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("deepseek.json.bak")).unwrap())
+                .unwrap();
+        assert_eq!(backup["display_name"], "Edited");
+        assert_eq!(
+            reset_builtin_provider_in(&dir, "demo.json").unwrap_err(),
+            provider_error_with("provider_not_builtin", "demo.json")
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_blank_provider_keys() {
+        assert_eq!(
+            validate_provider_key("   ").unwrap_err(),
+            provider_error("key_required")
+        );
+        assert_eq!(*validate_provider_key("  sk-1  ").unwrap(), "sk-1");
     }
 
     #[test]
@@ -1810,6 +2442,76 @@ mod tests {
         std::fs::write(&path, "{ broken").unwrap();
         assert!(read_default_model_from(&path).is_none());
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn shared_validation_cases_match_the_rust_rules() {
+        let cases: Value = serde_json::from_str(VALIDATION_CASES_JSON).unwrap();
+        for name in cases["apiKeyEnv"]["valid"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            assert!(valid_api_key_env(name), "{name}");
+        }
+        for name in cases["apiKeyEnv"]["invalid"].as_array().unwrap() {
+            let name = name.as_str().unwrap();
+            assert!(!valid_api_key_env(name), "{name}");
+        }
+        for url in cases["endpoints"]["valid"].as_array().unwrap() {
+            let url = url.as_str().unwrap();
+            assert!(models_endpoint(url).is_ok(), "{url}");
+        }
+        for url in cases["endpoints"]["invalid"].as_array().unwrap() {
+            let url = url.as_str().unwrap();
+            assert!(models_endpoint(url).is_err(), "{url}");
+        }
+        let numbers = &cases["numbers"];
+        let bounds = |key: &str| -> (u64, u64) {
+            let rule = &numbers[key];
+            (rule["min"].as_u64().unwrap(), rule["max"].as_u64().unwrap())
+        };
+
+        let (timeout_min, timeout_max) = bounds("timeout");
+        let mut candidate = input("demo");
+        candidate.timeout_seconds = Some(timeout_max);
+        assert!(validate_input(&candidate).is_ok());
+        candidate.timeout_seconds = Some(timeout_min - 1);
+        assert!(validate_input(&candidate).is_err());
+        candidate.timeout_seconds = Some(timeout_max + 1);
+        assert!(validate_input(&candidate).is_err());
+
+        let (retries_min, retries_max) = bounds("retries");
+        candidate = input("demo");
+        candidate.max_retries = Some(retries_min);
+        assert!(validate_input(&candidate).is_ok());
+        candidate.max_retries = Some(retries_max);
+        assert!(validate_input(&candidate).is_ok());
+        candidate.max_retries = Some(retries_max + 1);
+        assert!(validate_input(&candidate).is_err());
+
+        let (interval_min, interval_max) = bounds("retryInterval");
+        candidate = input("demo");
+        candidate.initial_retry_interval_ms = Some(interval_min);
+        candidate.max_retry_interval_ms = Some(interval_max);
+        assert!(validate_input(&candidate).is_ok());
+        candidate.initial_retry_interval_ms = Some(interval_min - 1);
+        assert!(validate_input(&candidate).is_err());
+        candidate.initial_retry_interval_ms = Some(interval_max);
+        candidate.max_retry_interval_ms = Some(interval_max + 1);
+        assert!(validate_input(&candidate).is_err());
+
+        let max_models = cases["limits"]["maxModels"].as_u64().unwrap() as usize;
+        candidate = input("demo");
+        candidate.models = (0..=max_models)
+            .map(|index| ModelEntry {
+                name: format!("model-{index}"),
+                context_limit: None,
+                original_name: None,
+                thinking_preservation_format: None,
+                extra_fields: Vec::new(),
+            })
+            .collect();
+        assert!(validate_input(&candidate).is_err());
+        candidate.models.pop();
+        assert!(validate_input(&candidate).is_ok());
     }
 
     #[test]
@@ -1900,6 +2602,7 @@ mod tests {
                 context_limit: None,
                 original_name: None,
                 thinking_preservation_format: None,
+                extra_fields: Vec::new(),
             })
             .collect();
         assert!(save_to_dir(&dir, &too_many_models).is_err());
@@ -1933,7 +2636,7 @@ mod tests {
     fn rejects_a_provider_config_that_would_exceed_the_read_cap() {
         let dir = temp_dir();
         let mut huge = input("demo");
-        huge.display_name = "x".repeat(MAX_PROVIDER_FILE_BYTES + 1);
+        huge.display_name = "x".repeat(max_file_bytes() + 1);
         assert!(save_to_dir(&dir, &huge).is_err());
         assert!(!dir.join("demo.json").exists());
         std::fs::remove_dir_all(dir).ok();
@@ -1998,7 +2701,10 @@ mod tests {
             Some(&provider),
         )
         .unwrap();
-        assert_eq!(borrowed.as_deref(), Some("sk-stored"));
+        assert_eq!(
+            borrowed.map(|key| key.to_string()),
+            Some("sk-stored".to_string())
+        );
 
         let explicit = resolve_fetch_target(
             "https://attacker.example/v1/chat/completions",
@@ -2006,12 +2712,61 @@ mod tests {
             Some(&provider),
         )
         .unwrap();
-        assert_eq!(explicit.as_deref(), Some("sk-typed"));
+        assert_eq!(
+            explicit.map(|key| key.to_string()),
+            Some("sk-typed".to_string())
+        );
 
         let anonymous = resolve_fetch_target("https://anywhere.example/v1", None, None).unwrap();
         assert_eq!(anonymous, None);
 
         crate::secrets::clear_service_key(&account).unwrap();
+    }
+
+    #[test]
+    fn derives_models_endpoint_for_azure_deployments() {
+        assert_eq!(
+            models_endpoint(
+                "https://res.openai.azure.com/openai/deployments/dep/chat/completions?api-version=2024-06-01"
+            )
+            .unwrap(),
+            "https://res.openai.azure.com/openai/models?api-version=2024-06-01"
+        );
+        assert_eq!(
+            models_endpoint(
+                "https://gateway.example/proxy/openai/deployments/dep/chat/completions?api-version=2024-10-21&key=drop"
+            )
+            .unwrap(),
+            "https://gateway.example/proxy/openai/models?api-version=2024-10-21"
+        );
+    }
+
+    #[test]
+    fn saves_requires_auth_for_keyless_local_providers() {
+        let dir = temp_dir();
+        let mut local = input("ollama");
+        local.base_url = "http://127.0.0.1:11434/v1/chat/completions".into();
+        local.requires_auth = Some(false);
+        save_to_dir(&dir, &local).unwrap();
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("ollama.json")).unwrap())
+                .unwrap();
+        assert_eq!(value["requires_auth"], false);
+        let summary = summary_from_value(&value, None).unwrap();
+        assert!(!summary.requires_auth);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_plaintext_remote_base_urls_on_save() {
+        let dir = temp_dir();
+        let mut remote = input("remote-http");
+        remote.base_url = "http://example.com/v1/chat/completions".into();
+        assert_eq!(
+            save_to_dir(&dir, &remote).unwrap_err(),
+            provider_error("url_https_required")
+        );
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
@@ -2187,6 +2942,82 @@ mod tests {
         assert!(error.contains("fetch_failed"), "{error}");
         assert!(error.contains("HTTP 401"), "{error}");
         assert!(!error.contains("sk-secret-value"), "{error}");
+    }
+
+    #[test]
+    fn classifies_connection_probe_results() {
+        let request = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let ok_url = serve_once(
+            "200 OK",
+            json!({"data": [{"id": "a"}, {"id": "b"}]}).to_string(),
+            request.clone(),
+        );
+        let ok = tauri::async_runtime::block_on(test_connection_with_client(
+            &test_client(),
+            &ok_url,
+            Some("sk-test"),
+        ))
+        .unwrap();
+        assert!(ok.ok);
+        assert_eq!(ok.status, Some(200));
+        assert_eq!(ok.error_kind, None);
+        assert_eq!(ok.model_count, 2);
+
+        let unauthorized_url = serve_once(
+            "401 Unauthorized",
+            "invalid credentials".to_string(),
+            request.clone(),
+        );
+        let unauthorized = tauri::async_runtime::block_on(test_connection_with_client(
+            &test_client(),
+            &unauthorized_url,
+            Some("sk-test"),
+        ))
+        .unwrap();
+        assert!(!unauthorized.ok);
+        assert_eq!(unauthorized.status, Some(401));
+        assert_eq!(unauthorized.error_kind.as_deref(), Some("unauthorized"));
+
+        let server_error_url = serve_once(
+            "500 Internal Server Error",
+            "{}".to_string(),
+            request.clone(),
+        );
+        let server_error = tauri::async_runtime::block_on(test_connection_with_client(
+            &test_client(),
+            &server_error_url,
+            None,
+        ))
+        .unwrap();
+        assert!(!server_error.ok);
+        assert_eq!(server_error.error_kind.as_deref(), Some("http"));
+
+        let garbage_url = serve_once("200 OK", "<html>not json</html>".to_string(), request);
+        let garbage = tauri::async_runtime::block_on(test_connection_with_client(
+            &test_client(),
+            &garbage_url,
+            None,
+        ))
+        .unwrap();
+        assert!(!garbage.ok);
+        assert_eq!(garbage.error_kind.as_deref(), Some("invalid_response"));
+    }
+
+    #[test]
+    fn connection_probe_reports_network_failures() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let url = format!("http://{address}/v1/chat/completions");
+        let result =
+            tauri::async_runtime::block_on(test_connection_with_client(&test_client(), &url, None))
+                .unwrap();
+        assert!(!result.ok);
+        assert_eq!(result.status, None);
+        assert!(matches!(
+            result.error_kind.as_deref(),
+            Some("network") | Some("timeout")
+        ));
     }
 
     #[test]

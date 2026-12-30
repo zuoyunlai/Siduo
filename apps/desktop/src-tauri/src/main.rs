@@ -186,6 +186,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         crate::log_error!("backend", "{error}");
         backend::BackendsFile::default()
     });
+    crate::skill_pack::sync_external_bundled_skills(&backends.profiles);
     let plan = crate::bootstrap::startup_plan(&backends);
     let (active, status) = match &plan {
         crate::bootstrap::StartupPlan::Bundled => {
@@ -448,6 +449,10 @@ fn main() {
             provider_models::set_model_provider_key,
             provider_models::clear_model_provider_key,
             provider_models::fetch_provider_models,
+            provider_models::test_model_provider_connection,
+            provider_models::export_model_providers,
+            provider_models::import_model_providers,
+            provider_models::reset_model_provider,
             pairing::start_pairing,
             pairing::stop_pairing,
             pairing::pairing_status,

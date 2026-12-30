@@ -671,8 +671,8 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
         const picked = pickDefaultProvider(list, current);
         if (picked && picked !== current) {
           saveLastProvider(picked);
-          void persistDefaultModel(picked, loadLastModel(picked));
           if (current) {
+            void persistDefaultModel(picked, loadLastModel(picked));
             const label =
               list.find((provider) => provider.id === picked)?.displayName ??
               picked;

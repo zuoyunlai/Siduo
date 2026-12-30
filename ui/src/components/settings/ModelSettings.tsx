@@ -25,14 +25,26 @@ import {
   providerReloadMessageKey,
   reloadAfterProviderChange,
 } from "../../providerReload";
-import { providerErrorText } from "../../providerErrors";
+import {
+  providerConnectionErrorText,
+  providerErrorText,
+} from "../../providerErrors";
 import { saveLastModel, saveLastProvider } from "../../providers";
+import {
+  isLoopbackHttpUrl,
+  validateProviderDraft,
+} from "../../providerValidation";
+import {
+  PROVIDER_TEMPLATES,
+  type ProviderTemplate,
+} from "../../providerTemplates";
 
 interface ModelEntry {
   name: string;
   context_limit?: number | null;
   original_name?: string | null;
   thinking_preservation_format?: string | null;
+  extra_fields?: string[];
 }
 
 interface ProviderSummary {
@@ -50,13 +62,18 @@ interface ProviderSummary {
   initialRetryIntervalMs?: number | null;
   maxRetryIntervalMs?: number | null;
   preservesThinking?: boolean | null;
+  requiresAuth?: boolean | null;
 }
+
+type ContextLimitSource = "fetched" | "suggested" | "manual";
 
 interface DraftModel {
   name: string;
   contextLimit: string;
   originalName: string;
   thinkingFormat: string;
+  contextSource: ContextLimitSource;
+  extraFields: string[];
 }
 
 interface Draft {
@@ -70,6 +87,7 @@ interface Draft {
   initialInterval: string;
   maxInterval: string;
   preservesThinking: boolean;
+  requiresAuth: boolean;
 }
 
 interface FetchedProviderModel {
@@ -88,12 +106,22 @@ function emptyDraft(): Draft {
     displayName: "",
     baseUrl: "https://",
     apiKeyEnv: "",
-    models: [{ name: "", contextLimit: "", originalName: "", thinkingFormat: "" }],
+    models: [
+      {
+        name: "",
+        contextLimit: "",
+        originalName: "",
+        thinkingFormat: "",
+        contextSource: "manual",
+        extraFields: [],
+      },
+    ],
     timeout: "600",
     retries: "3",
     initialInterval: "1000",
     maxInterval: "30000",
     preservesThinking: true,
+    requiresAuth: true,
   };
 }
 
@@ -110,6 +138,8 @@ function draftFrom(provider: ProviderSummary): Draft {
         : "",
       originalName: model.name,
       thinkingFormat: model.thinking_preservation_format ?? "",
+      contextSource: "manual",
+      extraFields: model.extra_fields ?? [],
     })),
     timeout: provider.timeoutSeconds ? String(provider.timeoutSeconds) : "",
     retries: provider.maxRetries ? String(provider.maxRetries) : "",
@@ -120,6 +150,7 @@ function draftFrom(provider: ProviderSummary): Draft {
       ? String(provider.maxRetryIntervalMs)
       : "",
     preservesThinking: provider.preservesThinking ?? false,
+    requiresAuth: provider.requiresAuth ?? true,
   };
 }
 
@@ -134,6 +165,7 @@ export function ModelSettings() {
     providerId: string;
     modelId?: string | null;
   } | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [defaultEditorOpen, setDefaultEditorOpen] = useState(false);
   const [draftDefaultProvider, setDraftDefaultProvider] = useState("");
   const [draftDefaultModel, setDraftDefaultModel] = useState("");
@@ -151,6 +183,10 @@ export function ModelSettings() {
   } | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [fetching, setFetching] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importText, setImportText] = useState("");
+  const [importing, setImporting] = useState(false);
   const [fetchedModels, setFetchedModels] =
     useState<FetchedProviderModel[] | null>(null);
   const [selectedFetched, setSelectedFetched] = useState<Set<string>>(
@@ -181,18 +217,61 @@ export function ModelSettings() {
         nextProviders.some((provider) => provider.id === nextDefault.providerId)
           ? nextDefault
           : null;
-      setDefaultModel(savedDefault);
+      let effectiveDefault = savedDefault;
+      let notice: string | null = null;
+      if (nextDefault && nextProviders.length > 0) {
+        const provider = nextProviders.find(
+          (item) => item.id === nextDefault.providerId,
+        );
+        if (!provider) {
+          const fallback =
+            nextProviders.find(
+              (item) => item.hasKey || item.requiresAuth === false,
+            ) ?? nextProviders[0];
+          const modelId = fallback.models[0]?.name ?? null;
+          effectiveDefault = { providerId: fallback.id, modelId };
+          saveLastProvider(fallback.id);
+          if (modelId) saveLastModel(fallback.id, modelId);
+          void invoke("set_default_model", {
+            providerId: fallback.id,
+            modelId,
+          }).catch(() => {});
+          notice = t("默认供应商已不存在，已回落为 {provider} / {model}", {
+            provider: t(fallback.displayName),
+            model: modelId ?? "—",
+          });
+        } else if (
+          nextDefault.modelId &&
+          !provider.models.some((item) => item.name === nextDefault.modelId)
+        ) {
+          const modelId = provider.models[0]?.name ?? null;
+          if (modelId) {
+            effectiveDefault = { providerId: provider.id, modelId };
+            saveLastModel(provider.id, modelId);
+            void invoke("set_default_model", {
+              providerId: provider.id,
+              modelId,
+            }).catch(() => {});
+            notice = t("默认模型已不存在，已回落为 {provider} / {model}", {
+              provider: t(provider.displayName),
+              model: modelId,
+            });
+          }
+        }
+      }
+      setFallbackNotice(notice);
+      setDefaultModel(effectiveDefault);
       const preferredProvider =
-        savedDefault?.providerId ?? nextProviders[0]?.id ?? "";
+        effectiveDefault?.providerId ?? nextProviders[0]?.id ?? "";
       const preferredInfo = nextProviders.find(
         (provider) => provider.id === preferredProvider,
       );
       const preferredModel =
-        savedDefault?.modelId &&
+        effectiveDefault?.modelId &&
         preferredInfo?.models.some(
-          (model) => model.name === savedDefault.modelId,
+          (model) => model.name === effectiveDefault.modelId,
         )
-          ? savedDefault.modelId
+          ? effectiveDefault.modelId
           : preferredInfo?.models[0]?.name ?? "";
       setDraftDefaultProvider(preferredProvider);
       setDraftDefaultModel(preferredModel);
@@ -283,6 +362,50 @@ export function ModelSettings() {
     setMessage(null);
   }
 
+  async function testConnection() {
+    if (!editing || testing) return;
+    const baseUrl = editing.draft.baseUrl.trim();
+    if (!baseUrl) {
+      setError(t("API 地址不能为空"));
+      return;
+    }
+    setTesting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await invoke<{
+        ok: boolean;
+        latencyMs: number;
+        status?: number | null;
+        errorKind?: string | null;
+        modelCount: number;
+      }>("test_model_provider_connection", {
+        baseUrl,
+        key: keyInput.trim() || null,
+        providerId: editing.originalId,
+        file: editing.file,
+      });
+      if (result.ok) {
+        setMessage(
+          t("连接成功（{ms} ms，{count} 个模型）", {
+            ms: result.latencyMs,
+            count: result.modelCount,
+          }),
+        );
+      } else {
+        setError(
+          t("连接失败：{reason}", {
+            reason: providerConnectionErrorText(result.errorKind, result.status),
+          }),
+        );
+      }
+    } catch (testError) {
+      setError(providerErrorText(testError));
+    } finally {
+      setTesting(false);
+    }
+  }
+
   async function fetchModels() {
     if (!editing || fetching) return;
     const baseUrl = editing.draft.baseUrl.trim();
@@ -333,20 +456,43 @@ export function ModelSettings() {
     for (const model of fetchedModels) {
       if (!selectedFetched.has(model.id) || existing.has(model.id)) continue;
       existing.add(model.id);
-      const contextLimit =
+      const fetchedLimit =
         model.contextLimit && model.contextLimit > 0
           ? String(model.contextLimit)
-          : suggestContextLimit("", "", model.id);
+          : "";
+      const contextLimit = fetchedLimit || suggestContextLimit("", "", model.id);
       additions.push({
         name: model.id,
         contextLimit,
         originalName: "",
         thinkingFormat: "",
+        contextSource: fetchedLimit ? "fetched" : "suggested",
+        extraFields: [],
       });
     }
     if (additions.length === 0) return;
     updateDraft({ models: [...editing.draft.models, ...additions] });
     setSelectedFetched(new Set());
+  }
+
+  function applyTemplate(template: ProviderTemplate) {
+    updateDraft({
+      id: template.id,
+      displayName: template.displayName,
+      baseUrl: template.baseUrl,
+      apiKeyEnv: template.apiKeyEnv,
+      requiresAuth: template.requiresAuth,
+      models: template.models.map((model) => ({
+        name: model.name,
+        contextLimit: model.contextLimit
+          ? String(model.contextLimit)
+          : suggestContextLimit("", "", model.name),
+        originalName: "",
+        thinkingFormat: "",
+        contextSource: model.contextLimit ? "manual" : "suggested",
+        extraFields: [],
+      })),
+    });
   }
 
   function updateDraft(patch: Partial<Draft>) {
@@ -388,47 +534,7 @@ export function ModelSettings() {
   }
 
   function validate(draft: Draft): string | null {
-    if (!/^[A-Za-z0-9_-]+$/.test(draft.id.trim())) {
-      return t("供应商 ID 只能包含字母、数字、- 和 _");
-    }
-    if (!draft.displayName.trim()) return t("显示名称不能为空");
-    if (!draft.baseUrl.trim()) return t("API 地址不能为空");
-    if (!draft.apiKeyEnv.trim()) return t("环境变量名不能为空");
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(draft.apiKeyEnv.trim())) {
-      return t("环境变量名只能包含字母、数字和下划线，且不能以数字开头");
-    }
-    if (draft.models.length === 0) return t("至少保留一个模型");
-    const timeout = draft.timeout.trim();
-    if (timeout && (!/^\d+$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 86400)) {
-      return t("超时（秒）必须是 1 到 86400 之间的整数");
-    }
-    const retries = draft.retries.trim();
-    if (retries && (!/^\d+$/.test(retries) || Number(retries) > 20)) {
-      return t("重试次数必须是 0 到 20 之间的整数");
-    }
-    for (const interval of [draft.initialInterval.trim(), draft.maxInterval.trim()]) {
-      if (
-        interval &&
-        (!/^\d+$/.test(interval) || Number(interval) < 1 || Number(interval) > 3600000)
-      ) {
-        return t("重试退避必须是 1 到 3600000 之间的整数");
-      }
-    }
-    if (
-      draft.initialInterval.trim() &&
-      draft.maxInterval.trim() &&
-      Number(draft.initialInterval) > Number(draft.maxInterval)
-    ) {
-      return t("重试退避初始值不能大于上限");
-    }
-    for (const model of draft.models) {
-      if (!model.name.trim()) return t("模型名称不能为空");
-      const limit = model.contextLimit.trim();
-      if (limit && (!/^\d+$/.test(limit) || Number(limit) <= 0)) {
-        return t("上下文上限必须是正整数");
-      }
-    }
-    return null;
+    return validateProviderDraft(draft, t);
   }
 
   async function applyProviderReload() {
@@ -510,6 +616,7 @@ export function ModelSettings() {
             ? Number(editing.draft.maxInterval)
             : null,
           preservesThinking: editing.draft.preservesThinking,
+          requiresAuth: editing.draft.requiresAuth,
         },
       });
       providerSaved = true;
@@ -596,6 +703,73 @@ export function ModelSettings() {
     }
   }
 
+  async function exportProviders() {
+    try {
+      const payload = await invoke<string>("export_model_providers");
+      if (!navigator.clipboard?.writeText) {
+        setError(t("无法写入剪贴板"));
+        return;
+      }
+      await navigator.clipboard.writeText(payload);
+      setError(null);
+      setMessage(t("供应商配置已复制到剪贴板（不含密钥）"));
+    } catch (exportError) {
+      setError(providerErrorText(exportError));
+    }
+  }
+
+  async function importProviders() {
+    if (importing) return;
+    setImporting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const summary = await invoke<{ imported: number; skipped: string[] }>(
+        "import_model_providers",
+        { payload: importText },
+      );
+      await load();
+      setImportOpen(false);
+      setImportText("");
+      const skipped = Array.isArray(summary?.skipped)
+        ? summary.skipped.length
+        : 0;
+      const imported = summary?.imported ?? 0;
+      setMessage(
+        skipped > 0
+          ? `${t("已导入 {count} 个供应商", { count: imported })} ${t(
+              "已跳过 {count} 个已存在的供应商",
+              { count: skipped },
+            )}`
+          : t("已导入 {count} 个供应商", { count: imported }),
+      );
+    } catch (importError) {
+      setError(providerErrorText(importError));
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function resetBuiltin(provider: ProviderSummary) {
+    const name = t(provider.displayName);
+    if (
+      !(await confirmDialog({
+        title: t("恢复 {name} 的预置默认配置？", { name }),
+        confirmLabel: t("恢复"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    try {
+      await invoke("reset_model_provider", { file: provider.file });
+      await load();
+      await applyProviderReload();
+    } catch (resetError) {
+      setError(providerErrorText(resetError));
+    }
+  }
+
   async function removeInvalid(file: string) {
     if (
       !(await confirmDialog({
@@ -659,6 +833,24 @@ export function ModelSettings() {
         </div>
 
         {scopeNotices}
+
+        {originalId === null ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-muted-foreground">
+              {t("从模板新建：")}
+            </span>
+            {PROVIDER_TEMPLATES.map((template) => (
+              <button
+                key={template.key}
+                type="button"
+                onClick={() => applyTemplate(template)}
+                className="rounded-md border border-border px-2 py-1 text-xs"
+              >
+                {template.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
 
         <div className="grid gap-3 md:grid-cols-2">
           <label className="text-sm">
@@ -730,6 +922,11 @@ export function ModelSettings() {
               className="mt-1 w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
             />
           </label>
+          {isLoopbackHttpUrl(draft.baseUrl) ? (
+            <p role="note" className="text-xs text-muted-foreground">
+              {t("本机回环地址允许使用明文 http；密钥只会发往本机。")}
+            </p>
+          ) : null}
           <div className="grid gap-3 md:grid-cols-3">
             <label className="text-sm">
               <span>{t("环境变量名")}</span>
@@ -806,20 +1003,48 @@ export function ModelSettings() {
           </span>
         </label>
 
+        <label className="flex items-start gap-2 rounded-md border border-border bg-background/60 p-3 text-sm">
+          <input
+            type="checkbox"
+            aria-label={t("需要 API 密钥")}
+            checked={draft.requiresAuth}
+            onChange={(event) =>
+              updateDraft({ requiresAuth: event.target.checked })
+            }
+            className="mt-0.5"
+          />
+          <span>
+            <span className="font-medium">{t("需要 API 密钥")}</span>
+            <span className="block text-xs text-muted-foreground">
+              {t("本地模型服务可关闭；关闭后无需保存密钥。")}
+            </span>
+          </span>
+        </label>
+
         <div>
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-medium">{t("模型目录")}</p>
-            <button
-              type="button"
-              onClick={() => void fetchModels()}
-              disabled={fetching}
-              className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-60"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${fetching ? "animate-spin" : ""}`}
-              />
-              {fetching ? t("拉取中…") : t("拉取模型")}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void testConnection()}
+                disabled={testing}
+                className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-60"
+              >
+                {testing ? t("测试中…") : t("测试连接")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void fetchModels()}
+                disabled={fetching}
+                className="flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-60"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${fetching ? "animate-spin" : ""}`}
+                />
+                {fetching ? t("拉取中…") : t("拉取模型")}
+              </button>
+            </div>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
             {t("将按 API 地址请求 /models；密钥优先使用上方输入，否则使用已保存的密钥。")}
@@ -906,13 +1131,18 @@ export function ModelSettings() {
                   value={model.name}
                   onChange={(event) => {
                     const name = event.target.value;
+                    const nextLimit = suggestContextLimit(
+                      model.name,
+                      model.contextLimit,
+                      name,
+                    );
                     updateModel(index, {
                       name,
-                      contextLimit: suggestContextLimit(
-                        model.name,
-                        model.contextLimit,
-                        name,
-                      ),
+                      contextLimit: nextLimit,
+                      contextSource:
+                        nextLimit !== model.contextLimit
+                          ? "suggested"
+                          : model.contextSource,
                     });
                   }}
                   placeholder={t("模型名称")}
@@ -922,12 +1152,24 @@ export function ModelSettings() {
                   aria-label={t("上下文上限 {index}", { index: index + 1 })}
                   value={model.contextLimit}
                   onChange={(event) =>
-                    updateModel(index, { contextLimit: event.target.value })
+                    updateModel(index, {
+                      contextLimit: event.target.value,
+                      contextSource: "manual",
+                    })
                   }
                   placeholder={t("上下文上限（tokens）")}
                   inputMode="numeric"
                   className="w-40 rounded-md border border-input bg-background p-2 text-sm"
                 />
+                {model.contextLimit.trim() ? (
+                  <span className="self-center text-[10px] text-muted-foreground">
+                    {model.contextSource === "fetched"
+                      ? t("接口返回")
+                      : model.contextSource === "suggested"
+                        ? t("本地建议")
+                        : t("手动")}
+                  </span>
+                ) : null}
                 <select
                   aria-label={t("思考回放格式 {index}", { index: index + 1 })}
                   value={model.thinkingFormat}
@@ -952,6 +1194,13 @@ export function ModelSettings() {
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
+                {model.extraFields.length > 0 ? (
+                  <span className="w-full text-[10px] text-muted-foreground">
+                    {t("保留的手改字段：{fields}", {
+                      fields: model.extraFields.join(", "),
+                    })}
+                  </span>
+                ) : null}
               </div>
               );
             })}
@@ -971,6 +1220,8 @@ export function ModelSettings() {
                               contextLimit: "",
                               originalName: "",
                               thinkingFormat: "",
+                              contextSource: "manual",
+                              extraFields: [],
                             },
                           ],
                         },
@@ -1026,7 +1277,55 @@ export function ModelSettings() {
         <p className="mt-1 text-xs text-muted-foreground">
           {t("填入各提供商的 API 密钥即可使用其模型；保存后自动重连生效。")}
         </p>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void exportProviders()}
+            className="rounded-md border border-border px-2 py-1 text-xs"
+          >
+            {t("导出供应商配置")}
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportOpen((previous) => !previous)}
+            className="rounded-md border border-border px-2 py-1 text-xs"
+          >
+            {t("导入供应商配置")}
+          </button>
+        </div>
       </div>
+
+      {importOpen ? (
+        <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
+          <textarea
+            aria-label={t("粘贴供应商配置 JSON")}
+            value={importText}
+            onChange={(event) => setImportText(event.target.value)}
+            rows={5}
+            className="w-full rounded-md border border-input bg-background p-2 font-mono text-xs"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setImportOpen(false);
+                setImportText("");
+              }}
+              className="rounded-md border border-border px-3 py-1 text-xs"
+            >
+              {t("取消")}
+            </button>
+            <button
+              type="button"
+              disabled={importing || importText.trim() === ""}
+              onClick={() => void importProviders()}
+              className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground disabled:opacity-60"
+            >
+              {t("确认导入")}
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {scopeNotices}
 
@@ -1205,7 +1504,9 @@ export function ModelSettings() {
               <span className="flex min-w-0 items-center gap-2">
                 <span
                   className={`h-2 w-2 shrink-0 rounded-full ${
-                    provider.hasKey ? "bg-success" : "bg-muted-foreground/40"
+                    provider.hasKey || provider.requiresAuth === false
+                      ? "bg-success"
+                      : "bg-muted-foreground/40"
                   }`}
                 />
                 <span className="truncate text-sm font-medium">
@@ -1227,6 +1528,18 @@ export function ModelSettings() {
                   <Pencil className="h-3 w-3" />
                   {t("编辑")}
                 </button>
+                {provider.builtin ? (
+                  <button
+                    type="button"
+                    aria-label={t("恢复 {name} 的默认配置", {
+                      name: t(provider.displayName),
+                    })}
+                    onClick={() => void resetBuiltin(provider)}
+                    className="rounded-md border border-border px-2 py-1 text-xs"
+                  >
+                    {t("恢复默认")}
+                  </button>
+                ) : null}
                 {!provider.builtin ? (
                   <button
                     type="button"
@@ -1292,6 +1605,11 @@ export function ModelSettings() {
         </section>
       ) : null}
 
+      {fallbackNotice ? (
+        <p role="status" className="text-xs text-warning">
+          {fallbackNotice}
+        </p>
+      ) : null}
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}

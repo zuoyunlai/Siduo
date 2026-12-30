@@ -5,7 +5,10 @@ import { KeyRound } from "lucide-react";
 import { useT } from "../../i18n";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { errorText as errorMessage } from "../../errors";
-import { providerErrorText } from "../../providerErrors";
+import {
+  providerConnectionErrorText,
+  providerErrorText,
+} from "../../providerErrors";
 import { saveLastModel, saveLastProvider } from "../../providers";
 import { reloadAfterProviderChange } from "../../providerReload";
 import { openExampleWorkspace } from "../../examples";
@@ -140,21 +143,34 @@ export function FirstRunSetup({
     setError(null);
     setStatus(null);
     try {
-      const fetched = await invoke<Array<{ id: string }>>(
-        "fetch_provider_models",
-        {
-          baseUrl: selected.baseUrl,
-          key: keyInput.trim() || null,
-          providerId: selected.id,
-          file: selected.file,
-        },
-      );
-      const names = Array.isArray(fetched)
-        ? fetched.map((model) => model.id)
-        : [];
-      // Connection check only: the default-model step offers the provider's
-      // saved catalog, which is the only list goose will accept at runtime.
-      setStatus(t("连接成功，返回 {count} 个模型", { count: names.length }));
+      const result = await invoke<{
+        ok: boolean;
+        latencyMs: number;
+        status?: number | null;
+        errorKind?: string | null;
+        modelCount: number;
+      }>("test_model_provider_connection", {
+        baseUrl: selected.baseUrl,
+        key: keyInput.trim() || null,
+        providerId: selected.id,
+        file: selected.file,
+      });
+      if (result.ok) {
+        // Connection check only: the default-model step offers the provider's
+        // saved catalog, which is the only list goose will accept at runtime.
+        setStatus(
+          t("连接成功，返回 {count} 个模型", { count: result.modelCount }),
+        );
+      } else {
+        setError(
+          t("连接失败：{message}", {
+            message: providerConnectionErrorText(
+              result.errorKind,
+              result.status,
+            ),
+          }),
+        );
+      }
     } catch (cause) {
       setError(
         t("连接失败：{message}", {

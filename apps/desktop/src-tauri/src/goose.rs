@@ -385,13 +385,14 @@ const SKILL_BOOTSTRAP: &str = r#"# 技能使用规则
 - 新建功能、页面、组件或做设计讨论 → 先加载 brainstorm。
 - 测试失败、构建失败或行为异常 → 先加载 debug。
 - 重构、多文件改动或需要实现计划 → 先加载 plan。
+- 多任务实现计划，或需要任务账本、任务简报、审查包、验收单 → 先加载 sdd。
 - 实现功能、修复 bug 或修改行为 → 先加载 tdd。
 - 准备声称完成、修好了或测试通过 → 先加载 verify。
 - 不要在未加载技能的情况下直接写文件。
 - 无论改动大小，声称完成前都要先加载 verify 并实际运行验证。
 - 技能列表在你的系统指令中；按名称加载即可。
 
-SIDUO_BOOTSTRAP: v4
+SIDUO_BOOTSTRAP: v5
 </EXTREMELY_IMPORTANT>
 "#;
 
@@ -431,8 +432,8 @@ pub fn prepare_goose_home(root: &Path) -> io::Result<PathBuf> {
     // built-ins (see skill_pack.rs).
     crate::skill_pack::sync_bundled_skills(&config_dir)?;
 
-    for (file, contents) in PROVIDER_PRESETS {
-        write_provider_preset(&providers_dir.join(file), contents)?;
+    for (file, contents) in provider_presets() {
+        write_provider_preset(&providers_dir.join(file), &contents)?;
     }
 
     Ok(home)
@@ -962,156 +963,59 @@ fn ensure_context_files(path: &Path) -> io::Result<()> {
 const CONFIG_YAML: &str =
     "GOOSE_PROVIDER: siduo-deepseek\nGOOSE_MODEL: deepseek-flash\nGOOSE_MODE: auto\nCONTEXT_FILE_NAMES: [\".goosehints\", \"AGENTS.md\", \"CLAUDE.md\"]\n";
 
-const DEEPSEEK_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-deepseek",
-  "engine": "openai",
-  "display_name": "DeepSeek",
-  "description": "DeepSeek OpenAI-compatible endpoint",
-  "api_key_env": "DEEPSEEK_API_KEY",
-  "base_url": "https://api.deepseek.com/v1/chat/completions",
-  "models": [
-    { "name": "deepseek-flash", "context_limit": 1048576 },
-    { "name": "deepseek-v4-pro", "context_limit": 1048576 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
-}
-"#;
+const PROVIDERS_JSON: &str = include_str!("../../../../ui/src/settings/providers.json");
 
-const QWEN_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-qwen",
-  "engine": "openai",
-  "display_name": "通义千问",
-  "description": "DashScope OpenAI-compatible endpoint",
-  "api_key_env": "DASHSCOPE_API_KEY",
-  "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-  "models": [
-    { "name": "qwen-max", "context_limit": 32768 },
-    { "name": "qwen-plus", "context_limit": 131072 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
+fn bundled_providers() -> Vec<serde_json::Value> {
+    serde_json::from_str::<serde_json::Value>(PROVIDERS_JSON)
+        .ok()
+        .and_then(|manifest| {
+            manifest
+                .get("providers")
+                .and_then(serde_json::Value::as_array)
+                .cloned()
+        })
+        .unwrap_or_default()
 }
-"#;
 
-const GLM_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-glm",
-  "engine": "openai",
-  "display_name": "智谱 GLM",
-  "description": "Zhipu OpenAI-compatible endpoint",
-  "api_key_env": "ZHIPU_API_KEY",
-  "base_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-  "models": [
-    { "name": "glm-4.5", "context_limit": 131072 },
-    { "name": "glm-4-plus", "context_limit": 131072 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
+fn provider_presets() -> Vec<(String, String)> {
+    bundled_providers()
+        .into_iter()
+        .filter_map(|provider| {
+            let file = provider.get("file")?.as_str()?.to_string();
+            let preset = provider.get("preset")?;
+            let contents = serde_json::to_string_pretty(preset).ok()?;
+            Some((file, format!("{contents}\n")))
+        })
+        .collect()
 }
-"#;
 
-const KIMI_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-kimi",
-  "engine": "openai",
-  "display_name": "Kimi",
-  "description": "Moonshot OpenAI-compatible endpoint",
-  "api_key_env": "MOONSHOT_API_KEY",
-  "base_url": "https://api.moonshot.cn/v1/chat/completions",
-  "models": [
-    { "name": "kimi-k2-0711-preview", "context_limit": 131072 },
-    { "name": "moonshot-v1-128k", "context_limit": 131072 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
+fn capabilities_json() -> serde_json::Value {
+    let mut models = serde_json::Map::new();
+    for provider in bundled_providers() {
+        if let Some(entries) = provider
+            .get("modelCapabilities")
+            .and_then(serde_json::Value::as_object)
+        {
+            for (model, profile) in entries {
+                models.insert(model.clone(), profile.clone());
+            }
+        }
+    }
+    serde_json::json!({ "models": models })
 }
-"#;
 
-const DOUBAO_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-doubao",
-  "engine": "openai",
-  "display_name": "豆包（火山方舟）",
-  "description": "Volcengine Ark endpoint; model must be an inference endpoint id",
-  "api_key_env": "ARK_API_KEY",
-  "base_url": "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
-  "models": [
-    { "name": "ep-xxxxxxxx", "context_limit": 131072 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
+fn capabilities_text() -> String {
+    let defaults = capabilities_json();
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&defaults).unwrap_or_else(|_| "{\"models\":{}}".to_string())
+    )
 }
-"#;
-
-const MINIMAX_PROVIDER_JSON: &str = r#"{
-  "name": "siduo-minimax",
-  "engine": "openai",
-  "display_name": "MiniMax（编程套餐）",
-  "description": "MiniMax M Plan subscription endpoint; use an sk-cp- key",
-  "api_key_env": "MINIMAX_API_KEY",
-  "base_url": "https://api.minimax.cn/v1/chat/completions",
-  "models": [
-    { "name": "MiniMax-M4", "context_limit": 1048576 },
-    { "name": "MiniMax-M3.1-Flash", "context_limit": 1048576 },
-    { "name": "MiniMax-M3", "context_limit": 1048576 }
-  ],
-  "supports_streaming": true,
-  "requires_auth": true,
-  "timeout_seconds": 600,
-  "max_retries": 3,
-  "initial_retry_interval_ms": 1000,
-  "max_retry_interval_ms": 30000
-}
-"#;
-
-const PROVIDER_PRESETS: &[(&str, &str)] = &[
-    ("deepseek.json", DEEPSEEK_PROVIDER_JSON),
-    ("qwen.json", QWEN_PROVIDER_JSON),
-    ("glm.json", GLM_PROVIDER_JSON),
-    ("kimi.json", KIMI_PROVIDER_JSON),
-    ("doubao.json", DOUBAO_PROVIDER_JSON),
-    ("minimax.json", MINIMAX_PROVIDER_JSON),
-];
-
-const CAPABILITIES_JSON: &str = r#"{
-  "models": {
-    "deepseek-flash": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
-    "deepseek-v4-pro": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
-    "qwen-max": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "qwen-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "glm-4.5": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "glm-4-plus": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "kimi-k2-0711-preview": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "moonshot-v1-128k": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "ep-xxxxxxxx": { "strict_arguments": true, "one_tool_per_turn": true, "plain_text_fallback": true },
-    "MiniMax-M4": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
-    "MiniMax-M3.1-Flash": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true },
-    "MiniMax-M3": { "strict_arguments": true, "one_tool_per_turn": false, "plain_text_fallback": true }
-  }
-}
-"#;
 
 fn write_capabilities(path: &Path) -> io::Result<()> {
+    let defaults_text = capabilities_text();
     if !path.exists() {
-        return crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes());
+        return crate::fsutil::atomic_write(path, defaults_text.as_bytes());
     }
 
     let text = match read_config_text(path) {
@@ -1135,18 +1039,12 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
             );
             let backup = path.with_extension("corrupt");
             if std::fs::rename(path, &backup).is_ok() {
-                crate::fsutil::atomic_write(path, CAPABILITIES_JSON.as_bytes())?;
+                crate::fsutil::atomic_write(path, defaults_text.as_bytes())?;
             }
             return Ok(());
         }
     };
-    let defaults: serde_json::Value = match serde_json::from_str(CAPABILITIES_JSON) {
-        Ok(value) => value,
-        Err(error) => {
-            crate::log_error!("goose", "invalid capability defaults: {error}");
-            return Ok(());
-        }
-    };
+    let defaults = capabilities_json();
     let Some(existing_models) = existing
         .get_mut("models")
         .and_then(|value| value.as_object_mut())
@@ -1212,14 +1110,18 @@ mod tests {
             .join("AGENTS.md");
 
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("SIDUO_BOOTSTRAP: v4"));
+        assert!(text.contains("SIDUO_BOOTSTRAP: v5"));
+        assert!(text.contains("先加载 sdd"));
+        assert!(
+            text.contains("多任务实现计划，或需要任务账本、任务简报、审查包、验收单 → 先加载 sdd")
+        );
         assert!(text.contains("load_skill"));
         assert!(text.contains("当且仅当"));
         assert!(text.contains("verify"));
 
         prepare_goose_home(&root).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert_eq!(text.matches("SIDUO_BOOTSTRAP: v4").count(), 1);
+        assert_eq!(text.matches("SIDUO_BOOTSTRAP: v5").count(), 1);
 
         fs::remove_dir_all(root).ok();
     }
@@ -1246,12 +1148,11 @@ mod tests {
 
     #[test]
     fn builtin_presets_and_capabilities_parse() {
-        for (file, contents) in PROVIDER_PRESETS {
-            serde_json::from_str::<serde_json::Value>(contents)
+        for (file, contents) in provider_presets() {
+            serde_json::from_str::<serde_json::Value>(&contents)
                 .unwrap_or_else(|error| panic!("{file}: {error}"));
         }
-        let capabilities: serde_json::Value =
-            serde_json::from_str(CAPABILITIES_JSON).expect("capabilities JSON");
+        let capabilities = capabilities_json();
         assert!(capabilities["models"].is_object());
     }
 

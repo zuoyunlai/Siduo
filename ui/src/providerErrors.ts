@@ -42,6 +42,9 @@ export const PROVIDER_ERROR_CODES = [
   "config_unparsable",
   "config_name_missing",
   "file_not_invalid",
+  "provider_not_builtin",
+  "import_invalid",
+  "import_too_many",
   "models_unparsable",
   "config_too_large_write",
   "backup_failed",
@@ -53,6 +56,7 @@ export const PROVIDER_ERROR_CODES = [
   "default_model_unknown",
   "key_save_failed",
   "key_clear_failed",
+  "key_required",
   "url_invalid",
   "url_scheme",
   "url_no_host",
@@ -135,6 +139,12 @@ function translateError(code: string, detail: string): string | null {
       return t("供应商配置缺少名称（name）");
     case "file_not_invalid":
       return t("该供应商配置有效，请从供应商列表删除");
+    case "provider_not_builtin":
+      return t("只有内置供应商可以恢复预置默认：{detail}");
+    case "import_invalid":
+      return t("导入的供应商配置格式无效：{detail}");
+    case "import_too_many":
+      return t("一次最多导入 {detail} 个供应商");
     case "models_unparsable":
       return t("供应商文件包含无法解析的模型条目，请先修复或删除");
     case "config_too_large_write":
@@ -157,6 +167,8 @@ function translateError(code: string, detail: string): string | null {
       return t("保存 API 密钥失败：{detail}");
     case "key_clear_failed":
       return t("清除 API 密钥失败：{detail}");
+    case "key_required":
+      return t("API 密钥不能为空");
     case "url_invalid":
       return t("API 地址无效");
     case "url_scheme":
@@ -192,4 +204,31 @@ export function providerErrorText(error: unknown): string {
   const code = separator === -1 ? rest : rest.slice(0, separator);
   const detail = separator === -1 ? "" : rest.slice(separator + 1);
   return translateError(code, detail) ?? message;
+}
+
+/** Human-readable reason for a failed `test_model_provider_connection` probe. */
+export function providerConnectionErrorText(
+  errorKind?: string | null,
+  status?: number | null,
+): string {
+  switch (errorKind) {
+    case "unauthorized":
+      return translate("鉴权失败，请检查 API 密钥");
+    case "timeout":
+      return translate("请求超时");
+    case "tls":
+      return translate("证书校验失败");
+    case "network":
+      return translate("网络不可达");
+    case "invalid_response":
+      return translate("响应不是有效的 JSON");
+    case "response":
+      return translate("读取响应失败");
+    case "http":
+      return translate("服务返回错误状态：HTTP {status}", {
+        status: status ?? 0,
+      });
+    default:
+      return translate("连接失败（HTTP {status}）", { status: status ?? 0 });
+  }
 }

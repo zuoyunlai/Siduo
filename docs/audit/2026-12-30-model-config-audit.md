@@ -136,3 +136,20 @@
 - P3-16 死目录与规格漂移：已修复。删除 `ui/src/providers.ts` 中无调用的六家能力目录及测试，更新一致性脚本；重写 `docs/specs/provider-ui/PRODUCT.md` 与 `TECH.md` 以匹配当前实现（六家 + 自定义、broker 按需取钥、错误码、默认模型、损坏文件与删除回滚）。
 
 验证（单独执行，未跑完整 `presubmit.ps1`，因司舵进程持有 sidecar 导致脚本要求先关闭应用）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（1164 通过 / 0 失败 / 10 忽略）、`npm --prefix ui test -- --run`（2495 通过 / 3 跳过）、`npm --prefix ui run build`、`node scripts/check-i18n-visible.mjs`、`node scripts/check-provider-presets.mjs`、`node scripts/check-specs.mjs`、`node scripts/check-doc-facts.mjs`、`node scripts/check-model-surface.mjs --strict` 及对应脚本测试均通过。
+
+
+## 进一步优化改进建议落实（2026-12-30）
+
+1. **供应商清单单一事实源**：已落实。新增 `ui/src/settings/providers.json` 承载六家预置 JSON、环境变量、展示元数据与模型能力；`goose.rs`、`provider_models.rs`、`secrets.rs` 与 `ui/src/modelMetadata.ts` 由该清单驱动，`scripts/check-provider-presets.mjs` 改为校验清单完整性并禁止旧手写目录回流。
+2. **前后端校验对齐表**：已落实。新增 `ui/src/settings/providerValidationCases.json`，Rust `validation_rules()` 与 UI `providerValidation.ts` 共用数值边界/上限与环境变量/端点用例，双端测试均读取同一份 JSON。
+3. **独立“测试连接”**：已落实。新增 `test_model_provider_connection` 返回 `ok/latencyMs/status/errorKind/modelCount`，分类 `unauthorized/timeout/tls/network/invalid_response/response/http`；ModelSettings 与 FirstRunSetup 均接入，文案经 `providerErrors.ts` 本地化。
+4. **更多供应商形态**：已落实。新增 `providerTemplates.ts`（OpenRouter、SiliconFlow、Ollama 本地无需密钥、Azure OpenAI）与 `requires_auth` 支持；`models_endpoint` 支持 Azure deployment 并只保留 `api-version`；回环明文 http 在编辑页显式提示，保存时验证 base URL。
+5. **导出/导入、恢复默认、删除前备份**：已落实。新增 `export_model_providers`（不含密钥）、`import_model_providers`（先校验后落盘，已存在 ID 跳过计数）、`reset_model_provider`（恢复清单预置并写 `.bak`）；删除供应商前自动写 `.bak`；ModelSettings 提供对应按钮与粘贴导入面板。
+6. **缓存与性能**：已落实。`env_key`/`all_env_names` 使用元数据缓存（不逐项读凭据管理器），保存/删除/导入/恢复默认时失效；broker 只对目标供应商查一次凭据。
+7. **安全细节**：已落实。引入已在依赖树中的 `zeroize`，凭据读取与借出的密钥使用 `Zeroizing`；`set_model_provider_key` 拒绝空白密钥（`key_required`）；借存储密钥拉取模型时经 `audit::record_method` 记录供应商与主机（不含值）。
+8. **错误可翻译化**：已在 P2-6 落实（结构化错误码 + `providerErrors.ts` 中英文映射）。
+9. **模型目录元数据维护**：已落实。内置模型元数据由清单生成，另补 `deepseek-chat`/`deepseek-reasoner`/`glm-4.6`/`kimi-k2.5`；模型行显示上下文上限来源（接口返回 / 本地建议 / 手动），并只读展示 `supports_vision`、`request_params` 等手改字段。
+10. **测试补强**：已落实。Rust 补测试连接分类、Azure 端点、导出/导入、恢复默认/备份、共享校验用例、元数据缓存相关路径、零化密钥/空白密钥、手改字段；UI 补测试连接、模板、导入导出、恢复默认、删除失败、默认模型回落与持久化、工具来源展示；新增 e2e `ui/e2e/provider-settings.spec.ts`（新增自定义供应商 → 输入框出现 → 可对话），并扩展 `fake-agent.mjs` 与 `desktop-ipc.ts` 的模型设置命令 mock。
+11. **默认模型体验**：已落实。ModelSettings 增加默认供应商/模型设置；默认供应商/模型被删除或模型被移除后自动回落到可用供应商/第一个模型并通过 `set_default_model` 持久化、显示状态提示；修复了首次无本地缓存时误用 `modelId: null` 覆盖 Rust 默认值的问题。
+
+验证（2026-12-30 本轮）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（1179 通过 / 0 失败 / 10 忽略）、`npm --prefix ui test -- --run`（2521 通过 / 3 跳过）、`npm --prefix ui run build`、`node scripts/check-provider-presets.mjs` 与测试、`node scripts/check-i18n-visible.mjs`、`node scripts/check-specs.mjs`、`node scripts/check-doc-facts.mjs`、`node scripts/check-model-surface.mjs --strict`、新 e2e `ui/e2e/provider-settings.spec.ts` 均通过。全量 `npx playwright test` 63 通过 / 1 失败：`external-backend.spec.ts` 的“desktop-only settings explain browser mode”失败系 base 上 server-web-mode 已放开 Agent 设置、但该用例仍期待旧浏览器提示，与本次改动无关。

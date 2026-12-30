@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "apiKeyEnv": {
+    "valid": ["MY_KEY", "_PRIVATE", "A1", "OPENROUTER_API_KEY"],
+    "invalid": ["", "MY-KEY", "MY KEY", "1KEY", "A,B", "KEY\nX", "MY.KEY"]
+  },
+  "endpoints": {
+    "valid": [
+      "https://api.example.com/v1/chat/completions",
+      "https://example.com/custom",
+      "http://127.0.0.1:11434/v1/chat/completions",
+      "http://localhost:11434/v1",
+      "http://[::1]:11434/v1/chat/completions"
+    ],
+    "invalid": [
+      "",
+      "not a url",
+      "ftp://example.com/v1",
+      "http://example.com/v1/chat/completions",
+      "https://user:pw@example.com/v1"
+    ]
+  },
+  "numbers": {
+    "timeout": { "min": 1, "max": 86400 },
+    "retries": { "min": 0, "max": 20 },
+    "retryInterval": { "min": 1, "max": 3600000 },
+    "contextLimitMin": 1
+  },
+  "limits": {
+    "maxModels": 500,
+    "maxFileBytes": 1048576
+  }
+}

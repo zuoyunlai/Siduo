@@ -6,15 +6,6 @@ pub const SERVICE: &str = "siduo";
 #[cfg(not(test))]
 const LEGACY_SERVICE: &str = "rustcode";
 
-pub const PROVIDERS: [(&str, &str); 6] = [
-    ("deepseek", "DEEPSEEK_API_KEY"),
-    ("qwen", "DASHSCOPE_API_KEY"),
-    ("glm", "ZHIPU_API_KEY"),
-    ("kimi", "MOONSHOT_API_KEY"),
-    ("doubao", "ARK_API_KEY"),
-    ("minimax", "MINIMAX_API_KEY"),
-];
-
 /// In-memory credential store used only by unit tests. Without it every test
 /// that exercises OAuth storage or MCP cleanup would write to (and delete from)
 /// the real Windows credential manager. Accounts use the same account string as
@@ -98,10 +89,10 @@ pub(crate) mod test_store {
 }
 
 pub fn provider_env_var(provider: &str) -> Option<&'static str> {
-    PROVIDERS
-        .iter()
+    crate::provider_models::builtin_provider_envs()
+        .into_iter()
         .find(|(name, _)| *name == provider)
-        .map(|(_, env_var)| *env_var)
+        .map(|(_, env_var)| env_var)
 }
 
 fn raw_entry(service: &str, account: &str) -> Result<Entry, String> {
@@ -109,15 +100,15 @@ fn raw_entry(service: &str, account: &str) -> Result<Entry, String> {
 }
 
 #[cfg(test)]
-pub fn get_service_key(account: &str) -> Option<String> {
-    test_store::get(account)
+pub fn get_service_key_secret(account: &str) -> Option<zeroize::Zeroizing<String>> {
+    test_store::get(account).map(zeroize::Zeroizing::new)
 }
 
 #[cfg(not(test))]
-pub fn get_service_key(account: &str) -> Option<String> {
+pub fn get_service_key_secret(account: &str) -> Option<zeroize::Zeroizing<String>> {
     let entry = raw_entry(SERVICE, account).ok()?;
     match entry.get_password() {
-        Ok(password) => return Some(password),
+        Ok(password) => return Some(zeroize::Zeroizing::new(password)),
         Err(keyring::Error::NoEntry) => {}
         Err(error) => {
             crate::log_error!("secrets", "failed to read credential {account}: {error}");
@@ -126,7 +117,7 @@ pub fn get_service_key(account: &str) -> Option<String> {
     }
 
     let legacy = raw_entry(LEGACY_SERVICE, account).ok()?;
-    let password = match legacy.get_password() {
+    let password = zeroize::Zeroizing::new(match legacy.get_password() {
         Ok(password) => password,
         Err(keyring::Error::NoEntry) => return None,
         Err(error) => {
@@ -136,7 +127,7 @@ pub fn get_service_key(account: &str) -> Option<String> {
             );
             return None;
         }
-    };
+    });
     if let Err(error) = entry.set_password(&password) {
         crate::log_error!("secrets", "failed to migrate credential {account}: {error}");
         return Some(password);
@@ -150,6 +141,19 @@ pub fn get_service_key(account: &str) -> Option<String> {
         }
     }
     Some(password)
+}
+
+/// In-crate callers that only forward the key should use the zeroizing
+/// variant; this plain wrapper exists for callers whose API already returns a
+/// plain `String` (HTTP responses, legacy commands).
+#[cfg(test)]
+pub fn get_service_key(account: &str) -> Option<String> {
+    test_store::get(account)
+}
+
+#[cfg(not(test))]
+pub fn get_service_key(account: &str) -> Option<String> {
+    get_service_key_secret(account).map(|value| value.to_string())
 }
 
 #[cfg(test)]

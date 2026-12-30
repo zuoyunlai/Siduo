@@ -25,7 +25,9 @@ const deepseek = {
 function mockCommands(overrides: Record<string, unknown> = {}) {
   invokeMock.mockImplementation(async (command: string) => {
     if (command === "list_model_providers") return [deepseek];
-    if (command === "fetch_provider_models") return [{ id: "deepseek-flash" }];
+    if (command === "test_model_provider_connection") {
+      return { ok: true, latencyMs: 5, status: 200, errorKind: null, modelCount: 1 };
+    }
     if (command === "set_model_provider_key") return undefined;
     if (command === "pick_workspace_folder") return null;
     return overrides[command];
@@ -69,7 +71,7 @@ describe("FirstRunSetup (differentiation-visibility FR-006)", () => {
     expect(
       await screen.findByText("连接成功，返回 1 个模型"),
     ).toBeInTheDocument();
-    expect(invokeMock).toHaveBeenCalledWith("fetch_provider_models", {
+    expect(invokeMock).toHaveBeenCalledWith("test_model_provider_connection", {
       baseUrl: deepseek.baseUrl,
       key: "sk-test",
       providerId: "siduo-deepseek",
@@ -140,7 +142,9 @@ describe("FirstRunSetup (differentiation-visibility FR-006)", () => {
   it("only offers the provider's saved models as the default model", async () => {
     invokeMock.mockImplementation(async (command: string) => {
       if (command === "list_model_providers") return [deepseek];
-      if (command === "fetch_provider_models") return [{ id: "unsaved-model" }];
+      if (command === "test_model_provider_connection") {
+        return { ok: true, latencyMs: 5, status: 200, errorKind: null, modelCount: 1 };
+      }
       if (command === "set_model_provider_key") return undefined;
       return undefined;
     });

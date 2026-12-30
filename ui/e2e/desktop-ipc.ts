@@ -49,6 +49,42 @@ export async function mockDesktop(
         mcpGrants: clone(
           initial.mcpGrants ?? { version: 1, grants: [] },
         ),
+        providers: [
+          {
+            id: "siduo-deepseek",
+            file: "deepseek.json",
+            displayName: "DeepSeek",
+            baseUrl: "https://api.deepseek.com/v1/chat/completions",
+            apiKeyEnv: "DEEPSEEK_API_KEY",
+            keyAccount: "deepseek",
+            builtin: true,
+            hasKey: true,
+            models: [{ name: "deepseek-flash", context_limit: 1048576 }],
+            timeoutSeconds: 600,
+            maxRetries: 3,
+            preservesThinking: true,
+            requiresAuth: true,
+          },
+          {
+            id: "siduo-glm",
+            file: "glm.json",
+            displayName: "GLM",
+            baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+            apiKeyEnv: "ZHIPU_API_KEY",
+            keyAccount: "glm",
+            builtin: true,
+            hasKey: true,
+            models: [{ name: "glm-4.5", context_limit: 131072 }],
+            timeoutSeconds: 600,
+            maxRetries: 3,
+            preservesThinking: true,
+            requiresAuth: true,
+          },
+        ] as any[],
+        defaultModel: {
+          providerId: "siduo-deepseek",
+          modelId: "deepseek-flash",
+        } as any,
       };
       state.emit = (event: string, payload: unknown) => {
         for (const id of state.eventHandlers[event] ?? []) {
@@ -202,7 +238,87 @@ export async function mockDesktop(
             case "pairing_status":
               return { running: false };
             case "list_model_providers":
-              return [{ id: "fake-provider", name: "Fake", hasKey: true }];
+              return clone(state.providers);
+            case "list_invalid_model_providers":
+              return [];
+            case "get_default_model":
+              return clone(state.defaultModel);
+            case "set_default_model":
+              state.defaultModel = {
+                providerId: args.providerId,
+                modelId: args.modelId ?? null,
+              };
+              return undefined;
+            case "save_model_provider": {
+              const provider = args.provider ?? {};
+              const existing = state.providers.find(
+                (item: any) =>
+                  item.file === provider.originalFile || item.id === provider.id,
+              );
+              const saved = {
+                id: provider.id,
+                file: provider.originalFile ?? `${provider.id}.json`,
+                displayName: provider.displayName,
+                baseUrl: provider.baseUrl,
+                apiKeyEnv: provider.apiKeyEnv,
+                keyAccount: provider.id,
+                builtin: false,
+                hasKey: existing?.hasKey ?? false,
+                models: (provider.models ?? []).map((model: any) => ({
+                  name: model.name,
+                  context_limit: model.context_limit ?? null,
+                  thinking_preservation_format:
+                    model.thinking_preservation_format ?? null,
+                })),
+                timeoutSeconds: provider.timeoutSeconds ?? null,
+                maxRetries: provider.maxRetries ?? null,
+                initialRetryIntervalMs: provider.initialRetryIntervalMs ?? null,
+                maxRetryIntervalMs: provider.maxRetryIntervalMs ?? null,
+                preservesThinking: provider.preservesThinking ?? null,
+                requiresAuth: provider.requiresAuth ?? true,
+              };
+              state.providers = existing
+                ? state.providers.map((item: any) =>
+                    item === existing ? saved : item,
+                  )
+                : [...state.providers, saved];
+              return undefined;
+            }
+            case "set_model_provider_key": {
+              state.providers = state.providers.map((item: any) =>
+                item.id === args.id || item.file === args.file
+                  ? { ...item, hasKey: true }
+                  : item,
+              );
+              return undefined;
+            }
+            case "clear_model_provider_key": {
+              state.providers = state.providers.map((item: any) =>
+                item.id === args.id || item.file === args.file
+                  ? { ...item, hasKey: false }
+                  : item,
+              );
+              return undefined;
+            }
+            case "delete_model_provider": {
+              state.providers = state.providers.filter(
+                (item: any) =>
+                  !(item.id === args.id || item.file === args.file),
+              );
+              return undefined;
+            }
+            case "test_model_provider_connection":
+              return {
+                ok: true,
+                latencyMs: 5,
+                status: 200,
+                errorKind: null,
+                modelCount: 1,
+              };
+            case "fetch_provider_models":
+              return [];
+            case "restart_backend":
+              return null;
             case "native_app_list":
               return clone(state.apps);
             case "native_app_import": {

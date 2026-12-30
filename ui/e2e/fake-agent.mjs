@@ -107,6 +107,8 @@ function modeState() {
 
 function configOptions(provider = "siduo-deepseek") {
   const isGlm = provider === "siduo-glm";
+  const isCustom = provider === "e2e-provider";
+  const model = isGlm ? "glm-4.5" : isCustom ? "e2e-model" : "fake-1";
   return [
     {
       id: "provider",
@@ -116,16 +118,15 @@ function configOptions(provider = "siduo-deepseek") {
       options: [
         { value: "siduo-deepseek", name: "DeepSeek" },
         { value: "siduo-glm", name: "GLM" },
+        { value: "e2e-provider", name: "E2E Provider" },
       ],
     },
     {
       id: "model",
       name: "Model",
       type: "select",
-      currentValue: isGlm ? "glm-4.5" : "fake-1",
-      options: isGlm
-        ? [{ value: "glm-4.5", name: "glm-4.5" }]
-        : [{ value: "fake-1", name: "fake-1" }],
+      currentValue: model,
+      options: [{ value: model, name: model }],
     },
   ];
 }

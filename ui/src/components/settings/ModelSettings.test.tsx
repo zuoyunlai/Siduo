@@ -190,6 +190,60 @@ describe("ModelSettings", () => {
     expect(screen.getByText("默认模型已更新")).toBeInTheDocument();
   });
 
+  it("falls back when the default model was removed from its provider", async () => {
+    const trimmed = {
+      ...openrouter,
+      models: [{ name: "openai/gpt-4o-mini", context_limit: 128000 }],
+    };
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, trimmed]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "get_default_model") {
+        return Promise.resolve({ providerId: "openrouter", modelId: "removed" });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    expect(
+      await screen.findByText(
+        "默认模型已不存在，已回落为 OpenRouter / openai/gpt-4o-mini",
+      ),
+    ).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("set_default_model", {
+      providerId: "openrouter",
+      modelId: "openai/gpt-4o-mini",
+    });
+  });
+
+  it("falls back when the default provider was deleted", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "get_default_model") {
+        return Promise.resolve({ providerId: "openrouter", modelId: "x" });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    expect(
+      await screen.findByText(
+        "默认供应商已不存在，已回落为 DeepSeek / deepseek-flash",
+      ),
+    ).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("set_default_model", {
+      providerId: "siduo-deepseek",
+      modelId: "deepseek-flash",
+    });
+  });
+
   it("lists providers and opens the editor", async () => {
     render(<ModelSettings />);
 
@@ -232,6 +286,60 @@ describe("ModelSettings", () => {
     expect(invoke).not.toHaveBeenCalledWith(
       "save_model_provider",
       expect.anything(),
+    );
+  });
+
+  it("tests the connection and reports latency or a classified error", async () => {
+    let fail = false;
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "test_model_provider_connection") {
+        return Promise.resolve(
+          fail
+            ? {
+                ok: false,
+                latencyMs: 15,
+                status: 401,
+                errorKind: "unauthorized",
+                modelCount: 0,
+              }
+            : {
+                ok: true,
+                latencyMs: 123,
+                status: 200,
+                errorKind: null,
+                modelCount: 2,
+              },
+        );
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    expect(
+      await screen.findByText("连接成功（123 ms，2 个模型）"),
+    ).toBeInTheDocument();
+    expect(invoke).toHaveBeenCalledWith("test_model_provider_connection", {
+      baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+      key: null,
+      providerId: "openrouter",
+      file: "openrouter.json",
+    });
+
+    fail = true;
+    fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "连接失败：鉴权失败，请检查 API 密钥",
     );
   });
 
@@ -377,6 +485,7 @@ describe("ModelSettings", () => {
           ],
           originalFile: "openrouter.json",
           preservesThinking: true,
+          requiresAuth: true,
           timeoutSeconds: 600,
           maxRetries: 3,
           initialRetryIntervalMs: null,
@@ -433,11 +542,49 @@ describe("ModelSettings", () => {
           ],
           originalFile: null,
           preservesThinking: true,
+          requiresAuth: true,
           timeoutSeconds: 600,
           maxRetries: 3,
           initialRetryIntervalMs: 1000,
           maxRetryIntervalMs: 30000,
         },
+      }),
+    );
+  });
+
+  it("starts a new provider from a template and flags loopback http", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(screen.getByRole("button", { name: "添加模型供应商" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Azure OpenAI" }));
+    expect(screen.getByLabelText("API 地址")).toHaveValue(
+      "https://YOUR-RESOURCE.openai.azure.com/openai/deployments/YOUR-DEPLOYMENT/chat/completions?api-version=2024-06-01",
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Ollama (local)" }));
+    expect(screen.getByLabelText("供应商 ID")).toHaveValue("ollama");
+    expect(screen.getByLabelText("API 地址")).toHaveValue(
+      "http://127.0.0.1:11434/v1/chat/completions",
+    );
+    expect(
+      screen.getByText(
+        "本机回环地址允许使用明文 http；密钥只会发往本机。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("需要 API 密钥")).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText("API 密钥"), {
+      target: { value: "sk-local" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("save_model_provider", {
+        provider: expect.objectContaining({
+          id: "ollama",
+          requiresAuth: false,
+          baseUrl: "http://127.0.0.1:11434/v1/chat/completions",
+        }),
       }),
     );
   });
@@ -622,6 +769,78 @@ describe("ModelSettings", () => {
     expect(screen.getByText("OpenRouter")).toBeInTheDocument();
   });
 
+  it("exports providers to the clipboard and imports pasted JSON", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "export_model_providers") {
+        return Promise.resolve(
+          JSON.stringify({ version: 1, providers: [{ id: "openrouter" }] }),
+        );
+      }
+      if (command === "import_model_providers") {
+        return Promise.resolve({ imported: 1, skipped: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出供应商配置" }),
+    );
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith(
+        JSON.stringify({ version: 1, providers: [{ id: "openrouter" }] }),
+      ),
+    );
+    expect(
+      await screen.findByText("供应商配置已复制到剪贴板（不含密钥）"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "导入供应商配置" }),
+    );
+    fireEvent.change(screen.getByLabelText("粘贴供应商配置 JSON"), {
+      target: { value: '{"providers":[]}' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("import_model_providers", {
+        payload: '{"providers":[]}',
+      }),
+    );
+    expect(
+      await screen.findByText("已导入 1 个供应商"),
+    ).toBeInTheDocument();
+  });
+
+  it("resets a built-in provider to its preset defaults after confirmation", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(
+      screen.getByRole("button", { name: "恢复 DeepSeek 的默认配置" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "恢复 DeepSeek 的预置默认配置？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "恢复" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("reset_model_provider", {
+        file: "deepseek.json",
+      }),
+    );
+  });
+
   it("lists corrupt provider files and lets the user delete them", async () => {
     invoke.mockImplementation((command: string) => {
       if (command === "list_model_providers") return Promise.resolve([deepseek]);
@@ -661,6 +880,36 @@ describe("ModelSettings", () => {
       expect(invoke).toHaveBeenCalledWith("delete_invalid_model_provider", {
         file: "broken.json",
       }),
+    );
+  });
+
+  it("shows a localized error when deleting a provider fails", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "delete_model_provider") {
+        return Promise.reject(
+          new Error("siduo.provider.delete_failed\u001faccess denied"),
+        );
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除 OpenRouter" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除模型供应商“OpenRouter”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "删除供应商文件失败：access denied",
     );
   });
 
@@ -746,6 +995,9 @@ describe("ModelSettings", () => {
     expect(screen.getByLabelText("模型名称 3")).toHaveValue("my-local-model");
     expect(screen.getByLabelText("上下文上限 3")).toHaveValue("64000");
     expect(screen.getByLabelText("模型名称 1")).toHaveValue("openai/gpt-4o");
+    expect(screen.getByText("接口返回")).toBeInTheDocument();
+    expect(screen.getByText("本地建议")).toBeInTheDocument();
+    expect(screen.getByText("手动")).toBeInTheDocument();
   });
 
   it("shows a fetch error without discarding the model catalog", async () => {
@@ -777,6 +1029,36 @@ describe("ModelSettings", () => {
       "拉取模型失败：HTTP 401",
     );
     expect(screen.getByLabelText("模型名称 1")).toHaveValue("openai/gpt-4o");
+  });
+
+  it("shows hand-edited model fields read-only", async () => {
+    const withExtra = {
+      ...openrouter,
+      models: [
+        {
+          name: "openai/gpt-4o",
+          context_limit: 128000,
+          extra_fields: ["request_params", "supports_vision"],
+        },
+      ],
+    };
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, withExtra]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+    expect(
+      screen.getByText("保留的手改字段：request_params, supports_vision"),
+    ).toBeInTheDocument();
   });
 
   it("explains external backends and shows their last-known models", async () => {
