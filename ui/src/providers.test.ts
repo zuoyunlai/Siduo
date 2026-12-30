@@ -1,48 +1,50 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  PROVIDERS,
+  configuredProviderIds,
   loadLastModel,
   loadLastProvider,
-  providerById,
-  providerByShortName,
+  pickDefaultProvider,
   saveLastModel,
   saveLastProvider,
   visibleProviderOptions,
 } from "./providers";
 
-describe("provider catalog", () => {
-  it("lists the six supported providers", () => {
-    expect(PROVIDERS.map((provider) => provider.id)).toEqual([
-      "siduo-deepseek",
-      "siduo-qwen",
-      "siduo-glm",
-      "siduo-kimi",
-      "siduo-doubao",
-      "siduo-minimax",
-    ]);
-    expect(PROVIDERS.map((provider) => provider.keyEnv)).toEqual([
-      "DEEPSEEK_API_KEY",
-      "DASHSCOPE_API_KEY",
-      "ZHIPU_API_KEY",
-      "MOONSHOT_API_KEY",
-      "ARK_API_KEY",
-      "MINIMAX_API_KEY",
-    ]);
-    for (const provider of PROVIDERS) {
-      expect(provider.capabilities).toMatchObject({
-        nativeTools: expect.any(Boolean),
-        parallelTools: expect.any(Boolean),
-        thinking: expect.any(Boolean),
-        strictJson: expect.any(Boolean),
-      });
-    }
+describe("configuredProviderIds", () => {
+  it("keeps only providers with a saved API key", () => {
+    expect(
+      [
+        ...configuredProviderIds([
+          { id: "siduo-deepseek", hasKey: true },
+          { id: "siduo-qwen", hasKey: false },
+          { id: "custom" },
+        ]),
+      ],
+    ).toEqual(["siduo-deepseek"]);
+  });
+});
+
+describe("pickDefaultProvider", () => {
+  const providers = [
+    { id: "siduo-deepseek", hasKey: false },
+    { id: "siduo-qwen", hasKey: true },
+    { id: "siduo-glm", hasKey: true },
+  ];
+
+  it("keeps the current provider when it has a key", () => {
+    expect(pickDefaultProvider(providers, "siduo-glm")).toBe("siduo-glm");
   });
 
-  it("looks up by id and short name", () => {
-    expect(providerById("siduo-glm")?.shortName).toBe("glm");
-    expect(providerByShortName("kimi")?.displayName).toBe("Kimi");
-    expect(providerByShortName("minimax")?.displayName).toBe("MiniMax（编程套餐）");
-    expect(providerById("missing")).toBeUndefined();
+  it("falls back to the first keyed provider when the current one has none", () => {
+    expect(pickDefaultProvider(providers, "siduo-deepseek")).toBe("siduo-qwen");
+  });
+
+  it("keeps the current provider when nothing has a key", () => {
+    expect(
+      pickDefaultProvider(
+        [{ id: "siduo-deepseek", hasKey: false }],
+        "siduo-deepseek",
+      ),
+    ).toBe("siduo-deepseek");
   });
 });
 

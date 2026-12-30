@@ -37,6 +37,8 @@ Step 'redaction parity' {
 }
 Step 'engine settings' { & node scripts/check-engine-settings.mjs }
 Step 'engine settings tests' { & node --test scripts/check-engine-settings.test.mjs }
+Step 'provider presets' { & node scripts/check-provider-presets.mjs }
+Step 'provider presets tests' { & node --test scripts/check-provider-presets.test.mjs }
 Step 'spec quality' { & node scripts/check-specs.mjs }
 Step 'spec quality tests' { & node --test scripts/check-specs.test.mjs }
 Step 'spec analysis' { & node scripts/analyze-specs.mjs --strict }

@@ -177,6 +177,17 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
     if trimmed.chars().any(char::is_control) {
         return Err(invalid());
     }
+    // Values are written as `KEY: value` plain scalars in config.yaml; a `#`
+    // comment, `: ` mapping or leading YAML indicator would change the parse.
+    if trimmed.contains('#')
+        || trimmed.contains(": ")
+        || trimmed.starts_with([
+            '-', '?', ':', '[', ']', '{', '}', ',', '&', '*', '!', '|', '>', '\'', '"', '%', '@',
+            '`',
+        ])
+    {
+        return Err(invalid());
+    }
     match def.kind.as_str() {
         "bool" => {
             if !matches!(trimmed, "true" | "false" | "1" | "0") {
@@ -199,7 +210,16 @@ fn validate_setting_value(key: &str, value: &str) -> Result<(), String> {
             }
         }
         "url" => {
-            if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+            let url = url::Url::parse(trimmed).map_err(|_| invalid())?;
+            match url.scheme() {
+                "http" | "https" => {}
+                _ => return Err(invalid()),
+            }
+            if url.host_str().is_none()
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || (url.scheme() == "http" && !crate::provider_models::host_is_loopback(&url))
+            {
                 return Err(invalid());
             }
         }
@@ -334,6 +354,10 @@ mod tests {
             ),
             ("TYPESAFE_API_STYLE", "openai"),
             ("TYPESAFE_MODEL", "qwen-plus"),
+            (
+                "TYPESAFE_BASE_URL",
+                "http://127.0.0.1:8080/v1/chat/completions",
+            ),
         ] {
             assert!(validate_setting_value(key, value).is_ok(), "{key}={value}");
         }
@@ -350,6 +374,17 @@ mod tests {
             ("TYPESAFE_MODEL", "qwen\nGOOSE_MODE: auto"),
             ("TYPESAFE_MODEL", "qwen\r\nGOOSE_MODE: auto"),
             ("TYPESAFE_BASE_URL", "https://example.com\nGOOSE_MODE: auto"),
+            (
+                "TYPESAFE_BASE_URL",
+                "http://maas-api.antdigital.com/v1/chat/completions",
+            ),
+            (
+                "TYPESAFE_BASE_URL",
+                "https://user:pw@example.com/v1/chat/completions",
+            ),
+            ("TYPESAFE_MODEL", "qwen #comment"),
+            ("TYPESAFE_MODEL", "qwen: evil"),
+            ("TYPESAFE_MODEL", "\"quoted\""),
         ] {
             assert!(validate_setting_value(key, value).is_err(), "{key}={value}");
         }

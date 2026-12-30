@@ -39,6 +39,25 @@ pub struct ProviderSummary {
     pub preserves_thinking: Option<bool>,
 }
 
+/// A provider JSON file that could not be loaded, reported instead of being
+/// silently skipped so the settings page can explain and remove it.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InvalidProviderSummary {
+    pub file: String,
+    pub reason: String,
+}
+
+/// Provider/model a new chat should start with. Stored in Rust so it survives
+/// a cleared webview cache and is not tied to localStorage.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DefaultModel {
+    pub provider_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderInput {
@@ -88,20 +107,40 @@ const RESERVED_API_KEY_ENVS: &[&str] = &[
 ];
 
 const MAX_PROVIDER_FILE_BYTES: usize = 1024 * 1024;
+const MAX_PROVIDER_MODELS: usize = 500;
+const MAX_TIMEOUT_SECONDS: u64 = 86_400;
+const MAX_RETRIES: u64 = 20;
+const MAX_RETRY_INTERVAL_MS: u64 = 3_600_000;
 
-fn read_provider_text(path: &std::path::Path) -> std::io::Result<String> {
+const ERROR_PREFIX: &str = "siduo.provider.";
+const ERROR_DETAIL_SEPARATOR: char = '\u{1f}';
+
+/// User-visible wording lives in the UI (CLAUDE.md: Rust must not compose
+/// user-facing copy). Errors crossing IPC carry a stable code plus an optional
+/// detail separated by a unit separator; the UI maps the code to i18n text.
+fn provider_error(code: &str) -> String {
+    format!("{ERROR_PREFIX}{code}")
+}
+
+fn provider_error_with(code: &str, detail: impl std::fmt::Display) -> String {
+    format!("{ERROR_PREFIX}{code}{ERROR_DETAIL_SEPARATOR}{detail}")
+}
+
+fn with_raw_detail(code: &str, error: String) -> String {
+    if error.starts_with(ERROR_PREFIX) {
+        error
+    } else {
+        provider_error_with(code, error)
+    }
+}
+
+fn read_provider_text(path: &std::path::Path) -> Result<String, String> {
     match crate::fsutil::read_capped(path, MAX_PROVIDER_FILE_BYTES) {
         Ok(crate::fsutil::CappedRead::Loaded(bytes)) => String::from_utf8(bytes)
-            .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error)),
-        Ok(crate::fsutil::CappedRead::TooLarge) => Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "供应商配置文件超过 1 MiB",
-        )),
-        Ok(crate::fsutil::CappedRead::Missing) => Err(std::io::Error::new(
-            std::io::ErrorKind::NotFound,
-            "供应商配置文件不存在",
-        )),
-        Err(error) => Err(error),
+            .map_err(|error| provider_error_with("config_unreadable", error)),
+        Ok(crate::fsutil::CappedRead::TooLarge) => Err(provider_error("config_too_large")),
+        Ok(crate::fsutil::CappedRead::Missing) => Err(provider_error("config_missing")),
+        Err(error) => Err(provider_error_with("config_unreadable", error)),
     }
 }
 
@@ -145,14 +184,14 @@ fn reserved_key_account(account: &str) -> bool {
 
 fn set_key(account: &str, key: &str) -> Result<(), String> {
     if reserved_key_account(account) {
-        return Err(format!("供应商 ID 与保留账号冲突：{account}"));
+        return Err(provider_error_with("reserved_account", account));
     }
     crate::secrets::set_service_key(account, key)
 }
 
 fn clear_key(account: &str) -> Result<(), String> {
     if reserved_key_account(account) {
-        return Err(format!("供应商 ID 与保留账号冲突：{account}"));
+        return Err(provider_error_with("reserved_account", account));
     }
     crate::secrets::clear_service_key(account)
 }
@@ -222,14 +261,31 @@ fn summary_from_value(value: &Value, short: Option<&str>) -> Option<ProviderSumm
     })
 }
 
-pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
-    let directory = providers_dir()?;
+fn read_provider_summary(
+    path: &Path,
+    file: &str,
+    short: Option<&str>,
+) -> Result<ProviderSummary, String> {
+    let text = read_provider_text(path)?;
+    let value = serde_json::from_str::<Value>(&text)
+        .map_err(|error| provider_error_with("config_unparsable", error))?;
+    let mut summary =
+        summary_from_value(&value, short).ok_or_else(|| provider_error("config_name_missing"))?;
+    summary.file = file.to_string();
+    summary.has_key = key_for(&summary.key_account).is_some();
+    Ok(summary)
+}
+
+fn scan_dir(
+    directory: &Path,
+) -> Result<(Vec<ProviderSummary>, Vec<InvalidProviderSummary>), String> {
     if !directory.is_dir() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     }
 
     let mut providers = Vec::new();
-    let entries = std::fs::read_dir(&directory).map_err(|error| error.to_string())?;
+    let mut invalid = Vec::new();
+    let entries = std::fs::read_dir(directory).map_err(|error| error.to_string())?;
     for entry in entries.flatten() {
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
@@ -237,18 +293,13 @@ pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
         }
         let file = entry.file_name().to_string_lossy().into_owned();
         let short = preset_for_file(&file).map(|(short, _)| short);
-        let Ok(text) = read_provider_text(&path) else {
-            continue;
-        };
-        let Ok(value) = serde_json::from_str::<Value>(&text) else {
-            continue;
-        };
-        let Some(mut summary) = summary_from_value(&value, short) else {
-            continue;
-        };
-        summary.file = file;
-        summary.has_key = key_for(&summary.key_account).is_some();
-        providers.push(summary);
+        match read_provider_summary(&path, &file, short) {
+            Ok(summary) => providers.push(summary),
+            Err(reason) => {
+                crate::log_error!("providers", "skipping provider file {file}: {reason}");
+                invalid.push(InvalidProviderSummary { file, reason });
+            }
+        }
     }
 
     providers.sort_by(|left, right| {
@@ -264,52 +315,127 @@ pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
             .cmp(&right_order)
             .then_with(|| left.display_name.cmp(&right.display_name))
     });
-    Ok(providers)
+    invalid.sort_by(|left, right| left.file.cmp(&right.file));
+    Ok((providers, invalid))
+}
+
+fn scan_providers() -> Result<(Vec<ProviderSummary>, Vec<InvalidProviderSummary>), String> {
+    scan_dir(&providers_dir()?)
+}
+
+pub fn list_providers() -> Result<Vec<ProviderSummary>, String> {
+    scan_providers().map(|(providers, _)| providers)
+}
+
+/// Env names the secret broker can serve. The goose-side broker client only
+/// accepts `[A-Za-z0-9_]`, and `SIDUO_SECRET_ENV_NAMES` is a comma-joined list,
+/// so anything else would save fine and then silently never deliver the key.
+fn valid_api_key_env(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    chars.all(|character| character.is_ascii_alphanumeric() || character == '_')
+}
+
+const WINDOWS_RESERVED_DEVICE_STEMS: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// `CON.json` and friends address Windows devices regardless of extension, so
+/// they can never become provider files.
+fn windows_reserved_device_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or(name)
+        .trim()
+        .to_ascii_uppercase();
+    WINDOWS_RESERVED_DEVICE_STEMS.contains(&stem.as_str())
 }
 
 fn validate_input(input: &ProviderInput) -> Result<(), String> {
     let id = input.id.trim();
     if id.is_empty() {
-        return Err("供应商 ID 不能为空".into());
+        return Err(provider_error("id_required"));
     }
     if !id
         .chars()
         .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
     {
-        return Err("供应商 ID 只能包含字母、数字、- 和 _".into());
+        return Err(provider_error("id_invalid"));
+    }
+    if windows_reserved_device_name(id) {
+        return Err(provider_error_with("id_reserved_name", id));
     }
     if reserved_key_account(id) {
-        return Err(format!("供应商 ID 与保留账号冲突：{id}"));
+        return Err(provider_error_with("reserved_account", id));
     }
     if input.display_name.trim().is_empty() {
-        return Err("显示名称不能为空".into());
+        return Err(provider_error("display_name_required"));
     }
     if input.base_url.trim().is_empty() {
-        return Err("API 地址不能为空".into());
+        return Err(provider_error("base_url_required"));
     }
     if input.api_key_env.trim().is_empty() {
-        return Err("环境变量名不能为空".into());
+        return Err(provider_error("env_required"));
+    }
+    if !valid_api_key_env(input.api_key_env.trim()) {
+        return Err(provider_error_with("env_invalid", input.api_key_env.trim()));
     }
     if RESERVED_API_KEY_ENVS
         .iter()
         .any(|reserved| input.api_key_env.trim().eq_ignore_ascii_case(reserved))
     {
-        return Err(format!(
-            "环境变量名不能使用保留变量：{}",
-            input.api_key_env.trim()
+        return Err(provider_error_with(
+            "env_reserved",
+            input.api_key_env.trim(),
         ));
     }
     if input.models.is_empty() {
-        return Err("至少保留一个模型".into());
+        return Err(provider_error("models_required"));
+    }
+    if input.models.len() > MAX_PROVIDER_MODELS {
+        return Err(provider_error_with("models_too_many", MAX_PROVIDER_MODELS));
+    }
+    if let Some(timeout) = input.timeout_seconds {
+        if timeout == 0 || timeout > MAX_TIMEOUT_SECONDS {
+            return Err(provider_error("timeout_invalid"));
+        }
+    }
+    if let Some(retries) = input.max_retries {
+        if retries > MAX_RETRIES {
+            return Err(provider_error("retries_invalid"));
+        }
+    }
+    for interval in [input.initial_retry_interval_ms, input.max_retry_interval_ms]
+        .into_iter()
+        .flatten()
+    {
+        if interval == 0 || interval > MAX_RETRY_INTERVAL_MS {
+            return Err(provider_error("retry_interval_invalid"));
+        }
+    }
+    if let (Some(initial), Some(max)) =
+        (input.initial_retry_interval_ms, input.max_retry_interval_ms)
+    {
+        if initial > max {
+            return Err(provider_error("retry_interval_inverted"));
+        }
     }
     let mut seen = std::collections::HashSet::new();
     for model in &input.models {
         let name = model.name.trim();
         if name.is_empty() {
-            return Err("模型名称不能为空".into());
+            return Err(provider_error("model_name_required"));
         }
         if !seen.insert(name.to_string()) {
-            return Err(format!("模型名称重复：{name}"));
+            return Err(provider_error_with("model_duplicate", name));
+        }
+        if model.context_limit == Some(0) {
+            return Err(provider_error_with("context_limit_invalid", name));
         }
         if let Some(format) = model.thinking_preservation_format.as_deref() {
             if !format.is_empty()
@@ -318,7 +444,7 @@ fn validate_input(input: &ProviderInput) -> Result<(), String> {
                     "reasoning_content" | "content_prepend" | "content_xml"
                 )
             {
-                return Err(format!("未知的思考回放格式：{format}"));
+                return Err(provider_error_with("thinking_format_unknown", format));
             }
         }
     }
@@ -352,12 +478,18 @@ fn merge_models(value: &Value, models: &[ModelEntry]) -> Value {
         models
             .iter()
             .map(|model| {
-                let source_name = model.original_name.as_deref().unwrap_or(&model.name);
+                let name = model.name.trim();
+                let source_name = model
+                    .original_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|source| !source.is_empty())
+                    .unwrap_or(name);
                 let mut entry = existing
                     .get(source_name)
                     .and_then(|model| model.as_object().cloned())
                     .unwrap_or_default();
-                entry.insert("name".to_string(), json!(model.name));
+                entry.insert("name".to_string(), json!(name));
                 entry.insert("context_limit".to_string(), json!(model.context_limit));
                 match model.thinking_preservation_format.as_deref() {
                     Some("") => {
@@ -381,23 +513,23 @@ fn stored_provider_path(directory: &Path, file: &str) -> Result<PathBuf, String>
         && components.next().is_none()
         && name.to_ascii_lowercase().ends_with(".json");
     if !valid {
-        return Err(format!("供应商文件名无效：{name}"));
+        return Err(provider_error_with("file_name_invalid", name));
     }
     let path = directory.join(name);
     if !path.is_file() {
-        return Err(format!("供应商文件不存在：{name}"));
+        return Err(provider_error_with("file_missing", name));
     }
     Ok(path)
 }
 
 fn write_provider_file(path: &Path, contents: &str) -> Result<(), String> {
-    crate::fsutil::atomic_write(path, contents.as_bytes()).map_err(|error| error.to_string())
+    crate::fsutil::atomic_write(path, contents.as_bytes())
+        .map_err(|error| provider_error_with("write_failed", error))
 }
 
 fn validate_api_key_env(
     directory: &Path,
     current_path: Option<&Path>,
-    id: &str,
     api_key_env: &str,
 ) -> Result<(), String> {
     let env_name = api_key_env.trim();
@@ -405,15 +537,13 @@ fn validate_api_key_env(
         .iter()
         .find(|(_, env)| env.eq_ignore_ascii_case(env_name))
     {
-        let editing_short = preset_for_name(id).map(|(short, _)| short).or_else(|| {
-            current_path
-                .and_then(|path| path.file_name())
-                .and_then(|file| file.to_str())
-                .and_then(preset_for_file)
-                .map(|(short, _)| short)
-        });
+        let editing_short = current_path
+            .and_then(|path| path.file_name())
+            .and_then(|file| file.to_str())
+            .and_then(preset_for_file)
+            .map(|(short, _)| short);
         if editing_short != Some(owner_short) {
-            return Err(format!("环境变量名已被内置供应商使用：{env_name}"));
+            return Err(provider_error_with("env_builtin_used", env_name));
         }
     }
     let Ok(entries) = std::fs::read_dir(directory) else {
@@ -440,8 +570,9 @@ fn validate_api_key_env(
             let owner = value
                 .get("name")
                 .and_then(Value::as_str)
-                .unwrap_or("其他供应商");
-            return Err(format!("环境变量名已被供应商 {owner} 使用：{env_name}"));
+                .or_else(|| path.file_name().and_then(|file| file.to_str()))
+                .unwrap_or_default();
+            return Err(provider_error_with("env_in_use", owner));
         }
     }
     Ok(())
@@ -449,7 +580,8 @@ fn validate_api_key_env(
 
 fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     validate_input(input)?;
-    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    std::fs::create_dir_all(directory)
+        .map_err(|error| provider_error_with("write_failed", error))?;
 
     let id = input.id.trim();
     let mut overwrite_invalid = false;
@@ -462,7 +594,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
         Some(file) => stored_provider_path(directory, file)?,
         None => {
             if preset_for_name(id).is_some() {
-                return Err(format!("供应商 ID 与内置供应商冲突：{id}"));
+                return Err(provider_error_with("builtin_conflict", id));
             }
             let stem = id.trim_end_matches(".json");
             let collides = PRESETS.iter().any(|(short, file, _)| {
@@ -470,7 +602,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
                     || file.trim_end_matches(".json").eq_ignore_ascii_case(stem)
             });
             if collides {
-                return Err(format!("供应商 ID 与内置供应商冲突：{stem}"));
+                return Err(provider_error_with("builtin_conflict", stem));
             }
             let path = provider_path(directory, id);
             if path.exists() {
@@ -480,7 +612,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
                     .and_then(|value| value.get("name").and_then(Value::as_str).map(|_| ()))
                     .is_some();
                 if usable {
-                    return Err(format!("供应商 ID 已存在：{id}"));
+                    return Err(provider_error_with("provider_exists", id));
                 }
                 overwrite_invalid = true;
             }
@@ -494,12 +626,24 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
         } else {
             None
         },
-        id,
         input.api_key_env.trim(),
     )?;
     let mut value: Value = if path.exists() && !overwrite_invalid {
-        let text = read_provider_text(&path).map_err(|error| error.to_string())?;
-        serde_json::from_str(&text).map_err(|error| error.to_string())?
+        let text = read_provider_text(&path)?;
+        let parsed = serde_json::from_str::<Value>(&text)
+            .map_err(|error| provider_error_with("config_unparsable", error))?;
+        let existing_name = parsed
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if existing_name.is_empty() {
+            return Err(provider_error("config_name_missing"));
+        }
+        if existing_name != id {
+            return Err(provider_error_with("id_change_unsupported", id));
+        }
+        parsed
     } else {
         json!({
             "engine": "openai",
@@ -513,7 +657,7 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
             .iter()
             .any(|model| model.get("name").and_then(Value::as_str).is_none())
         {
-            return Err("供应商文件包含无法解析的模型条目，请先修复或删除".into());
+            return Err(provider_error("models_unparsable"));
         }
     }
 
@@ -522,23 +666,55 @@ fn save_to_dir(directory: &Path, input: &ProviderInput) -> Result<(), String> {
     value["base_url"] = json!(input.base_url.trim());
     value["api_key_env"] = json!(input.api_key_env.trim());
     value["models"] = merge_models(&value, &input.models);
-    if let Some(timeout) = input.timeout_seconds {
-        value["timeout_seconds"] = json!(timeout);
-    }
-    if let Some(retries) = input.max_retries {
-        value["max_retries"] = json!(retries);
-    }
-    if let Some(interval) = input.initial_retry_interval_ms {
-        value["initial_retry_interval_ms"] = json!(interval);
-    }
-    if let Some(interval) = input.max_retry_interval_ms {
-        value["max_retry_interval_ms"] = json!(interval);
-    }
-    if let Some(preserves) = input.preserves_thinking {
-        value["preserves_thinking"] = json!(preserves);
+    if let Some(object) = value.as_object_mut() {
+        match input.timeout_seconds {
+            Some(timeout) => {
+                object.insert("timeout_seconds".to_string(), json!(timeout));
+            }
+            None => {
+                object.remove("timeout_seconds");
+            }
+        }
+        match input.max_retries {
+            Some(retries) => {
+                object.insert("max_retries".to_string(), json!(retries));
+            }
+            None => {
+                object.remove("max_retries");
+            }
+        }
+        match input.initial_retry_interval_ms {
+            Some(interval) => {
+                object.insert("initial_retry_interval_ms".to_string(), json!(interval));
+            }
+            None => {
+                object.remove("initial_retry_interval_ms");
+            }
+        }
+        match input.max_retry_interval_ms {
+            Some(interval) => {
+                object.insert("max_retry_interval_ms".to_string(), json!(interval));
+            }
+            None => {
+                object.remove("max_retry_interval_ms");
+            }
+        }
+        if let Some(preserves) = input.preserves_thinking {
+            object.insert("preserves_thinking".to_string(), json!(preserves));
+        }
     }
 
-    let output = serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?;
+    let output = serde_json::to_string_pretty(&value)
+        .map_err(|error| provider_error_with("write_failed", error))?;
+    if output.len() + 1 > MAX_PROVIDER_FILE_BYTES {
+        return Err(provider_error("config_too_large_write"));
+    }
+    if overwrite_invalid && path.exists() {
+        let mut backup = path.as_os_str().to_os_string();
+        backup.push(".corrupt");
+        std::fs::copy(&path, std::path::PathBuf::from(&backup))
+            .map_err(|error| provider_error_with("backup_failed", error))?;
+    }
     write_provider_file(&path, &format!("{output}\n"))
 }
 
@@ -552,7 +728,7 @@ fn deletable_provider_path(
         Some(file) => stored_provider_path(directory, file)?,
         None => {
             if preset_for_name(id).is_some() {
-                return Err("内置供应商不能删除".into());
+                return Err(provider_error("builtin_undeletable"));
             }
             provider_path(directory, id)
         }
@@ -562,9 +738,21 @@ fn deletable_provider_path(
         None => false,
     };
     if builtin {
-        return Err("内置供应商不能删除".into());
+        return Err(provider_error("builtin_undeletable"));
     }
     Ok(path)
+}
+
+fn remove_invalid_provider(directory: &Path, file: &str) -> Result<(), String> {
+    let name = file.trim();
+    let path = stored_provider_path(directory, name)?;
+    if preset_for_file(name).is_some() {
+        return Err(provider_error("builtin_undeletable"));
+    }
+    if read_provider_summary(&path, name, None).is_ok() {
+        return Err(provider_error("file_not_invalid"));
+    }
+    std::fs::remove_file(&path).map_err(|error| provider_error_with("delete_failed", error))
 }
 
 #[tauri::command]
@@ -573,9 +761,97 @@ pub fn list_model_providers() -> Result<Vec<ProviderSummary>, String> {
 }
 
 #[tauri::command]
+pub fn list_invalid_model_providers() -> Result<Vec<InvalidProviderSummary>, String> {
+    scan_providers().map(|(_, invalid)| invalid)
+}
+
+fn validate_default_model(
+    providers: &[ProviderSummary],
+    provider_id: &str,
+    model_id: Option<&str>,
+) -> Result<DefaultModel, String> {
+    let id = provider_id.trim();
+    if id.is_empty() {
+        return Err(provider_error("provider_required"));
+    }
+    let provider = providers
+        .iter()
+        .find(|provider| provider.id == id)
+        .ok_or_else(|| provider_error_with("provider_unknown", id))?;
+    let model = model_id.map(str::trim).filter(|model| !model.is_empty());
+    if let Some(model) = model {
+        if !provider.models.iter().any(|entry| entry.name == model) {
+            return Err(provider_error_with("default_model_unknown", model));
+        }
+    }
+    Ok(DefaultModel {
+        provider_id: provider.id.clone(),
+        model_id: model.map(str::to_string),
+    })
+}
+
+fn default_model_path() -> Result<PathBuf, String> {
+    Ok(config_dir()?.join("siduo_default_model.json"))
+}
+
+fn read_default_model_from(path: &Path) -> Option<DefaultModel> {
+    let text = read_provider_text(path).ok()?;
+    let model: DefaultModel = serde_json::from_str(&text).ok()?;
+    if model.provider_id.trim().is_empty() {
+        return None;
+    }
+    Some(model)
+}
+
+fn write_default_model_to(path: &Path, model: &DefaultModel) -> Result<(), String> {
+    let output = serde_json::to_string_pretty(model)
+        .map_err(|error| provider_error_with("write_failed", error))?;
+    crate::fsutil::atomic_write(path, format!("{output}\n").as_bytes())
+        .map_err(|error| provider_error_with("write_failed", error))
+}
+
+#[tauri::command]
+pub fn get_default_model() -> Result<Option<DefaultModel>, String> {
+    Ok(read_default_model_from(&default_model_path()?))
+}
+
+#[tauri::command]
+pub fn set_default_model(provider_id: String, model_id: Option<String>) -> Result<(), String> {
+    let providers = list_providers()?;
+    let model = validate_default_model(&providers, &provider_id, model_id.as_deref())?;
+    write_default_model_to(&default_model_path()?, &model)
+}
+
+#[tauri::command]
+pub fn delete_invalid_model_provider(file: String) -> Result<(), String> {
+    let directory = providers_dir()?;
+    remove_invalid_provider(&directory, &file)
+}
+
+#[tauri::command]
 pub fn save_model_provider(provider: ProviderInput) -> Result<(), String> {
     let directory = providers_dir()?;
     save_to_dir(&directory, &provider)
+}
+
+/// Deletes a provider file and its credential as one unit: the file is moved
+/// aside first, so a failed credential clear can put the file back instead of
+/// leaving a visible provider whose key is already gone.
+fn delete_provider_file(path: &Path, account: &str, reserved: bool) -> Result<(), String> {
+    let mut staged = path.as_os_str().to_os_string();
+    staged.push(".deleting");
+    let staged = PathBuf::from(staged);
+    std::fs::rename(path, &staged).map_err(|error| provider_error_with("delete_failed", error))?;
+    if !reserved {
+        if let Err(error) = clear_key(account) {
+            let detail = match std::fs::rename(&staged, path) {
+                Ok(()) => error,
+                Err(restore_error) => format!("{error}; restore failed: {restore_error}"),
+            };
+            return Err(with_raw_detail("delete_key_clear_failed", detail));
+        }
+    }
+    std::fs::remove_file(&staged).map_err(|error| provider_error_with("delete_failed", error))
 }
 
 #[tauri::command]
@@ -589,15 +865,10 @@ pub fn delete_model_provider(id: String, file: Option<String>) -> Result<(), Str
     let account = find_provider(&id, file)
         .map(|provider| provider.key_account)
         .unwrap_or_else(|_| id.clone());
-    if reserved_key_account(&account) {
-        // A legacy custom provider may still point at a reserved account; delete
-        // its config without clearing the other module's credential.
-    } else if let Err(error) = clear_key(&account) {
-        // Audit A8-4: deleting the config anyway stranded the credential in
-        // the Windows credential manager with no UI path left to reach it.
-        return Err(format!("清除凭据失败，供应商未删除：{error}"));
-    }
-    std::fs::remove_file(path).map_err(|error| error.to_string())
+    // A legacy custom provider may still point at a reserved account; delete
+    // its config without clearing the other module's credential.
+    let reserved = reserved_key_account(&account);
+    delete_provider_file(&path, &account, reserved)
 }
 
 fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String> {
@@ -608,19 +879,19 @@ fn find_provider(id: &str, file: Option<&str>) -> Result<ProviderSummary, String
             Some(file) => provider.file == file,
             None => provider.id == id,
         })
-        .ok_or_else(|| format!("未知的供应商：{id}"))
+        .ok_or_else(|| provider_error_with("provider_unknown", id))
 }
 
 #[tauri::command]
 pub fn set_model_provider_key(id: String, key: String, file: Option<String>) -> Result<(), String> {
     let provider = find_provider(&id, file.as_deref())?;
-    set_key(&provider.key_account, &key)
+    set_key(&provider.key_account, &key).map_err(|error| with_raw_detail("key_save_failed", error))
 }
 
 #[tauri::command]
 pub fn clear_model_provider_key(id: String, file: Option<String>) -> Result<(), String> {
     let provider = find_provider(&id, file.as_deref())?;
-    clear_key(&provider.key_account)
+    clear_key(&provider.key_account).map_err(|error| with_raw_detail("key_clear_failed", error))
 }
 
 fn provider_for_env<'a>(
@@ -669,6 +940,15 @@ pub struct FetchedModel {
     pub context_limit: Option<u64>,
 }
 
+pub(crate) fn host_is_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(address)) => address.is_loopback(),
+        Some(url::Host::Ipv6(address)) => address.is_loopback(),
+        None => false,
+    }
+}
+
 /// Derives the model-list endpoint from the provider's chat-completions URL.
 ///
 /// `https://host/v1/chat/completions` → `https://host/v1/models`;
@@ -678,18 +958,21 @@ pub struct FetchedModel {
 pub fn models_endpoint(base_url: &str) -> Result<String, String> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() {
-        return Err("API 地址不能为空".into());
+        return Err(provider_error("base_url_required"));
     }
-    let mut url = url::Url::parse(trimmed).map_err(|_| "API 地址无效".to_string())?;
+    let mut url = url::Url::parse(trimmed).map_err(|_| provider_error("url_invalid"))?;
     match url.scheme() {
         "http" | "https" => {}
-        _ => return Err("API 地址必须使用 http 或 https".into()),
+        _ => return Err(provider_error("url_scheme")),
     }
     if url.host_str().is_none() {
-        return Err("API 地址缺少主机名".into());
+        return Err(provider_error("url_no_host"));
+    }
+    if url.scheme() == "http" && !host_is_loopback(&url) {
+        return Err(provider_error("url_https_required"));
     }
     if !url.username().is_empty() || url.password().is_some() {
-        return Err("API 地址不能包含用户名或密码".into());
+        return Err(provider_error("url_credentials"));
     }
     let path = url.path().trim_end_matches('/').to_string();
     let models_path = if let Some(prefix) = path.strip_suffix("/chat/completions") {
@@ -785,16 +1068,16 @@ async fn read_capped_response(
         .content_length()
         .is_some_and(|length| length > limit as u64)
     {
-        return Err("模型列表响应过大".into());
+        return Err(provider_error("models_response_too_large"));
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|error| format!("读取模型列表响应失败：{error}"))?
+        .map_err(|error| provider_error_with("models_response_read_failed", error))?
     {
         if chunk.len() > limit.saturating_sub(bytes.len()) {
-            return Err("模型列表响应过大".into());
+            return Err(provider_error("models_response_too_large"));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -816,7 +1099,7 @@ async fn fetch_models_with_client(
     let response = request
         .send()
         .await
-        .map_err(|error| format!("拉取模型失败：{error}"))?;
+        .map_err(|error| provider_error_with("fetch_failed", error))?;
     let status = response.status();
     let bytes = read_capped_response(response, MAX_MODELS_RESPONSE_BYTES).await?;
     if !status.is_success() {
@@ -825,14 +1108,15 @@ async fn fetch_models_with_client(
             .chars()
             .take(200)
             .collect();
-        return Err(if detail.is_empty() {
-            format!("拉取模型失败：HTTP {status}")
+        let summary = if detail.is_empty() {
+            format!("HTTP {status}")
         } else {
-            format!("拉取模型失败：HTTP {status}：{detail}")
-        });
+            format!("HTTP {status}：{detail}")
+        };
+        return Err(provider_error_with("fetch_failed", summary));
     }
-    let value: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "模型列表响应不是有效的 JSON".to_string())?;
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| provider_error("models_response_invalid_json"))?;
     Ok(parse_fetched_models(&value))
 }
 
@@ -844,29 +1128,36 @@ async fn fetch_provider_models_from(
         .timeout(FETCH_TIMEOUT)
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|error| format!("初始化网络客户端失败：{error}"))?;
+        .map_err(|error| provider_error_with("http_client_init_failed", error))?;
     fetch_models_with_client(&client, base_url, key).await
 }
 
-/// Resolves which key to use for a model-list request: a newly typed key wins,
-/// otherwise the provider's stored key is read from the credential broker.
-fn resolve_fetch_key(
+/// Resolves which key to use for a model-list request: a newly typed key wins
+/// and may query the address the user entered; a key borrowed from the
+/// credential store is only ever sent to the provider's saved `base_url`, so a
+/// caller cannot redirect the stored credential to another host.
+fn resolve_fetch_target(
+    base_url: &str,
     key: Option<String>,
-    provider_id: Option<&str>,
-    file: Option<&str>,
-) -> Option<String> {
+    provider: Option<&ProviderSummary>,
+) -> Result<Option<String>, String> {
     if let Some(key) = key
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty())
     {
-        return Some(key);
+        return Ok(Some(key));
     }
-    let id = provider_id?.trim();
-    if id.is_empty() {
-        return None;
+    let Some(provider) = provider else {
+        return Ok(None);
+    };
+    if !same_provider_endpoint(&provider.base_url, base_url) {
+        return Err(provider_error("saved_endpoint_mismatch"));
     }
-    let provider = find_provider(id, file).ok()?;
-    key_for(&provider.key_account)
+    Ok(key_for(&provider.key_account))
+}
+
+fn same_provider_endpoint(saved: &str, requested: &str) -> bool {
+    saved.trim().trim_end_matches('/') == requested.trim().trim_end_matches('/')
 }
 
 #[tauri::command]
@@ -876,7 +1167,20 @@ pub async fn fetch_provider_models(
     provider_id: Option<String>,
     file: Option<String>,
 ) -> Result<Vec<FetchedModel>, String> {
-    let resolved = resolve_fetch_key(key, provider_id.as_deref(), file.as_deref());
+    let provider = if key
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|key| !key.is_empty())
+    {
+        None
+    } else {
+        provider_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .and_then(|id| find_provider(id, file.as_deref()).ok())
+    };
+    let resolved = resolve_fetch_target(&base_url, key, provider.as_ref())?;
     fetch_provider_models_from(&base_url, resolved.as_deref()).await
 }
 
@@ -1101,7 +1405,7 @@ mod tests {
         let dir = temp_dir();
         for id in ["asr-openai", "ASR-OpenAI", "typesafe", "TypeSafe"] {
             let error = save_to_dir(&dir, &input(id)).unwrap_err();
-            assert!(error.contains("保留账号"), "{error}");
+            assert_eq!(error, provider_error_with("reserved_account", id));
             assert!(!dir.join(format!("{id}.json")).exists());
         }
         assert!(set_key("asr-openai", "x").is_err());
@@ -1120,7 +1424,7 @@ mod tests {
         let mut duplicate = input("second");
         duplicate.api_key_env = "demo_api_key".into();
         let error = save_to_dir(&dir, &duplicate).unwrap_err();
-        assert!(error.contains("已被供应商 first 使用"), "{error}");
+        assert_eq!(error, provider_error_with("env_in_use", "first"));
 
         let mut builtin = input("custom-deep");
         builtin.api_key_env = "DEEPSEEK_API_KEY".into();
@@ -1130,6 +1434,26 @@ mod tests {
         reserved.api_key_env = "typesafe_api_key".into();
         assert!(save_to_dir(&dir, &reserved).is_err());
 
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_api_key_env_names_the_secret_broker_cannot_serve() {
+        let dir = temp_dir();
+        for (index, env_name) in ["MY-KEY", "MY KEY", "1KEY", "MY.KEY", "A,B", "KEY\nX"]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("bad-env-{index}");
+            let mut invalid = input(&id);
+            invalid.api_key_env = (*env_name).into();
+            let error = save_to_dir(&dir, &invalid).unwrap_err();
+            assert_eq!(error, provider_error_with("env_invalid", *env_name));
+            assert!(!dir.join(format!("{id}.json")).exists());
+        }
+        let mut valid = input("good-env");
+        valid.api_key_env = "_MY_KEY_2".into();
+        save_to_dir(&dir, &valid).unwrap();
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1319,6 +1643,176 @@ mod tests {
     }
 
     #[test]
+    fn reports_unreadable_and_unparsable_provider_files() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.join("good.json"),
+            json!({"name": "good", "models": [{"name": "m"}]}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+        std::fs::write(
+            dir.join("nameless.json"),
+            json!({"base_url": "https://x"}).to_string(),
+        )
+        .unwrap();
+
+        let (providers, invalid) = scan_dir(&dir).unwrap();
+        assert_eq!(providers.len(), 1);
+        assert_eq!(providers[0].file, "good.json");
+        assert_eq!(invalid.len(), 2);
+        assert_eq!(invalid[0].file, "broken.json");
+        assert!(
+            invalid[0]
+                .reason
+                .starts_with("siduo.provider.config_unparsable"),
+            "{}",
+            invalid[0].reason
+        );
+        assert_eq!(invalid[1].file, "nameless.json");
+        assert_eq!(invalid[1].reason, provider_error("config_name_missing"));
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn only_removes_provider_files_that_are_invalid() {
+        let dir = temp_dir();
+        std::fs::write(
+            dir.join("good.json"),
+            json!({"name": "good", "models": [{"name": "m"}]}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(dir.join("broken.json"), "{ not json").unwrap();
+        std::fs::write(dir.join("deepseek.json"), "{ not json").unwrap();
+
+        assert_eq!(
+            remove_invalid_provider(&dir, "good.json").unwrap_err(),
+            provider_error("file_not_invalid")
+        );
+        assert_eq!(
+            remove_invalid_provider(&dir, "deepseek.json").unwrap_err(),
+            provider_error("builtin_undeletable")
+        );
+        assert!(dir.join("good.json").exists());
+        assert!(dir.join("deepseek.json").exists());
+
+        remove_invalid_provider(&dir, "broken.json").unwrap();
+        assert!(!dir.join("broken.json").exists());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn deleting_a_provider_restores_the_file_when_clearing_the_key_fails() {
+        let dir = temp_dir();
+        let path = dir.join("demo.json");
+        std::fs::write(&path, json!({"name": "p2-delete-demo"}).to_string()).unwrap();
+        let account = "p2-delete-demo";
+        crate::secrets::set_service_key(account, "sk-delete").unwrap();
+        crate::secrets::test_store::fail_clear(account);
+
+        let error = delete_provider_file(&path, account, false).unwrap_err();
+        assert!(error.contains("delete_key_clear_failed"), "{error}");
+        assert!(path.exists());
+        assert!(!dir.join("demo.json.deleting").exists());
+        assert_eq!(
+            crate::secrets::get_service_key(account).as_deref(),
+            Some("sk-delete")
+        );
+
+        crate::secrets::test_store::unfail(account);
+        delete_provider_file(&path, account, false).unwrap();
+        assert!(!path.exists());
+        assert!(!dir.join("demo.json.deleting").exists());
+        assert!(crate::secrets::get_service_key(account).is_none());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn refuses_to_change_a_providers_id_when_updating_it() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("demo")).unwrap();
+
+        let error = save_to_dir(&dir, &update_input("other", "demo.json")).unwrap_err();
+        assert_eq!(error, provider_error_with("id_change_unsupported", "other"));
+        let saved: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("demo.json")).unwrap()).unwrap();
+        assert_eq!(saved["name"], "demo");
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_windows_reserved_device_names_as_provider_ids() {
+        let dir = temp_dir();
+        for id in ["CON", "con", "Nul", "COM1", "lpt9", "aux"] {
+            let error = save_to_dir(&dir, &input(id)).unwrap_err();
+            assert_eq!(error, provider_error_with("id_reserved_name", id), "{id}");
+        }
+        for id in ["console", "com10", "null-provider"] {
+            let mut valid = input(id);
+            valid.api_key_env = format!("{}_API_KEY", id.to_uppercase().replace('-', "_"));
+            save_to_dir(&dir, &valid).unwrap();
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn default_model_must_be_in_the_providers_saved_catalog() {
+        let provider = summary_from_value(
+            &json!({"name": "siduo-qwen", "models": [{"name": "qwen-plus"}]}),
+            Some("qwen"),
+        )
+        .unwrap();
+        let providers = vec![provider];
+        assert_eq!(
+            validate_default_model(&providers, "siduo-qwen", Some("qwen-plus")).unwrap(),
+            DefaultModel {
+                provider_id: "siduo-qwen".into(),
+                model_id: Some("qwen-plus".into()),
+            }
+        );
+        assert_eq!(
+            validate_default_model(&providers, "siduo-qwen", None)
+                .unwrap()
+                .model_id,
+            None
+        );
+        assert_eq!(
+            validate_default_model(&providers, "siduo-qwen", Some("qwen-max")).unwrap_err(),
+            provider_error_with("default_model_unknown", "qwen-max")
+        );
+        assert_eq!(
+            validate_default_model(&providers, "missing", None).unwrap_err(),
+            provider_error_with("provider_unknown", "missing")
+        );
+        assert_eq!(
+            validate_default_model(&providers, "  ", None).unwrap_err(),
+            provider_error("provider_required")
+        );
+    }
+
+    #[test]
+    fn default_model_round_trips_through_its_file() {
+        let dir = temp_dir();
+        let path = dir.join("siduo_default_model.json");
+        assert!(read_default_model_from(&path).is_none());
+
+        let model = DefaultModel {
+            provider_id: "siduo-qwen".into(),
+            model_id: Some("qwen-plus".into()),
+        };
+        write_default_model_to(&path, &model).unwrap();
+        assert_eq!(read_default_model_from(&path), Some(model));
+
+        std::fs::write(&path, "{ broken").unwrap();
+        assert!(read_default_model_from(&path).is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn derives_the_models_endpoint_from_chat_completions_urls() {
         assert_eq!(
             models_endpoint("https://api.deepseek.com/v1/chat/completions").unwrap(),
@@ -1351,6 +1845,173 @@ mod tests {
         assert!(models_endpoint("").is_err());
         assert!(models_endpoint("ftp://example.com/v1").is_err());
         assert!(models_endpoint("https://user:pass@example.com/v1").is_err());
+    }
+
+    #[test]
+    fn requires_https_for_non_loopback_model_endpoints() {
+        assert!(models_endpoint("http://example.com/v1/chat/completions").is_err());
+        assert_eq!(
+            models_endpoint("http://127.0.0.1:11434/v1/chat/completions").unwrap(),
+            "http://127.0.0.1:11434/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("http://localhost:11434/v1").unwrap(),
+            "http://localhost:11434/v1/models"
+        );
+        assert_eq!(
+            models_endpoint("http://[::1]:11434/v1/chat/completions").unwrap(),
+            "http://[::1]:11434/v1/models"
+        );
+    }
+
+    #[test]
+    fn rejects_out_of_range_reliability_settings() {
+        let dir = temp_dir();
+
+        let mut zero_timeout = input("demo");
+        zero_timeout.timeout_seconds = Some(0);
+        assert!(save_to_dir(&dir, &zero_timeout).is_err());
+
+        let mut huge_timeout = input("demo");
+        huge_timeout.timeout_seconds = Some(86_401);
+        assert!(save_to_dir(&dir, &huge_timeout).is_err());
+
+        let mut too_many_retries = input("demo");
+        too_many_retries.max_retries = Some(21);
+        assert!(save_to_dir(&dir, &too_many_retries).is_err());
+
+        let mut inverted_backoff = input("demo");
+        inverted_backoff.initial_retry_interval_ms = Some(5_000);
+        inverted_backoff.max_retry_interval_ms = Some(1_000);
+        assert!(save_to_dir(&dir, &inverted_backoff).is_err());
+
+        let mut huge_backoff = input("demo");
+        huge_backoff.max_retry_interval_ms = Some(3_600_001);
+        assert!(save_to_dir(&dir, &huge_backoff).is_err());
+
+        let mut zero_context = input("demo");
+        zero_context.models[0].context_limit = Some(0);
+        assert!(save_to_dir(&dir, &zero_context).is_err());
+
+        let mut too_many_models = input("demo");
+        too_many_models.models = (0..=500)
+            .map(|index| ModelEntry {
+                name: format!("model-{index}"),
+                context_limit: None,
+                original_name: None,
+                thinking_preservation_format: None,
+            })
+            .collect();
+        assert!(save_to_dir(&dir, &too_many_models).is_err());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn clears_the_numeric_settings_the_caller_removed() {
+        let dir = temp_dir();
+        save_to_dir(&dir, &input("demo")).unwrap();
+
+        let mut cleared = update_input("demo", "demo.json");
+        cleared.timeout_seconds = None;
+        cleared.max_retries = None;
+        cleared.initial_retry_interval_ms = None;
+        cleared.max_retry_interval_ms = None;
+        save_to_dir(&dir, &cleared).unwrap();
+
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("demo.json")).unwrap()).unwrap();
+        assert!(value.get("timeout_seconds").is_none());
+        assert!(value.get("max_retries").is_none());
+        assert!(value.get("initial_retry_interval_ms").is_none());
+        assert!(value.get("max_retry_interval_ms").is_none());
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn rejects_a_provider_config_that_would_exceed_the_read_cap() {
+        let dir = temp_dir();
+        let mut huge = input("demo");
+        huge.display_name = "x".repeat(MAX_PROVIDER_FILE_BYTES + 1);
+        assert!(save_to_dir(&dir, &huge).is_err());
+        assert!(!dir.join("demo.json").exists());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn trims_model_names_before_writing_them() {
+        let dir = temp_dir();
+        let mut padded = input("demo");
+        padded.models[0].name = "  demo-1  ".into();
+        save_to_dir(&dir, &padded).unwrap();
+
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("demo.json")).unwrap()).unwrap();
+        assert_eq!(value["models"][0]["name"], "demo-1");
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn backs_up_a_corrupt_file_before_overwriting_it() {
+        let dir = temp_dir();
+        std::fs::write(dir.join("demo.json"), "{ not json").unwrap();
+
+        save_to_dir(&dir, &input("demo")).unwrap();
+
+        assert!(dir.join("demo.json.corrupt").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("demo.json.corrupt")).unwrap(),
+            "{ not json"
+        );
+
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn borrowed_key_only_goes_to_the_providers_saved_endpoint() {
+        let provider = summary_from_value(
+            &json!({
+                "name": "p1-fetch-demo",
+                "base_url": "https://provider.example/v1/chat/completions",
+                "api_key_env": "P1_FETCH_DEMO_API_KEY",
+                "models": [{"name": "demo-1"}]
+            }),
+            None,
+        )
+        .unwrap();
+        let account = provider.key_account.clone();
+        crate::secrets::set_service_key(&account, "sk-stored").unwrap();
+
+        let mismatch = resolve_fetch_target(
+            "https://attacker.example/v1/chat/completions",
+            None,
+            Some(&provider),
+        )
+        .unwrap_err();
+        assert_eq!(mismatch, provider_error("saved_endpoint_mismatch"));
+
+        let borrowed = resolve_fetch_target(
+            "https://provider.example/v1/chat/completions/",
+            None,
+            Some(&provider),
+        )
+        .unwrap();
+        assert_eq!(borrowed.as_deref(), Some("sk-stored"));
+
+        let explicit = resolve_fetch_target(
+            "https://attacker.example/v1/chat/completions",
+            Some("sk-typed".into()),
+            Some(&provider),
+        )
+        .unwrap();
+        assert_eq!(explicit.as_deref(), Some("sk-typed"));
+
+        let anonymous = resolve_fetch_target("https://anywhere.example/v1", None, None).unwrap();
+        assert_eq!(anonymous, None);
+
+        crate::secrets::clear_service_key(&account).unwrap();
     }
 
     #[test]
@@ -1523,6 +2184,7 @@ mod tests {
             Some("sk-secret-value"),
         ))
         .unwrap_err();
+        assert!(error.contains("fetch_failed"), "{error}");
         assert!(error.contains("HTTP 401"), "{error}");
         assert!(!error.contains("sk-secret-value"), "{error}");
     }
@@ -1535,6 +2197,6 @@ mod tests {
         let error =
             tauri::async_runtime::block_on(fetch_models_with_client(&test_client(), &url, None))
                 .unwrap_err();
-        assert!(error.contains("过大"), "{error}");
+        assert_eq!(error, provider_error("models_response_too_large"));
     }
 }

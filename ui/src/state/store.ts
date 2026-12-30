@@ -136,6 +136,7 @@ import { recordApprovalTrace } from "../approvalTrace";
 import {
   loadLastModel,
   loadLastProvider,
+  persistDefaultModel,
   saveLastModel,
   saveLastProvider,
 } from "../providers";
@@ -5027,6 +5028,7 @@ function createState(
           contextReport: null,
         });
         saveLastProvider(providerId);
+        void persistDefaultModel(providerId, loadLastModel(providerId));
 
         const savedModel = loadLastModel(providerId);
         if (
@@ -5081,7 +5083,10 @@ function createState(
           contextReport: null,
         });
         const providerId = configValue(get().configOptions, "provider");
-        if (providerId) saveLastModel(providerId, modelId);
+        if (providerId) {
+          saveLastModel(providerId, modelId);
+          void persistDefaultModel(providerId, modelId);
+        }
       } catch (error) {
         if (!stillCurrent()) return;
         set({ error: errorMessage(error) });

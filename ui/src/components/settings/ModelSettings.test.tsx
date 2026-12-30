@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   fireEvent,
   screen,
@@ -142,6 +143,53 @@ describe("ModelSettings", () => {
     ).toBeInTheDocument();
   });
 
+  it("lets the user change the default provider and model", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "get_default_model") {
+        return Promise.resolve({
+          providerId: "siduo-deepseek",
+          modelId: "deepseek-flash",
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+
+    const region = await screen.findByRole("region", {
+      name: "默认模型设置",
+    });
+    expect(region).toHaveTextContent("当前默认：DeepSeek / deepseek-flash");
+
+    fireEvent.click(within(region).getByRole("button", { name: "更改默认" }));
+    fireEvent.change(within(region).getByLabelText("默认供应商"), {
+      target: { value: "openrouter" },
+    });
+    expect(within(region).getByLabelText("默认模型")).toHaveValue(
+      "openai/gpt-4o",
+    );
+    fireEvent.click(within(region).getByRole("button", { name: "设为默认" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("set_default_model", {
+        providerId: "openrouter",
+        modelId: "openai/gpt-4o",
+      }),
+    );
+    expect(
+      JSON.parse(localStorage.getItem("siduo.provider") ?? "{}").value,
+    ).toBe("openrouter");
+    expect(
+      await within(region).findByText("当前默认：OpenRouter / openai/gpt-4o"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("默认模型已更新")).toBeInTheDocument();
+  });
+
   it("lists providers and opens the editor", async () => {
     render(<ModelSettings />);
 
@@ -164,6 +212,27 @@ describe("ModelSettings", () => {
     );
     expect(screen.getByLabelText("模型名称 1")).toHaveValue("openai/gpt-4o");
     expect(screen.getByLabelText("GPT")).toHaveTextContent("G");
+  });
+
+  it("rejects API key env names the secret broker cannot serve", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("环境变量名"), {
+      target: { value: "MY-KEY" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "环境变量名只能包含字母、数字和下划线，且不能以数字开头",
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "save_model_provider",
+      expect.anything(),
+    );
   });
 
   it("fills the context limit from bundled metadata when the model changes", async () => {
@@ -195,6 +264,85 @@ describe("ModelSettings", () => {
     });
 
     expect(screen.getByLabelText("上下文上限 1")).toHaveValue("64000");
+  });
+
+  it("rejects invalid reliability numbers before saving", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    const cases = [
+      { label: "超时（秒）", value: "0", error: "超时（秒）必须是 1 到 86400 之间的整数" },
+      { label: "超时（秒）", value: "1.5", error: "超时（秒）必须是 1 到 86400 之间的整数" },
+      { label: "重试次数", value: "abc", error: "重试次数必须是 0 到 20 之间的整数" },
+      { label: "重试退避初始值（毫秒）", value: "0", error: "重试退避必须是 1 到 3600000 之间的整数" },
+      { label: "重试退避上限（毫秒）", value: "4000000", error: "重试退避必须是 1 到 3600000 之间的整数" },
+    ];
+    for (const testCase of cases) {
+      fireEvent.change(screen.getByLabelText(testCase.label), {
+        target: { value: testCase.value },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      expect(await screen.findByRole("alert")).toHaveTextContent(testCase.error);
+      fireEvent.change(screen.getByLabelText(testCase.label), {
+        target: { value: "" },
+      });
+      fireEvent.change(screen.getByLabelText("显示名称"), {
+        target: { value: "Dirty" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      const discardDialog = await screen.findByRole("dialog", {
+        name: "放弃未保存的更改？",
+      });
+      fireEvent.click(
+        within(discardDialog).getByRole("button", { name: "放弃" }),
+      );
+      await waitFor(() =>
+        expect(screen.queryByLabelText("供应商 ID")).toBeNull(),
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: "编辑 OpenRouter" }),
+      );
+    }
+
+    fireEvent.change(screen.getByLabelText("重试退避初始值（毫秒）"), {
+      target: { value: "5000" },
+    });
+    fireEvent.change(screen.getByLabelText("重试退避上限（毫秒）"), {
+      target: { value: "1000" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "重试退避初始值不能大于上限",
+    );
+    expect(invoke).not.toHaveBeenCalledWith(
+      "save_model_provider",
+      expect.anything(),
+    );
+  });
+
+  it("clears reliability numbers that the user emptied", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("DeepSeek");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 DeepSeek" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("超时（秒）"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("save_model_provider", {
+        provider: expect.objectContaining({
+          timeoutSeconds: null,
+          maxRetries: 3,
+        }),
+      }),
+    );
   });
 
   it("saves provider settings and the API key", async () => {
@@ -411,6 +559,107 @@ describe("ModelSettings", () => {
       expect(invoke).toHaveBeenCalledWith("clear_model_provider_key", {
         id: "siduo-deepseek",
         file: "deepseek.json",
+      }),
+    );
+  });
+
+  it("disables save while a save is in flight and ignores repeated clicks", async () => {
+    let resolveSave: (() => void) | undefined;
+    let saveCalls = 0;
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") {
+        return Promise.resolve([deepseek, openrouter]);
+      }
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "save_model_provider") {
+        saveCalls += 1;
+        return new Promise<void>((resolve) => {
+          resolveSave = resolve;
+        });
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+
+    const saveButton = screen.getByRole("button", { name: "保存" });
+    fireEvent.click(saveButton);
+    expect(saveButton).toBeDisabled();
+    fireEvent.click(saveButton);
+    expect(saveCalls).toBe(1);
+
+    await act(async () => {
+      resolveSave?.();
+    });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("供应商 ID")).toBeNull(),
+    );
+  });
+
+  it("asks before discarding unsaved provider edits", async () => {
+    render(<ModelSettings />);
+    await screen.findByText("OpenRouter");
+    fireEvent.click(
+      screen.getByRole("button", { name: "编辑 OpenRouter" }),
+    );
+    fireEvent.change(screen.getByLabelText("显示名称"), {
+      target: { value: "Changed" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "放弃未保存的更改？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText("供应商 ID")).toBeNull(),
+    );
+    expect(screen.getByText("OpenRouter")).toBeInTheDocument();
+  });
+
+  it("lists corrupt provider files and lets the user delete them", async () => {
+    invoke.mockImplementation((command: string) => {
+      if (command === "list_model_providers") return Promise.resolve([deepseek]);
+      if (command === "backend_list") {
+        return Promise.resolve({ version: 1, activeId: "bundled", profiles: [] });
+      }
+      if (command === "list_invalid_model_providers") {
+        return Promise.resolve([
+          {
+            file: "broken.json",
+            reason:
+              "siduo.provider.config_unparsable\u001fexpected value at line 1",
+          },
+        ]);
+      }
+      return Promise.resolve(undefined);
+    });
+    render(<ModelSettings />);
+
+    const section = await screen.findByRole("region", {
+      name: "损坏的供应商配置文件",
+    });
+    expect(section).toHaveTextContent("broken.json");
+    expect(section).toHaveTextContent(
+      "供应商配置文件不是有效的 JSON：expected value at line 1",
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除损坏的文件 broken.json" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "删除损坏的供应商文件“broken.json”？",
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith("delete_invalid_model_provider", {
+        file: "broken.json",
       }),
     );
   });

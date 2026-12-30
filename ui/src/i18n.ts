@@ -641,9 +641,109 @@ const EN: Record<string, string> = {
   "显示名称不能为空": "Display name is required",
   "API 地址不能为空": "API address is required",
   "环境变量名不能为空": "Environment variable name is required",
+  "环境变量名只能包含字母、数字和下划线，且不能以数字开头":
+    "Environment variable name may only contain letters, digits and _, and must not start with a digit",
+  "供应商配置文件超过 1 MiB": "Provider configuration file exceeds 1 MiB",
+  "供应商配置文件不存在": "Provider configuration file does not exist",
+  "读取供应商配置失败：{detail}":
+    "Failed to read the provider configuration: {detail}",
+  "供应商 ID 与保留账号冲突：{detail}":
+    "Provider ID conflicts with a reserved account: {detail}",
+  "供应商 ID 不能为空": "Provider ID is required",
+  "供应商 ID 是 Windows 保留设备名：{detail}":
+    "Provider ID is a reserved Windows device name: {detail}",
+  "编辑供应商时不能修改供应商 ID：{detail}":
+    "Provider ID cannot be changed while editing a provider: {detail}",
+  "环境变量名只能包含字母、数字和下划线，且不能以数字开头：{detail}":
+    "Environment variable name may only contain letters, digits and _, and must not start with a digit: {detail}",
+  "环境变量名不能使用保留变量：{detail}":
+    "Environment variable name cannot be a reserved variable: {detail}",
+  "模型数量超过上限：{detail}": "Too many models (limit: {detail})",
+  "模型名称重复：{detail}": "Duplicate model name: {detail}",
+  "上下文上限必须大于 0：{detail}":
+    "Context limit must be greater than 0: {detail}",
+  "未知的思考回放格式：{detail}": "Unknown thinking replay format: {detail}",
+  "供应商文件名无效：{detail}": "Invalid provider file name: {detail}",
+  "供应商文件不存在：{detail}": "Provider file does not exist: {detail}",
+  "保存供应商配置失败：{detail}":
+    "Failed to save the provider configuration: {detail}",
+  "环境变量名已被内置供应商使用：{detail}":
+    "Environment variable name is already used by a built-in provider: {detail}",
+  "环境变量名已被供应商 {detail} 使用":
+    "Environment variable name is already used by provider {detail}",
+  "供应商 ID 与内置供应商冲突：{detail}":
+    "Provider ID conflicts with a built-in provider: {detail}",
+  "供应商 ID 已存在：{detail}": "Provider ID already exists: {detail}",
+  "供应商配置文件不是有效的 JSON：{detail}":
+    "Provider configuration file is not valid JSON: {detail}",
+  "供应商配置缺少名称（name）":
+    "Provider configuration is missing its name (name)",
+  "该供应商配置有效，请从供应商列表删除":
+    "This provider configuration is valid; delete it from the provider list instead",
+  "损坏的供应商配置文件": "Corrupt provider configuration files",
+  "以下文件无法解析，对应的供应商不会出现在列表中；可删除后重新创建。":
+    "These files cannot be parsed, so their providers are hidden from the list. Delete a file and recreate the provider.",
+  "删除损坏的文件 {file}": "Delete corrupt file {file}",
+  "删除损坏的供应商文件“{file}”？": "Delete corrupt provider file \"{file}\"?",
+  "供应商文件包含无法解析的模型条目，请先修复或删除":
+    "The provider file contains model entries that cannot be parsed; fix or remove them first",
+  "保存后的供应商配置超过 1 MiB":
+    "The saved provider configuration exceeds 1 MiB",
+  "备份损坏的供应商文件失败：{detail}":
+    "Failed to back up the corrupt provider file: {detail}",
+  "内置供应商不能删除": "Built-in providers cannot be deleted",
+  "清除凭据失败，供应商未删除：{detail}":
+    "Failed to clear the credential; the provider was not deleted: {detail}",
+  "删除供应商文件失败：{detail}": "Failed to delete the provider file: {detail}",
+  "未知的供应商：{detail}": "Unknown provider: {detail}",
+  "请选择默认供应商": "Choose a default provider",
+  "默认模型不在该供应商的模型目录中：{detail}":
+    "The default model is not in the provider's saved model catalog: {detail}",
+  "默认模型设置": "Default model",
+  "当前默认：{provider} / {model}": "Current default: {provider} / {model}",
+  "尚未设置默认模型": "No default model set",
+  "更改默认": "Change default",
+  "默认供应商": "Default provider",
+  "设为默认": "Set as default",
+  "默认模型已更新": "Default model updated",
+  "放弃未保存的更改？": "Discard unsaved changes?",
+  "放弃": "Discard",
+  "默认供应商无可用密钥，已切换到 {provider}":
+    "The default provider has no API key; switched to {provider}",
+  "保存 API 密钥失败：{detail}": "Failed to save the API key: {detail}",
+  "清除 API 密钥失败：{detail}": "Failed to clear the API key: {detail}",
+  "API 地址无效": "Invalid API address",
+  "API 地址必须使用 http 或 https": "API address must use http or https",
+  "API 地址缺少主机名": "API address is missing a host name",
+  "API 地址必须使用 https（仅本机回环地址允许 http）":
+    "API address must use https (http is allowed only for loopback addresses)",
+  "API 地址不能包含用户名或密码":
+    "API address must not contain a username or password",
+  "模型列表响应过大": "Model list response is too large",
+  "读取模型列表响应失败：{detail}":
+    "Failed to read the model list response: {detail}",
+  "拉取模型失败：{detail}": "Failed to fetch models: {detail}",
+  "模型列表响应不是有效的 JSON": "Model list response is not valid JSON",
+  "初始化网络客户端失败：{detail}":
+    "Failed to initialize the HTTP client: {detail}",
+  "API 地址与已保存的供应商配置不一致，无法使用已保存的密钥拉取模型":
+    "API address does not match the saved provider configuration, so the saved key cannot be used to fetch models",
   "至少保留一个模型": "Keep at least one model",
   "模型名称不能为空": "Model name is required",
   "上下文上限必须是正整数": "Context limit must be a positive integer",
+  "超时（秒）必须是 1 到 86400 之间的整数":
+    "Timeout (seconds) must be an integer from 1 to 86400",
+  "重试次数必须是 0 到 20 之间的整数":
+    "Retries must be an integer from 0 to 20",
+  "重试退避必须是 1 到 3600000 之间的整数":
+    "Retry backoff must be an integer from 1 to 3600000 milliseconds",
+  "重试退避初始值不能大于上限":
+    "Initial retry backoff must not exceed the maximum backoff",
+  "默认模型": "Default model",
+  "添加自定义供应商": "Add custom provider",
+  "保存自定义供应商": "Save custom provider",
+  "密钥已保存，但重连内置后端失败：{message}；可重试":
+    "The key was saved, but reconnecting the built-in backend failed: {message}. You can retry.",
   "已保存，重启应用后生效": "Saved. Restart the app to apply.",
   "供应商配置已保存，可重试保存 API 密钥":
     "Provider configuration saved; retry saving the API key",

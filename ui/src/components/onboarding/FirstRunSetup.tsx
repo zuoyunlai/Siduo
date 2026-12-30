@@ -5,6 +5,7 @@ import { KeyRound } from "lucide-react";
 import { useT } from "../../i18n";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
 import { errorText as errorMessage } from "../../errors";
+import { providerErrorText } from "../../providerErrors";
 import { saveLastModel, saveLastProvider } from "../../providers";
 import { reloadAfterProviderChange } from "../../providerReload";
 import { openExampleWorkspace } from "../../examples";
@@ -49,6 +50,15 @@ export function FirstRunSetup({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customBusy, setCustomBusy] = useState(false);
+  const [customDraft, setCustomDraft] = useState({
+    id: "",
+    displayName: "",
+    baseUrl: "https://",
+    apiKeyEnv: "",
+    modelName: "",
+  });
   const primaryRef = useRef<HTMLButtonElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
@@ -67,6 +77,14 @@ export function FirstRunSetup({
     setSelectedModel("");
     setStatus(null);
     setError(null);
+    setCustomOpen(false);
+    setCustomDraft({
+      id: "",
+      displayName: "",
+      baseUrl: "https://",
+      apiKeyEnv: "",
+      modelName: "",
+    });
     openerRef.current =
       document.activeElement instanceof HTMLElement
         ? document.activeElement
@@ -96,7 +114,7 @@ export function FirstRunSetup({
         }
       })
       .catch((cause) => {
-        if (!cancelled) setError(errorMessage(cause));
+        if (!cancelled) setError(errorMessage(providerErrorText(cause)));
       });
     return () => {
       cancelled = true;
@@ -134,13 +152,15 @@ export function FirstRunSetup({
       const names = Array.isArray(fetched)
         ? fetched.map((model) => model.id)
         : [];
-      if (names.length > 0) {
-        setModels(names);
-        if (!names.includes(selectedModel)) setSelectedModel(names[0]);
-      }
+      // Connection check only: the default-model step offers the provider's
+      // saved catalog, which is the only list goose will accept at runtime.
       setStatus(t("连接成功，返回 {count} 个模型", { count: names.length }));
     } catch (cause) {
-      setError(t("连接失败：{message}", { message: errorMessage(cause) }));
+      setError(
+        t("连接失败：{message}", {
+          message: errorMessage(providerErrorText(cause)),
+        }),
+      );
     } finally {
       setTesting(false);
     }
@@ -159,7 +179,15 @@ export function FirstRunSetup({
           key,
           file: selected.file,
         });
-        await reloadAfterProviderChange();
+        const outcome = await reloadAfterProviderChange();
+        if (outcome.status === "failed") {
+          setError(
+            t("密钥已保存，但重连内置后端失败：{message}；可重试", {
+              message: outcome.error ?? "",
+            }),
+          );
+          return;
+        }
       }
       if (models.length === 0) {
         setModels(selected.models.map((model) => model.name));
@@ -167,9 +195,99 @@ export function FirstRunSetup({
       }
       setStep("model");
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorMessage(providerErrorText(cause)));
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function refreshAndSelect(id: string): Promise<string[]> {
+    const list = await invoke<SetupProvider[]>("list_model_providers");
+    const next = Array.isArray(list) ? list : [];
+    setProviders(next);
+    const created = next.find((provider) => provider.id === id);
+    setSelectedId(created?.id ?? id);
+    const names = created?.models?.map((model) => model.name) ?? [];
+    setModels(names);
+    setSelectedModel(names[0] ?? "");
+    return names;
+  }
+
+  async function saveCustomProvider() {
+    if (customBusy) return;
+    setCustomBusy(true);
+    setError(null);
+    setStatus(null);
+    const id = customDraft.id.trim();
+    const modelName = customDraft.modelName.trim();
+    try {
+      await invoke("save_model_provider", {
+        provider: {
+          id,
+          displayName: customDraft.displayName.trim(),
+          baseUrl: customDraft.baseUrl.trim(),
+          apiKeyEnv: customDraft.apiKeyEnv.trim(),
+          models: [
+            {
+              name: modelName,
+              context_limit: null,
+              original_name: null,
+              thinking_preservation_format: "",
+            },
+          ],
+          originalFile: null,
+          timeoutSeconds: null,
+          maxRetries: null,
+          initialRetryIntervalMs: null,
+          maxRetryIntervalMs: null,
+          preservesThinking: true,
+        },
+      });
+    } catch (cause) {
+      setError(errorMessage(providerErrorText(cause)));
+      setCustomBusy(false);
+      return;
+    }
+    const file = `${id}.json`;
+    const key = keyInput.trim();
+    if (key) {
+      try {
+        await invoke("set_model_provider_key", { id, key, file });
+        const outcome = await reloadAfterProviderChange();
+        if (outcome.status === "failed") {
+          await refreshAndSelect(id).catch(() => {});
+          setCustomOpen(false);
+          setError(
+            t("密钥已保存，但重连内置后端失败：{message}；可重试", {
+              message: outcome.error ?? "",
+            }),
+          );
+          setCustomBusy(false);
+          return;
+        }
+      } catch (cause) {
+        setError(errorMessage(providerErrorText(cause)));
+        setCustomBusy(false);
+        return;
+      }
+    }
+    try {
+      let names: string[] = [];
+      try {
+        names = await refreshAndSelect(id);
+      } catch {
+        names = [];
+      }
+      if (names.length === 0 && modelName) {
+        names = [modelName];
+        setModels(names);
+        setSelectedModel(names[0]);
+      }
+      setCustomOpen(false);
+      setKeyInput("");
+      setStep("model");
+    } finally {
+      setCustomBusy(false);
     }
   }
 
@@ -257,6 +375,97 @@ export function FirstRunSetup({
                 {selected.hasKey ? t("已保存密钥") : t("未保存密钥")}
               </p>
             ) : null}
+            <div>
+              <button
+                type="button"
+                onClick={() => setCustomOpen((previous) => !previous)}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("添加自定义供应商")}
+              </button>
+            </div>
+            {customOpen ? (
+              <div className="space-y-2 rounded-md border border-border bg-background/60 p-3">
+                <label className="block">
+                  <span className="block font-medium">{t("供应商 ID")}</span>
+                  <input
+                    value={customDraft.id}
+                    onChange={(event) =>
+                      setCustomDraft((previous) => ({
+                        ...previous,
+                        id: event.target.value,
+                      }))
+                    }
+                    placeholder="myprovider"
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block font-medium">{t("显示名称")}</span>
+                  <input
+                    value={customDraft.displayName}
+                    onChange={(event) =>
+                      setCustomDraft((previous) => ({
+                        ...previous,
+                        displayName: event.target.value,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block font-medium">{t("API 地址")}</span>
+                  <input
+                    value={customDraft.baseUrl}
+                    onChange={(event) =>
+                      setCustomDraft((previous) => ({
+                        ...previous,
+                        baseUrl: event.target.value,
+                      }))
+                    }
+                    placeholder="https://example.com/v1/chat/completions"
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block font-medium">{t("环境变量名")}</span>
+                  <input
+                    value={customDraft.apiKeyEnv}
+                    onChange={(event) =>
+                      setCustomDraft((previous) => ({
+                        ...previous,
+                        apiKeyEnv: event.target.value,
+                      }))
+                    }
+                    placeholder="PROVIDER_API_KEY"
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 font-mono text-xs"
+                  />
+                </label>
+                <label className="block">
+                  <span className="block font-medium">{t("默认模型")}</span>
+                  <input
+                    value={customDraft.modelName}
+                    onChange={(event) =>
+                      setCustomDraft((previous) => ({
+                        ...previous,
+                        modelName: event.target.value,
+                      }))
+                    }
+                    className="mt-1 w-full rounded-md border border-input bg-background px-2 py-1.5 text-sm"
+                  />
+                </label>
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={customBusy}
+                    onClick={() => void saveCustomProvider()}
+                    className="rounded-md border border-primary/60 bg-primary/10 px-3 py-1 text-xs disabled:opacity-60"
+                  >
+                    {t("保存自定义供应商")}
+                  </button>
+                </div>
+              </div>
+            ) : null}
             <label className="block">
               <span className="block font-medium">{t("API 密钥")}</span>
               <input
@@ -287,7 +496,7 @@ export function FirstRunSetup({
               <button
                 ref={primaryRef}
                 type="button"
-                disabled={!selected || busy}
+                disabled={!selected || busy || customBusy}
                 onClick={() => void saveProviderAndContinue()}
                 className="rounded-md border border-primary/60 bg-primary/10 px-3 py-1.5"
               >

@@ -25,6 +25,8 @@ import {
   providerReloadMessageKey,
   reloadAfterProviderChange,
 } from "../../providerReload";
+import { providerErrorText } from "../../providerErrors";
+import { saveLastModel, saveLastProvider } from "../../providers";
 
 interface ModelEntry {
   name: string;
@@ -75,6 +77,11 @@ interface FetchedProviderModel {
   contextLimit?: number | null;
 }
 
+interface InvalidProviderSummary {
+  file: string;
+  reason: string;
+}
+
 function emptyDraft(): Draft {
   return {
     id: "",
@@ -120,14 +127,26 @@ export function ModelSettings() {
   const t = useT();
   const activeBackend = useAppStore((state) => state.backendStatus);
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
+  const [invalidProviders, setInvalidProviders] = useState<
+    InvalidProviderSummary[]
+  >([]);
+  const [defaultModel, setDefaultModel] = useState<{
+    providerId: string;
+    modelId?: string | null;
+  } | null>(null);
+  const [defaultEditorOpen, setDefaultEditorOpen] = useState(false);
+  const [draftDefaultProvider, setDraftDefaultProvider] = useState("");
+  const [draftDefaultModel, setDraftDefaultModel] = useState("");
   const [backendProfiles, setBackendProfiles] = useState<BackendProfile[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<{
     originalId: string | null;
     file: string | null;
     draft: Draft;
+    baseline: Draft;
     hasKey: boolean;
   } | null>(null);
   const [keyInput, setKeyInput] = useState("");
@@ -142,16 +161,43 @@ export function ModelSettings() {
     setLoading(true);
     setError(null);
     try {
-      const [nextProviders, list] = await Promise.all([
+      const [nextProviders, list, nextInvalid, nextDefault] = await Promise.all([
         invoke<ProviderSummary[]>("list_model_providers"),
         listBackends().catch(() => null),
+        invoke<InvalidProviderSummary[]>("list_invalid_model_providers").catch(
+          () => [],
+        ),
+        invoke<{ providerId: string; modelId?: string | null } | null>(
+          "get_default_model",
+        ).catch(() => null),
       ]);
       setProviders(nextProviders);
+      setInvalidProviders(Array.isArray(nextInvalid) ? nextInvalid : []);
       setBackendProfiles(list?.profiles ?? []);
-    } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : String(loadError),
+      const savedDefault =
+        nextDefault &&
+        typeof nextDefault === "object" &&
+        typeof nextDefault.providerId === "string" &&
+        nextProviders.some((provider) => provider.id === nextDefault.providerId)
+          ? nextDefault
+          : null;
+      setDefaultModel(savedDefault);
+      const preferredProvider =
+        savedDefault?.providerId ?? nextProviders[0]?.id ?? "";
+      const preferredInfo = nextProviders.find(
+        (provider) => provider.id === preferredProvider,
       );
+      const preferredModel =
+        savedDefault?.modelId &&
+        preferredInfo?.models.some(
+          (model) => model.name === savedDefault.modelId,
+        )
+          ? savedDefault.modelId
+          : preferredInfo?.models[0]?.name ?? "";
+      setDraftDefaultProvider(preferredProvider);
+      setDraftDefaultModel(preferredModel);
+    } catch (loadError) {
+      setError(providerErrorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -214,6 +260,7 @@ export function ModelSettings() {
       originalId: provider.id,
       file: provider.file,
       draft: draftFrom(provider),
+      baseline: draftFrom(provider),
       hasKey: provider.hasKey,
     });
     setKeyInput("");
@@ -223,7 +270,13 @@ export function ModelSettings() {
   }
 
   function startNew() {
-    setEditing({ originalId: null, file: null, draft: emptyDraft(), hasKey: false });
+    setEditing({
+      originalId: null,
+      file: null,
+      draft: emptyDraft(),
+      baseline: emptyDraft(),
+      hasKey: false,
+    });
     setKeyInput("");
     resetFetch();
     setError(null);
@@ -256,9 +309,7 @@ export function ModelSettings() {
         setError(t("供应商没有返回可用模型"));
       }
     } catch (fetchError) {
-      setError(
-        fetchError instanceof Error ? fetchError.message : String(fetchError),
-      );
+      setError(providerErrorText(fetchError));
     } finally {
       setFetching(false);
     }
@@ -343,11 +394,37 @@ export function ModelSettings() {
     if (!draft.displayName.trim()) return t("显示名称不能为空");
     if (!draft.baseUrl.trim()) return t("API 地址不能为空");
     if (!draft.apiKeyEnv.trim()) return t("环境变量名不能为空");
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(draft.apiKeyEnv.trim())) {
+      return t("环境变量名只能包含字母、数字和下划线，且不能以数字开头");
+    }
     if (draft.models.length === 0) return t("至少保留一个模型");
+    const timeout = draft.timeout.trim();
+    if (timeout && (!/^\d+$/.test(timeout) || Number(timeout) < 1 || Number(timeout) > 86400)) {
+      return t("超时（秒）必须是 1 到 86400 之间的整数");
+    }
+    const retries = draft.retries.trim();
+    if (retries && (!/^\d+$/.test(retries) || Number(retries) > 20)) {
+      return t("重试次数必须是 0 到 20 之间的整数");
+    }
+    for (const interval of [draft.initialInterval.trim(), draft.maxInterval.trim()]) {
+      if (
+        interval &&
+        (!/^\d+$/.test(interval) || Number(interval) < 1 || Number(interval) > 3600000)
+      ) {
+        return t("重试退避必须是 1 到 3600000 之间的整数");
+      }
+    }
+    if (
+      draft.initialInterval.trim() &&
+      draft.maxInterval.trim() &&
+      Number(draft.initialInterval) > Number(draft.maxInterval)
+    ) {
+      return t("重试退避初始值不能大于上限");
+    }
     for (const model of draft.models) {
       if (!model.name.trim()) return t("模型名称不能为空");
       const limit = model.contextLimit.trim();
-      if (limit && (!Number.isFinite(Number(limit)) || Number(limit) <= 0)) {
+      if (limit && (!/^\d+$/.test(limit) || Number(limit) <= 0)) {
         return t("上下文上限必须是正整数");
       }
     }
@@ -369,14 +446,38 @@ export function ModelSettings() {
     setMessage(t(providerReloadMessageKey(outcome.status)));
   }
 
-  async function save() {
+  function hasUnsavedChanges(current: NonNullable<typeof editing>): boolean {
+    return (
+      JSON.stringify(current.draft) !== JSON.stringify(current.baseline) ||
+      keyInput.trim() !== ""
+    );
+  }
+
+  async function cancelEdit() {
     if (!editing) return;
+    if (hasUnsavedChanges(editing)) {
+      const discard = await confirmDialog({
+        title: t("放弃未保存的更改？"),
+        confirmLabel: t("放弃"),
+        destructive: true,
+      });
+      if (!discard) return;
+    }
+    setEditing(null);
+    setKeyInput("");
+    resetFetch();
+    setError(null);
+  }
+
+  async function save() {
+    if (!editing || saving) return;
     const validation = validate(editing.draft);
     if (validation) {
       setMessage(null);
       setError(validation);
       return;
     }
+    setSaving(true);
     let providerSaved = false;
     const providerId = editing.draft.id.trim();
     const savedFile = editing.file ?? `${providerId}.json`;
@@ -440,9 +541,9 @@ export function ModelSettings() {
           ? t("供应商配置已保存，可重试保存 API 密钥")
           : null,
       );
-      setError(
-        saveError instanceof Error ? saveError.message : String(saveError),
-      );
+      setError(providerErrorText(saveError));
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -468,9 +569,48 @@ export function ModelSettings() {
       await applyProviderReload();
       await load();
     } catch (clearError) {
-      setError(
-        clearError instanceof Error ? clearError.message : String(clearError),
-      );
+      setError(providerErrorText(clearError));
+    }
+  }
+
+  async function saveDefaultModel() {
+    const provider = providers.find(
+      (item) => item.id === draftDefaultProvider,
+    );
+    if (!provider) return;
+    const modelId =
+      draftDefaultModel || provider.models[0]?.name || null;
+    try {
+      await invoke("set_default_model", {
+        providerId: provider.id,
+        modelId,
+      });
+      saveLastProvider(provider.id);
+      if (modelId) saveLastModel(provider.id, modelId);
+      setDefaultModel({ providerId: provider.id, modelId });
+      setDefaultEditorOpen(false);
+      setError(null);
+      setMessage(t("默认模型已更新"));
+    } catch (saveError) {
+      setError(providerErrorText(saveError));
+    }
+  }
+
+  async function removeInvalid(file: string) {
+    if (
+      !(await confirmDialog({
+        title: t("删除损坏的供应商文件“{file}”？", { file }),
+        confirmLabel: t("删除"),
+        destructive: true,
+      }))
+    ) {
+      return;
+    }
+    try {
+      await invoke("delete_invalid_model_provider", { file });
+      await load();
+    } catch (deleteError) {
+      setError(providerErrorText(deleteError));
     }
   }
 
@@ -494,13 +634,18 @@ export function ModelSettings() {
       await load();
       await applyProviderReload();
     } catch (deleteError) {
-      setError(
-        deleteError instanceof Error
-          ? deleteError.message
-          : String(deleteError),
-      );
+      setError(providerErrorText(deleteError));
     }
   }
+
+  const effectiveDefault =
+    defaultModel && providers.some((p) => p.id === defaultModel.providerId)
+      ? defaultModel
+      : null;
+  const draftDefaultProviderInfo = providers.find(
+    (provider) => provider.id === draftDefaultProvider,
+  );
+  const draftDefaultModels = draftDefaultProviderInfo?.models ?? [];
 
   if (editing) {
     const { draft, hasKey, originalId } = editing;
@@ -853,20 +998,16 @@ export function ModelSettings() {
         <div className="flex justify-end gap-2">
           <button
             type="button"
-            onClick={() => {
-              setEditing(null);
-              setKeyInput("");
-              resetFetch();
-              setError(null);
-            }}
+            onClick={() => void cancelEdit()}
             className="rounded-md border border-border px-4 py-1.5 text-sm"
           >
             {t("取消")}
           </button>
           <button
             type="button"
+            disabled={saving}
             onClick={() => void save()}
-            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground"
+            className="rounded-md bg-primary px-4 py-1.5 text-sm text-primary-foreground disabled:opacity-60"
           >
             {t("保存")}
           </button>
@@ -888,6 +1029,100 @@ export function ModelSettings() {
       </div>
 
       {scopeNotices}
+
+      {providers.length > 0 ? (
+        <section
+          role="region"
+          aria-label={t("默认模型设置")}
+          className="space-y-2 rounded-md border border-border bg-muted/20 p-3"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-sm font-medium">{t("默认模型设置")}</h4>
+            {!defaultEditorOpen ? (
+              <button
+                type="button"
+                onClick={() => setDefaultEditorOpen(true)}
+                className="rounded-md border border-border px-2 py-1 text-xs"
+              >
+                {t("更改默认")}
+              </button>
+            ) : null}
+          </div>
+          {effectiveDefault ? (
+            <p className="text-xs text-muted-foreground">
+              {t("当前默认：{provider} / {model}", {
+                provider: t(
+                  providers.find(
+                    (provider) => provider.id === effectiveDefault.providerId,
+                  )?.displayName ?? effectiveDefault.providerId,
+                ),
+                model: effectiveDefault.modelId ?? "—",
+              })}
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {t("尚未设置默认模型")}
+            </p>
+          )}
+          {defaultEditorOpen ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs">
+                <span className="block font-medium">{t("默认供应商")}</span>
+                <select
+                  aria-label={t("默认供应商")}
+                  value={draftDefaultProvider}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    setDraftDefaultProvider(nextId);
+                    const nextProvider = providers.find(
+                      (provider) => provider.id === nextId,
+                    );
+                    setDraftDefaultModel(nextProvider?.models[0]?.name ?? "");
+                  }}
+                  className="mt-1 rounded-md border border-input bg-background px-2 py-1 text-sm"
+                >
+                  {providers.map((provider) => (
+                    <option key={provider.id} value={provider.id}>
+                      {t(provider.displayName)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="text-xs">
+                <span className="block font-medium">{t("默认模型")}</span>
+                <select
+                  aria-label={t("默认模型")}
+                  value={draftDefaultModel}
+                  onChange={(event) =>
+                    setDraftDefaultModel(event.target.value)
+                  }
+                  className="mt-1 rounded-md border border-input bg-background px-2 py-1 text-sm"
+                >
+                  {draftDefaultModels.map((model) => (
+                    <option key={model.name} value={model.name}>
+                      {model.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => setDefaultEditorOpen(false)}
+                className="rounded-md border border-border px-3 py-1 text-xs"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                onClick={() => void saveDefaultModel()}
+                className="rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground"
+              >
+                {t("设为默认")}
+              </button>
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
       {externalProfiles.length > 0 ? (
         <section
@@ -1018,6 +1253,44 @@ export function ModelSettings() {
           </button>
         </div>
       )}
+
+      {invalidProviders.length > 0 ? (
+        <section
+          role="region"
+          aria-label={t("损坏的供应商配置文件")}
+          className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-3"
+        >
+          <h4 className="text-sm font-medium">
+            {t("损坏的供应商配置文件")}
+          </h4>
+          <p className="text-xs text-muted-foreground">
+            {t(
+              "以下文件无法解析，对应的供应商不会出现在列表中；可删除后重新创建。",
+            )}
+          </p>
+          {invalidProviders.map((entry) => (
+            <div
+              key={entry.file}
+              className="flex items-start justify-between gap-2 rounded border border-border bg-background/60 px-2.5 py-2"
+            >
+              <span className="min-w-0 text-xs">
+                <span className="block truncate font-mono">{entry.file}</span>
+                <span className="mt-0.5 block text-muted-foreground">
+                  {providerErrorText(entry.reason)}
+                </span>
+              </span>
+              <button
+                type="button"
+                aria-label={t("删除损坏的文件 {file}", { file: entry.file })}
+                onClick={() => void removeInvalid(entry.file)}
+                className="shrink-0 rounded-md border border-border px-2 py-1 text-xs text-destructive"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
+          ))}
+        </section>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-sm text-destructive">

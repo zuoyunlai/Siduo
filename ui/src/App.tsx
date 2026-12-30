@@ -116,7 +116,16 @@ import {
   saveProjects,
   type Project,
 } from "./projects";
-import { visibleProviderOptions } from "./providers";
+import {
+  configuredProviderIds as providerIdsWithKeys,
+  hydrateDefaultModelFromBackend,
+  loadLastModel,
+  loadLastProvider,
+  persistDefaultModel,
+  pickDefaultProvider,
+  saveLastProvider,
+  visibleProviderOptions,
+} from "./providers";
 import { searchWorkspaceFiles, writeWorkspaceFile } from "./fileAdmin";
 import { gitBranch as fetchGitBranch } from "./gitAdmin";
 import { reloadPreservingWorkspace } from "./serverClient";
@@ -647,14 +656,33 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
     Set<string> | null
   >(null);
   useEffect(() => {
+    void hydrateDefaultModelFromBackend();
+  }, []);
+  useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
-    void invoke<Array<{ id: string }>>("list_model_providers")
+    void invoke<
+      Array<{ id: string; hasKey?: boolean; displayName?: string }>
+    >("list_model_providers")
       .then((list) => {
         if (cancelled) return;
-        setConfiguredProviderIds(
-          new Set(list.map((provider) => provider.id)),
-        );
+        setConfiguredProviderIds(providerIdsWithKeys(list));
+        const current = loadLastProvider();
+        const picked = pickDefaultProvider(list, current);
+        if (picked && picked !== current) {
+          saveLastProvider(picked);
+          void persistDefaultModel(picked, loadLastModel(picked));
+          if (current) {
+            const label =
+              list.find((provider) => provider.id === picked)?.displayName ??
+              picked;
+            showToast(
+              t("默认供应商无可用密钥，已切换到 {provider}", {
+                provider: label,
+              }),
+            );
+          }
+        }
       })
       .catch(() => {});
     return () => {

@@ -74,15 +74,15 @@ const MODEL_METADATA: readonly MetadataEntry[] = [
   { match: "gemini-2.5-flash", contextLimit: 1_048_576, ...GEMINI },
   { match: "deepseek-flash", contextLimit: 1_048_576, ...DEEPSEEK },
   { match: "deepseek-v4-pro", contextLimit: 1_048_576, ...DEEPSEEK },
-  { match: "qwen-max", contextLimit: 131_072, ...QWEN },
+  { match: "qwen-max", contextLimit: 32_768, ...QWEN },
   { match: "qwen-plus", contextLimit: 131_072, ...QWEN },
   { match: "qwen3", contextLimit: 131_072, ...QWEN },
   { match: "glm-4.5", contextLimit: 131_072, ...GLM },
   { match: "glm-4", contextLimit: 131_072, ...GLM },
   { match: "kimi-k2", contextLimit: 131_072, ...KIMI },
-  { match: "moonshot-v1", contextLimit: 128_000, ...KIMI },
+  { match: "moonshot-v1", contextLimit: 131_072, ...KIMI },
   { match: "doubao", contextLimit: 131_072, ...DOUBAO },
-  { match: "minimax", contextLimit: 204_800, ...MINIMAX },
+  { match: "minimax", contextLimit: 1_048_576, ...MINIMAX },
 ];
 
 function normalizeModelId(modelId: string): string {

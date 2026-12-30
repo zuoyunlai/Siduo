@@ -1,153 +1,4 @@
 import { createVersionedStorage } from "./settings/schema";
-import { translate } from "./i18n";
-
-export interface ProviderCapabilities {
-  nativeTools: boolean;
-  parallelTools: boolean;
-  thinking: boolean;
-  strictJson: boolean;
-}
-
-export interface ProviderReliability {
-  timeoutSeconds: number;
-  maxRetries: number;
-  initialRetryMs: number;
-  maxRetryMs: number;
-}
-
-export interface ProviderProfile {
-  id: string;
-  shortName: string;
-  displayName: string;
-  keyEnv: string;
-  capabilities: ProviderCapabilities;
-  reliability: ProviderReliability;
-  note: string;
-}
-
-export const DEFAULT_RELIABILITY: ProviderReliability = {
-  timeoutSeconds: 600,
-  maxRetries: 3,
-  initialRetryMs: 1000,
-  maxRetryMs: 30000,
-};
-
-export const PROVIDERS: ProviderProfile[] = [
-  {
-    id: "siduo-deepseek",
-    shortName: "deepseek",
-    displayName: "DeepSeek",
-    keyEnv: "DEEPSEEK_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: true,
-      strictJson: false,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("推理模型的工具调用需单独验证");
-    },
-  },
-  {
-    id: "siduo-qwen",
-    shortName: "qwen",
-    get displayName() {
-      return translate("通义千问");
-    },
-    keyEnv: "DASHSCOPE_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: false,
-      strictJson: false,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("工具调用稳定性待评测");
-    },
-  },
-  {
-    id: "siduo-glm",
-    shortName: "glm",
-    get displayName() {
-      return translate("智谱 GLM");
-    },
-    keyEnv: "ZHIPU_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: false,
-      strictJson: false,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("工具调用稳定性待评测");
-    },
-  },
-  {
-    id: "siduo-kimi",
-    shortName: "kimi",
-    displayName: "Kimi",
-    keyEnv: "MOONSHOT_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: false,
-      strictJson: false,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("长上下文与工具调用待评测");
-    },
-  },
-  {
-    id: "siduo-doubao",
-    shortName: "doubao",
-    get displayName() {
-      return translate("豆包（火山方舟）");
-    },
-    keyEnv: "ARK_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: false,
-      strictJson: false,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("模型名需填写方舟接入点 ID");
-    },
-  },
-  {
-    id: "siduo-minimax",
-    shortName: "minimax",
-    get displayName() {
-      return translate("MiniMax（编程套餐）");
-    },
-    keyEnv: "MINIMAX_API_KEY",
-    capabilities: {
-      nativeTools: true,
-      parallelTools: false,
-      thinking: true,
-      strictJson: true,
-    },
-    reliability: DEFAULT_RELIABILITY,
-    get note() {
-      return translate("使用 M Plan 订阅 Key（sk-cp-），国内 OpenAI 兼容端点");
-    },
-  },
-];
-
-export function providerById(id: string): ProviderProfile | undefined {
-  return PROVIDERS.find((provider) => provider.id === id);
-}
-
-export function providerByShortName(
-  shortName: string,
-): ProviderProfile | undefined {
-  return PROVIDERS.find((provider) => provider.shortName === shortName);
-}
 
 const PROVIDER_STORAGE_KEY = "siduo.provider";
 const MODEL_STORAGE_KEY = "siduo.lastModels";
@@ -217,7 +68,76 @@ export function saveLastProvider(providerId: string): void {
   providerStorage.save(providerId);
 }
 
-/** Only offer providers present in Model Settings, plus the current one. */
+export interface PersistedDefaultModel {
+  providerId: string;
+  modelId?: string | null;
+}
+
+/**
+ * Keeps the current default provider when it has a key; otherwise falls back
+ * to the first provider with a saved key so a new chat never lands on a
+ * provider that would immediately fail authentication.
+ */
+export function pickDefaultProvider(
+  providers: Array<{ id: string; hasKey?: boolean }>,
+  current: string,
+): string {
+  if (providers.some((provider) => provider.id === current && provider.hasKey === true)) {
+    return current;
+  }
+  return providers.find((provider) => provider.hasKey === true)?.id ?? current;
+}
+
+/** Pulls the Rust-stored default provider/model into the localStorage cache. */
+export async function hydrateDefaultModelFromBackend(): Promise<void> {
+  try {
+    const core = await import("@tauri-apps/api/core");
+    if (!core.isTauri()) return;
+    const saved = await core.invoke<PersistedDefaultModel | null>(
+      "get_default_model",
+    );
+    if (!saved?.providerId) return;
+    saveLastProvider(saved.providerId);
+    if (saved.modelId) saveLastModel(saved.providerId, saved.modelId);
+  } catch {
+    // localStorage stays the cache when the backend is unavailable.
+  }
+}
+
+/** Mirrors the selected default provider/model into the Rust-side store. */
+export async function persistDefaultModel(
+  providerId: string,
+  modelId?: string | null,
+): Promise<void> {
+  if (!providerId) return;
+  try {
+    const core = await import("@tauri-apps/api/core");
+    if (!core.isTauri()) return;
+    await core.invoke("set_default_model", {
+      providerId,
+      modelId: modelId ?? null,
+    });
+  } catch {
+    // localStorage stays the cache when the backend is unavailable.
+  }
+}
+
+/**
+ * Provider ids that have a saved API key. `list_model_providers` returns every
+ * provider file (built-in presets included) whether or not a key is stored, so
+ * the composer picker must filter by `hasKey` rather than by presence.
+ */
+export function configuredProviderIds(
+  providers: Array<{ id: string; hasKey?: boolean }>,
+): Set<string> {
+  return new Set(
+    providers
+      .filter((provider) => provider.hasKey === true)
+      .map((provider) => provider.id),
+  );
+}
+
+/** Only offer providers with a saved key, plus the current one. */
 export function visibleProviderOptions<T extends { value: string }>(
   options: T[],
   configured: Set<string> | null,
