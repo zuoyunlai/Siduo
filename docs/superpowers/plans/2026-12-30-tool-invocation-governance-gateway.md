@@ -306,7 +306,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 |---|---|---|---|
 | G0 规格与 ADR | 落两份新规格 + 修订 8 份既有规格；ADR 0011 状态转「已采纳」并回写 0008/0009 为「已取代」 | `npm run check:specs`、`analyze:specs` 通过；ADR 索引与 `check-doc-facts` 一致 | M |
 | G1 语义层最小闭环 | 规则 v2 + 求值器 + 桥裁决 + 治理审计 + 报告 v0；`bridge_policy` 旁路比对模式；**`contractVersion` 1.0.0 → 1.1.0 的三处同步**：`payload_policy.rs:354-358` 的 `deepCapabilities`/`version` 断言、`patches/goose/capability-map.json:3`、`backend-contract` 的 AC 与 `ui/src/backendContract.test.ts` | 同一命令在内置 goose / fake stdio agent 上判定一致；旁路比对差异为 0 连续 1 周（§11.4 第 5 条未验证前不得当前提）；攻击样本 A 通过 | L |
-| G2 凭据与脱敏收敛 | 凭据网关（A/B/C 三模式）+ 脱敏单一清单 + 路径围栏收敛 + git 硬化 | 三处脱敏由清单生成；broker 三模式测试通过；`check-redaction-parity` 改为生成式仍全绿 | L |
+| G2 凭据与脱敏收敛 | 凭据网关（A/B/C 三模式）+ 脱敏单一清单 + 路径围栏收敛 + git 硬化（在既有 `platform::git_command` 上补 `hooksPath`/`protocol.ext`） | 三处在校验阶段与清单一致（不改写 `.patch`）；broker 三模式测试通过；`check-redaction-parity` 改为"清单真源 + 断言"后仍全绿 | L |
 | G3a 进程层（Job） | 先把 `platform.rs:699` 与 `terminal.rs:839` 合并为单一 Job 工厂再加限额；sidecar 默认不设内存上限 | Job 限额生效测试；goose/node/git 冒烟通过；终端的 Job 与 platform 共用同一实现 | M |
 | G3b 进程层（受限令牌） | 受限令牌替换三条 spawn 路径（`backend.rs:99`、goose sidecar、ConPTY），给诊断与灰度；目录 ACL 仍只做实验位 | 受限令牌下 node/git/goose 冒烟通过（§11.4 第 2 条，未验证前不得写进发布说明） | L |
 | G4 补丁收口 | 完成迁移后删除 `0006`/`0076`/`0035`；`0048` 拆回按主体瘦身；`0052` 只删重复判定；更新台账与预算基线 | `check-patch-weight.ps1 -EnforceBudget` 通过；`check-backend-contract.mjs` 通过；42 → 39（拆 0048 会 +1，净 40，需同批重算）；**只声明补丁数维度达标（24 ≤ 27），行数维度缺口如实记录**（§9.2） | L |
@@ -486,7 +486,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 - `scripts/check-doc-facts.mjs`：ADR 0009 的补丁统计必须与 `scripts/patch-weight-baseline.json` 一致；`patches/goose/README.md` 的「## 补丁一览」必须覆盖每个现存补丁（删 `0006`/`0076`/`0035`、拆 `0048` 都要同步）；`docs/specs/README.md` 索引必须覆盖两个新目录且状态与 PRODUCT 一致。
 - `scripts/check-backend-contract.mjs`：`capability-map.json` 的 `contractVersion` 必须等于 `backendContract.json`（升 1.1.0 要两边同改），每个现存补丁必须且只能登记一个能力或维护类别。
 - `scripts/check-capabilities.mjs`：新增 Tauri 命令 `governance_report` 必须**三点同步**——`main.rs` 注册、`build.rs` 声明、`src-tauri/capabilities/*.json` 允许；漏一处运行期被 ACL 拒绝。
-- `scripts/check-patch-weight.ps1`：`0006`/`0076` 删除后预算按"任一维度达标"重算并如实记录未达标维度（不得回写冻结基线）；拆 `0048` 产生的新补丁要满足 `patch-weight-policy.json` 的测试证据要求。
+- `scripts/check-patch-weight.ps1`：`0006`/`0076` 删除后按 ADR 0008 §3 / ADR 0009 决策 4 的"补丁数或新增行数任一达标"口径重算，并**如实记录未达标维度**（本方案只有补丁数达标，行数缺口约 3,000 行）；不得回写冻结基线；拆 `0048` 产生的新补丁要满足 `patch-weight-policy.json` 的测试证据要求。
 - `scripts/check-redaction-parity.ps1`：从"三处比对"改为"清单为真源 + 校验阶段断言"，不在构建时改写 `.patch`（§7.1）。
 - `scripts/check-workspace-guards.mjs` / `workspace-guard-manifest.json`：清单按**命令**登记（`workspaceCommands[<command>] = {file, requires}`），新增/改动的命令逐条补 `requires`；`governance/fence.rs` 是被调用模块、不单独登记（§12.5 原文的"入口"应理解为命令）。
 - `scripts/check-i18n-visible.mjs`：新增 `reasonKey` 文案全部进 `ui/src/i18n.ts` 中英成对；`i18n-visible-baseline.json` 只允许缩小。
