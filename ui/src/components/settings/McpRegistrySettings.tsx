@@ -9,16 +9,18 @@ import {
   deleteMcpRegistryEntry,
   diagnoseMcpRegistryEntry,
   listBackends,
-  listMcpGrants,
-  listMcpRegistry,
   mcpOauthBegin,
   mcpOauthCompleteLoopback,
   mcpOauthCompletePaste,
+  mcpOauthDeviceBegin,
+  mcpOauthDevicePoll,
   mcpOauthSignOut,
-  mcpOauthStatus,
   mcpPendingCleanupRetry,
+  mcpRegistryOverview,
+  mcpRegistryRepair,
+  siduoMcpStatus,
+  type SiduoMcpStatus,
   mcpSecretClear,
-  mcpSecretPresent,
   mcpSecretSet,
   saveMcpRegistryEntry,
   scanMcpImports,
@@ -35,6 +37,7 @@ import {
   type McpOAuthStatus,
   type McpRegistryEntry,
   type McpRegistryFile,
+  type McpRegistryHealth,
 } from "../../mcp";
 
 const HOST = "local";
@@ -186,6 +189,19 @@ export function McpRegistrySettings() {
   >({});
   const [imports, setImports] = useState<McpImportCandidate[] | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  const [importConflicts, setImportConflicts] = useState<
+    Array<{ origin: string; name: string; reason: string }>
+  >([]);
+  const [health, setHealth] = useState<McpRegistryHealth | null>(null);
+  const [siduoStatus, setSiduoStatus] = useState<SiduoMcpStatus | null>(null);
+  const [oauthDevice, setOauthDevice] = useState<{
+    key: string;
+    state: string;
+    userCode: string;
+    verificationUri: string;
+    verificationUriComplete?: string;
+    interval: number;
+  } | null>(null);
   const [pendingCleanupFailures, setPendingCleanupFailures] = useState(0);
   const [cleanedPending, setCleanedPending] = useState(0);
   const [importSelected, setImportSelected] = useState<Record<string, boolean>>({});
@@ -198,78 +214,26 @@ export function McpRegistrySettings() {
     }
   });
 
-  const refreshPresence = useCallback(async (entries: McpRegistryEntry[]) => {
-    const checks: Array<Promise<[string, boolean]>> = [];
-    for (const entry of entries) {
-      for (const [prefix, names] of [
-        ["env.", entry.envNames],
-        ["header.", entry.headerNames],
-      ] as const) {
-        for (const name of names) {
-          const field = `${prefix}${name}`;
-          const key = secretFieldKey(entry.hostId, entry.serverId, field);
-          checks.push(
-            mcpSecretPresent({
-              hostId: entry.hostId,
-              serverId: entry.serverId,
-              field,
-            })
-              .then((present): [string, boolean] => [key, present])
-              .catch((): [string, boolean] => [key, false]),
-          );
-        }
-      }
-    }
-    const next = Object.fromEntries(await Promise.all(checks));
-    setSecretPresence(next);
-  }, []);
-
-  const refreshOauthStatuses = useCallback(async (entries: McpRegistryEntry[]) => {
-    const oauthEntries = entries.filter(
-      (entry) => entry.oauth && entry.transport === "http",
-    );
-    const results = await Promise.all(
-      oauthEntries.map(async (entry) => {
-        try {
-          const status = await mcpOauthStatus(entry.hostId, entry.serverId);
-          return [
-            secretFieldKey(entry.hostId, entry.serverId, "oauth"),
-            status,
-          ] as const;
-        } catch {
-          return null;
-        }
-      }),
-    );
-    setOauthStatus((current) => {
-      const next = { ...current };
-      for (const result of results) {
-        if (result) next[result[0]] = result[1];
-      }
-      return next;
-    });
-  }, []);
-
   const load = useCallback(async () => {
     try {
-      const [nextRegistry, nextGrants, list] = await Promise.all([
-        listMcpRegistry(),
-        listMcpGrants(),
+      const [overview, list, status] = await Promise.all([
+        mcpRegistryOverview(),
         listBackends(),
+        siduoMcpStatus().catch(() => null),
       ]);
-      setRegistry(nextRegistry);
-      setGrants(nextGrants);
+      setRegistry(overview.registry);
+      setGrants(overview.grants);
       setProfiles(list.profiles);
+      setSecretPresence(overview.secretPresence ?? {});
+      setOauthStatus(overview.oauthStatus ?? {});
+      setHealth(overview.health ?? null);
+      if (status) setSiduoStatus(status);
       setError(null);
-      void Promise.all([
-        refreshPresence(nextRegistry.entries),
-        refreshOauthStatuses(nextRegistry.entries),
-      ]);
     } catch (loadError) {
       logError("mcp-registry-load", loadError);
       setError(errorMessage(loadError));
     }
-  }, [refreshPresence, refreshOauthStatuses]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -410,6 +374,92 @@ export function McpRegistrySettings() {
         setError(errorMessage(startError));
       }
     })();
+  }
+
+  function startDeviceOAuth(entry: McpRegistryEntry) {
+    setError(null);
+    setNotice(null);
+    const key = secretFieldKey(entry.hostId, entry.serverId, "oauth");
+    const client = oauthClients[key] ?? { id: "", secret: "" };
+    void (async () => {
+      try {
+        const start = await mcpOauthDeviceBegin(
+          entry.hostId,
+          entry.serverId,
+          client.id.trim() || undefined,
+          client.secret || undefined,
+        );
+        setOauthDevice({
+          key,
+          state: start.state,
+          userCode: start.userCode,
+          verificationUri: start.verificationUri,
+          verificationUriComplete: start.verificationUriComplete,
+          interval: Math.max(1, start.interval),
+        });
+      } catch (startError) {
+        logError("mcp-oauth-device-start", startError);
+        setError(errorMessage(startError));
+      }
+    })();
+  }
+
+  useEffect(() => {
+    if (!oauthDevice) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const device = oauthDevice;
+    const poll = async () => {
+      try {
+        const result = await mcpOauthDevicePoll(device.state);
+        if (cancelled) return;
+        if (result.status === "completed") {
+          if (result.oauthStatus) {
+            setOauthStatus((current) => ({
+              ...current,
+              [device.key]: result.oauthStatus!,
+            }));
+          }
+          setOauthDevice(null);
+          setNotice(t("OAuth 登录完成"));
+          return;
+        }
+        if (result.status === "error") {
+          setOauthDevice(null);
+          setError(result.error ?? t("OAuth 登录失败"));
+          return;
+        }
+        timer = setTimeout(
+          () => void poll(),
+          Math.max(1, result.interval ?? device.interval) * 1000,
+        );
+      } catch (pollError) {
+        if (cancelled) return;
+        logError("mcp-oauth-device-poll", pollError);
+        setOauthDevice(null);
+        setError(errorMessage(pollError));
+      }
+    };
+    timer = setTimeout(() => void poll(), device.interval * 1000);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [oauthDevice]);
+
+  async function repairHealth() {
+    setBusy("health-repair");
+    setError(null);
+    try {
+      await mcpRegistryRepair();
+      await load();
+      setNotice(t("已修复可自动处理的配置问题"));
+    } catch (repairError) {
+      logError("mcp-registry-repair", repairError);
+      setError(errorMessage(repairError));
+    } finally {
+      setBusy(null);
+    }
   }
 
   function completeOAuthPaste(entry: McpRegistryEntry) {
@@ -588,10 +638,17 @@ export function McpRegistrySettings() {
       const report = await scanMcpImports(workspace || undefined);
       setImports(report.candidates);
       setImportWarnings(report.warnings ?? []);
+      setImportConflicts(report.conflicts ?? []);
       setImportSelected({});
       setImportMode("copy");
       setNotice(t("已扫描到 {count} 个可导入的 MCP 配置").replace("{count}", String(report.candidates.length)));
     });
+  }
+
+  function importConflictReason(item: McpImportCandidate): string | undefined {
+    return importConflicts.find(
+      (conflict) => conflict.origin === item.origin && conflict.name === item.name,
+    )?.reason;
   }
 
   function selectedImports() {
@@ -599,6 +656,7 @@ export function McpRegistrySettings() {
       (item) =>
         item.trusted &&
         !item.unsupported &&
+        !importConflictReason(item) &&
         importSelected[item.origin + "|" + item.name],
     );
   }
@@ -615,6 +673,7 @@ export function McpRegistrySettings() {
       });
       setImports(null);
       setImportWarnings([]);
+      setImportConflicts([]);
       setImportSelected({});
       setImportMode("copy");
       setNotice(
@@ -737,6 +796,52 @@ export function McpRegistrySettings() {
           {error}
         </p>
       ) : null}
+      {health &&
+      (health.missingBuiltin ||
+        health.danglingGrants.length > 0 ||
+        health.duplicateNames.length > 0 ||
+        health.pendingCleanups.length > 0) ? (
+        <div
+          role="alert"
+          className="flex items-start justify-between gap-2 rounded border border-warning/50 px-2 py-1 text-[11px] text-warning"
+        >
+          <div className="space-y-0.5">
+            <p className="font-medium">{t("配置一致性检查")}</p>
+            {health.missingBuiltin ? (
+              <p>{t("内置司舵 MCP 条目未创建")}</p>
+            ) : null}
+            {health.danglingGrants.length > 0 ? (
+              <p>
+                {t("存在 {count} 条悬空授权", {
+                  count: health.danglingGrants.length,
+                })}
+              </p>
+            ) : null}
+            {health.duplicateNames.length > 0 ? (
+              <p>
+                {t("存在 {count} 组同名服务器", {
+                  count: health.duplicateNames.length,
+                })}
+              </p>
+            ) : null}
+            {health.pendingCleanups.length > 0 ? (
+              <p>
+                {t("存在 {count} 项待清理凭据", {
+                  count: health.pendingCleanups.length,
+                })}
+              </p>
+            ) : null}
+          </div>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void repairHealth()}
+            className="shrink-0 rounded border border-border px-1.5 py-0.5 text-[10px] disabled:opacity-50"
+          >
+            {t("修复配置问题")}
+          </button>
+        </div>
+      ) : null}
       {pendingCleanupFailures > 0 ? (
         <div
           role="alert"
@@ -813,11 +918,15 @@ export function McpRegistrySettings() {
                       type="checkbox"
                       aria-label={item.name}
                       disabled={
-                        !item.trusted || Boolean(item.unsupported) || busy !== null
+                        !item.trusted ||
+                        Boolean(item.unsupported) ||
+                        Boolean(importConflictReason(item)) ||
+                        busy !== null
                       }
                       checked={Boolean(
                         item.trusted &&
                           !item.unsupported &&
+                          !importConflictReason(item) &&
                           importSelected[key],
                       )}
                       onChange={(event) =>
@@ -850,6 +959,13 @@ export function McpRegistrySettings() {
                           })}
                         </p>
                       ) : null}
+                      {importConflictReason(item) ? (
+                        <p className="text-[11px] text-destructive">
+                          {t("导入冲突：{reason}", {
+                            reason: importConflictReason(item) ?? "",
+                          })}
+                        </p>
+                      ) : null}
                       {!item.trusted ? (
                         <p className="text-[11px] text-destructive">
                           {t("工作区未受信任，不能导入")}
@@ -867,6 +983,7 @@ export function McpRegistrySettings() {
               onClick={() => {
                 setImports(null);
                 setImportWarnings([]);
+                setImportConflicts([]);
               }}
               className="rounded border border-border px-2 py-0.5 text-[11px]"
             >
@@ -1046,6 +1163,14 @@ export function McpRegistrySettings() {
                             ? entry.url
                             : `${entry.command} ${entry.args.join(" ")}`}
                       </p>
+                      {builtin && siduoStatus ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("指南版本 {version} · 工具：{tools}", {
+                            version: siduoStatus.guideVersion,
+                            tools: siduoStatus.tools.join(", "),
+                          })}
+                        </p>
+                      ) : null}
                     </div>
                     <div className="flex shrink-0 gap-1">
                       {builtin ? null : (
@@ -1124,12 +1249,52 @@ export function McpRegistrySettings() {
                             ? entry.url
                             : `${entry.command} ${entry.args.join(" ")}`}
                       </p>
-                      {[...entry.envNames, ...entry.headerNames].length > 0 ? (
+                      {entry.source !== "builtin" ? (
+                        <p className="text-muted-foreground">
+                          {t("传输方式：{transport}", {
+                            transport: entry.transport,
+                          })}
+                        </p>
+                      ) : null}
+                      {entry.cwd ? (
+                        <p className="text-muted-foreground">
+                          {t("工作目录（当前后端不支持，将忽略）：{cwd}", {
+                            cwd: entry.cwd,
+                          })}
+                        </p>
+                      ) : null}
+                      {entry.oauth ? (
+                        <p className="text-muted-foreground">
+                          {t("OAuth：授权后按条目注入令牌")}
+                        </p>
+                      ) : null}
+                      {[
+                        ...entry.envNames,
+                        ...entry.headerNames,
+                      ].length > 0 ? (
                         <p className="text-muted-foreground">
                           {t("涉及字段：{fields}").replace(
                             "{fields}",
-                            [...entry.envNames, ...entry.headerNames].join(", "),
+                            [
+                              ...entry.envNames.map((name) => `env.${name}`),
+                              ...entry.headerNames.map(
+                                (name) => `header.${name}`,
+                              ),
+                            ].join(", "),
                           )}
+                        </p>
+                      ) : null}
+                      {grantConfirmNeedsDelivery ? (
+                        <p className="text-muted-foreground">
+                          {t("投递字段：{fields}", {
+                            fields: [
+                              ...entry.envNames.map((name) => `env.${name}`),
+                              ...entry.headerNames.map(
+                                (name) => `header.${name}`,
+                              ),
+                              ...(entry.oauth ? ["oauth.token"] : []),
+                            ].join(", "),
+                          })}
                         </p>
                       ) : null}
                       <p className="text-muted-foreground">
@@ -1208,17 +1373,59 @@ export function McpRegistrySettings() {
                               {t("退出登录")}
                             </button>
                           ) : (
-                            <button
-                              type="button"
-                              disabled={busy !== null || oauthPending !== null}
-                              onClick={() => startOAuth(entry)}
-                              className="rounded border border-border px-2 py-0.5 disabled:opacity-50"
-                            >
-                              {t("OAuth 登录")}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                disabled={
+                                  busy !== null ||
+                                  oauthPending !== null ||
+                                  oauthDevice !== null
+                                }
+                                onClick={() => startOAuth(entry)}
+                                className="rounded border border-border px-2 py-0.5 disabled:opacity-50"
+                              >
+                                {t("OAuth 登录")}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={
+                                  busy !== null ||
+                                  oauthPending !== null ||
+                                  oauthDevice !== null
+                                }
+                                onClick={() => startDeviceOAuth(entry)}
+                                className="rounded border border-border px-2 py-0.5 disabled:opacity-50"
+                              >
+                                {t("设备码登录")}
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
+                      {oauthDevice &&
+                      oauthDevice.key ===
+                        secretFieldKey(entry.hostId, entry.serverId, "oauth") ? (
+                        <div className="space-y-1 rounded border border-border bg-muted/30 p-1.5">
+                          <p>
+                            {t("在浏览器打开 {uri} 并输入设备码：{code}", {
+                              uri: oauthDevice.verificationUri,
+                              code: oauthDevice.userCode,
+                            })}
+                          </p>
+                          {oauthDevice.verificationUriComplete ? (
+                            <p className="truncate font-mono text-[10px]">
+                              {oauthDevice.verificationUriComplete}
+                            </p>
+                          ) : null}
+                          <button
+                            type="button"
+                            onClick={() => setOauthDevice(null)}
+                            className="rounded border border-border px-1.5 py-0.5 text-[10px]"
+                          >
+                            {t("取消登录")}
+                          </button>
+                        </div>
+                      ) : null}
                       <div className="grid gap-1 sm:grid-cols-2">
                         <input
                           aria-label={t("OAuth 客户端 ID（可选）")}
@@ -1493,6 +1700,11 @@ export function McpRegistrySettings() {
                         </span>
                       ))}
                     </div>
+                    <p className="text-[10px] text-muted-foreground">
+                      {t(
+                        "工作区停用/启用是在全局授权基础上的稀疏覆盖；工作区授权仅对该工作区生效。",
+                      )}
+                    </p>
                   </div>
                 </li>
               );

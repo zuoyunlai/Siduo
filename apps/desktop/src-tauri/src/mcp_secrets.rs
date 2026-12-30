@@ -12,6 +12,7 @@ use crate::mcp_registry::{
     entry_granted, trusted_hash_for, McpGrantsFile, McpRegistryEntry, McpRegistryFile,
 };
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BridgeContext {
@@ -230,10 +231,12 @@ fn resolve_server(
                 if !delivery_confirmed(grants, ctx, entry, &field) {
                     return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
                 }
-                let secret = lookup(&ctx.host_id, &entry.server_id, &field)
-                    .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
-                crate::redaction::register_secret(&secret);
-                pair["value"] = Value::String(secret);
+                let secret = Zeroizing::new(
+                    lookup(&ctx.host_id, &entry.server_id, &field)
+                        .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?,
+                );
+                crate::redaction::register_secret(secret.as_str());
+                pair["value"] = Value::String(secret.as_str().to_string());
             }
         }
     }
@@ -254,10 +257,12 @@ fn resolve_server(
                 if !delivery_confirmed(grants, ctx, entry, &field) {
                     return Err(format!("远端 host 未确认凭据投递：{} {field}", entry.name));
                 }
-                let secret = lookup(&ctx.host_id, &entry.server_id, &field)
-                    .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?;
-                crate::redaction::register_secret(&secret);
-                pair["value"] = Value::String(secret);
+                let secret = Zeroizing::new(
+                    lookup(&ctx.host_id, &entry.server_id, &field)
+                        .ok_or_else(|| format!("缺少 MCP 凭据：{} {field}", entry.name))?,
+                );
+                crate::redaction::register_secret(secret.as_str());
+                pair["value"] = Value::String(secret.as_str().to_string());
             }
         }
     }
@@ -271,9 +276,11 @@ fn resolve_server(
                 entry.name
             ));
         }
-        let token = lookup(&ctx.host_id, &entry.server_id, "oauth.token")
-            .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?;
-        crate::redaction::register_secret(&token);
+        let token = Zeroizing::new(
+            lookup(&ctx.host_id, &entry.server_id, "oauth.token")
+                .ok_or_else(|| format!("MCP OAuth 尚未授权：{}", entry.name))?,
+        );
+        crate::redaction::register_secret(token.as_str());
         let target_hash = crate::mcp_registry::target_fingerprint(entry);
         if ctx.host_id == "local" {
             // Keep the token out of the backend's config: point the server at
@@ -317,8 +324,10 @@ fn resolve_server(
                 .is_some_and(|name| name.eq_ignore_ascii_case("authorization"))
         });
         match auth {
-            Some(pair) => pair["value"] = Value::String(format!("Bearer {token}")),
-            None => list.push(json!({"name": "Authorization", "value": format!("Bearer {token}")})),
+            Some(pair) => pair["value"] = Value::String(format!("Bearer {}", token.as_str())),
+            None => list.push(
+                json!({"name": "Authorization", "value": format!("Bearer {}", token.as_str())}),
+            ),
         }
     }
     Ok(())
@@ -702,7 +711,7 @@ mod tests {
         );
         assert!(missing.unwrap_err().contains("未确认凭据投递"));
 
-        // Wrong scope still does not confirm this field.
+        // Wrong scope is rejected at grant creation (undeclared field).
         let wrong_scope = grant_set(
             &root,
             "remote-1",
@@ -713,16 +722,8 @@ mod tests {
                 host_id: "remote-1".to_string(),
                 scopes: vec!["env.OTHER".to_string()],
             }),
-        )
-        .unwrap();
-        assert!(rewrite_client_message(
-            &line("${secret:X-Key}"),
-            &ctx("remote-1", "claude"),
-            &registry,
-            &wrong_scope,
-            &lookup,
-        )
-        .is_err());
+        );
+        assert!(wrong_scope.is_err());
 
         let confirmed = grant_set(
             &root,

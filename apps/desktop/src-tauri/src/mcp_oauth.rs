@@ -148,6 +148,7 @@ struct Metadata {
     token_endpoint: String,
     registration_endpoint: Option<String>,
     revocation_endpoint: Option<String>,
+    device_authorization_endpoint: Option<String>,
 }
 
 #[derive(Debug)]
@@ -427,6 +428,10 @@ async fn discover_metadata(client: &reqwest::Client, server_url: &str) -> Result
                         .get("revocation_endpoint")
                         .and_then(|item| item.as_str())
                         .map(str::to_string),
+                    device_authorization_endpoint: value
+                        .get("device_authorization_endpoint")
+                        .and_then(|item| item.as_str())
+                        .map(str::to_string),
                 });
             }
             Err(error) => last_error = error,
@@ -581,6 +586,7 @@ fn store_tokens_with_target(
     let previous_token = crate::secrets::get_mcp_oauth(host_id, server_id, "token");
     let previous_refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh");
     let previous_expiry = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at");
+    clear_bridge_token_cache(host_id, server_id);
     let rotated_refresh = tokens
         .refresh_token
         .as_deref()
@@ -670,6 +676,7 @@ fn store_tokens_with_target(
 /// readable error naming the kinds (never the secret values). Retrying is
 /// idempotent: kinds already cleared succeed without a stored entry.
 pub(crate) fn clear_tokens(host_id: &str, server_id: &str) -> Result<(), String> {
+    clear_bridge_token_cache(host_id, server_id);
     let mut failures = Vec::new();
     for kind in TOKEN_KINDS {
         if let Err(error) = crate::secrets::clear_mcp_oauth(host_id, server_id, kind) {
@@ -914,6 +921,32 @@ pub async fn mcp_oauth_begin(
     })
 }
 
+/// Starts an RFC 8628 device-code flow for servers that advertise
+/// `device_authorization_endpoint`. The UI shows `userCode`/`verificationUri`
+/// and polls [`mcp_oauth_device_poll`].
+#[tauri::command]
+pub async fn mcp_oauth_device_begin(
+    host_id: String,
+    server_id: String,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<DeviceAuthStart, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let registry = crate::mcp_registry::load_registry(&crate::data_root()?)?;
+    let entry = registry
+        .entries
+        .iter()
+        .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+        .ok_or_else(|| "MCP 服务器不存在".to_string())?;
+    device_start_for_entry(entry, client_id, client_secret).await
+}
+
+#[tauri::command]
+pub async fn mcp_oauth_device_poll(state: String) -> Result<DeviceAuthPoll, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    poll_device_flow(&state).await
+}
+
 fn release_flow_claim(state: &str) {
     if let Ok(mut guard) = pending_flows().lock() {
         if let Some(pending) = guard.get_mut(state) {
@@ -974,6 +1007,22 @@ fn restore_client_metadata(host_id: &str, server_id: &str, previous: &[(&str, Op
     for (kind, value) in previous {
         let _ = restore_oauth_value(host_id, server_id, kind, value.as_deref());
     }
+}
+
+/// Persists client metadata plus target-bound tokens for an exchange result;
+/// a failed token write rolls the metadata back to its previous values.
+fn persist_flow_tokens(flow: &FlowSnapshot, tokens: &TokenSet) -> Result<(), String> {
+    let previous = store_client_metadata(flow)?;
+    if let Err(error) = store_tokens_with_target(
+        &flow.host_id,
+        &flow.server_id,
+        tokens,
+        Some(&flow.target_hash),
+    ) {
+        restore_client_metadata(&flow.host_id, &flow.server_id, &previous);
+        return Err(error);
+    }
+    Ok(())
 }
 
 async fn finish_flow(state: &str, callback: &str) -> Result<OAuthStatus, String> {
@@ -1040,20 +1089,7 @@ async fn finish_flow(state: &str, callback: &str) -> Result<OAuthStatus, String>
             return Err(error);
         }
     };
-    let previous_meta = match store_client_metadata(&flow) {
-        Ok(previous) => previous,
-        Err(error) => {
-            release_flow_claim(state);
-            return Err(error);
-        }
-    };
-    if let Err(error) = store_tokens_with_target(
-        &flow.host_id,
-        &flow.server_id,
-        &tokens,
-        Some(&flow.target_hash),
-    ) {
-        restore_client_metadata(&flow.host_id, &flow.server_id, &previous_meta);
+    if let Err(error) = persist_flow_tokens(&flow, &tokens) {
         release_flow_claim(state);
         return Err(error);
     }
@@ -1064,7 +1100,376 @@ async fn finish_flow(state: &str, callback: &str) -> Result<OAuthStatus, String>
     status_for(&flow.host_id, &flow.server_id)
 }
 
-fn status_for(host_id: &str, server_id: &str) -> Result<OAuthStatus, String> {
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthStart {
+    pub state: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: Option<String>,
+    pub interval: u64,
+    pub expires_in: u64,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceAuthPoll {
+    pub status: String,
+    pub oauth_status: Option<OAuthStatus>,
+    pub error: Option<String>,
+    pub interval: Option<u64>,
+}
+
+#[derive(Clone, Debug)]
+struct DeviceFlow {
+    host_id: String,
+    server_id: String,
+    device_code: String,
+    token_endpoint: String,
+    revocation_endpoint: Option<String>,
+    client_id: String,
+    client_secret: Option<String>,
+    resource: String,
+    target_hash: String,
+    interval: u64,
+    expires_at: u64,
+    in_flight: bool,
+}
+
+fn device_flows() -> &'static Mutex<HashMap<String, DeviceFlow>> {
+    static FLOWS: OnceLock<Mutex<HashMap<String, DeviceFlow>>> = OnceLock::new();
+    FLOWS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn normalized_manual_client(
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let manual_id = client_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+    if let Some(id) = manual_id.as_deref() {
+        if id.len() > 512 || id.chars().any(char::is_control) {
+            return Err("OAuth 客户端 ID 不合法".to_string());
+        }
+    }
+    Ok((manual_id, client_secret.filter(|value| !value.is_empty())))
+}
+
+async fn device_start_for_entry(
+    entry: &crate::mcp_registry::McpRegistryEntry,
+    client_id: Option<String>,
+    client_secret: Option<String>,
+) -> Result<DeviceAuthStart, String> {
+    if entry.transport != "http" || entry.url.is_empty() {
+        return Err("只有 HTTP MCP 服务器支持 OAuth".to_string());
+    }
+    let (manual_id, manual_secret) = normalized_manual_client(client_id, client_secret)?;
+    let target_hash = crate::mcp_registry::target_fingerprint(entry);
+    let resource = entry.url.clone();
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|error| error.to_string())?;
+    let metadata = discover_metadata(&client, &entry.url).await?;
+    let endpoint = metadata
+        .device_authorization_endpoint
+        .as_deref()
+        .filter(|endpoint| !endpoint.is_empty())
+        .ok_or_else(|| "授权服务器不支持设备码登录".to_string())?;
+    if !valid_endpoint(endpoint) {
+        return Err("设备授权端点必须使用 HTTPS".to_string());
+    }
+    let (client_id, client_secret) = match manual_id {
+        Some(id) => (id, manual_secret),
+        None => register_client(&client, &metadata, "http://127.0.0.1/callback").await?,
+    };
+    let mut form = vec![("client_id", client_id.as_str())];
+    if !resource.is_empty() {
+        form.push(("resource", resource.as_str()));
+    }
+    let response = client
+        .post(endpoint)
+        .timeout(Duration::from_secs(10))
+        .form(&form)
+        .send()
+        .await
+        .map_err(|error| format!("设备码请求失败：{error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("设备码请求被拒绝：{}", response.status()));
+    }
+    let bytes = read_limited_response(response, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|error| match error {
+            BoundedReadError::TooLarge => "设备码响应过大".to_string(),
+            BoundedReadError::Transport(message) => {
+                format!("无法读取设备码响应：{message}")
+            }
+        })?;
+    let value: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| "设备码响应不是有效的 JSON".to_string())?;
+    let device_code = value
+        .get("device_code")
+        .and_then(|item| item.as_str())
+        .filter(|item| !item.is_empty())
+        .ok_or_else(|| "设备码响应缺少 device_code".to_string())?
+        .to_string();
+    let user_code = value
+        .get("user_code")
+        .and_then(|item| item.as_str())
+        .filter(|item| !item.is_empty())
+        .ok_or_else(|| "设备码响应缺少 user_code".to_string())?
+        .to_string();
+    let verification_uri = value
+        .get("verification_uri")
+        .or_else(|| value.get("verification_url"))
+        .and_then(|item| item.as_str())
+        .filter(|item| valid_endpoint(item))
+        .ok_or_else(|| "设备码响应缺少有效的 verification_uri".to_string())?
+        .to_string();
+    let verification_uri_complete = value
+        .get("verification_uri_complete")
+        .and_then(|item| item.as_str())
+        .filter(|item| valid_endpoint(item))
+        .map(str::to_string);
+    let interval = value
+        .get("interval")
+        .and_then(|item| item.as_u64())
+        .unwrap_or(5)
+        .clamp(1, 60);
+    let expires_in = value
+        .get("expires_in")
+        .and_then(|item| item.as_u64())
+        .unwrap_or(600)
+        .clamp(30, 3600);
+    let state = random_state();
+    let now = now_secs();
+    {
+        let mut flows = device_flows()
+            .lock()
+            .map_err(|_| "OAuth 状态锁不可用".to_string())?;
+        flows.retain(|_, flow| flow.expires_at > now);
+        flows.retain(|_, flow| {
+            !(flow.host_id == entry.host_id && flow.server_id == entry.server_id)
+        });
+        flows.insert(
+            state.clone(),
+            DeviceFlow {
+                host_id: entry.host_id.clone(),
+                server_id: entry.server_id.clone(),
+                device_code,
+                token_endpoint: metadata.token_endpoint,
+                revocation_endpoint: metadata.revocation_endpoint,
+                client_id,
+                client_secret,
+                resource,
+                target_hash,
+                interval,
+                expires_at: now.saturating_add(expires_in),
+                in_flight: false,
+            },
+        );
+    }
+    Ok(DeviceAuthStart {
+        state,
+        user_code,
+        verification_uri,
+        verification_uri_complete,
+        interval,
+        expires_in,
+    })
+}
+
+fn reset_device_flow_in_flight(state: &str) {
+    if let Ok(mut flows) = device_flows().lock() {
+        if let Some(flow) = flows.get_mut(state) {
+            flow.in_flight = false;
+        }
+    }
+}
+
+async fn poll_device_flow(state: &str) -> Result<DeviceAuthPoll, String> {
+    let snapshot = {
+        let mut flows = device_flows()
+            .lock()
+            .map_err(|_| "OAuth 状态锁不可用".to_string())?;
+        let Some(flow) = flows.get_mut(state) else {
+            return Err("设备码登录流程不存在或已结束".to_string());
+        };
+        if flow.expires_at <= now_secs() {
+            flows.remove(state);
+            return Ok(DeviceAuthPoll {
+                status: "error".to_string(),
+                oauth_status: None,
+                error: Some("设备码已过期，请重新发起登录".to_string()),
+                interval: None,
+            });
+        }
+        if flow.in_flight {
+            return Ok(DeviceAuthPoll {
+                status: "pending".to_string(),
+                oauth_status: None,
+                error: None,
+                interval: Some(flow.interval),
+            });
+        }
+        flow.in_flight = true;
+        (
+            FlowSnapshot {
+                host_id: flow.host_id.clone(),
+                server_id: flow.server_id.clone(),
+                verifier: String::new(),
+                redirect_uri: String::new(),
+                client_id: flow.client_id.clone(),
+                client_secret: flow.client_secret.clone(),
+                token_endpoint: flow.token_endpoint.clone(),
+                revocation_endpoint: flow.revocation_endpoint.clone(),
+                resource: flow.resource.clone(),
+                target_hash: flow.target_hash.clone(),
+            },
+            flow.device_code.clone(),
+            flow.interval,
+        )
+    };
+    let (flow, device_code, interval) = snapshot;
+    let client = match reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            reset_device_flow_in_flight(state);
+            return Err(error.to_string());
+        }
+    };
+    let mut form = vec![
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", device_code.as_str()),
+        ("client_id", flow.client_id.as_str()),
+    ];
+    if !flow.resource.is_empty() {
+        form.push(("resource", flow.resource.as_str()));
+    }
+    let mut request = client
+        .post(&flow.token_endpoint)
+        .timeout(Duration::from_secs(15))
+        .form(&form);
+    if let Some(secret) = flow.client_secret.as_deref() {
+        request = request.basic_auth(&flow.client_id, Some(secret));
+    }
+    let response = match request.send().await {
+        Ok(response) => response,
+        Err(_) => {
+            reset_device_flow_in_flight(state);
+            return Ok(DeviceAuthPoll {
+                status: "pending".to_string(),
+                oauth_status: None,
+                error: Some("网络暂时不可用，稍后重试".to_string()),
+                interval: Some(interval),
+            });
+        }
+    };
+    let status = response.status();
+    let bytes = match read_limited_response(response, MAX_RESPONSE_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            reset_device_flow_in_flight(state);
+            return Ok(DeviceAuthPoll {
+                status: "pending".to_string(),
+                oauth_status: None,
+                error: Some("设备码响应读取失败，稍后重试".to_string()),
+                interval: Some(interval),
+            });
+        }
+    };
+    if !status.is_success() {
+        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+        let error_code = value
+            .get("error")
+            .and_then(|item| item.as_str())
+            .unwrap_or("");
+        match error_code {
+            "authorization_pending" => {
+                reset_device_flow_in_flight(state);
+                Ok(DeviceAuthPoll {
+                    status: "pending".to_string(),
+                    oauth_status: None,
+                    error: None,
+                    interval: Some(interval),
+                })
+            }
+            "slow_down" => {
+                let next_interval = {
+                    if let Ok(mut flows) = device_flows().lock() {
+                        if let Some(flow) = flows.get_mut(state) {
+                            flow.interval = (flow.interval + 5).min(60);
+                            flow.in_flight = false;
+                            flow.interval
+                        } else {
+                            interval + 5
+                        }
+                    } else {
+                        interval + 5
+                    }
+                };
+                Ok(DeviceAuthPoll {
+                    status: "pending".to_string(),
+                    oauth_status: None,
+                    error: None,
+                    interval: Some(next_interval),
+                })
+            }
+            "access_denied" | "expired_token" => {
+                if let Ok(mut flows) = device_flows().lock() {
+                    flows.remove(state);
+                }
+                Ok(DeviceAuthPoll {
+                    status: "error".to_string(),
+                    oauth_status: None,
+                    error: Some(if error_code == "access_denied" {
+                        "用户拒绝授权".to_string()
+                    } else {
+                        "设备码已过期，请重新发起登录".to_string()
+                    }),
+                    interval: None,
+                })
+            }
+            _ => {
+                reset_device_flow_in_flight(state);
+                Ok(DeviceAuthPoll {
+                    status: "error".to_string(),
+                    oauth_status: None,
+                    error: Some(format!("设备码授权失败：{}", status)),
+                    interval: None,
+                })
+            }
+        }
+    } else {
+        let tokens = match parse_token_response(&String::from_utf8_lossy(&bytes), now_secs()) {
+            Ok(tokens) => tokens,
+            Err(error) => {
+                reset_device_flow_in_flight(state);
+                return Err(error);
+            }
+        };
+        if let Err(error) = persist_flow_tokens(&flow, &tokens) {
+            reset_device_flow_in_flight(state);
+            return Err(error);
+        }
+        if let Ok(mut flows) = device_flows().lock() {
+            flows.remove(state);
+        }
+        let oauth_status = status_for(&flow.host_id, &flow.server_id).ok();
+        Ok(DeviceAuthPoll {
+            status: "completed".to_string(),
+            oauth_status,
+            error: None,
+            interval: None,
+        })
+    }
+}
+
+pub(crate) fn status_for(host_id: &str, server_id: &str) -> Result<OAuthStatus, String> {
     let token = crate::secrets::get_mcp_oauth(host_id, server_id, "token");
     let refresh = crate::secrets::get_mcp_oauth(host_id, server_id, "refresh").is_some();
     let expires_at = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at")
@@ -1383,8 +1788,33 @@ fn stored_target_hash(host_id: &str, server_id: &str) -> Option<String> {
     crate::secrets::get_mcp_oauth(host_id, server_id, "target_hash")
 }
 
+struct CachedOauthToken {
+    token: String,
+    expires_at: Option<u64>,
+    cached_at: u64,
+}
+
+const BRIDGE_TOKEN_CACHE_MAX_AGE_SECS: u64 = 30;
+
+type BridgeTokenCacheKey = (String, String, String);
+type BridgeTokenCache = HashMap<BridgeTokenCacheKey, CachedOauthToken>;
+
+fn bridge_token_cache() -> &'static Mutex<BridgeTokenCache> {
+    static CACHE: OnceLock<Mutex<BridgeTokenCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Drops cached bridge access tokens for one server (token changed/sign-out).
+pub(crate) fn clear_bridge_token_cache(host_id: &str, server_id: &str) {
+    if let Ok(mut cache) = bridge_token_cache().lock() {
+        cache.retain(|(host, server, _), _| !(host == host_id && server == server_id));
+    }
+}
+
 /// Target-bound variant of [`token_for_bridge`]: returns a token only when the
 /// stored OAuth token was authorized for the same registry entry fingerprint.
+/// A short in-memory cache avoids reading the OS credential store on every
+/// proxied MCP HTTP request.
 pub fn token_for_bridge_for_target(
     host_id: &str,
     server_id: &str,
@@ -1393,9 +1823,38 @@ pub fn token_for_bridge_for_target(
     if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
         return None;
     }
+    let now = now_secs();
+    let key = (
+        host_id.to_string(),
+        server_id.to_string(),
+        target_hash.to_string(),
+    );
+    if let Ok(cache) = bridge_token_cache().lock() {
+        if let Some(entry) = cache.get(&key) {
+            let fresh = now.saturating_sub(entry.cached_at) < BRIDGE_TOKEN_CACHE_MAX_AGE_SECS;
+            let usable = entry
+                .expires_at
+                .is_none_or(|expires_at| expires_at > now.saturating_add(EXPIRY_SKEW_SECS));
+            if fresh && usable {
+                return Some(entry.token.clone());
+            }
+        }
+    }
     let token = token_for_bridge_with(host_id, server_id, Arc::new(fetch_refresh_network))?;
     if stored_target_hash(host_id, server_id).as_deref() != Some(target_hash) {
         return None;
+    }
+    let expires_at = crate::secrets::get_mcp_oauth(host_id, server_id, "expires_at")
+        .and_then(|value| value.parse::<u64>().ok());
+    if let Ok(mut cache) = bridge_token_cache().lock() {
+        cache.insert(
+            key,
+            CachedOauthToken {
+                token: token.clone(),
+                expires_at,
+                cached_at: now,
+            },
+        );
     }
     Some(token)
 }
@@ -1566,6 +2025,7 @@ mod tests {
             token_endpoint: "https://auth.example.test/token".to_string(),
             registration_endpoint: None,
             revocation_endpoint: None,
+            device_authorization_endpoint: None,
         };
         let url = build_authorize_url(
             &metadata,
@@ -2465,6 +2925,143 @@ mod tests {
             seen.iter()
                 .any(|target| target == "/.well-known/oauth-protected-resource/mcp"),
             "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn bridge_token_cache_reuses_and_clears_entries() {
+        let (host, server) = unique_oauth_target("cache");
+        let future = now_secs() + 3600;
+        seed_oauth(&host, &server, "cached-one", "refresh-cache", future);
+        crate::secrets::set_mcp_oauth(&host, &server, "target_hash", "hash-cache").unwrap();
+        assert_eq!(
+            token_for_bridge_for_target(&host, &server, "hash-cache").as_deref(),
+            Some("cached-one")
+        );
+        // Bypass store_tokens to simulate an external credential change: the
+        // short-lived cache keeps serving the cached token until invalidated.
+        crate::secrets::test_store::set(
+            &crate::secrets::mcp_oauth_account(&host, &server, "token"),
+            "cached-two",
+        )
+        .unwrap();
+        assert_eq!(
+            token_for_bridge_for_target(&host, &server, "hash-cache").as_deref(),
+            Some("cached-one")
+        );
+        crate::mcp_oauth::clear_bridge_token_cache(&host, &server);
+        assert_eq!(
+            token_for_bridge_for_target(&host, &server, "hash-cache").as_deref(),
+            Some("cached-two")
+        );
+    }
+
+    #[test]
+    fn device_code_flow_polls_until_tokens_are_stored() {
+        use std::io::{Read, Write};
+        use std::sync::Arc;
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token_calls = Arc::new(AtomicUsize::new(0));
+        let token_calls_clone = Arc::clone(&token_calls);
+        std::thread::spawn(move || {
+            for _ in 0..5 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let head = crate::local_http::read_head(&mut stream).unwrap_or_default();
+                let target = crate::local_http::request_line(&head)
+                    .map(|(_, target)| target.to_string())
+                    .unwrap_or_default();
+                let length = crate::local_http::header_value(&head, "content-length")
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(0);
+                let mut body = vec![0u8; length];
+                let _ = stream.read_exact(&mut body);
+                let path = target.split('?').next().unwrap_or("");
+                let (status, payload) = match path {
+                    "/.well-known/oauth-protected-resource/mcp" => (
+                        "200 OK",
+                        format!(
+                            "{{\"authorization_servers\":[\"http://127.0.0.1:{port}\"]}}"
+                        ),
+                    ),
+                    "/.well-known/oauth-authorization-server" => (
+                        "200 OK",
+                        format!(
+                            "{{\"authorization_endpoint\":\"https://auth.example.test/authorize\",\"token_endpoint\":\"http://127.0.0.1:{port}/token\",\"device_authorization_endpoint\":\"http://127.0.0.1:{port}/device\"}}"
+                        ),
+                    ),
+                    "/device" => (
+                        "200 OK",
+                        "{\"device_code\":\"dev-1\",\"user_code\":\"ABCD-EFGH\",\"verification_uri\":\"https://verify.example.test\",\"interval\":1,\"expires_in\":600}"
+                            .to_string(),
+                    ),
+                    "/token" => {
+                        let call = token_calls_clone.fetch_add(1, Ordering::SeqCst);
+                        if call == 0 {
+                            ("400 Bad Request", "{\"error\":\"authorization_pending\"}".to_string())
+                        } else {
+                            (
+                                "200 OK",
+                                "{\"access_token\":\"device-access\",\"refresh_token\":\"device-refresh\",\"expires_in\":3600}"
+                                    .to_string(),
+                            )
+                        }
+                    }
+                    _ => ("404 Not Found", "{}".to_string()),
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let host = format!("host-device-{}", std::process::id());
+        let server = format!("srv-device-{}", std::process::id());
+        let entry = crate::mcp_registry::McpRegistryEntry {
+            server_id: server.clone(),
+            host_id: host.clone(),
+            name: "Device".into(),
+            transport: "http".into(),
+            command: String::new(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: format!("http://127.0.0.1:{port}/mcp"),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            workspace_overrides: Vec::new(),
+            status: "ok".into(),
+            oauth: true,
+            source: "manual".into(),
+        };
+        let start = tauri::async_runtime::block_on(device_start_for_entry(
+            &entry,
+            Some("client-1".into()),
+            None,
+        ))
+        .unwrap();
+        assert_eq!(start.user_code, "ABCD-EFGH");
+        assert_eq!(start.verification_uri, "https://verify.example.test");
+        assert_eq!(start.interval, 1);
+        let first = tauri::async_runtime::block_on(poll_device_flow(&start.state)).unwrap();
+        assert_eq!(first.status, "pending");
+        let second = tauri::async_runtime::block_on(poll_device_flow(&start.state)).unwrap();
+        assert_eq!(second.status, "completed");
+        assert!(second.oauth_status.unwrap().signed_in);
+        assert_eq!(token_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            stored_oauth(&host, &server, "token").as_deref(),
+            Some("device-access")
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "resource").as_deref(),
+            Some(entry.url.as_str())
+        );
+        assert_eq!(
+            stored_oauth(&host, &server, "target_hash").as_deref(),
+            Some(crate::mcp_registry::target_fingerprint(&entry).as_str())
         );
     }
 }

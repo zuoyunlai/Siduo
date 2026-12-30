@@ -132,11 +132,32 @@ fn inject_siduo_server(
         return Ok(line.to_string());
     }
     let server = crate::siduo_mcp::global_server()?;
-    let thread_id = value
-        .pointer("/params/_meta/siduo/threadId")
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty() && value.len() <= 128)
-        .map(str::to_string);
+    // `session/new` preallocates a thread id before the thread record exists;
+    // for `load`/`resume` the Rust thread store is authoritative, so a client
+    // cannot spoof another thread's id via `_meta`.
+    let method = value.get("method").and_then(Value::as_str).unwrap_or("");
+    let thread_id = match method {
+        "session/load" | "session/resume" => value
+            .pointer("/params/sessionId")
+            .and_then(Value::as_str)
+            .and_then(|session_id| {
+                crate::thread_store::load(&context.root)
+                    .ok()?
+                    .threads
+                    .into_iter()
+                    .find(|thread| {
+                        thread.acp_session_id.as_deref() == Some(session_id)
+                            && thread.backend_id == context.backend_id
+                            && thread.host_id == context.host_id
+                    })
+                    .map(|thread| thread.thread_id)
+            }),
+        _ => value
+            .pointer("/params/_meta/siduo/threadId")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty() && value.len() <= 128)
+            .map(str::to_string),
+    };
     let Some(entry) = server.injection_for(
         &context.root,
         registry,
@@ -366,16 +387,43 @@ mod tests {
     }
 
     fn request(method: &str, servers: Value) -> String {
+        let mut params = json!({
+            "mcpServers": servers,
+            "_meta": { "siduo": { "threadId": "t-resume" } }
+        });
+        if method != "session/new" {
+            params["sessionId"] = json!("s-resume");
+        }
         json!({
             "jsonrpc": "2.0",
             "id": 1,
             "method": method,
-            "params": {
-                "mcpServers": servers,
-                "_meta": { "siduo": { "threadId": "t-resume" } }
-            }
+            "params": params
         })
         .to_string()
+    }
+
+    fn seed_resume_thread(root: &std::path::Path) {
+        crate::thread_store::upsert(
+            root,
+            crate::thread_store::SiduoThread {
+                thread_id: "t-resume".to_string(),
+                backend_id: "bundled".to_string(),
+                acp_session_id: Some("s-resume".to_string()),
+                workspace: "C:\\work".to_string(),
+                workspace_scope: "local".to_string(),
+                host_id: "local".to_string(),
+                title: "Resume".to_string(),
+                relation: crate::thread_store::ThreadRelation::Main,
+                parent_thread_id: None,
+                permission_mode: None,
+                isolation: Some(crate::thread_store::ThreadIsolation::Shared),
+                handoff: None,
+                created_at: "1".to_string(),
+                updated_at: "1".to_string(),
+            },
+        )
+        .unwrap();
     }
 
     fn siduo_entries(value: &Value) -> Vec<Value> {
@@ -394,9 +442,9 @@ mod tests {
             .unwrap()
             .token_scope(token)
             .expect("injected token is issued by the global server");
-        assert_eq!(scope.backend_id, "bundled");
-        assert_eq!(scope.incarnation, 9);
-        assert_eq!(scope.thread_id.as_deref(), Some("t-resume"));
+        assert_eq!(scope.backend_id(), "bundled");
+        assert_eq!(scope.incarnation(), 9);
+        assert_eq!(scope.thread_id(), Some("t-resume"));
     }
 
     #[test]
@@ -459,6 +507,7 @@ mod tests {
         let root = temp_root("methods");
         siduo_registry(&root);
         enable_siduo(&root);
+        seed_resume_thread(&root);
         let context = context(&root);
         let (registry, grants) = crate::mcp_registry::load_snapshot(&root).unwrap();
 
@@ -505,6 +554,7 @@ mod tests {
         let root = temp_root("refresh");
         siduo_registry(&root);
         enable_siduo(&root);
+        seed_resume_thread(&root);
         grant_set(
             &root,
             "local",
@@ -684,6 +734,63 @@ mod tests {
         grant_set(&root, "local", "bundled", None, "guarded", None).unwrap();
         assert!(apply_bridge_credentials(&line("C:\\ws-a", "Guarded"), &context(&root)).is_err());
         assert!(apply_bridge_credentials(&line("C:\\ws-b", "Guarded"), &context(&root)).is_ok());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn load_and_resume_thread_scope_comes_from_thread_store_not_client_meta() {
+        let root = temp_root("thread-authority");
+        siduo_registry(&root);
+        enable_siduo(&root);
+        grant_set(
+            &root,
+            "local",
+            "bundled",
+            None,
+            crate::siduo_mcp::SIDUO_SERVER_ID,
+            None,
+        )
+        .unwrap();
+        seed_resume_thread(&root);
+        let spoofed = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/load",
+            "params": {
+                "sessionId": "s-resume",
+                "cwd": "C:\\work",
+                "mcpServers": [],
+                "_meta": { "siduo": { "threadId": "t-stolen" } }
+            }
+        })
+        .to_string();
+        let out = apply_bridge_credentials(&spoofed, &context(&root)).unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        let entries = siduo_entries(&value);
+        assert_eq!(entries.len(), 1);
+        let token = entries[0]["headers"][0]["value"].as_str().unwrap();
+        let scope = crate::siduo_mcp::global_server()
+            .unwrap()
+            .token_scope(token)
+            .expect("injected token");
+        assert_eq!(scope.thread_id(), Some("t-resume"));
+
+        // Unknown session binding: client-supplied meta is not trusted.
+        let unbound = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "session/resume",
+            "params": {
+                "sessionId": "s-unknown",
+                "cwd": "C:\\work",
+                "mcpServers": [],
+                "_meta": { "siduo": { "threadId": "t-resume" } }
+            }
+        })
+        .to_string();
+        let out = apply_bridge_credentials(&unbound, &context(&root)).unwrap();
+        let value: Value = serde_json::from_str(&out).unwrap();
+        assert!(siduo_entries(&value).is_empty());
         fs::remove_dir_all(root).ok();
     }
 }

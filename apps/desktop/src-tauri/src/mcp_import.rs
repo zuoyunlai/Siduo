@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const MAX_CONFIG_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_IMPORT_CANDIDATES: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,11 +51,63 @@ pub struct ImportSummary {
 /// Tolerant scan result: candidates from every readable source plus a warning
 /// for each source that could not be read/parsed, so one bad or oversized
 /// config never hides the others.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportConflict {
+    pub origin: String,
+    pub name: String,
+    pub reason: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportScanReport {
     pub candidates: Vec<ImportCandidate>,
     pub warnings: Vec<String>,
+    pub conflicts: Vec<ImportConflict>,
+}
+
+fn scan_conflicts(
+    candidates: &[ImportCandidate],
+    registry: &crate::mcp_registry::McpRegistryFile,
+) -> Vec<ImportConflict> {
+    let mut existing: HashSet<String> = registry
+        .entries
+        .iter()
+        .filter(|entry| entry.host_id == "local")
+        .map(|entry| entry.name.clone())
+        .collect();
+    let mut name_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for candidate in candidates {
+        *name_counts.entry(candidate.name.as_str()).or_insert(0) += 1;
+    }
+    let mut conflicts = Vec::new();
+    for candidate in candidates {
+        if candidate.unsupported.is_some() {
+            continue;
+        }
+        let reason = if existing.contains(&candidate.name) {
+            Some("同 host 已存在同名服务器".to_string())
+        } else if name_counts
+            .get(candidate.name.as_str())
+            .copied()
+            .unwrap_or(0)
+            > 1
+        {
+            Some("扫描结果中存在同名服务器，需分开导入".to_string())
+        } else {
+            existing.insert(candidate.name.clone());
+            None
+        };
+        if let Some(reason) = reason {
+            conflicts.push(ImportConflict {
+                origin: candidate.origin.clone(),
+                name: candidate.name.clone(),
+                reason,
+            });
+        }
+    }
+    conflicts
 }
 
 impl ImportScanReport {
@@ -676,6 +729,9 @@ pub fn import_candidates(
     if !confirm {
         return Err("导入前需要逐条确认".to_string());
     }
+    if candidates.len() > MAX_IMPORT_CANDIDATES {
+        return Err(format!("导入候选数量超过上限（{MAX_IMPORT_CANDIDATES}）"));
+    }
     let registry = mcp_registry::load_registry(root)?;
     let mut used: HashSet<String> = registry
         .entries
@@ -789,6 +845,11 @@ pub fn mcp_import_scan(
         report.candidates.extend(workspace_report.candidates);
         report.warnings.extend(workspace_report.warnings);
     }
+    let registry = crate::data_root()
+        .ok()
+        .and_then(|root| mcp_registry::load_registry(&root).ok())
+        .unwrap_or_default();
+    report.conflicts = scan_conflicts(&report.candidates, &registry);
     Ok(report)
 }
 
@@ -900,7 +961,7 @@ mod tests {
         let root = temp_dir("root-move");
         fs::write(
             workspace.join(".mcp.json"),
-            r#"{"mcpServers":{"Repo":{"command":"node"},"Keep":{"command":"other"}}}"#,
+            r#"{"zeta":1,"mcpServers":{"Repo":{"command":"node"},"Keep":{"command":"other"}},"alpha":2}"#,
         )
         .unwrap();
         let home = temp_dir("home-move");
@@ -913,6 +974,10 @@ mod tests {
         let remaining = fs::read_to_string(workspace.join(".mcp.json")).unwrap();
         assert!(!remaining.contains("Repo"));
         assert!(remaining.contains("Keep"));
+        let zeta = remaining.find("zeta").unwrap();
+        let mcp = remaining.find("mcpServers").unwrap();
+        let alpha = remaining.find("alpha").unwrap();
+        assert!(zeta < mcp && mcp < alpha, "{remaining}");
         let backup = fs::read_to_string(summary_backup_path(&root, &candidates[0].origin)).unwrap();
         assert!(backup.contains("Repo"));
 
@@ -1227,5 +1292,89 @@ mod tests {
         assert!(error.contains("不可用"), "{error}");
         fs::remove_dir_all(home).ok();
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_rejects_too_many_candidates_before_any_work() {
+        let root = temp_dir("root-too-many");
+        let home = temp_dir("home-too-many");
+        let candidates: Vec<ImportCandidate> = (0..MAX_IMPORT_CANDIDATES + 1)
+            .map(|index| ImportCandidate {
+                source: "claude".to_string(),
+                origin: "missing".to_string(),
+                server_id: format!("server-{index}"),
+                name: format!("Server {index}"),
+                transport: "stdio".to_string(),
+                command: "npx".to_string(),
+                args: Vec::new(),
+                cwd: String::new(),
+                url: String::new(),
+                env_names: Vec::new(),
+                header_names: Vec::new(),
+                has_secret_values: false,
+                trusted: true,
+                unsupported: None,
+            })
+            .collect();
+        let error =
+            import_candidates(&root, &home, &candidates, "copy", true, &|_| true).unwrap_err();
+        assert!(error.contains("上限"), "{error}");
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(home).ok();
+    }
+
+    #[test]
+    fn scan_conflicts_flag_existing_and_duplicate_names() {
+        let candidate = |origin: &str, name: &str| ImportCandidate {
+            source: "claude".to_string(),
+            origin: origin.to_string(),
+            server_id: sanitize_id(name),
+            name: name.to_string(),
+            transport: "stdio".to_string(),
+            command: "npx".to_string(),
+            args: Vec::new(),
+            cwd: String::new(),
+            url: String::new(),
+            env_names: Vec::new(),
+            header_names: Vec::new(),
+            has_secret_values: false,
+            trusted: true,
+            unsupported: None,
+        };
+        let registry = crate::mcp_registry::McpRegistryFile {
+            version: 1,
+            entries: vec![crate::mcp_registry::McpRegistryEntry {
+                server_id: "existing".to_string(),
+                host_id: "local".to_string(),
+                name: "Files".to_string(),
+                transport: "stdio".to_string(),
+                command: "npx".to_string(),
+                args: Vec::new(),
+                cwd: String::new(),
+                url: String::new(),
+                env_names: Vec::new(),
+                header_names: Vec::new(),
+                workspace_overrides: Vec::new(),
+                status: "ok".to_string(),
+                oauth: false,
+                source: "manual".to_string(),
+            }],
+        };
+        let candidates = vec![
+            candidate("a.json", "Files"),
+            candidate("b.json", "Dup"),
+            candidate("c.json", "Dup"),
+            candidate("d.json", "Fresh"),
+        ];
+        let conflicts = scan_conflicts(&candidates, &registry);
+        assert_eq!(conflicts.len(), 3);
+        assert_eq!(
+            conflicts.iter().filter(|item| item.name == "Dup").count(),
+            2
+        );
+        assert!(conflicts
+            .iter()
+            .any(|item| item.name == "Files" && item.reason.contains("已存在")));
+        assert!(conflicts.iter().all(|item| item.name != "Fresh"));
     }
 }

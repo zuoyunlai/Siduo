@@ -9,14 +9,14 @@
 
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+mod http;
+mod schema;
+pub(crate) use http::global_server;
+#[cfg(test)]
+pub(crate) use http::SiduoMcpServer;
+use schema::tool_descriptor;
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::Duration;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const GUIDE_VERSION: &str = "1.0.0";
@@ -65,13 +65,90 @@ pub const TOOL_NAMES: [&str; 14] = [
 pub const CALLER_TOKEN_TTL_SECS: u64 = 10 * 60;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CallerScope {
-    pub backend_id: String,
-    pub incarnation: u64,
-    /// Thread that owns this injected entry, when known.
-    pub thread_id: Option<String>,
-    /// Cross-backend thread operations require a separate explicit grant.
-    pub cross_backend: bool,
+pub enum CallerScope {
+    /// Only the in-process master ticket: unscoped and cross-backend.
+    Master {
+        backend_id: String,
+        incarnation: u64,
+    },
+    /// A caller token bound to one owning thread.
+    Bound {
+        backend_id: String,
+        incarnation: u64,
+        thread_id: String,
+        cross_backend: bool,
+    },
+    /// Malformed/unscoped scope: never authorized for bound-token work.
+    Unscoped {
+        backend_id: String,
+        incarnation: u64,
+        cross_backend: bool,
+    },
+}
+
+impl CallerScope {
+    pub fn backend_id(&self) -> &str {
+        match self {
+            CallerScope::Master { backend_id, .. }
+            | CallerScope::Bound { backend_id, .. }
+            | CallerScope::Unscoped { backend_id, .. } => backend_id,
+        }
+    }
+
+    pub fn incarnation(&self) -> u64 {
+        match self {
+            CallerScope::Master { incarnation, .. }
+            | CallerScope::Bound { incarnation, .. }
+            | CallerScope::Unscoped { incarnation, .. } => *incarnation,
+        }
+    }
+
+    pub fn thread_id(&self) -> Option<&str> {
+        match self {
+            CallerScope::Master { .. } | CallerScope::Unscoped { .. } => None,
+            CallerScope::Bound { thread_id, .. } => Some(thread_id),
+        }
+    }
+
+    pub fn cross_backend(&self) -> bool {
+        match self {
+            CallerScope::Master { .. } => true,
+            CallerScope::Bound { cross_backend, .. }
+            | CallerScope::Unscoped { cross_backend, .. } => *cross_backend,
+        }
+    }
+
+    pub fn with_cross_backend(&self, cross_backend: bool) -> Self {
+        match self {
+            CallerScope::Master {
+                backend_id,
+                incarnation,
+            } => CallerScope::Master {
+                backend_id: backend_id.clone(),
+                incarnation: *incarnation,
+            },
+            CallerScope::Bound {
+                backend_id,
+                incarnation,
+                thread_id,
+                ..
+            } => CallerScope::Bound {
+                backend_id: backend_id.clone(),
+                incarnation: *incarnation,
+                thread_id: thread_id.clone(),
+                cross_backend,
+            },
+            CallerScope::Unscoped {
+                backend_id,
+                incarnation,
+                ..
+            } => CallerScope::Unscoped {
+                backend_id: backend_id.clone(),
+                incarnation: *incarnation,
+                cross_backend,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -187,7 +264,7 @@ impl CallerTokens {
                 entry.root.clone(),
             )
         };
-        if scope.thread_id.is_none() && !is_master_scope(&scope) {
+        if matches!(scope, CallerScope::Unscoped { .. }) {
             self.tokens.remove(token);
             return None;
         }
@@ -202,7 +279,7 @@ impl CallerTokens {
                 &registry,
                 &grants,
                 &host_id,
-                &scope.backend_id,
+                scope.backend_id(),
                 workspace_id.as_deref(),
             ) {
                 self.tokens.remove(token);
@@ -334,10 +411,10 @@ pub fn injection_entry(
     // must never be treated as unbounded.
     let thread_id = thread_id.filter(|id| valid_thread_scope(id))?;
     let token = tokens.issue_bound(
-        CallerScope {
+        CallerScope::Bound {
             backend_id: backend_id.to_string(),
             incarnation,
-            thread_id: Some(thread_id),
+            thread_id,
             cross_backend: false,
         },
         root,
@@ -371,7 +448,7 @@ pub fn runtime_ensure(
     let scope = tokens
         .validate(token, now)
         .ok_or_else(|| "调用者令牌无效或已过期".to_string())?;
-    if scope.backend_id != backend_id || scope.incarnation != incarnation || incarnation == 0 {
+    if scope.backend_id() != backend_id || scope.incarnation() != incarnation || incarnation == 0 {
         return Err("调用者令牌与当前运行时 incarnation 不匹配".to_string());
     }
     if !siduo_grant_present(registry, grants, host_id, backend_id, workspace_id) {
@@ -393,246 +470,11 @@ pub fn siduo_mcp_status() -> Value {
 const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
 const SUPPORTED_PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-fn id_schema() -> Value {
-    json!({
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 128,
-        "pattern": "^[A-Za-z0-9._-]+$"
-    })
-}
-
-fn thread_id_schema() -> Value {
-    json!({
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 64,
-        "pattern": "^[A-Za-z0-9._-]+$"
-    })
-}
-
-fn object_schema(properties: Value, required: &[&str]) -> Value {
-    let mut schema = json!({
-        "type": "object",
-        "properties": properties
-    });
-    if required.is_empty() {
-        schema["additionalProperties"] = json!(false);
-    } else {
-        schema["required"] = json!(required);
-    }
-    schema
-}
-
-fn tool_descriptor(name: &str) -> Value {
-    let (description, input_schema) = match name {
-        "list_backends" => (
-            "List backends that are trusted, enabled and delegable for orchestration.",
-            object_schema(json!({}), &[]),
-        ),
-        "orchestrator_capabilities" => (
-            "Report Siduo orchestration capabilities, configured limits and available tools. Permission approvals are never available through MCP.",
-            object_schema(json!({}), &[]),
-        ),
-        "delegate_task" => (
-            "Delegate a task to an allowed backend and create a child thread; permission mode cannot be wider than the parent thread and sync waits are limited to 30 seconds.",
-            object_schema(
-                json!({
-                    "taskId": id_schema(),
-                    "dispatchId": id_schema(),
-                    "spec": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4000,
-                        "description": "Task description; must not exceed 4000 characters."
-                    },
-                    "backendId": id_schema(),
-                    "model": {
-                        "type": "string",
-                        "description": "Optional model id; must be declared by the target backend."
-                    },
-                    "permissionMode": {
-                        "type": "string",
-                        "enum": [
-                            "read-only",
-                            "plan",
-                            "default",
-                            "ask",
-                            "accept-edits",
-                            "workspace-write",
-                            "full-access"
-                        ],
-                        "description": "Optional permission mode (read-only, plan, default, ask, accept-edits, workspace-write, full-access). It must not be wider than the parent thread's permission mode."
-                    },
-                    "mode": {
-                        "type": "string",
-                        "enum": ["async", "sync"],
-                        "default": "async",
-                        "description": "Delegation mode; sync waits up to waitBudgetSecs for completion."
-                    },
-                    "waitBudgetSecs": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 30,
-                        "description": "Sync wait budget in seconds; only used in sync mode."
-                    },
-                    "childThreadId": thread_id_schema(),
-                    "contextId": id_schema(),
-                    "referenceTaskIds": {
-                        "type": "array",
-                        "items": id_schema(),
-                        "maxItems": 32
-                    },
-                    "idempotencyKey": {
-                        "type": "string",
-                        "minLength": 1,
-                        "description": "Optional idempotency key; defaults to taskId:dispatchId."
-                    },
-                    "isolation": {
-                        "type": "string",
-                        "enum": ["worktree", "shared"],
-                        "default": "worktree",
-                        "description": "Optional workspace isolation. Default worktree creates an independent git worktree for a trusted git workspace (non-git or remote parents fall back to the shared workspace); explicit worktree requires a trusted git repository; shared uses the parent workspace."
-                    }
-                }),
-                &["taskId", "dispatchId", "spec", "backendId"],
-            ),
-        ),
-        "worker_done" => (
-            "Report a dispatched task's final outcome and optional result from its worker thread.",
-            object_schema(
-                json!({
-                    "taskId": id_schema(),
-                    "dispatchId": id_schema(),
-                    "outcome": {
-                        "type": "string",
-                        "enum": ["succeeded", "failed"]
-                    },
-                    "result": {
-                        "type": "string",
-                        "maxLength": 2000,
-                        "description": "Optional worker result; stored and replayed, capped at 2000 characters."
-                    }
-                }),
-                &["taskId", "dispatchId", "outcome"],
-            ),
-        ),
-        "task_status" => (
-            "Return a task and its dispatches when the caller is its coordinator or worker.",
-            object_schema(json!({ "taskId": id_schema() }), &["taskId"]),
-        ),
-        "task_cancel" => (
-            "Cancel a task and its active dispatches; only the coordinator thread may cancel.",
-            object_schema(json!({ "taskId": id_schema() }), &["taskId"]),
-        ),
-        "task_ask" => (
-            "Send a worker's question about a dispatched task to its parent thread or a UI card.",
-            object_schema(
-                json!({
-                    "taskId": id_schema(),
-                    "dispatchId": id_schema(),
-                    "messageId": id_schema(),
-                    "body": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000,
-                        "description": "Question text; capped at 2000 characters."
-                    }
-                }),
-                &["taskId", "dispatchId", "messageId", "body"],
-            ),
-        ),
-        "task_gate_create" => (
-            "Create a decision gate for a task; only the coordinator thread may create gates.",
-            object_schema(
-                json!({
-                    "taskId": id_schema(),
-                    "gateId": id_schema(),
-                    "question": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 4000
-                    },
-                    "options": {
-                        "type": "array",
-                        "maxItems": 16,
-                        "items": { "type": "string", "maxLength": 500 }
-                    }
-                }),
-                &["taskId", "gateId", "question"],
-            ),
-        ),
-        "task_gate_resolve" => (
-            "Resolve a decision gate with an answer; only the coordinator thread may resolve gates and permission approvals must be answered by the user in the UI.",
-            object_schema(
-                json!({
-                    "gateId": id_schema(),
-                    "answer": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000
-                    }
-                }),
-                &["gateId", "answer"],
-            ),
-        ),
-        "thread_list" => (
-            "List threads visible to the caller within its own delegation subtree.",
-            object_schema(json!({}), &[]),
-        ),
-        "thread_read" => (
-            "Read metadata for one thread visible to the caller.",
-            object_schema(
-                json!({ "threadId": thread_id_schema() }),
-                &["threadId"],
-            ),
-        ),
-        "thread_send" => (
-            "Queue a message to a visible thread; cross-backend delivery requires an explicit grant.",
-            object_schema(
-                json!({
-                    "threadId": thread_id_schema(),
-                    "messageId": id_schema(),
-                    "body": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": 2000,
-                        "description": "Message text; capped at 2000 characters."
-                    }
-                }),
-                &["threadId", "messageId", "body"],
-            ),
-        ),
-        "thread_interrupt" => (
-            "Request an interrupt for a thread visible to the caller.",
-            object_schema(
-                json!({ "threadId": thread_id_schema() }),
-                &["threadId"],
-            ),
-        ),
-        "siduo_guide" => (
-            "Return Siduo's versioned capability, library and permission-approval guide.",
-            object_schema(json!({}), &[]),
-        ),
-        _ => (
-            "Siduo orchestration tool.",
-            object_schema(json!({}), &[]),
-        ),
-    };
-    json!({
-        "name": name,
-        "description": description,
-        "inputSchema": input_schema
-    })
-}
-
 /// Pure JSON-RPC dispatch for the loopback server (testable without sockets).
 pub fn handle_rpc(body: &str) -> Option<Value> {
-    let scope = CallerScope {
+    let scope = CallerScope::Master {
         backend_id: "master".to_string(),
         incarnation: 1,
-        thread_id: None,
-        cross_backend: true,
     };
     let context = ServiceContext::new(
         std::path::PathBuf::new(),
@@ -679,7 +521,8 @@ pub fn handle_rpc_with_service(
             json!({
                 "protocolVersion": protocol_version,
                 "serverInfo": { "name": "siduo", "version": env!("CARGO_PKG_VERSION") },
-                "capabilities": { "tools": {}, "ping": {} }
+                "capabilities": { "tools": {}, "ping": {} },
+                "instructions": "Call siduo_guide first for current Siduo capabilities, delegation rules and library locations. Permission approvals are always answered by the user in the Siduo UI; long delegations should run async and be polled with task_status."
             })
         }
         "ping" => json!({}),
@@ -736,306 +579,6 @@ pub fn handle_rpc_with_service(
         }
     };
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
-}
-
-fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
-    if left.len() != right.len() {
-        return false;
-    }
-    left.iter()
-        .zip(right)
-        .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-        == 0
-}
-
-fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
-    stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let mut header_end = None;
-    let mut content_length = 0usize;
-    loop {
-        let read = stream.read(&mut chunk).ok()?;
-        if read == 0 {
-            break;
-        }
-        buffer.extend_from_slice(&chunk[..read]);
-        if buffer.len() > 64 * 1024 {
-            return None;
-        }
-        if header_end.is_none() {
-            if let Some(pos) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
-                header_end = Some(pos + 4);
-                let head = String::from_utf8_lossy(&buffer[..pos]).into_owned();
-                for line in head.lines().skip(1) {
-                    if let Some((name, value)) = line.split_once(':') {
-                        if name.eq_ignore_ascii_case("content-length") {
-                            content_length = value.trim().parse().unwrap_or(0);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(end) = header_end {
-            if content_length > 64 * 1024 {
-                return None;
-            }
-            let body_end = end.checked_add(content_length)?;
-            if buffer.len() >= body_end {
-                break;
-            }
-        }
-    }
-    let end = header_end?;
-    let head = String::from_utf8_lossy(&buffer[..end - 4]).into_owned();
-    let mut lines = head.lines();
-    let request_line = lines.next()?.to_string();
-    let ticket = lines
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("x-siduo-ticket")
-                .then(|| value.trim().to_string())
-        })
-        .unwrap_or_default();
-    let body = String::from_utf8_lossy(&buffer[end..end + content_length.min(buffer.len() - end)])
-        .into_owned();
-    Some((request_line, ticket, body))
-}
-
-fn respond(stream: &mut TcpStream, status: &str, body: &str) {
-    respond_with_headers(stream, status, body, &[]);
-}
-
-fn respond_with_headers(
-    stream: &mut TcpStream,
-    status: &str,
-    body: &str,
-    headers: &[(&str, &str)],
-) {
-    let mut response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n",
-        body.len()
-    );
-    for (name, value) in headers {
-        response.push_str(&format!("{name}: {value}\r\n"));
-    }
-    response.push_str("Connection: close\r\n\r\n");
-    response.push_str(body);
-    let _ = stream.write_all(response.as_bytes());
-}
-
-/// Loopback HTTP server bound to a random port; dropping it stops the loop.
-pub struct SiduoMcpServer {
-    pub port: u16,
-    pub ticket: String,
-    tokens: Arc<std::sync::Mutex<CallerTokens>>,
-    stop: Arc<AtomicBool>,
-    handle: Option<JoinHandle<()>>,
-}
-
-struct ConnectionSlot(Arc<AtomicUsize>);
-
-impl Drop for ConnectionSlot {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-fn serve_connection(
-    mut stream: TcpStream,
-    accept_tokens: Arc<std::sync::Mutex<CallerTokens>>,
-    accept_ticket: String,
-    fixed_root: Option<PathBuf>,
-    accept_stop: Arc<AtomicBool>,
-) {
-    if accept_stop.load(Ordering::SeqCst) {
-        return;
-    }
-    let Some((request_line, presented, body)) = read_request(&mut stream) else {
-        respond(&mut stream, "400 Bad Request", "{}");
-        return;
-    };
-    let is_master = constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
-    let (caller, caller_root) = if is_master {
-        (
-            CallerScope {
-                backend_id: "master".to_string(),
-                incarnation: 1,
-                thread_id: None,
-                cross_backend: true,
-            },
-            None,
-        )
-    } else {
-        let Some((scope, root)) = accept_tokens
-            .lock()
-            .ok()
-            .and_then(|mut tokens| tokens.validate_request(&presented, now_secs()))
-        else {
-            respond(&mut stream, "401 Unauthorized", "{}");
-            return;
-        };
-        (scope, root)
-    };
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or_default();
-    if target != "/mcp" {
-        respond(&mut stream, "404 Not Found", "{}");
-        return;
-    }
-    if method != "POST" {
-        respond_with_headers(
-            &mut stream,
-            "405 Method Not Allowed",
-            "{}",
-            &[("Allow", "POST")],
-        );
-        return;
-    }
-    // Bound tokens carry the data root they were injected from; the master
-    // ticket falls back to the server root. Targets are always re-read from the
-    // policy file so edits take effect without restarting the server.
-    let root = caller_root
-        .or(fixed_root)
-        .unwrap_or_else(|| crate::data_root().unwrap_or_default());
-    let context = ServiceContext::for_root(root.clone(), &now_secs().to_string());
-    match handle_rpc_with_service(&body, &caller, &context) {
-        Some(response) => respond(&mut stream, "200 OK", &response.to_string()),
-        None => respond(&mut stream, "202 Accepted", ""),
-    }
-}
-
-impl SiduoMcpServer {
-    pub fn start() -> std::io::Result<Self> {
-        Self::start_inner(None)
-    }
-
-    /// Test/integration constructor with a fixed data root. Requests still load
-    /// the delegation policy through the same per-request loader as production.
-    #[cfg(test)]
-    pub fn start_with_root(root: std::path::PathBuf) -> std::io::Result<Self> {
-        Self::start_inner(Some(root))
-    }
-
-    fn start_inner(fixed_root: Option<PathBuf>) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let port = listener.local_addr()?.port();
-        let ticket = crate::goose::generate_token();
-        let stop = Arc::new(AtomicBool::new(false));
-        let accept_stop = Arc::clone(&stop);
-        let accept_ticket = ticket.clone();
-        let accept_tokens = Arc::new(std::sync::Mutex::new(CallerTokens::default()));
-        let server_tokens = Arc::clone(&accept_tokens);
-        let active_connections = Arc::new(AtomicUsize::new(0));
-        let handle = thread::spawn(move || {
-            while !accept_stop.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        if active_connections.load(Ordering::SeqCst) >= MAX_SERVER_CONNECTIONS {
-                            drop(stream);
-                            continue;
-                        }
-                        active_connections.fetch_add(1, Ordering::SeqCst);
-                        let tokens = Arc::clone(&accept_tokens);
-                        let ticket = accept_ticket.clone();
-                        let fixed = fixed_root.clone();
-                        let conn_stop = Arc::clone(&accept_stop);
-                        let slot = ConnectionSlot(Arc::clone(&active_connections));
-                        thread::spawn(move || {
-                            let _slot = slot;
-                            serve_connection(stream, tokens, ticket, fixed, conn_stop);
-                        });
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Ok(Self {
-            port,
-            ticket,
-            tokens: server_tokens,
-            stop,
-            handle: Some(handle),
-        })
-    }
-}
-
-impl SiduoMcpServer {
-    #[cfg(test)]
-    pub(crate) fn token_scope(&self, token: &str) -> Option<CallerScope> {
-        self.tokens
-            .lock()
-            .ok()
-            .and_then(|tokens| tokens.tokens.get(token).map(|entry| entry.scope.clone()))
-    }
-
-    pub fn issue_caller(&self, scope: CallerScope, now: u64, ttl_secs: u64) -> String {
-        self.tokens
-            .lock()
-            .map(|mut tokens| tokens.issue(scope, now, ttl_secs))
-            .unwrap_or_default()
-    }
-
-    /// Issues a short-lived caller token and builds the ACP entry for this
-    /// server when the backend holds a current Siduo MCP grant.
-    #[allow(clippy::too_many_arguments)]
-    pub fn injection_for(
-        &self,
-        root: &std::path::Path,
-        registry: &crate::mcp_registry::McpRegistryFile,
-        grants: &crate::mcp_registry::McpGrantsFile,
-        host_id: &str,
-        backend_id: &str,
-        incarnation: u64,
-        workspace_id: Option<&str>,
-        thread_id: Option<String>,
-        now: u64,
-    ) -> Option<Value> {
-        let mut tokens = self.tokens.lock().ok()?;
-        injection_entry(
-            root,
-            registry,
-            grants,
-            &mut tokens,
-            self.port,
-            host_id,
-            backend_id,
-            incarnation,
-            workspace_id,
-            thread_id,
-            now,
-        )
-    }
-}
-
-/// Process-wide Siduo MCP loopback server, started lazily on first injection.
-pub fn global_server() -> Result<Arc<SiduoMcpServer>, String> {
-    static SERVER: std::sync::OnceLock<std::sync::Mutex<Option<Arc<SiduoMcpServer>>>> =
-        std::sync::OnceLock::new();
-    let cell = SERVER.get_or_init(|| std::sync::Mutex::new(None));
-    let mut guard = cell
-        .lock()
-        .map_err(|_| "司舵 MCP 服务锁不可用".to_string())?;
-    if let Some(server) = guard.as_ref() {
-        return Ok(Arc::clone(server));
-    }
-    let server = Arc::new(SiduoMcpServer::start().map_err(|error| error.to_string())?);
-    *guard = Some(Arc::clone(&server));
-    Ok(server)
-}
-
-impl Drop for SiduoMcpServer {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = TcpStream::connect_timeout(
-            &std::net::SocketAddr::from(([127, 0, 0, 1], self.port)),
-            Duration::from_millis(100),
-        );
-        if let Some(handle) = self.handle.take() {
-            let _ = handle.join();
-        }
-    }
 }
 
 // ---- P3 T039/T041/T042 service layer -------------------------------------
@@ -1150,11 +693,11 @@ fn valid_thread_scope(value: &str) -> bool {
 /// Bound caller tokens always carry a thread id and must never be treated as
 /// master.
 fn is_master_scope(scope: &CallerScope) -> bool {
-    scope.backend_id == "master" && scope.cross_backend && scope.thread_id.is_none()
+    matches!(scope, CallerScope::Master { backend_id, .. } if backend_id == "master")
 }
 
 fn cross_backend_allowed(context: &ServiceContext, scope: &CallerScope) -> bool {
-    scope.cross_backend || context.allow_cross_backend_threads
+    scope.cross_backend() || context.allow_cross_backend_threads
 }
 
 fn arg_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1246,8 +789,7 @@ fn visible_threads(
     scope: &CallerScope,
 ) -> Result<Vec<crate::thread_store::SiduoThread>, String> {
     let caller_thread = scope
-        .thread_id
-        .as_deref()
+        .thread_id()
         .ok_or_else(|| "调用者令牌缺少线程作用域".to_string())?;
     let threads = crate::thread_store::load(&context.root)?.threads;
     let mut all = Vec::new();
@@ -1255,7 +797,7 @@ fn visible_threads(
     let allow_cross_backend = cross_backend_allowed(context, scope);
     Ok(all
         .into_iter()
-        .filter(|thread| thread.backend_id == scope.backend_id || allow_cross_backend)
+        .filter(|thread| thread.backend_id == scope.backend_id() || allow_cross_backend)
         .collect())
 }
 
@@ -1282,8 +824,8 @@ fn authorize_worker(
         .iter()
         .find(|dispatch| dispatch.dispatch_id == dispatch_id && dispatch.task_id == task_id)
         .ok_or_else(|| "dispatch 不存在或不属于该任务".to_string())?;
-    if scope.thread_id.as_deref() != Some(dispatch.thread_id.as_str())
-        || scope.backend_id != dispatch.backend_id
+    if scope.thread_id() != Some(dispatch.thread_id.as_str())
+        || scope.backend_id() != dispatch.backend_id
     {
         return Err("越权：调用者不是该 dispatch 的 worker".to_string());
     }
@@ -1302,7 +844,7 @@ fn authorize_coordinator(
         .find(|task| task.task_id == task_id)
         .ok_or_else(|| format!("任务不存在：{task_id}"))?;
     match task.parent_thread_id.as_deref() {
-        Some(parent) if scope.thread_id.as_deref() == Some(parent) => Ok(task.clone()),
+        Some(parent) if scope.thread_id() == Some(parent) => Ok(task.clone()),
         None if is_master_scope(scope) => Ok(task.clone()),
         _ => Err("越权：只有协调者线程可以执行该操作".to_string()),
     }
@@ -1363,8 +905,7 @@ fn tool_delegate_task(
     args: &Value,
 ) -> Result<Value, String> {
     let caller_thread = scope
-        .thread_id
-        .as_deref()
+        .thread_id()
         .ok_or_else(|| "调用者令牌缺少线程作用域".to_string())?;
     let task_id = arg_str(args, "taskId")?;
     let dispatch_id = arg_str(args, "dispatchId")?;
@@ -1391,7 +932,7 @@ fn tool_delegate_task(
         .find(|thread| thread.thread_id == caller_thread)
         .ok_or_else(|| "父线程不存在".to_string())?
         .clone();
-    if parent.backend_id != scope.backend_id {
+    if parent.backend_id != scope.backend_id() {
         return Err("越权：调用者与父线程后端不一致".to_string());
     }
     let requested_permission = opt_str(args, "permissionMode");
@@ -1651,7 +1192,7 @@ fn tool_worker_done(
     // the task record nor the wake can grow without bound (audit S9).
     let result = opt_str(args, "result").map(|value| truncate_chars(&value, MAX_WAKE_RESULT_CHARS));
     let result_for_wake = result.clone();
-    let scope_thread = scope.thread_id.clone().unwrap_or_default();
+    let scope_thread = scope.thread_id().unwrap_or_default().to_string();
     // FR-027 (audit 2026-12-28 A2): completion and the parent wake are written
     // in one persisted mutation. Repeating worker_done for the same dispatch
     // returns the stored task and wake (`replayed: true`) instead of failing as
@@ -1836,8 +1377,8 @@ fn tool_task_gate_resolve(
     authorize_coordinator(&context.root, scope, &gate.task_id)?;
     let answered_by = format!(
         "{}:{}",
-        scope.backend_id,
-        scope.thread_id.as_deref().unwrap_or("coordinator")
+        scope.backend_id(),
+        scope.thread_id().unwrap_or("coordinator")
     );
     let gate = crate::orchestration::resolve_gate(&context.root, gate_id, answer, &answered_by)?;
     Ok(json!({
@@ -1877,12 +1418,12 @@ fn tool_task_status(
         .filter(|message| message.task_id.as_deref() == Some(task_id))
         .cloned()
         .collect();
-    let authorized = match scope.thread_id.as_deref() {
+    let authorized = match scope.thread_id() {
         None => is_master_scope(scope),
         Some(thread) => {
             task.parent_thread_id.as_deref() == Some(thread)
                 || dispatches.iter().any(|dispatch| {
-                    dispatch.thread_id == thread && dispatch.backend_id == scope.backend_id
+                    dispatch.thread_id == thread && dispatch.backend_id == scope.backend_id()
                 })
         }
     };
@@ -1931,7 +1472,7 @@ fn tool_task_cancel(
                     kind: "thread_interrupt".to_string(),
                     body: format!(
                         "任务 {task_id} 已被协调者取消（来源：{}）",
-                        scope.thread_id.as_deref().unwrap_or("coordinator")
+                        scope.thread_id().unwrap_or("coordinator")
                     ),
                     answer: None,
                     answered_by: None,
@@ -2033,7 +1574,7 @@ pub fn call_tool(
             }
             let body = truncate_chars(arg_str(args, "body")?, MAX_BODY_CHARS);
             let thread = authorize_thread(context, scope, thread_id)?;
-            if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
+            if thread.backend_id != scope.backend_id() && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
             }
             crate::orchestration::record_message(
@@ -2045,7 +1586,7 @@ pub fn call_tool(
                     kind: "thread_send".to_string(),
                     body: format!(
                         "[Siduo MCP thread message from {}]\n{body}",
-                        scope.thread_id.as_deref().unwrap_or("unknown")
+                        scope.thread_id().unwrap_or("unknown")
                     ),
                     answer: None,
                     answered_by: None,
@@ -2066,7 +1607,7 @@ pub fn call_tool(
         "thread_interrupt" => {
             let thread_id = arg_str(args, "threadId")?;
             let thread = authorize_thread(context, scope, thread_id)?;
-            if thread.backend_id != scope.backend_id && !cross_backend_allowed(context, scope) {
+            if thread.backend_id != scope.backend_id() && !cross_backend_allowed(context, scope) {
                 return Err("线程不存在或无权访问".to_string());
             }
             let message_id = format!("interrupt-{}", crate::goose::generate_token());
@@ -2079,7 +1620,7 @@ pub fn call_tool(
                     kind: "thread_interrupt".to_string(),
                     body: format!(
                         "interrupt requested by {}",
-                        scope.thread_id.as_deref().unwrap_or("unknown")
+                        scope.thread_id().unwrap_or("unknown")
                     ),
                     answer: None,
                     answered_by: None,
@@ -2103,7 +1644,11 @@ pub fn call_tool(
 
 #[cfg(test)]
 mod tests {
+    use super::http::read_request;
     use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
 
     fn post(port: u16, ticket: &str, body: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -2206,10 +1751,9 @@ mod tests {
             &[test_thread("p1", "claude-code", None, "Parent")],
         );
         let context = ServiceContext::new(root.clone(), test_targets(), "50");
-        let unauthorized = CallerScope {
+        let unauthorized = CallerScope::Unscoped {
             backend_id: "claude-code".to_string(),
             incarnation: 1,
-            thread_id: None,
             cross_backend: false,
         };
         let response = handle_rpc_with_service(
@@ -2264,6 +1808,10 @@ mod tests {
             assert_eq!(response["result"]["protocolVersion"], version, "{response}");
             assert_eq!(response["result"]["serverInfo"]["name"], "siduo");
             assert!(response["result"]["capabilities"]["tools"].is_object());
+            assert!(response["result"]["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("siduo_guide"));
         }
         let fallback = handle_rpc(
             r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}"#,
@@ -2481,9 +2029,9 @@ mod tests {
             101,
         )
         .unwrap();
-        assert_eq!(scope.backend_id, "claude-code");
-        assert_eq!(scope.incarnation, 3);
-        assert_eq!(scope.thread_id.as_deref(), Some("t1"));
+        assert_eq!(scope.backend_id(), "claude-code");
+        assert_eq!(scope.incarnation(), 3);
+        assert_eq!(scope.thread_id(), Some("t1"));
         // Wrong incarnation and expired token are rejected.
         assert!(runtime_ensure(
             &registry,
@@ -2550,10 +2098,10 @@ mod tests {
     fn t038_server_accepts_issued_caller_token_and_rejects_expired_or_unknown() {
         let server = SiduoMcpServer::start().unwrap();
         let token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "claude-code".to_string(),
                 incarnation: 2,
-                thread_id: Some("t1".to_string()),
+                thread_id: "t1".to_string(),
                 cross_backend: false,
             },
             now_secs(),
@@ -2741,10 +2289,10 @@ mod tests {
         crate::orchestration::save_policy(&root, policy_target(false)).unwrap();
         let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "claude-code".to_string(),
                 incarnation: 1,
-                thread_id: Some("p1".to_string()),
+                thread_id: "p1".to_string(),
                 cross_backend: false,
             },
             now_secs(),
@@ -2948,20 +2496,20 @@ mod tests {
         .unwrap();
         let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "claude-code".to_string(),
                 incarnation: 1,
-                thread_id: Some("p1".to_string()),
+                thread_id: "p1".to_string(),
                 cross_backend: false,
             },
             now_secs(),
             300,
         );
         let worker_token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "codex".to_string(),
                 incarnation: 2,
-                thread_id: Some("sync-child".to_string()),
+                thread_id: "sync-child".to_string(),
                 cross_backend: false,
             },
             now_secs(),
@@ -3105,10 +2653,10 @@ mod tests {
     }
 
     fn parent_scope() -> CallerScope {
-        CallerScope {
+        CallerScope::Bound {
             backend_id: "claude-code".to_string(),
             incarnation: 1,
-            thread_id: Some("p1".to_string()),
+            thread_id: "p1".to_string(),
             cross_backend: false,
         }
     }
@@ -3163,10 +2711,7 @@ mod tests {
         )
         .is_err());
 
-        let cross_scope = CallerScope {
-            cross_backend: true,
-            ..scope.clone()
-        };
+        let cross_scope = scope.with_cross_backend(true);
         assert!(call_tool(
             &context,
             &cross_scope,
@@ -3185,10 +2730,10 @@ mod tests {
             .unwrap());
 
         // A worker only sees its own subtree, not ancestors or siblings.
-        let worker = CallerScope {
+        let worker = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("c1".to_string()),
+            thread_id: "c1".to_string(),
             cross_backend: true,
         };
         let worker_list = call_tool(&context, &worker, "thread_list", &json!({})).unwrap();
@@ -3364,10 +2909,10 @@ mod tests {
         .unwrap_err();
         assert!(concurrency.contains("并发委派上限（1）"), "{concurrency}");
 
-        let child_scope = CallerScope {
+        let child_scope = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("c1".to_string()),
+            thread_id: "c1".to_string(),
             cross_backend: false,
         };
         let depth = call_tool(
@@ -3523,10 +3068,10 @@ mod tests {
         assert!(call_tool(&context, &scope, "task_status", &json!({"taskId": "t1"})).is_ok());
         assert!(call_tool(
             &context,
-            &CallerScope {
+            &CallerScope::Bound {
                 backend_id: "codex".to_string(),
                 incarnation: 2,
-                thread_id: Some("child1".to_string()),
+                thread_id: "child1".to_string(),
                 cross_backend: false,
             },
             "task_status",
@@ -3535,10 +3080,10 @@ mod tests {
         .is_ok());
         assert!(call_tool(
             &context,
-            &CallerScope {
+            &CallerScope::Bound {
                 backend_id: "codex".to_string(),
                 incarnation: 2,
-                thread_id: Some("other".to_string()),
+                thread_id: "other".to_string(),
                 cross_backend: false,
             },
             "task_status",
@@ -3547,10 +3092,10 @@ mod tests {
         .is_err());
 
         // Worker cannot cancel; coordinator cancels to blocked(cancelled).
-        let worker = CallerScope {
+        let worker = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("child1".to_string()),
+            thread_id: "child1".to_string(),
             cross_backend: false,
         };
         assert!(call_tool(&context, &worker, "task_cancel", &json!({"taskId": "t1"})).is_err());
@@ -3664,10 +3209,10 @@ mod tests {
             ],
         );
         let context_depth = ServiceContext::new(root_depth.clone(), test_targets(), "32");
-        let depth_scope = CallerScope {
+        let depth_scope = CallerScope::Bound {
             backend_id: "claude-code".to_string(),
             incarnation: 1,
-            thread_id: Some("d2".to_string()),
+            thread_id: "d2".to_string(),
             cross_backend: false,
         };
         let depth_err = call_tool(
@@ -3851,10 +3396,10 @@ mod tests {
             &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
         )
         .unwrap();
-        let worker = CallerScope {
+        let worker = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("child1".to_string()),
+            thread_id: "child1".to_string(),
             cross_backend: false,
         };
         // Wrong worker or wrong task/dispatch pair is rejected.
@@ -4017,10 +3562,10 @@ mod tests {
             &delegate_args("t2", "d2", json!({"childThreadId": "child2"})),
         )
         .unwrap();
-        let worker2 = CallerScope {
+        let worker2 = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("child2".to_string()),
+            thread_id: "child2".to_string(),
             cross_backend: false,
         };
         let queued = call_tool(
@@ -4040,10 +3585,10 @@ mod tests {
             &delegate_args("t3", "d3", json!({"childThreadId": "child3"})),
         )
         .unwrap();
-        let worker3 = CallerScope {
+        let worker3 = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("child3".to_string()),
+            thread_id: "child3".to_string(),
             cross_backend: false,
         };
         crate::thread_store::delete(&root, "p1").unwrap();
@@ -4086,20 +3631,20 @@ mod tests {
         .unwrap();
         let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
         let parent_token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "claude-code".to_string(),
                 incarnation: 1,
-                thread_id: Some("p1".to_string()),
+                thread_id: "p1".to_string(),
                 cross_backend: false,
             },
             now_secs(),
             300,
         );
         let child_token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "codex".to_string(),
                 incarnation: 2,
-                thread_id: Some("c1".to_string()),
+                thread_id: "c1".to_string(),
                 cross_backend: true,
             },
             now_secs(),
@@ -4188,10 +3733,10 @@ mod tests {
         assert!(duplicate["error"].is_null(), "{duplicate}");
 
         let worker_token = server.issue_caller(
-            CallerScope {
+            CallerScope::Bound {
                 backend_id: "codex".to_string(),
                 incarnation: 2,
-                thread_id: Some("child1".to_string()),
+                thread_id: "child1".to_string(),
                 cross_backend: false,
             },
             now_secs(),
@@ -4307,10 +3852,10 @@ mod tests {
             &delegate_args("t1", "d1", json!({"childThreadId": "child1"})),
         )
         .unwrap();
-        let worker = CallerScope {
+        let worker = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("child1".to_string()),
+            thread_id: "child1".to_string(),
             cross_backend: false,
         };
         call_tool(
@@ -4371,10 +3916,10 @@ mod tests {
             .expect("gate wake");
         assert_eq!(gate_wake.parent_thread_id.as_deref(), Some("child1"));
 
-        let outsider = CallerScope {
+        let outsider = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 2,
-            thread_id: Some("someone-else".to_string()),
+            thread_id: "someone-else".to_string(),
             cross_backend: false,
         };
         assert!(call_tool(&context, &outsider, "task_status", &json!({"taskId": "t1"})).is_err());
@@ -4629,17 +4174,15 @@ mod tests {
                 .validate_request(&token, 101)
                 .expect("scoped token validates")
                 .0
-                .thread_id
-                .as_deref(),
+                .thread_id(),
             Some("p1")
         );
 
         // Even if an unscoped bound token exists in the table, validation rejects it.
         let bad = tokens.issue_bound(
-            CallerScope {
+            CallerScope::Unscoped {
                 backend_id: "claude-code".to_string(),
                 incarnation: 3,
-                thread_id: None,
                 cross_backend: false,
             },
             &root,
@@ -4669,10 +4212,9 @@ mod tests {
         )
         .unwrap();
         let context = ServiceContext::new(root.clone(), test_targets(), "2");
-        let unscoped = CallerScope {
+        let unscoped = CallerScope::Unscoped {
             backend_id: "claude-code".to_string(),
             incarnation: 1,
-            thread_id: None,
             cross_backend: false,
         };
         let status = call_tool(
@@ -4693,11 +4235,9 @@ mod tests {
         assert!(cancel.contains("越权"), "{cancel}");
 
         // The explicit master ticket scope keeps access to top-level tasks.
-        let master = CallerScope {
+        let master = CallerScope::Master {
             backend_id: "master".to_string(),
             incarnation: 1,
-            thread_id: None,
-            cross_backend: true,
         };
         assert!(call_tool(
             &context,
@@ -4726,10 +4266,10 @@ mod tests {
         .unwrap();
         assert_eq!(task["threadId"], "c1");
 
-        let worker = CallerScope {
+        let worker = CallerScope::Bound {
             backend_id: "codex".to_string(),
             incarnation: 1,
-            thread_id: Some("c1".to_string()),
+            thread_id: "c1".to_string(),
             cross_backend: false,
         };
         let reserved = call_tool(
@@ -4844,10 +4384,10 @@ mod tests {
     #[test]
     fn caller_tokens_prune_expired_entries_and_cap_map_growth() {
         let mut tokens = CallerTokens::default();
-        let scope = CallerScope {
+        let scope = CallerScope::Bound {
             backend_id: "claude-code".to_string(),
             incarnation: 1,
-            thread_id: Some("p1".to_string()),
+            thread_id: "p1".to_string(),
             cross_backend: false,
         };
         for _ in 0..(MAX_CALLER_TOKENS + 32) {

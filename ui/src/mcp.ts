@@ -553,6 +553,7 @@ export interface McpImportSummary {
 export interface McpImportScanReport {
   candidates: McpImportCandidate[];
   warnings: string[];
+  conflicts?: Array<{ origin: string; name: string; reason: string }>;
 }
 
 export interface McpOAuthStart {
@@ -565,4 +566,55 @@ export interface McpOAuthStatus {
   signedIn: boolean;
   expiresAt?: number;
   needsReauth: boolean;
+}
+
+export interface McpDanglingGrant {
+  hostId: string;
+  backendId: string;
+  workspaceId?: string;
+  serverId: string;
+}
+
+export interface McpDuplicateServerName {
+  hostId: string;
+  name: string;
+  count: number;
+}
+
+export interface McpPendingCleanupSummary {
+  hostId: string;
+  serverId: string;
+  fieldCount: number;
+  oauth: boolean;
+}
+
+export interface McpRegistryHealth {
+  danglingGrants: McpDanglingGrant[];
+  duplicateNames: McpDuplicateServerName[];
+  pendingCleanups: McpPendingCleanupSummary[];
+  missingBuiltin: boolean;
+}
+
+export interface McpRegistryOverview {
+  registry: McpRegistryFile;
+  grants: McpGrantsFile;
+  secretPresence: Record<string, boolean>;
+  oauthStatus: Record<string, McpOAuthStatus>;
+  health: McpRegistryHealth;
+}
+
+export interface McpOAuthDeviceStart {
+  state: string;
+  userCode: string;
+  verificationUri: string;
+  verificationUriComplete?: string;
+  interval: number;
+  expiresIn: number;
+}
+
+export interface McpOAuthDevicePoll {
+  status: "pending" | "completed" | "error";
+  oauthStatus?: McpOAuthStatus;
+  error?: string;
+  interval?: number;
 }

@@ -445,6 +445,42 @@ pub fn load_snapshot(root: &Path) -> Result<(McpRegistryFile, McpGrantsFile), St
     })
 }
 
+/// Everything a registry entry edit invalidates outside the registry file.
+/// Computed purely so tests can assert it directly and `upsert_entry` applies
+/// the same rules for every entry kind.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntryUpdatePlan {
+    /// Confirmed non-secret target changed: existing grants must be re-confirmed.
+    pub revoke_grants: bool,
+    /// OAuth target changed or OAuth was toggled: tokens/proxy must be dropped.
+    pub clear_oauth: bool,
+    /// Env/header fields removed by the edit: their stored secrets are orphans.
+    pub removed_fields: Vec<String>,
+}
+
+pub fn plan_entry_update(old: &McpRegistryEntry, new: &McpRegistryEntry) -> EntryUpdatePlan {
+    let next_fields = credential_fields(new);
+    let target_changed = old.url != new.url || old.transport != new.transport;
+    // Secrets are scoped to the confirmed target: when the URL or transport
+    // changes, every stored env/header secret for the old target is cleared
+    // (not only fields the edit happened to remove) so credentials approved
+    // for one endpoint can never be sent to another.
+    let removed_fields = if target_changed {
+        credential_fields(old)
+    } else {
+        credential_fields(old)
+            .into_iter()
+            .filter(|field| !next_fields.contains(field))
+            .collect()
+    };
+    EntryUpdatePlan {
+        revoke_grants: target_requires_reconfirm(old, new),
+        clear_oauth: (old.oauth || new.oauth)
+            && (old.url != new.url || old.transport != new.transport || old.oauth != new.oauth),
+        removed_fields,
+    }
+}
+
 fn target_requires_reconfirm(old: &McpRegistryEntry, new: &McpRegistryEntry) -> bool {
     old.host_id != new.host_id
         || old.server_id != new.server_id
@@ -525,27 +561,16 @@ fn upsert_entry_mode(
                     entry.name
                 ));
             }
-            let mut revoke_grants = false;
-            let mut clear_oauth = false;
-            let mut removed_fields = Vec::new();
+            let mut update_plan = EntryUpdatePlan::default();
             if let Some(existing) = file.entries.iter_mut().find(|existing| {
                 existing.host_id == entry.host_id && existing.server_id == entry.server_id
             }) {
-                revoke_grants = target_requires_reconfirm(existing, &entry);
-                clear_oauth = (existing.oauth || entry.oauth)
-                    && (existing.url != entry.url
-                        || existing.transport != entry.transport
-                        || existing.oauth != entry.oauth);
-                let next_fields = credential_fields(&entry);
-                removed_fields = credential_fields(existing)
-                    .into_iter()
-                    .filter(|field| !next_fields.contains(field))
-                    .collect();
+                update_plan = plan_entry_update(existing, &entry);
                 *existing = entry.clone();
             } else {
                 file.entries.push(entry.clone());
             }
-            if revoke_grants {
+            if update_plan.revoke_grants {
                 // The confirmed non-secret target changed: revoke existing grants so
                 // the user must explicitly re-confirm the new command/URL before any
                 // backend receives this server (FR-011).
@@ -556,7 +581,7 @@ fn upsert_entry_mode(
                 crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
             }
             crate::persist::save_json_unlocked(&registry_file, &file, MAX_BYTES)?;
-            Ok((file, removed_fields, clear_oauth))
+            Ok((file, update_plan.removed_fields, update_plan.clear_oauth))
         })?;
     if clear_oauth {
         crate::mcp_oauth_proxy::invalidate(&entry.host_id, &entry.server_id);
@@ -1095,6 +1120,20 @@ pub fn grant_set(
         else {
             return Err(format!("MCP 服务器不存在：{host_id}/{server_id}"));
         };
+        if let Some(delivery) = credential_delivery.as_ref() {
+            if delivery.scopes.is_empty() {
+                return Err("凭据投递范围不能为空".to_string());
+            }
+            let allowed_fields = credential_fields(entry);
+            for scope in &delivery.scopes {
+                let valid = scope == "*"
+                    || (scope == "oauth.token" && entry.oauth)
+                    || allowed_fields.iter().any(|field| field == scope);
+                if !valid {
+                    return Err(format!("凭据投递范围包含未声明字段：{scope}"));
+                }
+            }
+        }
         let trusted_hash = trusted_hash_for(entry, backend_id);
         let grant_id = match workspace_id.as_deref() {
             Some(workspace) => format!("{host_id}.{backend_id}.{workspace}.{server_id}"),
@@ -1301,6 +1340,140 @@ pub fn entry_granted(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DanglingGrant {
+    pub host_id: String,
+    pub backend_id: String,
+    pub workspace_id: Option<String>,
+    pub server_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateServerName {
+    pub host_id: String,
+    pub name: String,
+    pub count: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingCleanupSummary {
+    pub host_id: String,
+    pub server_id: String,
+    pub field_count: usize,
+    pub oauth: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RegistryHealth {
+    pub dangling_grants: Vec<DanglingGrant>,
+    pub duplicate_names: Vec<DuplicateServerName>,
+    pub pending_cleanups: Vec<PendingCleanupSummary>,
+    pub missing_builtin: bool,
+}
+
+pub fn registry_health_from(
+    root: &Path,
+    registry: &McpRegistryFile,
+    grants: &McpGrantsFile,
+) -> RegistryHealth {
+    let dangling_grants = grants
+        .grants
+        .iter()
+        .filter(|grant| {
+            !registry
+                .entries
+                .iter()
+                .any(|entry| entry.host_id == grant.host_id && entry.server_id == grant.server_id)
+        })
+        .map(|grant| DanglingGrant {
+            host_id: grant.host_id.clone(),
+            backend_id: grant.backend_id.clone(),
+            workspace_id: grant.workspace_id.clone(),
+            server_id: grant.server_id.clone(),
+        })
+        .collect();
+    let mut name_counts: std::collections::BTreeMap<(String, String), usize> =
+        std::collections::BTreeMap::new();
+    for entry in &registry.entries {
+        *name_counts
+            .entry((entry.host_id.clone(), entry.name.clone()))
+            .or_insert(0) += 1;
+    }
+    let duplicate_names = name_counts
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|((host_id, name), count)| DuplicateServerName {
+            host_id,
+            name,
+            count,
+        })
+        .collect();
+    let pending_cleanups = load_pending_cleanups(root)
+        .unwrap_or_default()
+        .cleanups
+        .into_iter()
+        .map(|cleanup| PendingCleanupSummary {
+            host_id: cleanup.host_id,
+            server_id: cleanup.server_id,
+            field_count: cleanup.fields.len(),
+            oauth: cleanup.oauth,
+        })
+        .collect();
+    let missing_builtin = !registry.entries.iter().any(|entry| {
+        entry.host_id == "local" && entry.server_id == crate::siduo_mcp::SIDUO_SERVER_ID
+    });
+    RegistryHealth {
+        dangling_grants,
+        duplicate_names,
+        pending_cleanups,
+        missing_builtin,
+    }
+}
+
+pub fn registry_health(root: &Path) -> Result<RegistryHealth, String> {
+    let (registry, grants) = load_snapshot(root)?;
+    Ok(registry_health_from(root, &registry, &grants))
+}
+
+/// One-click consistency repair: provision the builtin entry, prune grants
+/// that point at missing entries, and retry pending credential cleanups.
+pub fn repair_registry_health(root: &Path) -> Result<RegistryHealth, String> {
+    ensure_builtin_siduo_entry(root)?;
+    let registry_file = registry_path(root);
+    let grants_file = grants_path(root);
+    crate::persist::with_file_locks(&[&registry_file, &grants_file], || {
+        let registry = load_registry(root)?;
+        let mut grants = load_grants(root)?;
+        let before = grants.grants.len();
+        grants.grants.retain(|grant| {
+            registry
+                .entries
+                .iter()
+                .any(|entry| entry.host_id == grant.host_id && entry.server_id == grant.server_id)
+        });
+        if grants.grants.len() != before {
+            crate::persist::save_json_unlocked(&grants_file, &grants, MAX_BYTES)?;
+        }
+        Ok(())
+    })?;
+    let _ = retry_pending_cleanups(root);
+    registry_health(root)
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRegistryOverview {
+    pub registry: McpRegistryFile,
+    pub grants: McpGrantsFile,
+    pub secret_presence: std::collections::BTreeMap<String, bool>,
+    pub oauth_status: std::collections::BTreeMap<String, crate::mcp_oauth::OAuthStatus>,
+    pub health: RegistryHealth,
+}
+
 // ---- Tauri commands ------------------------------------------------------
 
 #[tauri::command]
@@ -1317,6 +1490,55 @@ pub fn mcp_grants_list() -> Result<McpGrantsFile, String> {
     let root = crate::data_root()?;
     ensure_builtin_siduo_entry(&root)?;
     load_grants(&root)
+}
+
+/// One-shot snapshot for the MCP settings page: entries, grants, credential
+/// presence booleans, OAuth statuses and health in a single IPC call.
+#[tauri::command]
+pub fn mcp_registry_overview() -> Result<McpRegistryOverview, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let root = crate::data_root()?;
+    ensure_builtin_siduo_entry(&root)?;
+    let (registry, grants) = load_snapshot(&root)?;
+    let mut secret_presence = std::collections::BTreeMap::new();
+    for entry in &registry.entries {
+        for field in credential_fields(entry) {
+            let key = format!("{}:{}:{}", entry.host_id, entry.server_id, field);
+            secret_presence.insert(
+                key,
+                crate::secrets::has_mcp_secret(&entry.host_id, &entry.server_id, &field),
+            );
+        }
+    }
+    let mut oauth_status = std::collections::BTreeMap::new();
+    for entry in &registry.entries {
+        if entry.oauth && entry.transport == "http" {
+            let key = format!("{}:{}:oauth", entry.host_id, entry.server_id);
+            if let Ok(status) = crate::mcp_oauth::status_for(&entry.host_id, &entry.server_id) {
+                oauth_status.insert(key, status);
+            }
+        }
+    }
+    let health = registry_health_from(&root, &registry, &grants);
+    Ok(McpRegistryOverview {
+        registry,
+        grants,
+        secret_presence,
+        oauth_status,
+        health,
+    })
+}
+
+#[tauri::command]
+pub fn mcp_registry_health() -> Result<RegistryHealth, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    registry_health(&crate::data_root()?)
+}
+
+#[tauri::command]
+pub fn mcp_registry_repair() -> Result<RegistryHealth, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    repair_registry_health(&crate::data_root()?)
 }
 
 #[tauri::command]
@@ -1431,6 +1653,28 @@ pub fn mcp_pending_cleanup_retry() -> Result<PendingCleanupReport, String> {
     retry_pending_cleanups(&crate::data_root()?)
 }
 
+/// Secrets may only be written/cleared for fields the registry entry declares.
+pub fn ensure_declared_secret_field(
+    root: &Path,
+    host_id: &str,
+    server_id: &str,
+    field: &str,
+) -> Result<(), String> {
+    let registry = load_registry(root)?;
+    let entry = registry
+        .entries
+        .iter()
+        .find(|entry| entry.host_id == host_id && entry.server_id == server_id)
+        .ok_or_else(|| format!("MCP 服务器不存在：{host_id}/{server_id}"))?;
+    if !credential_fields(entry)
+        .iter()
+        .any(|declared| declared == field)
+    {
+        return Err(format!("MCP 字段未在服务器条目中声明：{field}"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn mcp_secret_set(
     host_id: String,
@@ -1439,18 +1683,26 @@ pub fn mcp_secret_set(
     value: String,
 ) -> Result<(), String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let root = crate::data_root()?;
+    ensure_declared_secret_field(&root, &host_id, &server_id, &field)?;
     crate::secrets::set_mcp_secret(&host_id, &server_id, &field, &value)
 }
 
 #[tauri::command]
 pub fn mcp_secret_clear(host_id: String, server_id: String, field: String) -> Result<(), String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
+    let root = crate::data_root()?;
+    ensure_declared_secret_field(&root, &host_id, &server_id, &field)?;
     crate::secrets::clear_mcp_secret(&host_id, &server_id, &field)
 }
 
 #[tauri::command]
 pub fn mcp_secret_present(host_id: String, server_id: String, field: String) -> bool {
     crate::features::is_enabled_in_data_root(crate::features::SHARED_LIBRARY)
+        && crate::data_root()
+            .ok()
+            .and_then(|root| ensure_declared_secret_field(&root, &host_id, &server_id, &field).ok())
+            .is_some()
         && crate::secrets::has_mcp_secret(&host_id, &server_id, &field)
 }
 
@@ -2440,7 +2692,7 @@ mod tests {
         let pending = load_pending_cleanups(&root).unwrap();
         assert_eq!(pending.cleanups.len(), 1);
         assert!(pending.cleanups[0].oauth);
-        assert!(pending.cleanups[0].fields.is_empty());
+        assert_eq!(pending.cleanups[0].fields, vec!["env.API_KEY"]);
 
         crate::secrets::test_store::unfail(&token_account);
         crate::secrets::test_store::unfail(&refresh_account);
@@ -2546,6 +2798,32 @@ mod tests {
     }
 
     #[test]
+    fn changing_http_target_clears_all_env_and_header_secrets() {
+        let root = temp_root("target-secrets");
+        let mut record = oauth_http_entry("local", "target");
+        record.oauth = false;
+        record.env_names = vec!["API_KEY".to_string(), "KEEP".to_string()];
+        record.header_names = vec!["Authorization".to_string()];
+        upsert_entry(&root, record.clone()).unwrap();
+        crate::secrets::set_mcp_secret("local", "target", "env.API_KEY", "a").unwrap();
+        crate::secrets::set_mcp_secret("local", "target", "env.KEEP", "b").unwrap();
+        crate::secrets::set_mcp_secret("local", "target", "header.Authorization", "c").unwrap();
+
+        let mut changed = record;
+        changed.url = "https://other.example.test/mcp".to_string();
+        upsert_entry(&root, changed).unwrap();
+
+        for field in ["env.API_KEY", "env.KEEP", "header.Authorization"] {
+            assert_eq!(
+                crate::secrets::get_mcp_secret("local", "target", field),
+                None,
+                "{field}"
+            );
+        }
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn mcp_http_probe_performs_initialize_handshake_and_classifies_auth() {
         use std::io::{Read, Write};
         use std::sync::{Arc, Mutex};
@@ -2586,5 +2864,132 @@ mod tests {
             "{}",
             bodies[0]
         );
+    }
+
+    #[test]
+    fn update_plan_scoped_delivery_and_declared_secret_fields_are_enforced() {
+        let mut old = oauth_http_entry("local", "plan");
+        old.env_names = vec!["OLD".to_string(), "KEEP".to_string()];
+        old.header_names = vec!["Authorization".to_string()];
+        let mut new = old.clone();
+        new.url = "https://new.example.test/mcp".to_string();
+        new.env_names = vec!["KEEP".to_string()];
+        new.header_names.clear();
+        let plan = plan_entry_update(&old, &new);
+        assert!(plan.revoke_grants);
+        assert!(plan.clear_oauth);
+        assert_eq!(
+            plan.removed_fields,
+            vec![
+                "env.OLD".to_string(),
+                "env.KEEP".to_string(),
+                "header.Authorization".to_string()
+            ]
+        );
+        let unchanged = plan_entry_update(&old, &old);
+        assert!(!unchanged.revoke_grants);
+        assert!(!unchanged.clear_oauth);
+        assert!(unchanged.removed_fields.is_empty());
+
+        let root = temp_root("scoped-delivery");
+        let mut record = oauth_http_entry("local", "files");
+        record.env_names = vec!["API_KEY".to_string()];
+        upsert_entry(&root, record).unwrap();
+        let delivery = |scopes: Vec<&str>| {
+            Some(CredentialDelivery {
+                host_id: "local".to_string(),
+                scopes: scopes.into_iter().map(str::to_string).collect(),
+            })
+        };
+        assert!(grant_set(
+            &root,
+            "local",
+            "claude-code",
+            None,
+            "files",
+            delivery(Vec::new())
+        )
+        .is_err());
+        assert!(grant_set(
+            &root,
+            "local",
+            "claude-code",
+            None,
+            "files",
+            delivery(vec!["env.UNKNOWN"])
+        )
+        .is_err());
+        assert!(grant_set(
+            &root,
+            "local",
+            "claude-code",
+            None,
+            "files",
+            delivery(vec!["env.API_KEY", "oauth.token"])
+        )
+        .is_ok());
+
+        assert!(ensure_declared_secret_field(&root, "local", "files", "env.API_KEY").is_ok());
+        assert!(ensure_declared_secret_field(&root, "local", "files", "env.OTHER").is_err());
+        assert!(
+            ensure_declared_secret_field(&root, "local", "files", "header.Authorization").is_err()
+        );
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn health_reports_and_repairs_dangling_grants_pending_cleanups_and_builtin() {
+        let root = temp_root("health");
+        assert!(registry_health(&root).unwrap().missing_builtin);
+        repair_registry_health(&root).unwrap();
+        assert!(!registry_health(&root).unwrap().missing_builtin);
+
+        upsert_entry(&root, entry("files", "npx")).unwrap();
+        grant_set(&root, "local", "claude-code", None, "files", None).unwrap();
+        let mut grants = load_grants(&root).unwrap();
+        grants.grants.push(McpGrant {
+            grant_id: "local.claude-code.ghost".into(),
+            host_id: "local".to_string(),
+            backend_id: "claude-code".to_string(),
+            workspace_id: None,
+            server_id: "ghost".to_string(),
+            trusted_hash: "stale".to_string(),
+            credential_delivery: None,
+            state: "on".to_string(),
+        });
+        crate::persist::save_json(&grants_path(&root), &grants, MAX_BYTES).unwrap();
+        record_pending_cleanup(&root, "local", "ghost", &["env.API_KEY".to_string()], false)
+            .unwrap();
+
+        let health = registry_health(&root).unwrap();
+        assert_eq!(health.dangling_grants.len(), 1);
+        assert_eq!(health.dangling_grants[0].server_id, "ghost");
+        assert_eq!(health.pending_cleanups.len(), 1);
+        assert!(!health.missing_builtin);
+
+        let repaired = repair_registry_health(&root).unwrap();
+        assert!(repaired.dangling_grants.is_empty());
+        assert!(repaired.pending_cleanups.is_empty());
+        assert!(load_grants(&root)
+            .unwrap()
+            .grants
+            .iter()
+            .all(|grant| grant.server_id == "files"));
+
+        // Duplicate historical names are reported without being rewritten.
+        let dup_root = temp_root("health-dupes");
+        let mut file = McpRegistryFile::default();
+        let mut first = entry("first", "npx");
+        first.name = "Same".to_string();
+        let mut second = entry("second", "npx");
+        second.name = "Same".to_string();
+        file.entries = vec![first, second];
+        crate::persist::save_json(&registry_path(&dup_root), &file, MAX_BYTES).unwrap();
+        let duplicates = registry_health(&dup_root).unwrap().duplicate_names;
+        assert_eq!(duplicates.len(), 1);
+        assert_eq!(duplicates[0].name, "Same");
+        assert_eq!(duplicates[0].count, 2);
+        fs::remove_dir_all(root).ok();
+        fs::remove_dir_all(dup_root).ok();
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mcp-oauth-device-begin"
+description = "Enables the mcp_oauth_device_begin command without any pre-configured scope."
+commands.allow = ["mcp_oauth_device_begin"]
+
+[[permission]]
+identifier = "deny-mcp-oauth-device-begin"
+description = "Denies the mcp_oauth_device_begin command without any pre-configured scope."
+commands.deny = ["mcp_oauth_device_begin"]

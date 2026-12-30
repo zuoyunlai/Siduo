@@ -3165,9 +3165,9 @@ mod tests {
             .unwrap()
             .token_scope(token)
             .expect("injected token is issued by the global server");
-        assert_eq!(scope.thread_id.as_deref(), Some("t-meta-1"));
-        assert_eq!(scope.backend_id, "bundled");
-        assert_eq!(scope.incarnation, 7);
+        assert_eq!(scope.thread_id(), Some("t-meta-1"));
+        assert_eq!(scope.backend_id(), "bundled");
+        assert_eq!(scope.incarnation(), 7);
 
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let body = r#"{"jsonrpc":"2.0","id":9,"method":"tools/list"}"#;

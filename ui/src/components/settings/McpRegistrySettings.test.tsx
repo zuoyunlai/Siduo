@@ -28,6 +28,12 @@ let grants = { version: 1, grants: [] as Array<Record<string, unknown>> };
 let secretPresent = false;
 let cleanupFailures: Array<{ hostId: string; serverId: string; error: string }> =
   [];
+let registryHealth = {
+  danglingGrants: [] as Array<Record<string, unknown>>,
+  duplicateNames: [] as Array<Record<string, unknown>>,
+  pendingCleanups: [] as Array<Record<string, unknown>>,
+  missingBuiltin: false,
+};
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(async (command: string, args: unknown) => {
@@ -40,6 +46,49 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../../backendAdmin", () => ({
   listMcpRegistry: vi.fn(async () => registry),
   listMcpGrants: vi.fn(async () => grants),
+  mcpRegistryOverview: vi.fn(async () => {
+    const presence: Record<string, boolean> = {};
+    const statuses: Record<string, unknown> = {};
+    for (const entry of registry.entries) {
+      for (const name of entry.envNames ?? []) {
+        presence[`${entry.hostId}:${entry.serverId}:env.${name}`] =
+          secretPresent;
+      }
+      for (const name of entry.headerNames ?? []) {
+        presence[`${entry.hostId}:${entry.serverId}:header.${name}`] =
+          secretPresent;
+      }
+      if (entry.oauth && entry.transport === "http") {
+        statuses[`${entry.hostId}:${entry.serverId}:oauth`] = {
+          signedIn: false,
+          needsReauth: false,
+        };
+      }
+    }
+    return {
+      registry,
+      grants,
+      secretPresence: presence,
+      oauthStatus: statuses,
+      health: registryHealth,
+    };
+  }),
+  siduoMcpStatus: vi.fn(async () => ({
+    serverId: "siduo",
+    guideVersion: "1.0",
+    tools: ["delegate_task", "siduo_guide"],
+    defaultInjected: false,
+  })),
+  mcpRegistryRepair: vi.fn(async () => {
+    calls.push(["repair", null]);
+    registryHealth = {
+      danglingGrants: [],
+      duplicateNames: [],
+      pendingCleanups: [],
+      missingBuiltin: false,
+    };
+    return registryHealth;
+  }),
   listBackends: vi.fn(async () => ({
     version: 1,
     activeId: "bundled",
@@ -105,6 +154,7 @@ vi.mock("../../backendAdmin", () => ({
   }),
   scanMcpImports: vi.fn(async () => ({
     warnings: ["C:\\repo\\.mcp.json 不是有效的 JSON"],
+    conflicts: [],
     candidates: [
     {
       source: "claude",
@@ -148,6 +198,14 @@ vi.mock("../../backendAdmin", () => ({
     redirectUri: "http://127.0.0.1:4000/callback",
     state: "state-1",
   })),
+  mcpOauthDeviceBegin: vi.fn(async () => ({
+    state: "device-1",
+    userCode: "ABCD-EFGH",
+    verificationUri: "https://verify.example.test",
+    interval: 60,
+    expiresIn: 600,
+  })),
+  mcpOauthDevicePoll: vi.fn(async () => ({ status: "pending" })),
   mcpOauthCompleteLoopback: vi.fn(async () => ({ signedIn: true, needsReauth: false })),
   mcpOauthCompletePaste: vi.fn(async () => ({ signedIn: true, needsReauth: false })),
   mcpOauthSignOut: vi.fn(async () => {
@@ -162,6 +220,12 @@ describe("McpRegistrySettings (P2 T027)", () => {
     grants = { version: 1, grants: [] };
     secretPresent = false;
     cleanupFailures = [];
+    registryHealth = {
+      danglingGrants: [],
+      duplicateNames: [],
+      pendingCleanups: [],
+      missingBuiltin: false,
+    };
     window.localStorage.clear();
   });
   afterEach(cleanup);
@@ -215,6 +279,11 @@ describe("McpRegistrySettings (P2 T027)", () => {
         "内置服务：由司舵注入（回环地址 + 短期令牌）",
       );
       const item = label.closest("li")!;
+      expect(
+        await within(item).findByText(
+          "指南版本 1.0 · 工具：delegate_task, siduo_guide",
+        ),
+      ).toBeTruthy();
       expect(within(item).queryByRole("button", { name: "编辑" })).toBeNull();
       expect(within(item).queryByRole("button", { name: "删除" })).toBeNull();
       expect(
@@ -476,6 +545,27 @@ describe("McpRegistrySettings (P2 T027)", () => {
         args: ["-y", "srv"],
       } as unknown as (typeof registry.entries)[number];
     }
+  });
+
+  it("shows registry health issues and repairs them", async () => {
+    registryHealth = {
+      danglingGrants: [
+        { hostId: "local", backendId: "bundled", serverId: "ghost" },
+      ],
+      duplicateNames: [],
+      pendingCleanups: [],
+      missingBuiltin: true,
+    };
+    render(<McpRegistrySettings />);
+    expect(await screen.findByText("配置一致性检查")).toBeInTheDocument();
+    expect(
+      screen.getByText("内置司舵 MCP 条目未创建"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("存在 1 条悬空授权")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "修复配置问题" }));
+    await waitFor(() =>
+      expect(calls.some(([kind]) => kind === "repair")).toBe(true),
+    );
   });
 
   it("retries pending credential cleanups and shows remaining failures", async () => {

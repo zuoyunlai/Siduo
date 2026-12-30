@@ -260,3 +260,25 @@
 - **P3-23 诊断握手**：`mcp_http_probe` 以 3 秒超时发送最小 MCP `initialize` 请求（OAuth 条目附带目标绑定令牌、header 字段附带已存凭据），区分 `ok` / `needs-sign-in`(401/403) / `startup-error` / `unreachable`。测试：`mcp_http_probe_performs_initialize_handshake_and_classifies_auth`；`diagnose_status` 单测同步更新。
 
 验证：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（1217 passed / 10 ignored）、`npm --prefix ui test -- --run`（全量通过）、`npm --prefix ui run build` 均通过。
+
+---
+
+## 进一步优化改进建议修复进展（2026-12-30）
+
+11 条优化建议已逐条落地；需要说明的边界列在每条末尾：
+
+1. **MCP 域分层**：从 `siduo_mcp.rs` 拆出 `siduo_mcp/http.rs`（回环 HTTP 传输、连接上限、请求解析与 `SiduoMcpServer`）和 `siduo_mcp/schema.rs`（工具描述与 inputSchema 辅助）；内置司舵条目改为 `source = "builtin"` 的独立来源并保留 `local/siduo`。**边界**：JSON-RPC 分发与工具服务函数仍在 `siduo_mcp.rs`，未继续拆成 `rpc.rs` / `tools/*.rs`。
+2. **统一目标指纹与凭据绑定**：新增 `EntryUpdatePlan`（`plan_entry_update`）统一计算「撤销 grant、清理 OAuth、清理 env/header 字段」；OAuth 令牌绑定 `target_hash` 并在 URL/transport/oauth 变化时失效代理与令牌；`env/header` 字段在 URL 或 transport 变化时全部按旧目标清理（不只是被移除字段），条目编辑/删除、授权撤销与待清理重试都走同一清理路径。**边界**：env/header 凭据本身未在凭据管理器中额外保存 `target_hash`，而是通过「目标变更即清理 + grant 撤销 + 字段声明校验」保证旧目标秘密不会被复用。
+3. **导入/迁移计划-执行-回执**：`mcp_import_scan` 返回 `warnings` 与 `conflicts`（既有同名、候选内重名），候选数量设上限（200）；TOML 使用 `toml_edit` 保留注释与键顺序；JSON 启用 `serde_json/preserve_order` 保留键顺序；应用前预校验、insert-only 防并发覆盖、Move 删除失败回滚补偿；迁移按条目幂等补齐 secret 并清除 localStorage 回滚副本中的明文。**边界**：尚未拆成独立的后端 plan/apply RPC 与逐项状态回执，冲突预览随扫描结果返回。
+4. **OAuth 兼容面**：完成 RFC 9728 路径化 discovery 与回退、RFC 8707 `resource`、手工 `client_id/client_secret`、HTTPS/回环 HTTP 校验（含 IPv6）、设备码流程（`mcp_oauth_device_begin` / `mcp_oauth_device_poll`，UI 展示设备码与验证地址并轮询、可取消），并用本地 mock 覆盖 token 轮换与刷新路径。
+5. **配置健康检查**：新增 `mcp_registry_health`、`mcp_registry_repair`、`mcp_registry_overview` 与结构化 `RegistryHealth`（内置条目缺失、悬空 grant、同名重复、待清理记录），启动时在共享库启用下自动巡检修复，设置页展示健康面板并可一键修复；挂载时自动重试待清理。**边界**：keyring 无法枚举账户，故仅能报告登记在注册表/待清理记录中的凭据，无法主动发现凭据管理器中的完全孤儿项。
+6. **一次性查询与缓存**：设置页改为一次 `mcp_registry_overview` 返回条目、授权、`hasSecret`、OAuth 状态与健康信息；桥接 OAuth access token 增加 30 秒内存缓存（按 host/server/target_hash 键，令牌写入/清除或代理 invalidate 即失效）；`ServiceContext::for_root` 每请求只读一次 policy。**边界**：overview 内 keyring 查询仍为顺序读取（单次 IPC 已消除逐字段 IPC 往返）。
+7. **线程身份权威化**：`session/load|resume` 的司舵注入改为按 `sessionId + backend_id + host_id` 从 `thread_store` 查线程，不再信任客户端 `_meta`；`CallerScope` 改为类型枚举 `Master | Bound { thread_id } | Unscoped`，从类型层面区分主票据、绑定线程与非法无作用域，权限检查不再依赖 `Option` 通配语义。
+8. **前端信息架构**：共享库开启后旧 localStorage 列表只作只读迁移来源；内置司舵 MCP 作为固定卡片说明注入方式并展示指南版本与工具列表；授权确认框展示 transport、cwd 忽略提示、OAuth 提示、env/header 字段与远端投递范围；工作区授权/override 说明与当前工作区操作保留；导入冲突候选禁用并展示原因；设备码登录入口纳入 OAuth 面板。
+9. **协议与可观测性**：`initialize` 返回 `instructions` 指向 `siduo_guide`；健康检查、待清理与同步等待均有结构化结果或事件化唤醒（`Condvar` + 变更代数，替代磁盘轮询）。**边界**：`delegate_task sync` 尚未输出细粒度实时进度事件，模型仍按工具返回结果等待完成。
+10. **测试矩阵**：补充 Rust 单测覆盖 CallerScope 枚举语义、目标变更清理全部 env/header 凭据、授权 scope/字段声明校验、健康巡检修复、导入冲突与候选上限、设备码流程、令牌缓存、`load|resume` 线程来源、TOML 注释与 JSON 键顺序、Secure/Secret 相关边界；UI 测试补充健康面板修复、导入冲突、设备码与内置指南展示。**边界**：未新增 e2e 场景（仓库 e2e 需本机 Chrome，另行按 `npm run test:e2e` 执行）。
+11. **安全细节**：注入/代理临时秘密值使用 `zeroize::Zeroizing`；`mcp_secret_set/clear/present` 仅允许条目已声明字段；`grant_set` 校验 `credential_delivery.scopes` 仅可为 `*`、`oauth.token`（条目启用 OAuth 时）或条目声明字段；导入候选数量设上限；凭据名继续使用带长度前缀的 v2 账户格式。
+
+新增 Tauri 命令：`mcp_registry_overview`、`mcp_registry_health`、`mcp_registry_repair`、`mcp_oauth_device_begin`、`mcp_oauth_device_poll`；新增依赖：`serde_json` 启用 `preserve_order`（`toml_edit` 已在 P2 引入）。
+
+验证：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（1226 passed / 10 ignored）、`npm --prefix ui test -- --run`（2530 passed / 3 skipped）、`npm --prefix ui run build` 均通过。

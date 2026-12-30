@@ -112,6 +112,7 @@ impl Drop for ConnectionSlot {
 /// registry target changes, the entry is deleted or its last grant is revoked,
 /// so a backend still holding an old proxy URL can no longer use current tokens.
 pub(crate) fn invalidate(host_id: &str, server_id: &str) {
+    crate::mcp_oauth::clear_bridge_token_cache(host_id, server_id);
     if let Ok(mut registry) = REGISTRY.lock() {
         registry
             .targets

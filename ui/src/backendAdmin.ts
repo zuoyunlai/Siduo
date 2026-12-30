@@ -24,10 +24,14 @@ import type {
   McpImportCandidate,
   McpImportScanReport,
   McpImportSummary,
+  McpOAuthDevicePoll,
+  McpOAuthDeviceStart,
   McpOAuthStart,
   McpOAuthStatus,
   McpRegistryEntry,
   McpRegistryFile,
+  McpRegistryHealth,
+  McpRegistryOverview,
 } from "./mcp";
 
 export function listBackends(): Promise<BackendListView> {
@@ -190,6 +194,25 @@ export function listMcpGrants(): Promise<McpGrantsFile> {
   return invoke<McpGrantsFile>("mcp_grants_list");
 }
 
+export function mcpRegistryOverview(): Promise<McpRegistryOverview> {
+  return invoke<McpRegistryOverview>("mcp_registry_overview");
+}
+
+export interface SiduoMcpStatus {
+  serverId: string;
+  guideVersion: string;
+  tools: string[];
+  defaultInjected: boolean;
+}
+
+export function siduoMcpStatus(): Promise<SiduoMcpStatus> {
+  return invoke<SiduoMcpStatus>("siduo_mcp_status");
+}
+
+export function mcpRegistryRepair(): Promise<McpRegistryHealth> {
+  return invoke<McpRegistryHealth>("mcp_registry_repair");
+}
+
 export function saveMcpRegistryEntry(
   entry: McpRegistryEntry,
 ): Promise<McpRegistryFile> {
@@ -292,6 +315,24 @@ export function mcpOauthBegin(
     clientId: clientId ?? null,
     clientSecret: clientSecret ?? null,
   });
+}
+
+export function mcpOauthDeviceBegin(
+  hostId: string,
+  serverId: string,
+  clientId?: string,
+  clientSecret?: string,
+): Promise<McpOAuthDeviceStart> {
+  return invoke<McpOAuthDeviceStart>("mcp_oauth_device_begin", {
+    hostId,
+    serverId,
+    clientId: clientId ?? null,
+    clientSecret: clientSecret ?? null,
+  });
+}
+
+export function mcpOauthDevicePoll(state: string): Promise<McpOAuthDevicePoll> {
+  return invoke<McpOAuthDevicePoll>("mcp_oauth_device_poll", { state });
 }
 
 export function mcpOauthCompleteLoopback(state: string): Promise<McpOAuthStatus> {

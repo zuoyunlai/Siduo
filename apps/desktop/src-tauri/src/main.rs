@@ -124,6 +124,31 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     if let Err(error) = audit::hydrate_from_root(&root) {
         crate::log_warn!("audit", "failed to load persisted audit stats: {error}");
     }
+    if features::is_enabled(&root, features::SHARED_LIBRARY) {
+        // Startup MCP registry health pass: provision the builtin entry, prune
+        // dangling grants and retry failed credential cleanups.
+        match mcp_registry::repair_registry_health(&root) {
+            Ok(health) => {
+                if health.missing_builtin
+                    || !health.dangling_grants.is_empty()
+                    || !health.duplicate_names.is_empty()
+                    || !health.pending_cleanups.is_empty()
+                {
+                    crate::log_warn!(
+                        "mcp",
+                        "startup MCP registry health has unresolved issues: {} dangling grant(s), {} duplicate name group(s), {} pending cleanup(s), missing_builtin={}",
+                        health.dangling_grants.len(),
+                        health.duplicate_names.len(),
+                        health.pending_cleanups.len(),
+                        health.missing_builtin
+                    );
+                }
+            }
+            Err(error) => {
+                crate::log_warn!("mcp", "startup MCP registry health repair failed: {error}");
+            }
+        }
+    }
 
     // A missing backend binary is fatal: without it the app has no backend to
     // talk to, and the dialog is the only way the user learns why. The exit
@@ -368,6 +393,9 @@ fn main() {
             backend_discovery::backend_discover,
             mcp_registry::mcp_registry_list,
             mcp_registry::mcp_grants_list,
+            mcp_registry::mcp_registry_overview,
+            mcp_registry::mcp_registry_health,
+            mcp_registry::mcp_registry_repair,
             mcp_registry::mcp_registry_save,
             mcp_registry::mcp_registry_delete,
             mcp_registry::mcp_registry_diagnose,
@@ -380,6 +408,8 @@ fn main() {
             mcp_import::mcp_import_scan,
             mcp_import::mcp_import_apply,
             mcp_oauth::mcp_oauth_begin,
+            mcp_oauth::mcp_oauth_device_begin,
+            mcp_oauth::mcp_oauth_device_poll,
             mcp_oauth::mcp_oauth_complete_loopback,
             mcp_oauth::mcp_oauth_complete_paste,
             mcp_oauth::mcp_oauth_status,
