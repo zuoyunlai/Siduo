@@ -8,6 +8,7 @@ mod acp_bridge;
 mod adapter_facts;
 mod app_store;
 mod audit;
+mod audit_log;
 mod backend;
 mod backend_discovery;
 mod backend_presets;
@@ -121,6 +122,7 @@ pub fn data_root() -> Result<std::path::PathBuf, String> {
 fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     let root = data_root()?;
     logging::init(root.join("logs"));
+    audit_log::init(root.join("logs"));
     if let Err(error) = audit::hydrate_from_root(&root) {
         crate::log_warn!("audit", "failed to load persisted audit stats: {error}");
     }

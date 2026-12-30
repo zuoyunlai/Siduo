@@ -198,6 +198,7 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 GitHub、Stripe、Slack、JWT）或用户级
 `<GOOSE_PATH_ROOT>/config/redaction.yaml` 中 `patterns` 列表的正则时，替换为等长
 `*`。无法解析的规则文件与非法正则会忽略并记录警告，不影响启动；自定义规则按文件长度/mtime 缓存，`redaction.yaml` 修改后下一次工具输出立即按新规则脱敏。经密钥代理（0051）取回的 provider Key 值会登记进运行时脱敏集合，避免不在环境变量中的自定义密钥泄漏（2026-12-30 审计 P2 修复）。
+- 每次脱敏命中按 `redaction` 事件写入宿主结构化审计日志（`SIDUO_AUDIT_LOG_DIR/siduo-audit-YYYY-MM-DD.log`），字段仅含命中分类计数（secret/token/custom），不含任何密钥值或原文（2026-12-30 可观测性修复）。
 
 ```yaml
 patterns:
@@ -723,6 +724,7 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - 人类规则（用户级与各工作区项目规则）首次求值后按会话固定快照缓存，会话内修改不生效；新建会话/重连后重新加载；
 - 规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时 fail-closed 返回 `Forbidden`（`policy-load-error`）阻断 shell；单条坏规则仍逐条跳过；
 - “始终允许/拒绝”学习结果写入独立运行时文件 `<配置目录>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取、立即生效，不再改写人类规则文件；旧版 `command_rules.yaml` 内嵌的 `learned` 列表仍兼容读取。
+- 每次 `Prompt` / `Forbidden` 决策向宿主结构化审计日志写入 `command_policy_decision` 事件（`sessionId`、`decision`、`enforced`、`rule`、`justification`），不记录原始命令文本，便于排查“为什么被拦”（2026-12-30 可观测性修复）。
 
 ## 0077 MCP stdio 清理保留显式声明
 

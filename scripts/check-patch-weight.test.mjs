@@ -41,7 +41,7 @@ function sha256(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-function makeFixture({ count, addedLines = 100, entries, baseline } = {}) {
+function makeFixture({ count, addedLines = 100, entries, baseline, policy, knownPatches } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'siduo-patch-weight-'));
   const patchDir = join(root, 'patches', 'goose');
   mkdirSync(patchDir, { recursive: true });
@@ -84,12 +84,20 @@ function makeFixture({ count, addedLines = 100, entries, baseline } = {}) {
     bothPatches: 0,
     internalUnion: 0,
     internalPatchFiles: [],
+    patchFiles: knownPatches ?? Object.keys(patches),
     privateInProcessPatches: count,
     privateInProcessAdded: count * addedLines,
     privateInProcessRemoved: 0
   };
   const fixtureBaseline = join(root, 'baseline.json');
   writeFileSync(fixtureBaseline, JSON.stringify(baselineData, null, 2));
+  if (policy !== undefined) {
+    mkdirSync(join(root, 'scripts'), { recursive: true });
+    writeFileSync(
+      join(root, 'scripts', 'patch-weight-policy.json'),
+      JSON.stringify({ schemaVersion: 1, date: '2026-12-30', ...policy }, null, 2)
+    );
+  }
   return { root, patchDir, fixtureBaseline };
 }
 
@@ -101,7 +109,7 @@ test('real repo: report-only stays exit 0 and REPORT_ONLY', () => {
   const run = runScript([]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /result=REPORT_ONLY/);
-  assert.match(run.stdout, /private in-process: patches=27 added=15975 removed=1037/);
+  assert.match(run.stdout, /private in-process: patches=27 added=16288 removed=1037/);
   assert.match(run.stdout, /budget \(v06, target 30%, enforced=False\)/);
 });
 
@@ -118,13 +126,13 @@ test('real repo: -Json -EnforceBudget passes via the patch-count dimension', () 
   assert.equal(json.failed, false);
   assert.equal(json.targetPercent, 30);
   assert.equal(json.privatePatches, 27);
-  assert.equal(json.privateAdded, 15975);
+  assert.equal(json.privateAdded, 16288);
   assert.equal(json.patchesReducedPercent, 30.77);
-  assert.equal(json.addedReducedPercent, -4.19);
+  assert.equal(json.addedReducedPercent, -6.24);
   assert.equal(json.budgetPassed, true);
   assert.equal(json.budgetFailures.length, 0);
   assert.equal(json.budgetShortfalls.length, 1);
-  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 15975 > threshold 10732/);
+  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 16288 > threshold 10732/);
   assert.equal(json.privatePatchesThreshold, 27);
   assert.equal(json.privateAddedThreshold, 10732);
   assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 0);
@@ -132,7 +140,7 @@ test('real repo: -Json -EnforceBudget passes via the patch-count dimension', () 
 
 test('frozen baseline file is never modified by enforcement runs', () => {
   const before = sha256(baselinePath);
-  const run = runScript(['-FailOnRegression', '-EnforceBudget']);
+  const run = runScript(['-FailOnRegression', '-EnforceBudget', '-EnforcePolicy']);
   assert.equal(run.status, 0);
   assert.equal(sha256(baselinePath), before);
 });
@@ -317,6 +325,115 @@ test('evidence gate: missing issue, bad status, missing test-format/bridge statu
     assert.equal(regression.status, 1);
     assert.equal(regression.json.failed, true);
     assert.equal(regression.json.comparison.regression, false);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+});
+
+test('policy gate: real repo passes hard limits and new-patch behavior-test policy', () => {
+  const run = parseJsonRun(['-Json', '-EnforcePolicy']);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.json.policyEnforced, true);
+  assert.equal(run.json.policyErrors.length, 0);
+  assert.equal(run.json.newPatches.length, 0);
+  assert.equal(run.json.policy.maxPatches, 42);
+});
+
+test('policy gate: per-batch hard limits reject too many patches or added lines', () => {
+  const tooMany = makeFixture({
+    count: 2,
+    addedLines: 50,
+    policy: { maxPatches: 1, maxAddedLines: 1000, requireNewPatchTests: false }
+  });
+  try {
+    const run = parseJsonRun(fixtureArgs(tooMany, ['-Json', '-EnforcePolicy']));
+    assert.equal(run.status, 1);
+    assert.ok(
+      run.json.policyErrors.some((error) => /hard limit: patches 2 > maxPatches 1/.test(error)),
+      run.json.policyErrors.join('\n')
+    );
+  } finally {
+    rmSync(tooMany.root, { recursive: true, force: true });
+  }
+
+  const tooLarge = makeFixture({
+    count: 1,
+    addedLines: 150,
+    policy: { maxPatches: 5, maxAddedLines: 100, requireNewPatchTests: false }
+  });
+  try {
+    const run = parseJsonRun(fixtureArgs(tooLarge, ['-Json', '-EnforcePolicy']));
+    assert.equal(run.status, 1);
+    assert.ok(
+      run.json.policyErrors.some((error) => /hard limit: added lines 150 > maxAddedLines 100/.test(error)),
+      run.json.policyErrors.join('\n')
+    );
+  } finally {
+    rmSync(tooLarge.root, { recursive: true, force: true });
+  }
+});
+
+test('policy gate: new patches require behavior-test evidence in diff or capability map', () => {
+  const fixture = makeFixture({
+    count: 1,
+    addedLines: 5,
+    knownPatches: [],
+    policy: { maxPatches: 10, maxAddedLines: 1000, requireNewPatchTests: true }
+  });
+  try {
+    const failing = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforcePolicy']));
+    assert.equal(failing.status, 1);
+    assert.deepEqual(failing.json.newPatchesWithoutTests, ['0001-fixture.patch']);
+    assert.ok(
+      failing.json.policyErrors.some((error) => /has no behavior test evidence/.test(error)),
+      failing.json.policyErrors.join('\n')
+    );
+
+    const patchPath = join(fixture.patchDir, '0001-fixture.patch');
+    writeFileSync(
+      patchPath,
+      readFileSync(patchPath, 'utf8').replace('+line\n', '+#[test]\n+fn behavior() {}\n')
+    );
+    const passing = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforcePolicy']));
+    assert.equal(passing.status, 0, passing.stdout + passing.stderr);
+    assert.deepEqual(passing.json.newPatches, ['0001-fixture.patch']);
+    assert.equal(passing.json.newPatchesWithoutTests.length, 0);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+
+  const declared = makeFixture({
+    count: 1,
+    addedLines: 5,
+    knownPatches: [],
+    entries: {
+      '0001-fixture.patch': {
+        capabilityId: 'cap-a',
+        maintenance: null,
+        upstreamStatus: 'not-submitted',
+        behaviorTests: ['behavior::test']
+      }
+    },
+    policy: { maxPatches: 10, maxAddedLines: 1000, requireNewPatchTests: true }
+  });
+  try {
+    const run = parseJsonRun(fixtureArgs(declared, ['-Json', '-EnforcePolicy']));
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(run.json.newPatchesWithoutTests.length, 0);
+  } finally {
+    rmSync(declared.root, { recursive: true, force: true });
+  }
+});
+
+test('policy gate: missing policy file fails closed when enforced', () => {
+  const fixture = makeFixture({ count: 1, addedLines: 5 });
+  try {
+    const run = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforcePolicy']));
+    assert.equal(run.status, 1);
+    assert.ok(
+      run.json.policyErrors.some((error) => /policy file missing/.test(error)),
+      run.json.policyErrors.join('\n')
+    );
   } finally {
     rmSync(fixture.root, { recursive: true, force: true });
   }

@@ -59,27 +59,43 @@ fn registered_secret_present(text: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn mask_registered_secrets(mut output: String) -> String {
+fn mask_registered_secrets(mut output: String) -> (String, usize) {
     let Ok(secrets) = REGISTERED_SECRETS.read() else {
-        return output;
+        return (output, 0);
     };
     if secrets.is_empty() {
-        return output;
+        return (output, 0);
     }
     let mut sorted: Vec<&String> = secrets.iter().collect();
     // Longest first so a shorter registered value cannot split a longer one.
     sorted.sort_by_key(|secret| std::cmp::Reverse(secret.chars().count()));
+    let mut hits = 0;
     for secret in sorted {
         if output.contains(secret.as_str()) {
+            hits += output.matches(secret.as_str()).count();
             output = output.replace(secret.as_str(), &"*".repeat(secret.chars().count()));
         }
     }
-    output
+    (output, hits)
 }
 
 pub fn redact(text: &str) -> String {
     let patterns = crate::redaction_settings::active_patterns();
-    mask_registered_secrets(redact_with(&patterns, text))
+    let (masked, pattern_hits) = redact_with_hits(&patterns, text);
+    let (output, registered_hits) = mask_registered_secrets(masked);
+    let hits = pattern_hits + registered_hits;
+    if hits > 0 {
+        crate::audit_log::record_host(
+            "redaction",
+            serde_json::json!({
+                "surface": "host",
+                "hits": hits,
+                "patternHits": pattern_hits,
+                "registeredSecretHits": registered_hits,
+            }),
+        );
+    }
+    output
 }
 
 /// Cheap pre-filter used by the ACP bridge on every upstream frame to the UI.
@@ -112,16 +128,22 @@ pub fn redact_if_secret(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-pub fn redact_with(patterns: &[Regex], text: &str) -> String {
-    let mut output = text.to_string();
+fn redact_with_hits(patterns: &[Regex], text: &str) -> (String, usize) {
+    let mut output = text.to_owned();
+    let mut hits = 0;
     for pattern in patterns {
+        hits += pattern.find_iter(&output).count();
         output = pattern
             .replace_all(&output, |captures: &regex::Captures<'_>| {
                 "*".repeat(captures[0].len())
             })
             .into_owned();
     }
-    output
+    (output, hits)
+}
+
+pub fn redact_with(patterns: &[Regex], text: &str) -> String {
+    redact_with_hits(patterns, text).0
 }
 
 #[cfg(test)]

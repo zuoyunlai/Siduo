@@ -1,6 +1,6 @@
 # goose 补丁上游化分诊台账
 
-范围与方法：本台账覆盖当前 `patches/goose/` 下全部 53 个 `.patch`（已外移的 8 个保留历史行），基线为
+范围与方法：本台账覆盖当前 `patches/goose/` 下全部 42 个 `.patch` 文件（2026-12-29 批次 15 将历史原子补丁合并为 42 个 bundle 文件，下表逐行保留原子补丁历史记录；已外移的 8 个保留历史行），基线为
 `scripts/build-goose.ps1` 固定的 goose 提交
 `360f14ee4502bc815f57a632632dd516c983e816`（tag `v1.64.0`，2026-12-26 由 v1.63.0 升级；
 0005、0008、0040、0054、0056、0058、0059、0064 已于 2026-12-25 外移删除，0078 已于 2026-12-28 下沉司舵 ACP 桥并删除（不再有补丁）；2026-12-26 升级 v1.64.0 时 11 个补丁按新上下文重生成并新增 0079-v164-build-fixes.patch）。（2026-12-29 批次 15 按子系统合并为 42 个补丁文件，bundle 成员见 `patches/goose/LEDGER.md` 与 `README.md`；本表逐行与分类合计保留原原子补丁记录）
@@ -272,3 +272,18 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 
 向上游提 issue/PR 是独立动作，需要 owner 明确批准；本文件与 `docs/goose/backport-candidates/`
 只记录“已就绪 / 待讨论”的结论与证据，不代表已外发，也不代表上游接受。
+
+## 2026-12-30 上游状态复核（只读 `gh` 查询）
+
+复核日期 2026-12-30，固定基线仍为 `v1.64.0`（`360f14ee...`），未升级上游版本，也没有可从本仓删除的“已被上游吸收”补丁。查询结果：
+
+| 线程 | 状态 | 本次复核结论 |
+|---|---|---|
+| [aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)（EFS / 跨设备 rename 回退簇：0010/0033/0036/0038） | OPEN，无 Ready 标签 | 有外部贡献者评论计划在进入 Ready 后提交 `rename_with_fallback` 类实现；按上游 AGENTS.md“Ready 后才提 PR”的规则，我方暂不提交实现 PR，保留本地补丁与测试证据 |
+| [aaif-goose/goose#11399](https://github.com/aaif-goose/goose/issues/11399)（命令策略 0006/0076） | OPEN，维护者已定方向 | 2026-12-30 的实现已对齐 fail-closed、每会话快照、学习规则独立文件、复合命令结构化检查；仍与上游“v1 整串正则 + 分段求值”方向存在差异，继续以测试向量/负面样例贡献，暂不提实现 PR |
+| [aaif-goose/goose#11684](https://github.com/aaif-goose/goose/issues/11684)（断线审批重放，已外移到桥层） | OPEN，关联 PR 未合并 | 待上游 Ready；桥层实现保持本地 |
+| [aaif-goose/goose#14464](https://github.com/aaif-goose/goose/issues/14464)（会话 fork / breakout，0047） | **CLOSED（2026-12-30，重复/暂不做）** | 上游以“duplicate 已覆盖复制，会话血缘 + 合并是更大功能”关闭；0047 继续作为本地私有 ACP 扩展能力，不投入上游 PR |
+| [aaif-goose/goose#14556](https://github.com/aaif-goose/goose/issues/14556)（定时任务非 ASCII 名称，0011） | OPEN，已有社区 PR [#14569](https://github.com/aaif-goose/goose/pull/14569)（2026-12-26 提交，OPEN 未合并） | 等待社区 PR 结果；上游合并并升级到包含该修复的 tag 后再评估删除 0011 |
+| #14540 / #14541 / #14542 / #14557（Windows shell UTF-8、ACP diff、工具参数修复、项目技能 containment） | OPEN | 等待上游 Ready / PR 处理；0070 仍属安全修复，保持本地补丁 |
+
+结论：上游化当前受限于上游维护者的 Ready 流程与社区 PR 进度，本仓可推进的部分已同步（记录状态、保持补丁与测试证据、对齐 #11399 安全方向）；本轮不向上游发布新评论或 PR（需另行授权）。

@@ -317,3 +317,13 @@
 
 - **第 3 条剩余收口**：`oi-kit-agent::subprocess` 成为唯一子进程环境策略模块，提供 `apply_siduo_child_environment(_std)`（provider/ACP：还原 `APPDATA` + 移除 Siduo 私有密钥，保留 provider API Key）与 `apply_siduo_tool_environment(_std)`（tool 类：额外移除 `SIDUO_SECRET_ENV_NAMES` 全部名字）；显式 env 优先作为统一语义，0077 的 MCP 声明优先改为直接调用该 helper（删除独立清理循环）。`shell.rs` 删除本地实现，shell/hook/worktree/retry/posthog/flatpak 探测/`sh_available`/`git_command`/provider 全部走共享策略。
 - **第 4 条剩余收口**：`TrustSnapshot::revalidated_on_load` 在会话加载时复核实时注册表（撤销立即降级并打标，`prepare_session_for_activation` 持久化；授予不升格）；新增 `SessionUpdateBuilder::working_dir_with_trust` 统一「切换工作目录 + 重新解析快照」，用于 `prepare_session_for_activation`、`fork_session` 与 `on_update_working_dir`。规格 `docs/specs/workspace-trust/{PRODUCT,TECH}.md` 同步撤销语义。
+
+## 2026-12-30 审计 P2 建议收口：补丁治理门禁（第 1 条）与结构化审计日志（第 5 条）
+
+- **第 1 条（补丁治理）**：
+  - 新增 `scripts/patch-weight-policy.json`（每批次硬上限：`maxPatches`、`maxAddedLines`、`requireNewPatchTests`），`check-patch-weight.ps1` 新增 `-EnforcePolicy`：超总补丁数/总新增行数直接失败；`baseline.patchFiles` 中不存在的新补丁必须在 diff 中新增 `#[test]`/`#[tokio::test]` 或在 `capability-map.json` 声明 `behaviorTests`，否则失败。
+  - `scripts/presubmit.ps1` 的 patch weight gate 改用 `-FailOnRegression -EnforceBudget -EnforcePolicy`；`check-patch-weight.test.mjs` 新增 4 个策略门禁用例（真实仓通过与硬上限/测试证据/缺失策略 fail-closed）。
+  - 上游化状态复核（`docs/goose/upstream-triage.md` 新增 2026-12-30 节）：只读 `gh` 查询 #14534/#11399/#11684/#14464/#14556/#14540/#14541/#14542/#14557；#14464 已关闭（duplicate/暂不做），#14556 有社区 PR #14569 未合并；其余仍 OPEN 且受上游 Ready 流程限制，本轮不发布上游评论/PR（需另行授权）。
+- **第 5 条（可观测性）**：
+  - 新增 host `audit_log` 模块：JSONL 写入 `<data_root>/logs/siduo-audit-YYYY-MM-DD.log`，现有 log viewer 的 `parse_log_day` 支持该文件名，可直接在日志面板查看；host 事件包括 `secret_broker_served`（仅 `name`，不含值）与 host `redaction` 命中计数。
+  - sidecar 新增 `crates/goose/src/audit_log.rs`（`SIDUO_AUDIT_LOG_DIR` 由 host `configure_goose_command` 传入）：`permission_inspector` 对每次 `Prompt`/`Forbidden` 决策写入 `command_policy_decision`（`sessionId`/`decision`/`enforced`/`rule`/`justification`，不含原始命令）；`extension_manager::redact_text` 命中时写入 `redaction` 分类计数（secret/token/custom），不含密钥值。

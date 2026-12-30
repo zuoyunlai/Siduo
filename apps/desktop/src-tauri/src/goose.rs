@@ -904,6 +904,11 @@ pub(crate) fn configure_goose_command(
             "SIDUO_WORKSPACE_TRUST_FILE",
             crate::workspace_trust::trust_path(home),
         );
+    let audit_log_dir = home
+        .parent()
+        .map(|root| root.join("logs"))
+        .unwrap_or_else(|| home.join("logs"));
+    command.env(crate::audit_log::AUDIT_LOG_DIR_ENV, audit_log_dir);
 
     #[cfg(windows)]
     command.env("GOOSE_SHELL", "powershell");
@@ -1564,6 +1569,14 @@ mod tests {
         let command = configure_goose_command(Command::new("goose"), &home, "token", "", "", &[]);
 
         assert_eq!(command.get_current_dir(), Some(home.as_path()));
+        let expected_audit_dir = home
+            .parent()
+            .map(|root| root.join("logs"))
+            .unwrap_or_else(|| home.join("logs"));
+        assert!(command.get_envs().any(|(name, value)| {
+            name == std::ffi::OsStr::new(crate::audit_log::AUDIT_LOG_DIR_ENV)
+                && value == Some(expected_audit_dir.as_os_str())
+        }));
 
         fs::remove_dir_all(home).ok();
     }

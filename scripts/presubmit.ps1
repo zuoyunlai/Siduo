@@ -64,7 +64,7 @@ Step 'siduoctl events tests' { & node --test scripts/siduoctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
 Step 'patch weight gate' {
     & node --test scripts/check-patch-weight.test.mjs
-    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget
+    & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy
 }
 Step 'backend contract' { & node scripts/check-backend-contract.mjs }
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }

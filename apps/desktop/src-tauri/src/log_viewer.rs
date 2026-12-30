@@ -107,6 +107,7 @@ mod tests {
     fn accepts_only_daily_log_names() {
         assert_eq!(parse_log_day("siduo-20600.log"), Some(20600));
         assert!(parse_log_day("siduo-2026-12-07.log").is_some());
+        assert!(parse_log_day("siduo-audit-2026-12-30.log").is_some());
         assert_eq!(parse_log_day("siduo-2026-02-30.log"), None);
         assert_eq!(parse_log_day("siduo-2026-13-01.log"), None);
         assert_eq!(parse_log_day("siduo-1.log"), Some(1));

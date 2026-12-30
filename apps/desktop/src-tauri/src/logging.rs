@@ -107,7 +107,11 @@ fn parse_date(value: &str) -> Option<u64> {
 }
 
 pub(crate) fn parse_log_day(name: &str) -> Option<u64> {
-    let value = name.strip_prefix("siduo-")?.strip_suffix(".log")?;
+    let value = if let Some(rest) = name.strip_prefix("siduo-audit-") {
+        rest.strip_suffix(".log")?
+    } else {
+        name.strip_prefix("siduo-")?.strip_suffix(".log")?
+    };
     let base = match value.rsplit_once('.') {
         Some((base, part)) if !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()) => base,
         _ => value,
@@ -115,7 +119,7 @@ pub(crate) fn parse_log_day(name: &str) -> Option<u64> {
     parse_date(base).or_else(|| base.parse().ok())
 }
 
-fn local_date() -> String {
+pub(crate) fn local_date() -> String {
     #[cfg(windows)]
     {
         use windows_sys::Win32::System::SystemInformation::GetLocalTime;

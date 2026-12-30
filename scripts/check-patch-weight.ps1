@@ -46,6 +46,15 @@
 .PARAMETER MaxAdded
     Optional maximum added-line count; 0 disables the ceiling.
 
+.PARAMETER PolicyPath
+    Per-batch hard-limit policy JSON. Defaults to `scripts/patch-weight-policy.json`
+    next to the patch directory's repository root.
+
+.PARAMETER EnforcePolicy
+    Fail when the per-batch hard limits (total patches / total added lines) are
+    exceeded, or when a patch file added since `baseline.patchFiles` has no
+    behavior-test evidence in its diff or capability-map `behaviorTests`.
+
 .EXAMPLE
     powershell -File scripts/check-patch-weight.ps1
 
@@ -65,7 +74,9 @@ param(
     [ValidateSet('v06', 'v08')]
     [string]$BudgetPhase = 'v06',
     [int]$MaxPatches = 0,
-    [int]$MaxAdded = 0
+    [int]$MaxAdded = 0,
+    [string]$PolicyPath = '',
+    [switch]$EnforcePolicy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -150,6 +161,27 @@ function Measure-PatchFile {
         internal = ($oiKit -or $stateMachine)
         layer = $layer
     }
+}
+
+function Test-PatchAddsBehaviorTests {
+    param([System.IO.FileInfo]$PatchFile)
+
+    foreach ($line in [System.IO.File]::ReadAllLines($PatchFile.FullName)) {
+        if ($line -match '^diff --git a/.+ b/(.+)$') {
+            if ($Matches[1] -match '(^|/)tests?(/|\.|$)|(^|/)[^/]+\.(test|spec)\.') {
+                return $true
+            }
+            continue
+        }
+        if (-not $line.StartsWith('+') -or $line.StartsWith('+++')) { continue }
+        if ($line -match '^\+\s*#\[(?:[A-Za-z0-9_]+::)*test(?:\s*\([^\]]*\))?\]') {
+            return $true
+        }
+        if ($line -match '^\+\s*#\[test_case') {
+            return $true
+        }
+    }
+    return $false
 }
 
 if (-not (Test-Path -LiteralPath $PatchDir)) {
@@ -302,6 +334,67 @@ if (Test-Path -LiteralPath $BaselinePath) {
     }
 }
 
+# Per-batch hard limits and new-patch behavior-test gate (audit item 1).
+$policyPathResolved = if ($PolicyPath) { $PolicyPath } else { Join-Path $repoRoot 'scripts\patch-weight-policy.json' }
+$policy = $null
+$policyErrors = New-Object System.Collections.Generic.List[string]
+$newPatches = @()
+$newPatchesWithoutTests = @()
+if ($EnforcePolicy) {
+    if (-not (Test-Path -LiteralPath $policyPathResolved)) {
+        $policyErrors.Add("policy file missing: $policyPathResolved")
+    } else {
+        try {
+            $policy = [System.IO.File]::ReadAllText($policyPathResolved) | ConvertFrom-Json
+        } catch {
+            $policyErrors.Add("policy file unreadable: $($_.Exception.Message)")
+        }
+    }
+    if ($policy) {
+        if ($null -eq $policy.maxPatches -or [int]$policy.maxPatches -le 0) {
+            $policyErrors.Add("policy missing positive maxPatches")
+        } elseif ($rows.Count -gt [int]$policy.maxPatches) {
+            $policyErrors.Add(("hard limit: patches {0} > maxPatches {1}" -f $rows.Count, [int]$policy.maxPatches))
+        }
+        if ($null -eq $policy.maxAddedLines -or [int]$policy.maxAddedLines -le 0) {
+            $policyErrors.Add("policy missing positive maxAddedLines")
+        } elseif ($addedTotal -gt [int]$policy.maxAddedLines) {
+            $policyErrors.Add(("hard limit: added lines {0} > maxAddedLines {1}" -f $addedTotal, [int]$policy.maxAddedLines))
+        }
+        if ($policy.requireNewPatchTests -eq $true) {
+            if (-not $baseline -or $null -eq $baseline.patchFiles) {
+                $policyErrors.Add("baseline missing patchFiles for new-patch behavior-test gate")
+            } else {
+                $knownPatches = @($baseline.patchFiles)
+                foreach ($row in $rows) {
+                    if ($knownPatches -contains $row.file) { continue }
+                    $newPatches += $row.file
+                    $entry = $null
+                    if ($capabilityMap -and $capabilityMap.patches) {
+                        $prop = $capabilityMap.patches.PSObject.Properties[$row.file]
+                        if ($prop) { $entry = $prop.Value }
+                    }
+                    $hasDeclared = $false
+                    if ($entry -and $entry.PSObject.Properties['behaviorTests']) {
+                        $declared = $entry.behaviorTests
+                        if ($declared -is [System.Array]) {
+                            $hasDeclared = @($declared | Where-Object { "$_".Trim().Length -gt 0 }).Count -gt 0
+                        } elseif ($null -ne $declared) {
+                            $hasDeclared = "$declared".Trim().Length -gt 0
+                        }
+                    }
+                    $patchFile = Get-ChildItem -LiteralPath $PatchDir -Filter $row.file -File | Select-Object -First 1
+                    $hasDiffTests = $patchFile -and (Test-PatchAddsBehaviorTests -PatchFile $patchFile)
+                    if (-not ($hasDeclared -or $hasDiffTests)) {
+                        $newPatchesWithoutTests += $row.file
+                        $policyErrors.Add("new patch $($row.file) has no behavior test evidence (add tests to the patch or declare capability-map behaviorTests)")
+                    }
+                }
+            }
+        }
+    }
+}
+
 # Patch budget gate against the frozen 2026-12-24 baseline (FR-014/AC-018).
 # ADR 0008/0009 and SC-003 define the target as "patch count OR added lines"
 # reduced by the phase percentage (v0.6 30%, v0.8 50%). Thresholds use floor:
@@ -345,6 +438,9 @@ if ($EnforceBudget) {
     if ($capabilityErrors.Count -gt 0) { $failed = $true }
 }
 if ($exceedsMaxPatches -or $exceedsMaxAdded) { $failed = $true }
+if ($EnforcePolicy) {
+    if ($policyErrors.Count -gt 0) { $failed = $true }
+}
 
 $payload = [ordered]@{
     patchDir = (Resolve-Path -LiteralPath $PatchDir).Path
@@ -368,6 +464,12 @@ $payload = [ordered]@{
     top5 = @($topRows | ForEach-Object { [ordered]@{ file = $_.file; added = $_.added; removed = $_.removed } })
     exceedsMaxPatches = $exceedsMaxPatches
     exceedsMaxAdded = $exceedsMaxAdded
+    policyPath = $policyPathResolved
+    policyEnforced = [bool]$EnforcePolicy
+    policyErrors = @($policyErrors)
+    policy = $policy
+    newPatches = @($newPatches)
+    newPatchesWithoutTests = @($newPatchesWithoutTests)
     comparison = $comparison
     budgetPhase = $BudgetPhase
     budgetEnforced = [bool]$EnforceBudget
@@ -420,6 +522,9 @@ if ($Json) {
     Write-Output ("maintenance: " + (($maintenanceBreakdown.Keys | ForEach-Object { "$_=$($maintenanceBreakdown[$_].patches)" }) -join ' '))
     foreach ($capabilityError in $capabilityErrors) {
         Write-Output ("capability map error: {0}" -f $capabilityError)
+    }
+    foreach ($policyError in $policyErrors) {
+        Write-Output ("policy error: {0}" -f $policyError)
     }
     Write-Output ("touches: oi-kit={0} state_machine={1} both={2} internal_union={3} ({4}%)" -f $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent)
     Write-Output ("top5 added={0} ({1}% of all added lines)" -f $top5Added, $top5Share)

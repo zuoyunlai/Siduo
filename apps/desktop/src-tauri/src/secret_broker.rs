@@ -114,6 +114,10 @@ fn handle(mut stream: TcpStream, token: &str) -> std::io::Result<()> {
     match provider_models::env_key(name) {
         Some(value) if !value.is_empty() => {
             crate::log_info!("secret-broker", "served {name}");
+            crate::audit_log::record_host(
+                "secret_broker_served",
+                serde_json::json!({ "name": name }),
+            );
             respond(&mut stream, 200, "OK", &value)
         }
         _ => respond(&mut stream, 404, "Not Found", ""),
