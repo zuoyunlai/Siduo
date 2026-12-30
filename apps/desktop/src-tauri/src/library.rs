@@ -8,7 +8,8 @@
 //! rewritten or removed.
 
 use crate::fsutil::{
-    is_directory_metadata, is_link_like as is_link_path, is_reparse_metadata as is_link_metadata,
+    is_directory_metadata, is_link_like as is_link_path, is_regular_file,
+    is_reparse_metadata as is_link_metadata,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1502,6 +1503,238 @@ pub fn sync_siduo_stub(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySkillDetail {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySkillInput {
+    pub name: String,
+    pub description: String,
+    pub content: String,
+    #[serde(default)]
+    pub create: bool,
+}
+
+fn validate_canonical_skill_input(
+    name: &str,
+    description: &str,
+    content: &str,
+) -> Result<(String, String, String), String> {
+    if !valid_skill_name(name) {
+        return Err("技能名称不合法".to_string());
+    }
+    let description = description.trim();
+    if description.is_empty() {
+        return Err("技能描述不能为空".to_string());
+    }
+    if description.chars().any(char::is_control) {
+        return Err("技能描述不能包含控制字符".to_string());
+    }
+    if description.chars().count() > 2048 {
+        return Err("技能描述过长".to_string());
+    }
+    let content = content.trim();
+    if content.is_empty() {
+        return Err("共享技能内容不能为空".to_string());
+    }
+    if content.len() > MAX_SKILL_BYTES {
+        return Err("共享技能内容超过 512 KiB".to_string());
+    }
+    Ok((
+        name.to_string(),
+        description.to_string(),
+        content.to_string(),
+    ))
+}
+
+fn resolve_canonical_skill_dir(workspace: &Path, name: &str) -> Result<PathBuf, String> {
+    if !valid_skill_name(name) {
+        return Err("技能名称不合法".to_string());
+    }
+    let root = crate::fsutil::existing_dir_under(workspace, LIBRARY_SKILLS_DIR, "共享技能库")?
+        .ok_or_else(|| "规范技能不存在".to_string())?;
+    let dir = root.join(name);
+    if is_link_path(&dir) {
+        return Err("规范技能目录包含链接或 junction，拒绝访问".to_string());
+    }
+    if !dir.exists() {
+        return Err("规范技能不存在".to_string());
+    }
+    let canonical_root = root
+        .canonicalize()
+        .map_err(|error| format!("无法读取规范技能目录：{error}"))?;
+    let canonical_dir = dir
+        .canonicalize()
+        .map_err(|error| format!("无法读取规范技能目录：{error}"))?;
+    if !canonical_dir.starts_with(&canonical_root)
+        || canonical_dir.parent() != Some(canonical_root.as_path())
+    {
+        return Err("规范技能目录逃出了工作区".to_string());
+    }
+    if !canonical_dir.is_dir() || !is_regular_file(&canonical_dir.join("SKILL.md")) {
+        return Err("规范技能不存在".to_string());
+    }
+    Ok(canonical_dir)
+}
+
+fn get_canonical_skill(workspace: &Path, name: &str) -> Result<LibrarySkillDetail, String> {
+    let dir = resolve_canonical_skill_dir(workspace, name)?;
+    let bytes = match crate::fsutil::read_capped(&dir.join("SKILL.md"), MAX_SKILL_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            return Err("共享技能文件超过 512 KiB".to_string())
+        }
+        Ok(crate::fsutil::CappedRead::Missing) => return Err("规范技能不存在".to_string()),
+        Err(error) => return Err(format!("无法读取规范技能文件：{error}")),
+    };
+    let raw = String::from_utf8(bytes).map_err(|_| "规范技能文件不是 UTF-8 文本".to_string())?;
+    let (_, description, content, _) = crate::native_skills::parse_frontmatter(&raw, name);
+    Ok(LibrarySkillDetail {
+        name: name.to_string(),
+        description,
+        content,
+    })
+}
+
+fn save_canonical_skill(
+    workspace: &Path,
+    name: &str,
+    description: &str,
+    content: &str,
+    create: bool,
+) -> Result<LibrarySkillDetail, String> {
+    let (name, description, content) = validate_canonical_skill_input(name, description, content)?;
+    let _guard = lock_library_writes();
+    if create {
+        let root = crate::fsutil::ensure_dir_under(workspace, LIBRARY_SKILLS_DIR, "共享技能库")?;
+        let dir = root.join(&name);
+        if is_link_path(&dir) {
+            return Err("技能目录是符号链接或 junction".to_string());
+        }
+        if dir.exists() {
+            return Err("同名共享技能已存在".to_string());
+        }
+        let text = crate::native_skills::render_markdown(
+            &name,
+            &description,
+            &content,
+            &serde_json::Map::new(),
+        )?;
+        if text.len() > MAX_SKILL_BYTES {
+            return Err("共享技能文件超过 512 KiB".to_string());
+        }
+        fs::create_dir(&dir).map_err(|error| format!("无法创建共享技能目录：{error}"))?;
+        let write_result = crate::fsutil::atomic_write(&dir.join("SKILL.md"), text.as_bytes())
+            .map_err(|error| format!("无法写入共享技能：{error}"));
+        if let Err(error) = write_result {
+            let _ = fs::remove_dir(&dir);
+            return Err(error);
+        }
+        return Ok(LibrarySkillDetail {
+            name,
+            description,
+            content,
+        });
+    }
+    let dir = resolve_canonical_skill_dir(workspace, &name)?;
+    let bytes = match crate::fsutil::read_capped(&dir.join("SKILL.md"), MAX_SKILL_BYTES) {
+        Ok(crate::fsutil::CappedRead::Loaded(bytes)) => bytes,
+        Ok(crate::fsutil::CappedRead::TooLarge) => {
+            return Err("共享技能文件超过 512 KiB".to_string())
+        }
+        Ok(crate::fsutil::CappedRead::Missing) => return Err("规范技能不存在".to_string()),
+        Err(error) => return Err(format!("无法读取规范技能文件：{error}")),
+    };
+    let raw = String::from_utf8(bytes).map_err(|_| "规范技能文件不是 UTF-8 文本".to_string())?;
+    let (_, _, _, properties) = crate::native_skills::parse_frontmatter(&raw, &name);
+    let text = crate::native_skills::render_markdown(&name, &description, &content, &properties)?;
+    if text.len() > MAX_SKILL_BYTES {
+        return Err("共享技能文件超过 512 KiB".to_string());
+    }
+    crate::fsutil::atomic_write(&dir.join("SKILL.md"), text.as_bytes())
+        .map_err(|error| format!("无法写入共享技能：{error}"))?;
+    Ok(LibrarySkillDetail {
+        name,
+        description,
+        content,
+    })
+}
+
+fn remove_canonical_skill_tree_no_follow(dir: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(dir).map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+        if is_link_metadata(&metadata) {
+            if is_directory_metadata(&metadata) {
+                fs::remove_dir(&path).map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+            } else {
+                fs::remove_file(&path).map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+            }
+        } else if metadata.is_dir() {
+            remove_canonical_skill_tree_no_follow(&path)?;
+        } else {
+            fs::remove_file(&path).map_err(|error| format!("无法删除共享技能目录：{error}"))?;
+        }
+    }
+    fs::remove_dir(dir).map_err(|error| format!("无法删除共享技能目录：{error}"))
+}
+
+fn delete_canonical_skill(workspace: &Path, name: &str) -> Result<(), String> {
+    let dir = resolve_canonical_skill_dir(workspace, name)?;
+    remove_skill(workspace, name)?;
+    let dir = dir.canonicalize().map_err(|error| error.to_string())?;
+    let _guard = lock_library_writes();
+    remove_canonical_skill_tree_no_follow(&dir)
+}
+
+#[tauri::command]
+pub fn library_skill_get(
+    workspace: String,
+    skill: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<LibrarySkillDetail, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_trusted_library_workspace(&state, &workspace, "读取共享技能")?;
+    get_canonical_skill(Path::new(&workspace), &skill)
+}
+
+#[tauri::command]
+pub fn library_skill_save(
+    workspace: String,
+    input: LibrarySkillInput,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<LibrarySkillDetail, String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_trusted_library_workspace(&state, &workspace, "保存共享技能")?;
+    save_canonical_skill(
+        Path::new(&workspace),
+        &input.name,
+        &input.description,
+        &input.content,
+        input.create,
+    )
+}
+
+#[tauri::command]
+pub fn library_skill_delete(
+    workspace: String,
+    skill: String,
+    state: tauri::State<'_, crate::goose::BackendState>,
+) -> Result<(), String> {
+    crate::features::require(crate::features::SHARED_LIBRARY)?;
+    require_trusted_library_workspace(&state, &workspace, "删除共享技能")?;
+    delete_canonical_skill(Path::new(&workspace), &skill)
+}
+
 fn workspace_trusted(state: &crate::goose::BackendState, workspace: &str) -> bool {
     crate::workspace_trust::is_trusted(&state.home, workspace)
 }
@@ -1901,6 +2134,91 @@ mod tests {
         .unwrap();
         assert!(granted_siduo_backends(&root).is_empty());
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn canonical_library_skill_crud_preserves_frontmatter_and_cleans_projections() {
+        let root = temp_workspace("canonical-crud");
+        let created =
+            save_canonical_skill(&root, "review", "当审查时使用", "first body", true).unwrap();
+        assert_eq!(created.name, "review");
+        let path = canonical_skill_path(&root, "review");
+        assert!(fs::read_to_string(&path).unwrap().contains("first body"));
+
+        fs::write(
+            &path,
+            "---\nname: review\ndescription: old\nmodel: haiku\n---\n\nold body\n",
+        )
+        .unwrap();
+        let updated =
+            save_canonical_skill(&root, "review", "new description", "new body", false).unwrap();
+        assert_eq!(updated.description, "new description");
+        let raw = fs::read_to_string(&path).unwrap();
+        assert!(
+            raw.contains("model: haiku"),
+            "unknown frontmatter was lost: {raw}"
+        );
+        assert!(raw.contains("new description"));
+        assert!(raw.contains("new body"));
+        let detail = get_canonical_skill(&root, "review").unwrap();
+        assert_eq!(detail.content, "new body");
+
+        assert!(save_canonical_skill(&root, "review", "d", "c", true).is_err());
+        assert!(save_canonical_skill(&root, "bad name", "d", "c", true).is_err());
+        assert!(save_canonical_skill(&root, "ok", " ", "c", true).is_err());
+        assert!(save_canonical_skill(&root, "ok", "d", " ", true).is_err());
+
+        let plan = plan_update(&root, "demo", true).unwrap();
+        apply_plan(&root, "demo", &plan.digest, true).unwrap();
+        let projected = root.join(".agents/skills/demo/SKILL.md");
+        assert!(projected.exists());
+        delete_canonical_skill(&root, "demo").unwrap();
+        assert!(!projected.exists());
+        assert!(!canonical_skill_path(&root, "demo").exists());
+
+        delete_canonical_skill(&root, "review").unwrap();
+        assert!(!canonical_skill_path(&root, "review").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_skill_links_are_rejected_for_get_save_and_delete() {
+        let root = temp_workspace("canonical-link");
+        let outside = std::env::temp_dir().join(format!(
+            "siduo-library-canonical-link-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(
+            outside.join("SKILL.md"),
+            "---\nname: demo\ndescription: outside\n---\n\noutside\n",
+        )
+        .unwrap();
+        let skill_dir = root.join(LIBRARY_SKILLS_DIR).join("demo");
+        fs::remove_dir_all(&skill_dir).unwrap();
+        if create_dir_link(&outside, &skill_dir).is_err() {
+            fs::remove_dir_all(&root).ok();
+            fs::remove_dir_all(&outside).ok();
+            return;
+        }
+        assert!(get_canonical_skill(&root, "demo").is_err());
+        assert!(save_canonical_skill(&root, "demo", "d", "body", false).is_err());
+        assert!(delete_canonical_skill(&root, "demo").is_err());
+        assert_eq!(
+            fs::read_to_string(outside.join("SKILL.md"))
+                .unwrap()
+                .contains("outside"),
+            true
+        );
+
+        fs::remove_dir(&skill_dir).ok();
+        fs::remove_dir_all(&root).ok();
+        fs::remove_dir_all(&outside).ok();
     }
 
     #[test]

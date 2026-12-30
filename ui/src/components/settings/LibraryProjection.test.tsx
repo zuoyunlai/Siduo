@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { LibraryProjection } from "./LibraryProjection";
+import { renderWithShortcuts } from "../../test-utils";
 import { setNativeSkillTargetsForTest } from "../../nativeSkills";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -176,6 +177,84 @@ describe("LibraryProjection", () => {
     rerender(<LibraryProjection workspace="G:/b" />);
     await waitFor(() =>
       expect(screen.getByLabelText("工作区路径")).toHaveValue("G:/b"),
+    );
+  });
+
+  it("creates, edits, and deletes canonical shared skills", async () => {
+    let skills = ["demo"];
+    const saved: Array<Record<string, unknown>> = [];
+    route((cmd, args) => {
+      if (cmd === "library_list") return [...skills];
+      if (cmd === "library_bindings_list") return [];
+      if (cmd === "library_plan") {
+        return { skill: "demo", canonicalHash: "h", digest: "d", entries: [] };
+      }
+      if (cmd === "library_skill_get") {
+        return { name: "demo", description: "old desc", content: "old body" };
+      }
+      if (cmd === "library_skill_save") {
+        const input = args.input as Record<string, unknown>;
+        saved.push(input);
+        if (input.create) skills.push(String(input.name));
+        return input;
+      }
+      if (cmd === "library_skill_delete") {
+        skills = skills.filter((skill) => skill !== String(args.skill));
+        return null;
+      }
+      return [];
+    });
+    renderWithShortcuts(<LibraryProjection workspace="G:/demo" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "新建共享技能" }));
+    fireEvent.change(screen.getByLabelText("共享技能名称"), {
+      target: { value: "review" },
+    });
+    fireEvent.change(screen.getByLabelText("共享技能描述"), {
+      target: { value: "当审查时使用" },
+    });
+    fireEvent.change(screen.getByLabelText("共享技能内容"), {
+      target: { value: "review body" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存共享技能" }));
+    await waitFor(() =>
+      expect(saved).toContainEqual({
+        name: "review",
+        description: "当审查时使用",
+        content: "review body",
+        create: true,
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑共享技能 demo" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("共享技能内容")).toHaveValue("old body"),
+    );
+    fireEvent.change(screen.getByLabelText("共享技能内容"), {
+      target: { value: "new body" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存共享技能" }));
+    await waitFor(() =>
+      expect(saved).toContainEqual({
+        name: "demo",
+        description: "old desc",
+        content: "new body",
+        create: false,
+      }),
+    );
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: "删除共享技能 review" }),
+    );
+    const dialog = await screen.findByRole("dialog", { name: /review/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith("library_skill_delete", {
+        workspace: "G:/demo",
+        skill: "review",
+      }),
     );
   });
 

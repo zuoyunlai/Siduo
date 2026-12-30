@@ -737,6 +737,7 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 `0073-acp-extensions-bundle.patch`（成员 0080）：
 
-- `acp/server.rs` 记录每个会话最近一次激活的客户端连接（`prepare_acp_session`）；`forward_agent_stream` 每轮事件转发及 `on_prompt` 结束时的 active-run/usage 更新都使用该最新连接；
-- `acp/server/load_session.rs` 在 `awaiting_confirmation && already_running`（桥 linger 保留旧连接、旧 run 仍 active）时，不再跳过重发：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批请求发到新连接；用户应答后经共享 `submit_tool_confirmation` 解决旧 run 的等待，后续事件路由到新连接；
+- `acp/server.rs` 按连接记录每个会话当前的事件接收连接（`prepare_acp_session`）：只有同一连接或已失效（`is_incoming_closed`）的旧连接才会被替换，另一个客户端加载同一会话不会抢走健康连接的事件流；连接 `Drop` 与会话关闭时清理表项；
+- `forward_agent_stream` 每轮事件转发及 `on_prompt` 结束时的 active-run/usage 更新都使用该当前连接；
+- `acp/server/load_session.rs` 在 `awaiting_confirmation && already_running`（桥 linger 保留旧连接、旧 run 仍 active）时，不再跳过重发：用旧 run 的 cancel token 调 `resend_pending_tool_permissions` 把待审批请求发到新连接，并把事件接收连接交接给这条重连连接；用户应答后经共享 `submit_tool_confirmation` 解决旧 run 的等待，后续事件路由到新连接；
 - 真实模型 e2e `real_model_pending_permission_survives_bridge_reconnect` 通过（重连 → 重发 permission → 批准 → 收到 `REAL_E2E_OK`）。

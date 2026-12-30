@@ -28,6 +28,16 @@ export interface LibraryRemoveOutcome {
   retainedModified: number;
 }
 
+export interface LibrarySkillDetail {
+  name: string;
+  description: string;
+  content: string;
+}
+
+export interface LibrarySkillInput extends LibrarySkillDetail {
+  create: boolean;
+}
+
 export async function listLibrarySkills(workspace: string): Promise<string[]> {
   const listed = await invoke<unknown>("library_list", { workspace });
   return Array.isArray(listed)
@@ -88,4 +98,25 @@ export function copyLibrarySkillRemote(
   destination: string,
 ): Promise<string> {
   return invoke<string>("library_copy_remote", { workspace, skill, destination });
+}
+
+export function getLibrarySkill(
+  workspace: string,
+  skill: string,
+): Promise<LibrarySkillDetail> {
+  return invoke<LibrarySkillDetail>("library_skill_get", { workspace, skill });
+}
+
+export function saveLibrarySkill(
+  workspace: string,
+  input: LibrarySkillInput,
+): Promise<LibrarySkillDetail> {
+  return invoke<LibrarySkillDetail>("library_skill_save", { workspace, input });
+}
+
+export function deleteLibrarySkill(
+  workspace: string,
+  skill: string,
+): Promise<void> {
+  return invoke("library_skill_delete", { workspace, skill });
 }

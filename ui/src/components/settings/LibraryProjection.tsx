@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
 import { errorText as errorMessage } from "../../errors";
+import { confirmDialog } from "../ConfirmDialog";
 import {
   applyLibraryPlan,
+  deleteLibrarySkill,
+  getLibrarySkill,
   listLibraryBindings,
   listLibrarySkills,
   planLibrarySkill,
   removeLibrarySkill,
+  saveLibrarySkill,
   setLibraryBinding,
   type LibraryPlanAction,
   type LibraryProjectionBinding,
@@ -81,10 +85,17 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editor, setEditor] = useState<{
+    originalName: string | null;
+    name: string;
+    description: string;
+    content: string;
+  } | null>(null);
 
   useEffect(() => {
     setPath(workspace);
     setPlan(null);
+    setEditor(null);
   }, [workspace]);
 
   const load = useCallback(async () => {
@@ -126,6 +137,66 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
     }
   }
 
+  function openCreate() {
+    setEditor({ originalName: null, name: "", description: "", content: "" });
+    setError(null);
+    setNotice(null);
+  }
+
+  async function openEdit(skill: string) {
+    await run(`edit-skill:${skill}`, async () => {
+      const detail = await getLibrarySkill(path.trim(), skill);
+      setEditor({
+        originalName: skill,
+        name: detail.name || skill,
+        description: detail.description,
+        content: detail.content,
+      });
+    });
+  }
+
+  async function saveEditor() {
+    if (!editor) return;
+    setBusy("save-canonical");
+    setError(null);
+    setNotice(null);
+    try {
+      await saveLibrarySkill(path.trim(), {
+        name: editor.name.trim(),
+        description: editor.description,
+        content: editor.content,
+        create: editor.originalName === null,
+      });
+      setEditor(null);
+      setNotice(t("已保存共享技能"));
+      await load();
+    } catch (saveError) {
+      logError("library-action", saveError);
+      setError(errorMessage(saveError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deleteCanonical(skill: string) {
+    const confirmed = await confirmDialog({
+      title: t(
+        "删除共享技能“{name}”？已投影的未改动副本会按投影规则清理，用户修改过的副本保留。",
+        { name: skill },
+      ),
+      confirmLabel: t("删除"),
+      destructive: true,
+    });
+    if (!confirmed) return;
+    await run(`delete-skill:${skill}`, async () => {
+      await deleteLibrarySkill(path.trim(), skill);
+      if (plan?.skill === skill) setPlan(null);
+      if (editor?.originalName === skill) setEditor(null);
+      setNotice(t("已删除共享技能“{name}”", { name: skill }));
+      await load();
+    });
+  }
+
   async function saveBinding(
     backendId: string,
     patch: Partial<Pick<LibraryProjectionBinding, "delivery" | "state">>,
@@ -153,11 +224,21 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
 
   return (
     <section className="space-y-3 rounded-md border border-border p-3">
-      <div>
-        <h3 className="font-medium">{t("共享技能库投影")}</h3>
-        <p className="text-xs text-muted-foreground">
-          {t("以工作区 .siduo/library/skills 为规范来源；更新前先查看计划，只覆盖司舵写入且未被改动的副本。")}
-        </p>
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <h3 className="font-medium">{t("共享技能库投影")}</h3>
+          <p className="text-xs text-muted-foreground">
+            {t("以工作区 .siduo/library/skills 为规范来源；更新前先查看计划，只覆盖司舵写入且未被改动的副本。")}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={busy !== null}
+          onClick={openCreate}
+          className="shrink-0 rounded border border-border px-2 py-1 text-xs disabled:opacity-50"
+        >
+          {t("新建共享技能")}
+        </button>
       </div>
       <label className="block text-xs">
         <span>{t("工作区路径")}</span>
@@ -171,6 +252,63 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
           aria-label={t("工作区路径")}
         />
       </label>
+      {editor ? (
+        <div className="space-y-2 rounded border border-border p-2 text-xs">
+          <label className="block">
+            <span>{t("共享技能名称")}</span>
+            <input
+              aria-label={t("共享技能名称")}
+              value={editor.name}
+              disabled={editor.originalName !== null}
+              onChange={(event) =>
+                setEditor({ ...editor, name: event.target.value })
+              }
+              className="mt-1 w-full rounded border border-input bg-background px-2 py-1 disabled:opacity-60"
+            />
+          </label>
+          <label className="block">
+            <span>{t("共享技能描述")}</span>
+            <input
+              aria-label={t("共享技能描述")}
+              value={editor.description}
+              onChange={(event) =>
+                setEditor({ ...editor, description: event.target.value })
+              }
+              className="mt-1 w-full rounded border border-input bg-background px-2 py-1"
+            />
+          </label>
+          <label className="block">
+            <span>{t("共享技能内容")}</span>
+            <textarea
+              aria-label={t("共享技能内容")}
+              value={editor.content}
+              onChange={(event) =>
+                setEditor({ ...editor, content: event.target.value })
+              }
+              rows={6}
+              className="mt-1 w-full resize-y rounded border border-input bg-background px-2 py-1 font-mono"
+            />
+          </label>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => setEditor(null)}
+              className="rounded border border-border px-2 py-1 disabled:opacity-50"
+            >
+              {t("取消")}
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => void saveEditor()}
+              className="rounded bg-primary px-2 py-1 text-primary-foreground disabled:opacity-50"
+            >
+              {t("保存共享技能")}
+            </button>
+          </div>
+        </div>
+      ) : null}
       <label className="flex items-start gap-1 text-xs">
         <input
           type="checkbox"
@@ -273,6 +411,24 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs">{skill}</span>
                 <div className="flex gap-2">
+                  <button
+                    type="button"
+                    aria-label={t("编辑共享技能 {name}", { name: skill })}
+                    className="rounded border border-border px-2 py-1 text-xs"
+                    disabled={busy !== null}
+                    onClick={() => void openEdit(skill)}
+                  >
+                    {t("编辑")}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={t("删除共享技能 {name}", { name: skill })}
+                    className="rounded border border-border px-2 py-1 text-xs text-destructive"
+                    disabled={busy !== null}
+                    onClick={() => void deleteCanonical(skill)}
+                  >
+                    {t("删除")}
+                  </button>
                   <button
                     type="button"
                     className="rounded border border-border px-2 py-1 text-xs"

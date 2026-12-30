@@ -186,7 +186,10 @@ fn existing_global_root(preset: &str) -> Result<Option<PathBuf>, String> {
     existing_root(&global_base()?, global_dir)
 }
 
-fn parse_frontmatter(raw: &str, dir_name: &str) -> (String, String, String, Map<String, Value>) {
+pub(crate) fn parse_frontmatter(
+    raw: &str,
+    dir_name: &str,
+) -> (String, String, String, Map<String, Value>) {
     let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
     let mut properties = Map::new();
@@ -502,7 +505,7 @@ fn skill_dir_name(name: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn render_markdown(
+pub(crate) fn render_markdown(
     name: &str,
     description: &str,
     content: &str,
