@@ -36,13 +36,14 @@
 - **FR-008**：“始终允许/拒绝”只学习非解释器前缀；解释器与复合命令不学习，绝不把整个 shell 工具写入永久放行。学习结果写入独立运行时文件 `command_rules_learned.yaml`，不修改人类规则文件。
 - **FR-009**：单条坏规则（未知决策、空前缀）必须逐条跳过，其余规则仍生效，进程不崩溃；但规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时必须 fail-closed 拒绝 shell 工具调用（FR-015）。
 - **FR-010**：内置 prompt 规则必须覆盖删除、磁盘、关机、注册表、强制重置、发布、脚本宿主与安装器等高风险命令，包括 PowerShell 的删除别名与 Git 的等价丢弃/强推写法。
-- **FR-011**：prompt 与 forbidden 规则必须在整条命令的任意 token 位置匹配（危险意图可藏在包装命令中，如 `find . -exec rm {} +`）；allow 规则只锚定首 token，学习到的 allow 不得因包装命令命中而放行。
-- **FR-012**：`git` 之后任意位置出现的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 必须结构化命中 prompt，不受前缀形态限制。
+- **FR-011**：prompt 与 forbidden 规则必须在命令位置匹配（行首、shell 分隔符之后，以及 `find -exec`/`-execdir`、`xargs`、`env`、`sudo` 等包装器之后），危险意图不得藏在包装命令中（如 `find . -exec rm {} +`），但 `echo rm` 这类普通参数不得误报；allow 规则只锚定首 token，学习到的 allow 不得因包装命令命中而放行。
+- **FR-012**：必须按 shell 段（`&&`/`||`/`;`/管道等）遍历命令并结构化识别高风险形态：`git` 任意位置的 `-c`/`--config-env` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir`；`git reset --hard`、`git clean -f*`、`git push --force`/`+refspec`、`git branch --delete`/`-d`/`-D`、`git restore`、`git checkout --`/`-f`、`git stash drop/clear`、`git config alias.*` 按子命令与选项集合识别，不受全局选项或选项顺序影响。选项比较大小写敏感（`git -C` 不等于 `-c`，`-D` 不等于 `-d`）。
 - **FR-013**：项目规则优先读取工作区 `.siduo/command_rules.yaml`；不存在时兼容读取 `.rustcode/command_rules.yaml`（旧目录名），两者都不存在时无项目规则。
 - **FR-014**：用户级、项目级人类规则按每会话固定快照加载：同一会话内首次求值后，规则文件的后续修改不影响本会话判定；新建会话/重连后重新加载。学习规则文件不属快照，每次求值读取，修改后立即生效。
 - **FR-015**：显式存在的规则文件（用户级、项目级或学习规则文件）加载失败（读取失败、超过上限、YAML 解析失败）时，shell 工具调用必须被拒绝（fail-closed），拒绝原因标明策略加载失败，不得回退到空规则继续走 SmartApprove。
 - **NFR-001**：规则文件单文件上限 64 KiB；人类规则（用户级、项目级）按会话固定快照加载；学习规则文件每次求值读取，修改后立即生效。
 - **NFR-002**：不新增第三方依赖，使用已有的解析、序列化与文件锁库。
+- **NFR-003**：命令参数含非 ASCII 字符（如中文）时策略求值不得 panic；shell 引号解析失败时按 prompt fail-closed（`unparsed-command`），不得当作无规则命令放行。
 
 ## 验收标准
 
@@ -56,8 +57,9 @@
 - **AC-008**（FR-008）：对 `powershell -Command ...` 或 `node -e ...` 选择始终允许，不写入任何规则，也不退化为整工具放行；普通命令的始终允许写入 `command_rules_learned.yaml`，不修改 `command_rules.yaml`。
 - **AC-009**（FR-009）：含一条未知决策与一条合法规则的规则文件，合法规则仍生效；超过上限、YAML 语法错误或读取失败的规则文件使任何 shell 调用被拒绝（fail-closed），原因包含策略加载失败。
 - **AC-010**（FR-010）：`rm`、`format`、`git reset --hard`、`ri`、`cscript`、`msiexec`、`git restore .`、`git push --force` 等命令命中内置 prompt 规则。
-- **AC-013**（FR-011）：`find . -exec rm {} +` 命中 prompt；allow 规则 `cargo test` 不得因 `echo cargo test` 这类包装命中而放行。
-- **AC-014**（FR-012）：`git --no-pager -c core.pager=evil.cmd log` 命中 prompt；`find . -name x -execdir rm {} +` 命中 prompt。
+- **AC-013**（FR-011）：`find . -exec rm {} +` 命中 prompt；`echo rm` 与 `echo python` 不命中；allow 规则 `cargo test` 不得因 `echo cargo test` 这类包装命中而放行。
+- **AC-014**（FR-012）：`git --no-pager -c core.pager=evil.cmd log`、`echo hi && git --no-pager -c core.pager=evil.cmd log` 命中 prompt；`git push origin main --force`、`git branch --delete x`、`git -C repo reset --hard` 命中 prompt；`find . -name x -execdir rm {} +` 命中 prompt；`git -C . status` 不误报。
+- **AC-018**（NFR-003）：`git commit -m "修复bug"` 等含非 ASCII 参数的命令策略求值不 panic；未闭合引号命令命中 prompt（`unparsed-command`）。
 - **AC-015**（FR-013）：`.siduo/command_rules.yaml` 存在时被读取；仅存在 `.rustcode/command_rules.yaml` 时仍被读取。
 - **AC-011**（NFR-001）：同一会话内修改人类规则文件不改变本会话的判定（固定快照）；修改学习规则文件后下一次求值即采用新规则。
 - **AC-012**（NFR-002）：变更未新增第三方依赖。

@@ -26,7 +26,7 @@
 - 注册表为 JSON，键为规范化路径，值为信任或不信任；写入使用模块级锁与原子写（FR-007、NFR-001）。
 - 路径规范化：可 canonicalize 时优先，否则绝对路径；去掉长路径前缀与尾部分隔符；Windows 下折叠大小写；按组件前缀比较（FR-005、FR-006）。
 - 状态查询先精确匹配，再取最长覆盖条目；最长条目为不信任时返回不信任（FR-005）。
-- 侧车在创建会话时计算快照并写入会话字段；加载器只读会话快照（FR-004、NFR-003）。
+- 侧车在创建会话时计算快照并写入会话字段；加载器只读会话快照（FR-004、NFR-003）。旧会话或信任根为空的记录在加载时按当前注册表重新解析 `TrustSnapshot::for_dir(working_dir)`（未配置注册表时整体放行）。
 - 项目内容加载器在快照不允许时跳过项目目录，全局目录不受影响（FR-002、FR-003）。
 - 界面仅在 Tauri 环境查询信任；浏览器模式不提示，侧车仍按注册表执行（FR-001、FR-009）。
 - 宿主入口统一判定：`lsp` 诊断、技能投影与移除、仓库 MCP 导入、HTML 预览在副作用前调用 `require_trusted` / `is_trusted`；`workspace_trust.rs` 的结构测试锁定守卫先于动作（FR-011）。
@@ -62,7 +62,7 @@
 - `workspace.rs` / `review_package.rs` 内联测试：带仓库级 `log.showSignature` + `gpg.program` 与 `.gitattributes` textconv 驱动的仓库下，Git 面板 log 与审查包生成不创建探测 marker（FR-015）；`platform.rs` 单测断言 `git_command` 携带 `-c log.showSignature=false`。
 - `scripts/check-workspace-guards.test.mjs`：10 个合成夹具覆盖未分类路径命令、删除直接/helper 守卫、注释中的假守卫、新增守卫未登记、空 `requires` 必须有说明、陈旧条目/文件不符/未知 token 等；`scripts/check-workspace-guards.mjs` 在真实仓库上 exit 0。
 - `library::tests::command_workspace_guard_requires_local_active_and_trust` 与 `mcp_import::tests::workspace_scan_scope_requires_local_active_and_skips_absent_workspace`：覆盖活动根不匹配、未信任/可信、SSH 远程 scope、home-only 扫描豁免；全量 `cargo test` 966 passed / 0 failed / 10 ignored，fmt 与 clippy（`-D warnings`）通过。
-- 侧车补丁测试：快照创建、恢复使用快照、旧会话默认信任、各加载器过滤（FR-002 至 FR-004、NFR-003）。
+- 侧车补丁测试：快照创建、恢复使用快照、旧会话按当前注册表重解析、各加载器过滤（FR-002 至 FR-004、NFR-003）。
 - `ui/src/workspaceTrust.test.ts`、`state/workspace.test.ts`：提示流程、取消、已知状态不提示（FR-001、FR-009）。
 - `WorkspaceTrustDialog.test.tsx`、`WorkspaceTrustBanner.test.tsx`、`WorkspaceTrustSettings.test.tsx`：说明、横幅与列表切换（FR-008 至 FR-010）。
 - 手工冒烟：6 步流程与路径别名（SC-002）。

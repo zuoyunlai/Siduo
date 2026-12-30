@@ -294,3 +294,11 @@
 - 实测重量（`check-patch-weight.ps1 -Json`）：42 个补丁 / +15,526 / −1,126；私有进程内 27 个 / +15,014 / −1,005；oi-kit 12、state_machine 14、both 6、并集 20；capabilityErrors 0。
 - 预算口径：按 ADR 0008 §3 / ADR 0009 决策 4 / SC-003 的「补丁数或新增行数」任一维度达到阶段目标即通过（两项均不足方失败，未达标维度在 `budgetShortfalls` / `budget note` 如实记录）。当前私有补丁 27 个（较冻结基线 39 降 30.77%，≤27 阈值）满足补丁数维度；私有新增行 15,014（降 2.07%，阈值 ≤10,732）仍不足并保留记录。`-FailOnRegression -EnforceBudget` 通过。
 - 基线刷新：`scripts/patch-weight-baseline.json` 2026-12-29（42/+15,526/−1,126；私有 27/+15,014/−1,005；internalPatchFiles 20 项新名）；冻结预算常量 `$FrozenBudget`（2026-12-24：私有 39 / 15,332）不变。
+
+## 2026-12-30 内置 goose 后端审计修复（P0/P1）
+
+- **P0 命令策略 panic**：`command_policy.rs::structural_prompt` 对 `git` 命令的每个参数做 `token[..2]` 切片，含中文等非 ASCII 参数时 panic；lean 构建 `panic = "abort"` 会终止整个 sidecar。改为字节安全比较，并补非 ASCII 参数回归测试。
+- **P1 hook/git 子进程密钥环境**：hook 命令与 subagent worktree 的 git 子进程此前继承 sidecar 环境（含 `SIDUO_SECRET_BROKER_TOKEN`、`SIDUO_SECRET_BROKER_URL`、`GOOSE_SERVER__SECRET_KEY`），可经 broker 读取 provider Key。0041 抽出共享 `secret_env_names_to_scrub` / `scrub_secret_environment`，0072 的 hook spawn 与 0057 的 git spawn 统一调用。
+- **P1 旧会话信任迁移**：0052 的 schema v19 迁移默认 `workspace_trusted DEFAULT 1` 使历史会话成为无限制信任；改为 `DEFAULT 0`，加载时若信任根为空则按当前 `workspace-trust.json` 重新解析（未配置注册表时仍按独立 goose 行为放行）。
+- **P1 命令策略绕过/误伤**：结构化检查覆盖复合命令各段与 git 子命令选项集合；prompt/forbidden 仅匹配命令位置（包装器后仍匹配）；解析失败 fail-closed；选项大小写敏感（Windows `git -C` 不再误报）。
+- **补丁**：仍为 42 个（改 0041/0052/0057/0072/0076，不新增补丁数）；重量基线刷新为 42 / +16,012 / −1,131，私有进程内 27 / +15,500 / −1,010（`scripts/patch-weight-baseline.json` + `check-patch-weight.test.mjs` 期望同步；预算仍由补丁数维度满足，新增行维度缺口记录在案）。

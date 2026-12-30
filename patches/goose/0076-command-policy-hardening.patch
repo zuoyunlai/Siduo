@@ -1,23 +1,146 @@
 diff --git a/crates/goose/src/permission/command_policy.rs b/crates/goose/src/permission/command_policy.rs
-index 0a80572..e511efc 100644
+index 0a80572..765e92d 100644
 --- a/crates/goose/src/permission/command_policy.rs
 +++ b/crates/goose/src/permission/command_policy.rs
-@@ -177,7 +177,13 @@ impl CommandRule {
+@@ -35,6 +35,9 @@ pub struct ParsedCommand {
+     /// False when shell operators make a clean prefix ambiguous; matching then
+     /// searches every token position instead of only the start.
+     pub exact: bool,
++    /// True when shell quoting could not be parsed; the policy fails closed
++    /// (prompts) instead of silently treating the command as rule-free.
++    pub unparsed: bool,
+ }
+ 
+ #[derive(Debug, Clone, Default)]
+@@ -61,9 +64,14 @@ pub fn parse_command(command: &str) -> ParsedCommand {
+     #[cfg(not(windows))]
+     let input = normalized;
+ 
++    let (tokens, unparsed) = match shell_words::split(&input) {
++        Ok(tokens) => (tokens, false),
++        Err(_) => (Vec::new(), true),
++    };
+     ParsedCommand {
+-        tokens: shell_words::split(&input).unwrap_or_default(),
+-        exact: !has_operator,
++        tokens,
++        exact: !has_operator && !unparsed,
++        unparsed,
+     }
+ }
+ 
+@@ -149,6 +157,17 @@ fn token_eq(left: &str, right: &str) -> bool {
+     }
+ }
+ 
++fn argument_eq(token: &str, pattern: &str) -> bool {
++    // Flags and option-like tokens are case-sensitive even on Windows:
++    // `git -C` (change directory) must not match `-c` (config override), and
++    // `-D` must not match `-d` (audit: Windows false positives).
++    if pattern.starts_with('-') {
++        token == pattern
++    } else {
++        token_eq(token, pattern)
++    }
++}
++
+ fn basename(value: &str) -> &str {
+     Path::new(value)
+         .file_name()
+@@ -171,16 +190,81 @@ fn program_matches(token: &str, pattern: &str) -> bool {
+     token_eq(token, pattern) || token_eq(program_name(token), program_name(pattern))
+ }
+ 
++fn is_command_separator(token: &str) -> bool {
++    matches!(
++        token,
++        "&&" | "||" | ";" | "|" | "&" | "(" | "$(" | "`" | "\n" | "\r"
++    )
++}
++
++fn is_wrapper_program(token: &str) -> bool {
++    matches!(
++        token.to_ascii_lowercase().as_str(),
++        "xargs" | "env" | "sudo" | "nohup" | "time" | "command" | "exec"
++    )
++}
++
++/// Whether `tokens[index]` can be the program of a command: the start of the
++/// line, the token after a shell separator, or the command after an exec
++/// wrapper (`find -exec`, `xargs`, `env`, ...). Prompt and forbidden rules
++/// only match here, so `echo rm` / `echo python` are no longer false prompts,
++/// while `find . -exec rm {} +` still matches (audit N2).
++fn is_command_position(tokens: &[String], index: usize) -> bool {
++    if index == 0 {
++        return true;
++    }
++    let previous = &tokens[index - 1];
++    if is_command_separator(previous) || token_eq(previous, "-exec") || token_eq(previous, "-execdir")
++    {
++        return true;
++    }
++    // Skip wrapper options (`xargs -0`) and env assignments (`FOO=1`).
++    let mut cursor = index;
++    while cursor > 0 {
++        let token = tokens[cursor - 1].as_str();
++        if is_command_separator(token)
++            || token_eq(token, "-exec")
++            || token_eq(token, "-execdir")
++            || is_wrapper_program(token)
++        {
++            return true;
++        }
++        let wrapper_option = token.starts_with('-') && token != "-";
++        let assignment = !token.starts_with('-') && token.contains('=');
++        if wrapper_option || assignment {
++            cursor -= 1;
++            continue;
++        }
++        return false;
++    }
++    false
++}
++
++pub(crate) fn command_positions(tokens: &[String]) -> Vec<usize> {
++    (0..tokens.len())
++        .filter(|index| is_command_position(tokens, *index))
++        .collect()
++}
++
+ impl CommandRule {
+     pub fn matches(&self, parsed: &ParsedCommand) -> bool {
+         if self.pattern.is_empty() || self.pattern.len() > parsed.tokens.len() {
              return false;
          }
  
 -        let starts: Vec<usize> = if parsed.exact {
 +        // Audit N2: destructive intent hides behind wrappers
-+        // (`find . -exec rm {} +`), so prompt and forbidden rules scan every
-+        // token position. Allow rules stay anchored to the command token: a
-+        // learned allow must never bless tokens the user did not type as the
-+        // program. Composite commands keep the "cannot be auto-allowed" guard
-+        // in `evaluate`, so an allow that matches mid-command still prompts.
++        // (`find . -exec rm {} +`). Prompt and forbidden rules match at command
++        // positions (separator boundaries and exec wrappers), not every token,
++        // so arguments like `echo rm` are not misread as commands. Allow rules
++        // stay anchored to the command token: a learned allow must never bless
++        // tokens the user did not type as the program.
 +        let starts: Vec<usize> = if self.decision == CommandDecision::Allow && parsed.exact {
              vec![0]
          } else {
-             (0..=parsed.tokens.len() - self.pattern.len()).collect()
-@@ -212,24 +218,46 @@ impl CommandPolicy {
+-            (0..=parsed.tokens.len() - self.pattern.len()).collect()
++            command_positions(&parsed.tokens)
++                .into_iter()
++                .filter(|start| start + self.pattern.len() <= parsed.tokens.len())
++                .collect()
+         };
+ 
+         starts.into_iter().any(|start| {
+@@ -189,7 +273,7 @@ impl CommandRule {
+                 if index == 0 {
+                     program_matches(token, pattern)
+                 } else {
+-                    token_eq(token, pattern)
++                    argument_eq(token, pattern)
+                 }
+             })
+         })
+@@ -212,24 +296,54 @@ impl CommandPolicy {
      }
  
      pub fn evaluate(&self, parsed: &ParsedCommand) -> Option<PolicyMatch> {
@@ -33,11 +156,19 @@ index 0a80572..e511efc 100644
 +                justification: rule.justification.clone(),
 +                matched_pattern: rule.pattern.clone(),
 +            });
-+        let structural = structural_prompt(parsed).map(|justification| PolicyMatch {
-+            decision: CommandDecision::Prompt,
-+            justification: Some(justification.to_string()),
-+            matched_pattern: Vec::new(),
-+        });
++        let structural = if parsed.unparsed {
++            Some(PolicyMatch {
++                decision: CommandDecision::Prompt,
++                justification: Some("command could not be parsed safely".to_string()),
++                matched_pattern: vec!["unparsed-command".to_string()],
++            })
++        } else {
++            structural_prompt(parsed).map(|justification| PolicyMatch {
++                decision: CommandDecision::Prompt,
++                justification: Some(justification.to_string()),
++                matched_pattern: Vec::new(),
++            })
++        };
 +        let best = match (table, structural) {
 +            (Some(table), Some(structural)) => {
 +                if table.decision >= CommandDecision::Prompt {
@@ -68,7 +199,7 @@ index 0a80572..e511efc 100644
          })
      }
  }
-@@ -326,9 +354,57 @@ fn builtin_rules() -> Vec<CommandRule> {
+@@ -326,9 +440,159 @@ fn builtin_rules() -> Vec<CommandRule> {
          builtin(&["bunx"], "runs an arbitrary package"),
          builtin(&["uvx"], "runs an arbitrary package"),
          builtin(&["pipx", "run"], "runs an arbitrary package"),
@@ -96,37 +227,139 @@ index 0a80572..e511efc 100644
      ]
  }
  
-+/// Structural prompts for wrapper forms that token patterns cannot express:
-+/// `git --no-pager -c core.fsmonitor=evil.cmd log` never has `-c` right after
-+/// the program, and `find . -exec rm {} +` hides the destructive program in
-+/// the middle of the command (audit N2).
++/// Structural prompts for forms that token patterns cannot express:
++/// wrapper commands (`find . -exec rm {} +`) and git invocations whose
++/// destructive subcommand flags appear after global options or in any order
++/// (`git -C repo reset --hard`, `git push origin main --force`).
 +fn structural_prompt(parsed: &ParsedCommand) -> Option<&'static str> {
-+    let program = parsed.tokens.first()?;
-+    let name = program_name(program);
-+    if token_eq(name, "git") {
-+        let overrides_config = parsed.tokens.iter().skip(1).any(|token| {
-+            token_eq(token, "-c")
-+                || (token.len() > 2 && token[..2].eq_ignore_ascii_case("-c") && token.contains('='))
-+        });
-+        if overrides_config {
-+            return Some("overrides git configuration");
++    let tokens = &parsed.tokens;
++    for start in command_positions(tokens) {
++        let Some(program) = tokens.get(start) else {
++            continue;
++        };
++        let end = tokens[start + 1..]
++            .iter()
++            .position(|token| is_command_separator(token))
++            .map(|offset| start + 1 + offset)
++            .unwrap_or(tokens.len());
++        let args = &tokens[start + 1..end];
++        let name = program_name(program);
++        if token_eq(name, "git") {
++            if let Some(justification) = git_structural_prompt(args) {
++                return Some(justification);
++            }
++        }
++        if token_eq(name, "find")
++            && args
++                .iter()
++                .any(|token| token_eq(token, "-exec") || token_eq(token, "-execdir"))
++        {
++            return Some("find -exec runs another command");
 +        }
 +    }
-+    if token_eq(name, "find")
-+        && parsed
-+            .tokens
-+            .iter()
-+            .any(|token| token_eq(token, "-exec") || token_eq(token, "-execdir"))
-+    {
-+        return Some("find -exec runs another command");
-+    }
 +    None
++}
++
++fn git_structural_prompt(args: &[String]) -> Option<&'static str> {
++    let mut index = 0;
++    while index < args.len() {
++        let token = args[index].as_str();
++        if token == "-c"
++            || token == "--config-env"
++            || token.starts_with("--config-env=")
++            || (token.starts_with("-c") && token.len() > 2 && token.contains('='))
++        {
++            return Some("overrides git configuration");
++        }
++        if token.starts_with('-') {
++            let takes_value = matches!(
++                token,
++                "-C" | "--git-dir"
++                    | "--work-tree"
++                    | "--namespace"
++                    | "--super-prefix"
++                    | "--exec-path"
++                    | "--attr-source"
++            );
++            index += if takes_value { 2 } else { 1 };
++            continue;
++        }
++        break;
++    }
++    let subcommand = args.get(index)?;
++    let rest = &args[index + 1..];
++    let has_short_flag = |flags: &[char]| {
++        rest.iter().any(|token| {
++            let Some(shorts) = token.strip_prefix('-') else {
++                return false;
++            };
++            !shorts.is_empty()
++                && !shorts.starts_with('-')
++                && shorts.chars().all(|character| character.is_ascii_alphabetic())
++                && shorts.chars().any(|character| flags.contains(&character))
++        })
++    };
++    match subcommand.as_str() {
++        "reset" => rest
++            .iter()
++            .any(|token| token == "--hard")
++            .then_some("destroys uncommitted work"),
++        "clean" => {
++            let dry_run = rest.iter().any(|token| {
++                token == "--dry-run"
++                    || token.strip_prefix('-').is_some_and(|shorts| {
++                        !shorts.starts_with('-')
++                            && shorts.chars().all(|character| character.is_ascii_alphabetic())
++                            && shorts.contains('n')
++                    })
++            });
++            let force = rest.iter().any(|token| token == "--force") || has_short_flag(&['f']);
++            (force && !dry_run).then_some("deletes untracked files")
++        }
++        "push" => {
++            let forced = rest.iter().any(|token| {
++                token.starts_with("--force") || (token.starts_with('+') && token.len() > 1)
++            }) || has_short_flag(&['f']);
++            forced.then_some("rewrites a shared branch")
++        }
++        "branch" => {
++            let deletes =
++                rest.iter().any(|token| token == "--delete") || has_short_flag(&['d', 'D']);
++            deletes.then_some("deletes branches")
++        }
++        "restore" => Some("discards uncommitted work"),
++        "checkout" => {
++            let discards = rest
++                .iter()
++                .any(|token| token == "--" || token == "--force")
++                || has_short_flag(&['f']);
++            discards.then_some("discards uncommitted work")
++        }
++        "stash" => rest
++            .iter()
++            .any(|token| token == "drop" || token == "clear")
++            .then_some("destroys stashed work"),
++        "config" => {
++            let reads_only = rest.iter().any(|token| {
++                matches!(
++                    token.as_str(),
++                    "--get" | "--get-all" | "--get-regexp" | "--list" | "-l" | "--show-origin"
++                )
++            });
++            (!reads_only
++                && rest
++                    .iter()
++                    .any(|token| token == "alias" || token.starts_with("alias.")))
++            .then_some("creates a git alias")
++        }
++        _ => None,
++    }
 +}
 +
  #[cfg(test)]
  mod tests {
      use super::*;
-@@ -555,4 +631,80 @@ mod tests {
+@@ -555,4 +819,211 @@ mod tests {
              assert_eq!(program_name("原型.EXE"), "原型");
          }
      }
@@ -206,6 +439,137 @@ index 0a80572..e511efc 100644
 +        );
 +    }
 +
++
++    #[test]
++    fn non_ascii_arguments_do_not_panic() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "git commit -m \"修复bug\"",
++            "git add 文档/报告.md",
++            "git -m 提交信息",
++            "git 状态",
++        ] {
++            let _ = policy.evaluate(&parse_command(command));
++        }
++        assert_eq!(
++            policy
++                .evaluate(&parse_command("git commit -m \"修复bug\""))
++                .map(|m| m.decision),
++            None
++        );
++    }
++
++    #[test]
++    fn git_directory_option_is_not_a_config_override() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        assert!(policy.evaluate(&parse_command("git -C . status")).is_none());
++        assert!(policy
++            .evaluate(&parse_command("git -C repo --no-pager log --oneline"))
++            .is_none());
++    }
++
++    #[test]
++    fn composite_git_config_override_is_caught() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "echo hi && git --no-pager -c core.pager=evil.cmd log",
++            "cd x; git -c core.fsmonitor=evil.cmd status",
++            "echo hi && git -C . reset --hard",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn unparsed_command_fails_closed() {
++        let policy = CommandPolicy::with_builtin_rules();
++        let matched = policy
++            .evaluate(&parse_command("rm -rf \"C:/temp"))
++            .unwrap();
++        assert_eq!(matched.decision, CommandDecision::Prompt);
++        assert_eq!(matched.matched_pattern, vec!["unparsed-command"]);
++    }
++
++    #[test]
++    fn prompt_rules_do_not_match_plain_arguments() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        assert!(policy.evaluate(&parse_command("echo rm")).is_none());
++        assert!(policy.evaluate(&parse_command("echo python")).is_none());
++        assert!(policy
++            .evaluate(&parse_command("grep node file.txt"))
++            .is_none());
++    }
++
++    #[test]
++    fn prompt_rules_match_wrapper_commands() {
++        let policy = CommandPolicy::from_rules(vec![rule(&["rm"], CommandDecision::Prompt, None)]);
++
++        for command in [
++            "find . -exec rm {} +",
++            "xargs -0 rm -rf",
++            "env FOO=1 rm -rf /",
++            "sudo -n rm -rf /tmp/x",
++            "echo hi && rm -rf /",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn structured_git_rules_cover_options_in_any_position() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "git push origin main --force",
++            "git push origin +main",
++            "git push -fu origin feature",
++            "git branch --delete feature",
++            "git clean -f -d",
++            "git clean -xf",
++            "git reset --hard HEAD~1",
++            "git -C repo reset --hard",
++            "git -C repo config alias.co checkout",
++            "git restore --staged file.txt",
++            "git checkout -f",
++        ] {
++            assert_eq!(
++                policy.evaluate(&parse_command(command)).unwrap().decision,
++                CommandDecision::Prompt,
++                "{command}"
++            );
++        }
++    }
++
++    #[test]
++    fn structured_git_rules_do_not_prompt_on_read_only_forms() {
++        let policy = CommandPolicy::with_builtin_rules();
++
++        for command in [
++            "git branch -a",
++            "git clean -n",
++            "git config --get alias.co",
++            "git checkout main",
++            "git stash list",
++            "git push origin main",
++        ] {
++            assert!(
++                policy.evaluate(&parse_command(command)).is_none(),
++                "{command}"
++            );
++        }
++    }
  }
 diff --git a/crates/goose/src/permission/command_policy_manager.rs b/crates/goose/src/permission/command_policy_manager.rs
 index c1fe46a..83e3f4c 100644

@@ -1388,10 +1388,10 @@ index 9dde040..490f162 100644
      // harvests the in-band summary before tool execution, steering, or turn-end
 diff --git a/crates/goose/src/agents/subagent_worktree.rs b/crates/goose/src/agents/subagent_worktree.rs
 new file mode 100644
-index 0000000..d56ca83
+index 0000000..5d30290
 --- /dev/null
 +++ b/crates/goose/src/agents/subagent_worktree.rs
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,165 @@
 +//! Temporary git worktrees for subagents declared with `isolation: worktree`.
 +
 +use std::collections::HashMap;
@@ -1410,6 +1410,17 @@ index 0000000..d56ca83
 +    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 +}
 +
++/// Git commands launched by the agent must not inherit Siduo's secret broker
++/// credentials or server secret: repository hook scripts run by `git worktree`
++/// inherit this environment.
++fn git_command() -> Command {
++    let mut command = Command::new("git");
++    crate::agents::platform_extensions::developer::shell::scrub_secret_environment_std(
++        &mut command,
++    );
++    command
++}
++
 +fn output_error(output: &std::process::Output) -> String {
 +    let stderr = String::from_utf8_lossy(&output.stderr);
 +    let message = stderr.trim();
@@ -1421,7 +1432,7 @@ index 0000000..d56ca83
 +}
 +
 +pub(crate) fn create(base: &Path) -> Result<(PathBuf, PathBuf), String> {
-+    let root = Command::new("git")
++    let root = git_command()
 +        .arg("-C")
 +        .arg(base)
 +        .args(["rev-parse", "--show-toplevel"])
@@ -1432,7 +1443,7 @@ index 0000000..d56ca83
 +    }
 +    let repo = PathBuf::from(String::from_utf8_lossy(&root.stdout).trim());
 +    let path = std::env::temp_dir().join(format!("siduo-worktree-{}", uuid::Uuid::now_v7()));
-+    let created = Command::new("git")
++    let created = git_command()
 +        .arg("-C")
 +        .arg(&repo)
 +        .args(["worktree", "add", "--detach"])
@@ -1465,7 +1476,7 @@ index 0000000..d56ca83
 +    if !worktree.path.exists() {
 +        return;
 +    }
-+    let dirty = Command::new("git")
++    let dirty = git_command()
 +        .arg("-C")
 +        .arg(&worktree.path)
 +        .args(["status", "--porcelain"])
@@ -1480,7 +1491,7 @@ index 0000000..d56ca83
 +        );
 +        return;
 +    }
-+    let _ = Command::new("git")
++    let _ = git_command()
 +        .arg("-C")
 +        .arg(&worktree.repo)
 +        .args(["worktree", "remove", "--force"])
@@ -1495,7 +1506,7 @@ index 0000000..d56ca83
 +    use std::process::Command;
 +
 +    fn git(args: &[&str], cwd: &Path) {
-+        let status = Command::new("git")
++        let status = git_command()
 +            .arg("-C")
 +            .arg(cwd)
 +            .args(args)
@@ -1506,7 +1517,7 @@ index 0000000..d56ca83
 +
 +    #[test]
 +    fn creates_and_removes_a_clean_worktree() {
-+        if Command::new("git").arg("--version").output().is_err() {
++        if git_command().arg("--version").output().is_err() {
 +            return;
 +        }
 +        let tmp = tempfile::tempdir().unwrap();
@@ -1522,6 +1533,28 @@ index 0000000..d56ca83
 +        register("s1", repo, path.clone());
 +        cleanup("s1");
 +        assert!(!path.exists());
++    }
++
++    #[test]
++    fn git_commands_scrub_secret_environment() {
++        let command = git_command();
++        let removed: Vec<_> = command
++            .get_envs()
++            .filter_map(|(name, value)| value.is_none().then_some(name))
++            .collect();
++        for expected in [
++            "SIDUO_SECRET_ENV_NAMES",
++            "SIDUO_SECRET_BROKER_URL",
++            "SIDUO_SECRET_BROKER_TOKEN",
++            "GOOSE_SERVER__SECRET_KEY",
++        ] {
++            assert!(
++                removed
++                    .iter()
++                    .any(|name| *name == std::ffi::OsStr::new(expected)),
++                "missing scrub for {expected}"
++            );
++        }
 +    }
 +}
 diff --git a/crates/goose/src/agents/tool_snapshot.rs b/crates/goose/src/agents/tool_snapshot.rs

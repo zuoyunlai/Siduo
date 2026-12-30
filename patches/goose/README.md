@@ -215,6 +215,7 @@ patterns:
 
 - 桌面端启动 sidecar 时额外写入 `SIDUO_SECRET_ENV_NAMES`（所有注入的 provider Key 名 + `GOOSE_SERVER__SECRET_KEY`）；
 - shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
+- 共享清理实现 `shell.rs::secret_env_names_to_scrub` 同时覆盖 hook 子进程与 subagent worktree 的 git 子进程，并额外移除 `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN`，防止项目/插件 hook 经密钥代理取走 provider Key（2026-12-30 审计修复）。
 
 ## 0039 outcome 覆盖补全
 
@@ -693,8 +694,10 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 `0076-command-policy-hardening.patch`：
 
-- prompt 与 forbidden 规则在整条命令的任意 token 位置匹配，allow 规则只锚定首 token（`find . -exec rm {} +` 不再漏判，学习到的 allow 不会因包装命令放行）；
-- `evaluate` 增加结构化检查：`git` 后任意位置的 `-c` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 一律 prompt；
+- prompt 与 forbidden 规则在命令位置（行首、shell 分隔符之后、`find -exec`/`xargs`/`env` 等包装器之后）匹配，allow 规则只锚定首 token（`find . -exec rm {} +` 不再漏判，`echo rm` 不再误报，学习到的 allow 不会因包装命令放行）；
+- `evaluate` 增加结构化检查：按 shell 段遍历命令，`git` 后任意位置的 `-c`/`--config-env` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 一律 prompt；`git reset --hard`、`git clean -f*`、`git push --force`/`+refspec`、`git branch --delete`、`git restore`、`git checkout --`/`-f`、`git stash drop/clear`、`git config alias.*` 按子命令与选项集合结构化识别；
+- 字节切片安全：不再对参数 token 做 `[..2]` 切片（含中文等非 ASCII 参数的 `git` 命令此前会 panic 并 abort sidecar）；选项 token 大小写敏感（Windows 上 `git -C` 不再误判为 `-c`，`-D`/`-d` 区分）；
+- `shell_words` 解析失败（未闭合引号等）时 fail-closed 返回 `Prompt`（`unparsed-command`），不再当作无规则命令放行；
 - 内置规则补齐：`ri`、`clc`、`cipher`、`cscript`、`wscript`、`msiexec`、`installutil`、`csc`、`robocopy`、`git restore`、`git checkout --`、`git stash drop/clear`、`git push -f/--force/--force-with-lease`、`git branch -d/-D`；
 - 项目规则优先读取工作区 `.siduo/command_rules.yaml`，缺失时兼容读取 `.rustcode/command_rules.yaml`（README 历史上写 `.siduo` 而引擎读 `.rustcode`）。
 - 人类规则（用户级与各工作区项目规则）首次求值后按会话固定快照缓存，会话内修改不生效；新建会话/重连后重新加载；

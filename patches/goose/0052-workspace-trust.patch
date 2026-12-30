@@ -2322,7 +2322,7 @@ index 71950a6..eb95e33 100644
          for ext in &extensions {
              services.enable_extension(&session.id, ext.clone()).await?;
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
-index 0bed64b..558eaf5 100644
+index 0bed64b..7774071 100644
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
 @@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
@@ -2345,7 +2345,7 @@ index 0bed64b..558eaf5 100644
 +}
 +
 +fn default_workspace_trusted() -> bool {
-+    true
++    false
  }
  
  impl From<&Session> for TokenState {
@@ -2381,7 +2381,7 @@ index 0bed64b..558eaf5 100644
              system_prompt_override: None,
              system_prompt_extras: IndexMap::new(),
              container: None,
-+            workspace_trusted: true,
++            workspace_trusted: false,
 +            workspace_trust_root: None,
          }
      }
@@ -2400,31 +2400,54 @@ index 0bed64b..558eaf5 100644
  }
  
  fn deserialize_session_model_config(
-@@ -1073,6 +1097,12 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
+@@ -1015,9 +1039,25 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
+             .flatten()
+             .and_then(message_timestamp_to_datetime);
+ 
++        let working_dir = PathBuf::from(row.try_get::<String, _>("working_dir")?);
++        // Sessions created before workspace trust existed (schema v19) or while
++        // the registry was disabled have no recorded trust root. Fail closed:
++        // re-resolve them against the live registry on load instead of
++        // trusting the old DEFAULT 1 (unrestricted) value from the database.
++        let mut workspace_trusted = row.try_get("workspace_trusted").unwrap_or(false);
++        let mut workspace_trust_root = row
++            .try_get::<Option<String>, _>("workspace_trust_root")
++            .ok()
++            .flatten()
++            .map(PathBuf::from);
++        if workspace_trust_root.is_none() {
++            let snapshot = crate::workspace_trust::TrustSnapshot::for_dir(&working_dir);
++            workspace_trusted = snapshot.trusted;
++            workspace_trust_root = snapshot.root;
++        }
+         Ok(Session {
+             id: row.try_get("id")?,
+-            working_dir: PathBuf::from(row.try_get::<String, _>("working_dir")?),
++            working_dir,
+             name,
+             user_set_name,
+             session_type,
+@@ -1073,6 +1113,8 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
              container: row
                  .try_get::<Option<String>, _>("container_id")?
                  .map(Container::new),
-+            workspace_trusted: row.try_get("workspace_trusted").unwrap_or(true),
-+            workspace_trust_root: row
-+                .try_get::<Option<String>, _>("workspace_trust_root")
-+                .ok()
-+                .flatten()
-+                .map(PathBuf::from),
++            workspace_trusted,
++            workspace_trust_root,
          })
      }
  }
-@@ -1237,7 +1267,9 @@ impl SessionStorage {
+@@ -1237,7 +1279,9 @@ impl SessionStorage {
                  parent_session_id TEXT,
                  system_prompt_override TEXT,
                  system_prompt_extras_json TEXT,
 -                container_id TEXT
 +                container_id TEXT,
-+                workspace_trusted BOOLEAN NOT NULL DEFAULT 1,
++                workspace_trusted BOOLEAN NOT NULL DEFAULT 0,
 +                workspace_trust_root TEXT
              )
          "#,
          )
-@@ -1401,8 +1433,8 @@ impl SessionStorage {
+@@ -1401,8 +1445,8 @@ impl SessionStorage {
              accumulated_cache_read_tokens, accumulated_cache_write_tokens,
              accumulated_cost,
              schedule_id, recipe_json, user_recipe_values_json,
@@ -2435,7 +2458,7 @@ index 0bed64b..558eaf5 100644
          "#,
          )
          .bind(&session.id)
-@@ -1430,6 +1462,13 @@ impl SessionStorage {
+@@ -1430,6 +1474,13 @@ impl SessionStorage {
          .bind(&session.provider_name)
          .bind(model_config_json)
          .bind(session.goose_mode.to_string())
@@ -2449,13 +2472,13 @@ index 0bed64b..558eaf5 100644
          .execute(&mut *tx)
          .await?;
  
-@@ -1818,6 +1857,27 @@ impl SessionStorage {
+@@ -1818,6 +1869,27 @@ impl SessionStorage {
              18 => {
                  Self::create_session_tags_table(tx).await?;
              }
 +            19 => {
 +                for (column, definition) in [
-+                    ("workspace_trusted", "BOOLEAN NOT NULL DEFAULT 1"),
++                    ("workspace_trusted", "BOOLEAN NOT NULL DEFAULT 0"),
 +                    ("workspace_trust_root", "TEXT"),
 +                ] {
 +                    let has_column = sqlx::query_scalar::<_, i32>(
@@ -2477,7 +2500,7 @@ index 0bed64b..558eaf5 100644
              _ => {
                  anyhow::bail!("Unknown migration version: {}", version);
              }
-@@ -1889,15 +1949,26 @@ impl SessionStorage {
+@@ -1889,15 +1961,26 @@ impl SessionStorage {
                  "session ID date-prefixed numeric suffix must be fewer than 10 digits"
              );
          }
@@ -2505,7 +2528,7 @@ index 0bed64b..558eaf5 100644
                  VALUES (
                      COALESCE(?, ? || '_' || CAST(COALESCE((
                          SELECT MAX(CAST(SUBSTR(id, 10) AS INTEGER))
-@@ -1909,6 +1980,8 @@ impl SessionStorage {
+@@ -1909,6 +1992,8 @@ impl SessionStorage {
                      ?,
                      ?,
                      '{}',
@@ -2514,7 +2537,7 @@ index 0bed64b..558eaf5 100644
                      ?
                  )
                  RETURNING id, working_dir, name, description, user_set_name, session_type,
-@@ -1920,7 +1993,8 @@ impl SessionStorage {
+@@ -1920,7 +2005,8 @@ impl SessionStorage {
                            accumulated_cost, schedule_id, recipe_json, user_recipe_values_json,
                            provider_name, model_config_json, goose_mode,
                            archived_at, project_id, parent_session_id,
@@ -2524,7 +2547,7 @@ index 0bed64b..558eaf5 100644
                  "#,
          )
              .bind(id)
-@@ -1930,6 +2004,8 @@ impl SessionStorage {
+@@ -1930,6 +2016,8 @@ impl SessionStorage {
              .bind(session_type.to_string())
              .bind(&*working_dir.to_string_lossy())
              .bind(goose_mode.to_string())
@@ -2533,7 +2556,7 @@ index 0bed64b..558eaf5 100644
              .fetch_one(&mut *tx)
              .await
              .map_err(|error| match (id, &error) {
-@@ -1962,7 +2038,8 @@ impl SessionStorage {
+@@ -1962,7 +2050,8 @@ impl SessionStorage {
                 schedule_id, recipe_json, user_recipe_values_json,
                 provider_name, model_config_json, goose_mode,
                 archived_at, project_id, parent_session_id,
@@ -2543,7 +2566,7 @@ index 0bed64b..558eaf5 100644
          FROM sessions
          WHERE id = ?
      "#,
-@@ -2052,6 +2129,14 @@ impl SessionStorage {
+@@ -2052,6 +2141,14 @@ impl SessionStorage {
          add_update!(builder.system_prompt_extras, "system_prompt_extras_json");
          add_update!(builder.container, "container_id");
  
@@ -2558,7 +2581,7 @@ index 0bed64b..558eaf5 100644
          if updates.is_empty() {
              return Ok(());
          }
-@@ -2139,6 +2224,17 @@ impl SessionStorage {
+@@ -2139,6 +2236,17 @@ impl SessionStorage {
          if let Some(container) = builder.container {
              q = q.bind(container.map(|container| container.id().to_string()));
          }
@@ -2576,7 +2599,7 @@ index 0bed64b..558eaf5 100644
  
          let pool = self.pool().await?;
          let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-@@ -2472,6 +2568,7 @@ impl SessionStorage {
+@@ -2472,6 +2580,7 @@ impl SessionStorage {
                     s.provider_name, s.model_config_json, s.goose_mode,
                     s.archived_at, s.project_id, s.parent_session_id,
                     s.system_prompt_override, s.system_prompt_extras_json, s.container_id,
@@ -2584,7 +2607,7 @@ index 0bed64b..558eaf5 100644
                     page.message_count, page.last_message_timestamp, page.sort_timestamp
              FROM (
                  SELECT s.id,
-@@ -3373,6 +3470,151 @@ mod tests {
+@@ -3373,6 +3482,179 @@ mod tests {
          assert!(cleared.extension_data.extension_states.is_empty());
      }
  
@@ -2636,7 +2659,7 @@ index 0bed64b..558eaf5 100644
 +            .unwrap();
 +
 +        assert!(!session.workspace_trusted);
-+        assert!(session.workspace_trust_root.is_none());
++        assert!(!session.trust_snapshot().allows(workspace.path()));
 +    }
 +
 +    #[tokio::test]
@@ -2670,9 +2693,10 @@ index 0bed64b..558eaf5 100644
 +    }
 +
 +    #[tokio::test]
-+    async fn legacy_rows_default_to_trusted() {
++    async fn legacy_rows_without_registry_stay_unrestricted() {
 +        let temp_dir = TempDir::new().unwrap();
 +        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let _guard = env_lock::lock_env([(crate::workspace_trust::ENV_TRUST_FILE, Some(""))]);
 +        let pool = manager.storage().pool().await.unwrap();
 +        sqlx::query("INSERT INTO sessions (id, working_dir) VALUES ('legacy', '/tmp')")
 +            .execute(pool)
@@ -2683,6 +2707,25 @@ index 0bed64b..558eaf5 100644
 +        assert!(loaded.workspace_trusted);
 +        assert_eq!(loaded.trust_snapshot().root, None);
 +        assert!(loaded.trust_snapshot().allows(Path::new(r"C:\anything")));
++    }
++
++    #[tokio::test]
++    async fn legacy_rows_re_resolve_against_live_registry() {
++        let temp_dir = TempDir::new().unwrap();
++        let workspace = TempDir::new().unwrap();
++        let registry = trust_registry(&[(workspace.path(), "untrusted")]);
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++        let pool = manager.storage().pool().await.unwrap();
++        sqlx::query("INSERT INTO sessions (id, working_dir) VALUES ('legacy', ?)")
++            .bind(workspace.path().to_string_lossy().into_owned())
++            .execute(pool)
++            .await
++            .unwrap();
++
++        let _guard = trust_env(&registry);
++        let loaded = manager.get_session("legacy", false).await.unwrap();
++        assert!(!loaded.workspace_trusted);
++        assert!(!loaded.trust_snapshot().allows(workspace.path()));
 +    }
 +
 +    #[tokio::test]
@@ -2728,9 +2771,17 @@ index 0bed64b..558eaf5 100644
 +        sm.storage().pool().await.unwrap(); // Triggers migration
 +
 +        let loaded = sm.get_session("legacy_trust", false).await.unwrap();
++        // The migration column default is fail-closed (0); with no trust
++        // registry configured goose falls back to its standalone behavior.
 +        assert!(loaded.workspace_trusted);
 +        assert!(loaded.workspace_trust_root.is_none());
 +        assert!(loaded.trust_snapshot().allows(Path::new(r"C:\anything")));
++
++        let untrusted = trust_registry(&[(Path::new("/tmp"), "untrusted")]);
++        let _guard = trust_env(&untrusted);
++        let loaded = sm.get_session("legacy_trust", false).await.unwrap();
++        assert!(!loaded.workspace_trusted);
++        assert!(!loaded.trust_snapshot().allows(Path::new("/tmp")));
 +    }
 +
      #[cfg(unix)]
