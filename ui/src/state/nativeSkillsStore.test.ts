@@ -220,9 +220,15 @@ describe("skill actions with a native host scope", () => {
       return undefined;
     });
     const updateSkill = vi.fn(async () => undefined);
+    const exportSkill = vi.fn(async () => ({
+      json: '{"version":1,"type":"skill","name":"shared"}',
+      filename: "shared.skill.json",
+    }));
     const connection = {
       listSkillLayers: vi.fn(async () => [hostShared, pluginShared, globalOnly]),
       updateSkill,
+      exportSkill,
+      initialize: vi.fn(async () => ({ protocolVersion: 1 })),
       onSessionUpdate: vi.fn(),
       onPermissionRequest: vi.fn(),
       onClosed: vi.fn(),
@@ -272,6 +278,16 @@ describe("skill actions with a native host scope", () => {
     expect(invokeMock).toHaveBeenCalledWith(
       "native_skill_update",
       expect.objectContaining({ workspace: "G:\\work", global: false }),
+    );
+
+    await expect(store.getState().exportSkill(pluginShared)).resolves.toEqual({
+      json: '{"version":1,"type":"skill","name":"shared"}',
+      filename: "shared.skill.json",
+    });
+    expect(connection.exportSkill).toHaveBeenCalledWith(pluginShared);
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "native_skill_supporting_files",
+      expect.anything(),
     );
   });
 });

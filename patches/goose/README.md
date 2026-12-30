@@ -64,7 +64,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
 | 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 （批次 15 合并：0048 + 0051 按需密钥代理 `SIDUO_SECRET_BROKER_URL`） |
 | 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 （批次 15 合并：0049 + 0050 未声明 thinking-effort 的 provider 自动思考强度返回全部档位） |
-| 0052 | 工作区信任门：会话创建时快照信任；按会话过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
+| 0052 | 工作区信任门：会话创建时快照信任；加载/激活时复核撤销并降级，切换工作目录经 `working_dir_with_trust` 同步刷新快照；按快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
 | 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
 | 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
 | 0057 | `0057-skill-agent-semantics-bundle.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |
@@ -235,7 +235,7 @@ patterns:
 - shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
 - 共享清理实现 `shell.rs::secret_env_names_to_scrub` 同时覆盖 hook 子进程与 subagent worktree 的 git 子进程，并额外移除 `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN`，防止项目/插件 hook 经密钥代理取走 provider Key（2026-12-30 审计修复）。
 - 同一子进程环境入口把 sidecar 为隔离配置而覆盖的 `APPDATA` 还原为宿主传入的 `SIDUO_ORIGINAL_APPDATA`（未显式声明 `APPDATA` 的 MCP stdio 子进程同样还原），避免 shell/hook/MCP 中的 `git`/`gh`/`npm` 读写 goose-home 误目录（2026-12-30 审计 P2 修复）。
-- `oi-kit-agent::subprocess` 的 `configure_subprocess`（provider CLI、ACP provider、MCP stdio 共用入口）与 `git_command` 同样还原 `APPDATA` 并移除 `SIDUO_SECRET_ENV_NAMES` / `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN` / `GOOSE_SERVER__SECRET_KEY`，显式设置的值优先（MCP/Provider 配置 env 不被覆盖）；provider API Key 环境变量保留给 CLI 自行认证；`retry.rs`、`posthog.rs`、`azureauth.rs`、`cursor_agent` 认证状态探测走同一策略（2026-12-30 补充修复）。
+- `oi-kit-agent::subprocess` 是唯一子进程环境策略模块：`apply_siduo_child_environment`（provider/ACP：还原 `APPDATA` 并移除 `SIDUO_SECRET_*` / `GOOSE_SERVER__SECRET_KEY`，保留 provider API Key 给 CLI 认证）与 `apply_siduo_tool_environment`（tool 类：额外移除 `SIDUO_SECRET_ENV_NAMES` 列出的全部名字，用于 shell、hook、worktree git、MCP stdio、retry、posthog、flatpak）；两者均有 `_std` 版本。所有 helper 以「命令上显式设置的 env 优先」作为统一语义（MCP 0077 的用户声明优先即复用该实现）；`configure_subprocess` 与 `git_command` 自动应用（2026-12-30 收口）。
 
 ## 0039 outcome 覆盖补全
 
@@ -730,6 +730,7 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 
 - 0042 的清理按 `SIDUO_SECRET_ENV_NAMES` 移除注入的密钥变量，但也移除了 MCP 条目里用户显式声明的同名变量，导致这类 MCP 服务器静默收不到凭据；
 - 现在凡是被启动条目 `envs` 显式声明的名字不再清理（用户配置优先），仅清理司舵注入的其余密钥变量；
+- 该「显式声明优先」语义已复用 `oi-kit-agent::subprocess::apply_siduo_tool_environment`（命令上已设置的 env 不被清理），Docker 与非 Docker 分支同一处理；
 - 人工验收：在 MCP 条目声明 `OPENAI_API_KEY=<值>`，启动该 stdio 服务器后其子进程应能读到该值；未声明条目的进程仍然读不到注入值。
 
 ## 0080 重连待审批路由（属 `0073-acp-extensions-bundle.patch`）

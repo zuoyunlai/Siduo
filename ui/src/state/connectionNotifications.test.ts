@@ -165,9 +165,11 @@ describe("connectionNotifications chunk batching", () => {
     expect(transcriptText(items[0])).toBe("AB");
     expect(items[1]).toMatchObject({ kind: "tool", toolCallId: "tool-1" });
 
-    // The window was flushed and closed: the next chunk is immediate again.
+    // The window was flushed and closed: the next chunk is immediate again
+    // and starts a new assistant item after the tool call.
     harness.connection.emit("s1", text("C"));
-    expect(transcriptText(harness.getState().items[0])).toBe("ABC");
+    expect(harness.getState().items).toHaveLength(3);
+    expect(transcriptText(harness.getState().items[2])).toBe("C");
   });
 
   it("does not merge across messageId boundaries or chunk types", () => {

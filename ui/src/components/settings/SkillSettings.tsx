@@ -28,6 +28,7 @@ import {
   estimateSkillTokens,
   groupSkillHealth,
   lintSkill,
+  riskySkillProperties,
   skillHealth,
   skillMeta,
   type SkillEntry,
@@ -58,6 +59,7 @@ import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { useFeature } from "../../features";
 import { LibrarySettings } from "./LibrarySettings";
+import { listLibrarySkills } from "../../library";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
 import {
   DEFAULT_PROBE_PROMPT,
@@ -136,6 +138,9 @@ export function SkillSettings() {
 
   const [skills, setSkills] = useState<SkillEntry[]>([]);
   const [layers, setLayers] = useState<SkillEntry[]>([]);
+  const [librarySkillNames, setLibrarySkillNames] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [lockStatus, setLockStatus] = useState<SkillLockStatus[]>([]);
   const [lockExists, setLockExists] = useState(false);
   const [lockBusy, setLockBusy] = useState(false);
@@ -286,6 +291,15 @@ export function SkillSettings() {
       } catch {
         setLayers(entries);
       }
+      if (sharedLibrary && workspace && getPlatformCapabilities().desktop) {
+        try {
+          setLibrarySkillNames(new Set(await listLibrarySkills(workspace)));
+        } catch {
+          setLibrarySkillNames(new Set());
+        }
+      } else {
+        setLibrarySkillNames(new Set());
+      }
       setError(null);
       await refreshLock(entries);
     } catch (loadError) {
@@ -316,10 +330,15 @@ export function SkillSettings() {
     }
   }
 
+  const scopeKey = native.scope
+    ? `${native.scope.preset}\u0000${native.scope.projectDir}\u0000${native.scope.globalDir}`
+    : native.loading
+      ? "loading"
+      : "none";
   useEffect(() => {
-    if (disabled) return;
+    if (disabled || native.loading) return;
     void refresh();
-  }, [disabled, nativeMode]);
+  }, [disabled, nativeMode, native.loading, workspace, scopeKey]);
 
   const projectSkillCount = skills.filter((skill) => !skill.global).length;
   const lockedCount = lockStatus.filter(
@@ -340,7 +359,8 @@ export function SkillSettings() {
       setError(t("技能名称和内容不能为空"));
       return;
     }
-    if (!draft.entry) {
+    const nameChanged = !draft.entry || draft.entry.name !== name;
+    if (nameChanged) {
       const conflict = skillNameConflict(skills, name, draft.global);
       if (conflict) {
         setError(
@@ -412,6 +432,11 @@ export function SkillSettings() {
         }
       }
       setSkills(entries);
+      try {
+        setLayers(await listSkillLayers());
+      } catch {
+        setLayers(entries);
+      }
       await refreshLock(entries);
       setDraft(null);
       setMessage(t("技能已保存"));
@@ -468,6 +493,18 @@ export function SkillSettings() {
       }
     } catch (deleteError) {
       setError(errorText(deleteError));
+    }
+  }
+
+  async function restoreBundledSkills() {
+    setError(null);
+    setMessage(null);
+    try {
+      await invoke("restore_bundled_skills");
+      await refresh();
+      setMessage(t("已恢复随包技能"));
+    } catch (restoreError) {
+      setError(errorText(restoreError));
     }
   }
 
@@ -528,10 +565,29 @@ export function SkillSettings() {
       setError(t("请粘贴技能 JSON 或选择文件"));
       return;
     }
+    const riskyFields = riskySkillProperties(importing.data);
+    if (riskyFields.length > 0) {
+      const confirmed = await confirmDialog({
+        title: t("导入技能包含可执行 frontmatter 字段：{fields}", {
+          fields: riskyFields.join(", "),
+        }),
+        description: t(
+          "这些字段可能在技能加载时执行命令或扩大工具权限。确认仅导入你信任的来源。",
+        ),
+        confirmLabel: t("确认"),
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const imported = await importSkill(importing.data, importing.global);
+      const imported =
+        riskyFields.length > 0
+          ? await importSkill(importing.data, importing.global, {
+              allowRiskyProperties: true,
+            })
+          : await importSkill(importing.data, importing.global);
       const invalid = imported.find((entry) =>
         importing.global
           ? !entry.global
@@ -741,6 +797,15 @@ export function SkillSettings() {
           <GraduationCap className="h-4 w-4 text-muted-foreground" />
           {draft.entry ? t("编辑技能") : t("新建技能")}
         </h3>
+        {draft.entry &&
+        !draft.entry.global &&
+        librarySkillNames.has(draft.entry.name) ? (
+          <p className="rounded-md border border-warning/30 bg-warning/10 p-2 text-xs">
+            {t(
+              "该技能是共享技能库的投影副本；在这里直接修改会让副本与规范源分叉（之后投影计划将保持原样）。",
+            )}
+          </p>
+        ) : null}
 
         <label className="block text-sm">
           <span>{t("名称")}</span>
@@ -1000,6 +1065,15 @@ export function SkillSettings() {
           )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
+          {getPlatformCapabilities().desktop ? (
+            <button
+              type="button"
+              onClick={() => void restoreBundledSkills()}
+              className="shrink-0 rounded-md border border-border px-3 py-1.5 text-xs"
+            >
+              {t("恢复随包技能")}
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() => {
@@ -1200,6 +1274,11 @@ export function SkillSettings() {
                   <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                     {t(skillLayerKey(layer))}
                   </span>
+                  {!skill.global && librarySkillNames.has(skill.name) ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("共享库投影")}
+                    </span>
+                  ) : null}
                   {!skill.writable ? (
                     <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
                       {t("只读")}
@@ -1388,9 +1467,13 @@ export function SkillSettings() {
         </section>
       ) : null}
       <p className="text-[11px] text-muted-foreground">
-        {t(
-          "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。",
-        )}
+        {externalNativeMode
+          ? t(
+              "技能 frontmatter 字段由当前后端按各自规则解析；未识别字段会保留在文件中。",
+            )
+          : t(
+              "user-invocable、disable-model-invocation、paths、allowed-tools、model、effort、context: fork、agent 已由后端执行。",
+            )}
       </p>
 
       {error ? (
@@ -1413,12 +1496,27 @@ export function SkillSettings() {
         onClose={() => setDuplicating(null)}
         onSubmit={async (name) => {
           if (!duplicating) return;
-          await createSkill({
-            name,
-            description: duplicating.description,
-            content: duplicating.content,
-            global: duplicating.global,
-          });
+          if (
+            skills.some(
+              (skill) =>
+                skill.name.toLowerCase() === name.trim().toLowerCase(),
+            )
+          ) {
+            throw new Error(t("同名技能已存在"));
+          }
+          const exported = await exportSkill(duplicating);
+          const payload = JSON.parse(exported.json) as Record<string, unknown>;
+          payload.name = name.trim();
+          payload.description = duplicating.description;
+          payload.content = duplicating.content;
+          const data = JSON.stringify(payload);
+          const riskyFields = riskySkillProperties(data);
+          const imported =
+            riskyFields.length > 0
+              ? await importSkill(data, duplicating.global, {
+                  allowRiskyProperties: true,
+                })
+              : await importSkill(data, duplicating.global);
           const entries = await listSkills();
           if (workspace && !duplicating.global && !externalNativeMode) {
             const saved = entries.find(
@@ -1436,7 +1534,13 @@ export function SkillSettings() {
               }
             }
           }
+          void imported;
           setSkills(entries);
+          try {
+            setLayers(await listSkillLayers());
+          } catch {
+            setLayers(entries);
+          }
           await refreshLock(entries);
           setMessage(t("技能已保存"));
         }}

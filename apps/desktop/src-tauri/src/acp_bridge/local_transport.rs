@@ -16,6 +16,7 @@ pub(crate) fn relay_sidecar(
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
     bridge_stop: Arc<AtomicBool>,
+    slot: &ActiveSlot,
 ) -> io::Result<()> {
     let port = upstream_port.load(Ordering::SeqCst);
     if port == 0 {
@@ -172,6 +173,9 @@ pub(crate) fn relay_sidecar(
         // client loads the session on a fresh connection; goose re-sends the
         // pending request there. Once the grace window ends (or the backend
         // stops) the sidecar connection closes and goose cancels the request.
+        // The connection slot is returned now so lingering tunnels cannot
+        // exhaust MAX_CONNECTIONS for up to ten minutes.
+        slot.release();
         let _ = client.shutdown(Shutdown::Both);
         done.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + SIDECAR_LINGER_TIMEOUT;

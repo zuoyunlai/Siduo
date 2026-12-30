@@ -158,6 +158,24 @@ describe("PermissionDialog", () => {
     }
   });
 
+  it("ignores repeated activation of an option while the decision is pending", () => {
+    const onAllow = vi.fn();
+    render(
+      <PermissionDialog
+        permission={permission}
+        onAllow={onAllow}
+        onReject={() => {}}
+      />,
+    );
+    const allow = screen.getByRole("button", { name: "允许一次" });
+
+    fireEvent.click(allow);
+    fireEvent.click(allow);
+
+    expect(onAllow).toHaveBeenCalledTimes(1);
+    expect(allow).toBeDisabled();
+  });
+
   it("sends the reject option that was clicked", () => {
     const onAllow = vi.fn();
     const onReject = vi.fn();

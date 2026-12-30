@@ -24,7 +24,7 @@
 ## Phase 3: 远程终端
 
 - [x] T012 [FR-006] 在 `apps/desktop/src-tauri/src/terminal.rs` 增加 `terminal_start_ssh`、POSIX 工作目录引用和 `TerminalInfo.kind/profileId`，并在 `main.rs` 注册。
-- [x] T013 [FR-006] [FR-010] 在 `ui/src/components/TerminalPanel.tsx` 显示 SSH 标签、复用现有标签栏与回放，并改用 `docs/specs/keyboard-shortcuts/` 的 terminal scope。（现状注记，2026-12-15：组件展示壳已就位，但 `ui/src` 仍无 `terminal_start_ssh` 调用点——远程终端目前没有用户入口，仅在评估脚本层可达，不得对用户宣传为「可用」。）
+- [x] T013 [FR-006] [FR-010] 在 `ui/src/components/TerminalPanel.tsx` 显示 SSH 标签、复用现有标签栏与回放，并改用 `docs/specs/keyboard-shortcuts/` 的 terminal scope。（2026-12-30 更新：远程终端用户入口已由 T023 在 `TerminalPanel.tsx` 实现并在远程 scope 调用 `terminal_start_ssh`，原「无用户入口」注记作废。）
 - [x] T014 [FR-006] [NFR-008] 补充 `apps/desktop/src-tauri/src/terminal.rs` 单元测试与 `ui/src/components/TerminalPanel.test.tsx` 交互测试，覆盖新标签、关闭、退出与首字节时间手工记录。
 
 ## Phase 4: 阶段 B 只读远程文件

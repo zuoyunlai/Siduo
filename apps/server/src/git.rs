@@ -1,48 +1,177 @@
 use serde_json::{json, Value};
+use std::io::Read;
 use std::path::{Component, Path};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 const MAX_GIT_FILES: usize = 500;
 const MAX_GIT_STATUS_BYTES: usize = 8 * 1024 * 1024;
 const MAX_GIT_DIFF_BYTES: usize = 1024 * 1024;
+const MAX_GIT_STDERR_BYTES: usize = 64 * 1024;
+const GIT_READ_TIMEOUT: Duration = Duration::from_secs(30);
+const GIT_MUTATE_TIMEOUT: Duration = Duration::from_secs(120);
 
-fn git(workspace: &Path, args: &[&str]) -> Result<std::process::Output, String> {
-    Command::new("git")
+struct GitOutput {
+    success: bool,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    stdout_truncated: bool,
+    timed_out: bool,
+}
+
+fn read_capped<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
+    let mut collected = Vec::new();
+    let mut truncated = false;
+    let mut buffer = [0u8; 8192];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => {
+                let remaining = cap.saturating_sub(collected.len());
+                if remaining == 0 {
+                    truncated = true;
+                    continue;
+                }
+                let keep = remaining.min(read);
+                collected.extend_from_slice(&buffer[..keep]);
+                if keep < read {
+                    truncated = true;
+                }
+            }
+        }
+    }
+    (collected, truncated)
+}
+
+/// Runs git with a wall-clock deadline and bounded output buffers, mirroring
+/// the desktop runner: a hung git or a huge status/diff must fail instead of
+/// parking the request thread or growing memory without bound.
+fn run_git(
+    workspace: &Path,
+    args: &[&str],
+    stdout_cap: usize,
+    timeout: Duration,
+) -> Result<GitOutput, String> {
+    let mut command = Command::new("git");
+    let hooks_disabled = std::env::temp_dir().join("siduo-serve-no-hooks");
+    let hooks_disabled = format!("core.hooksPath={}", hooks_disabled.display());
+    command
         .arg("-C")
         .arg(workspace)
+        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "log.showSignature=false"])
+        .args(["-c", &hooks_disabled])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|error| format!("无法执行 git：{error}"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("无法执行 git：{error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "无法读取 git 标准输出".to_string())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "无法读取 git 标准错误".to_string())?;
+    let stdout_reader = std::thread::spawn(move || read_capped(stdout, stdout_cap));
+    let stderr_reader = std::thread::spawn(move || read_capped(stderr, MAX_GIT_STDERR_BYTES));
+
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if Instant::now() >= deadline => {
+                timed_out = true;
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(25)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    let (stdout, stdout_truncated) = stdout_reader.join().unwrap_or_else(|_| (Vec::new(), false));
+    let (stderr, _) = stderr_reader.join().unwrap_or_else(|_| (Vec::new(), false));
+    if timed_out {
+        return Ok(GitOutput {
+            success: false,
+            stdout,
+            stderr,
+            stdout_truncated,
+            timed_out: true,
+        });
+    }
+    let Some(status) = status else {
+        return Ok(GitOutput {
+            success: false,
+            stdout,
+            stderr,
+            stdout_truncated,
+            timed_out: true,
+        });
+    };
+    Ok(GitOutput {
+        success: status.success(),
+        stdout,
+        stderr,
+        stdout_truncated,
+        timed_out: false,
+    })
+}
+
+fn failure_message(output: &GitOutput) -> String {
+    if output.timed_out {
+        return "git 命令超时".to_string();
+    }
+    let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if message.is_empty() {
+        "git 命令失败".to_string()
+    } else {
+        message.to_string()
+    }
+}
+
+fn git_text_capped(
+    workspace: &Path,
+    args: &[&str],
+    cap: usize,
+    timeout: Duration,
+) -> Result<(String, bool), String> {
+    let output = run_git(workspace, args, cap, timeout)?;
+    if !output.success {
+        return Err(failure_message(&output));
+    }
+    Ok((
+        String::from_utf8_lossy(&output.stdout).into_owned(),
+        output.stdout_truncated,
+    ))
 }
 
 fn git_text(workspace: &Path, args: &[&str]) -> Result<String, String> {
-    let output = git(workspace, args)?;
-    if !output.status.success() {
-        let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Err(if message.is_empty() {
-            "git 命令失败".to_string()
-        } else {
-            message
-        });
-    }
-    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
-    if text.len() > MAX_GIT_STATUS_BYTES {
-        let mut end = MAX_GIT_STATUS_BYTES;
-        while end > 0 && !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-    }
-    Ok(text)
+    git_text_capped(workspace, args, MAX_GIT_STATUS_BYTES, GIT_READ_TIMEOUT).map(|(text, _)| text)
 }
 
 pub fn status(workspace: &Path) -> Result<Value, String> {
-    let branch = git(workspace, &["rev-parse", "--abbrev-ref", "HEAD"])
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
-        .unwrap_or_default();
+    let branch = run_git(
+        workspace,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        4096,
+        GIT_READ_TIMEOUT,
+    )
+    .ok()
+    .filter(|output| output.success)
+    .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+    .unwrap_or_default();
     let output = git_text(workspace, &["status", "--porcelain=v1", "-z"])?;
     let records: Vec<&str> = output.split('\0').filter(|item| !item.is_empty()).collect();
     let mut files = Vec::new();
@@ -80,8 +209,13 @@ pub fn status(workspace: &Path) -> Result<Value, String> {
 
 pub fn branch(workspace: &Path) -> Result<Value, String> {
     workspace_root_check(workspace)?;
-    match git(workspace, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        Ok(output) if output.status.success() => Ok(Value::String(
+    match run_git(
+        workspace,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        4096,
+        GIT_READ_TIMEOUT,
+    ) {
+        Ok(output) if output.success => Ok(Value::String(
             String::from_utf8_lossy(&output.stdout).trim().to_string(),
         )),
         _ => Ok(Value::Null),
@@ -98,10 +232,13 @@ fn workspace_root_check(workspace: &Path) -> Result<(), String> {
 
 pub fn branches(workspace: &Path) -> Result<Value, String> {
     workspace_root_check(workspace)?;
-    let current = match git(workspace, &["rev-parse", "--abbrev-ref", "HEAD"]) {
-        Ok(output) if output.status.success() => {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        }
+    let current = match run_git(
+        workspace,
+        &["rev-parse", "--abbrev-ref", "HEAD"],
+        4096,
+        GIT_READ_TIMEOUT,
+    ) {
+        Ok(output) if output.success => String::from_utf8_lossy(&output.stdout).trim().to_string(),
         _ => return Err("当前工作区不是 git 仓库".to_string()),
     };
     let list = git_text(
@@ -141,13 +278,18 @@ pub fn checkout(workspace: &Path, branch_name: &str) -> Result<Value, String> {
     if !valid_branch_name(branch_name) {
         return Err("分支名不合法".to_string());
     }
-    let output = git(workspace, &["checkout", branch_name])?;
-    if !output.status.success() {
+    let output = run_git(
+        workspace,
+        &["checkout", branch_name],
+        64 * 1024,
+        GIT_MUTATE_TIMEOUT,
+    )?;
+    if !output.success {
         let message = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return Err(if message.is_empty() {
             "切换分支失败".to_string()
         } else {
-            message
+            message.to_string()
         });
     }
     Ok(json!({"branch": branch_name}))
@@ -204,18 +346,22 @@ pub fn diff(workspace: &Path, path: &str, staged: bool) -> Result<Value, String>
     }
     args.push("--");
     args.push(path);
-    let output = git_text(workspace, &args)?;
-    if output.len() > MAX_GIT_DIFF_BYTES {
-        let mut end = MAX_GIT_DIFF_BYTES;
-        while end > 0 && !output.is_char_boundary(end) {
+    let output = run_git(workspace, &args, MAX_GIT_DIFF_BYTES, GIT_READ_TIMEOUT)?;
+    if !output.success {
+        return Err(failure_message(&output));
+    }
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    if output.stdout_truncated {
+        let mut end = text.len().min(MAX_GIT_DIFF_BYTES);
+        while end > 0 && !text.is_char_boundary(end) {
             end -= 1;
         }
+        text.truncate(end);
         return Ok(Value::String(format!(
-            "{}\n… diff truncated at {MAX_GIT_DIFF_BYTES} bytes",
-            &output[..end]
+            "{text}\n… diff truncated at {MAX_GIT_DIFF_BYTES} bytes"
         )));
     }
-    Ok(Value::String(output))
+    Ok(Value::String(text))
 }
 
 #[cfg(test)]
@@ -256,6 +402,16 @@ mod tests {
         ]);
         fs::write(dir.join("a.txt"), "hello\nworld\n").unwrap();
         Some(dir)
+    }
+
+    #[test]
+    fn read_capped_bounds_output_and_flags_truncation() {
+        let (data, truncated) = read_capped(std::io::Cursor::new(vec![b'a'; 100]), 10);
+        assert_eq!(data.len(), 10);
+        assert!(truncated);
+        let (data, truncated) = read_capped(std::io::Cursor::new(b"exact".to_vec()), 5);
+        assert_eq!(data, b"exact");
+        assert!(!truncated);
     }
 
     #[test]

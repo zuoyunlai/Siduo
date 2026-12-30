@@ -4,6 +4,7 @@ import {
   filterUserInvocableCommands,
   groupSkillHealth,
   lintSkill,
+  riskySkillProperties,
   skillHealth,
   skillFieldSupport,
   skillMeta,
@@ -306,6 +307,34 @@ describe("filterUserInvocableCommands", () => {
 
   it("keeps every command when no skill hides itself", () => {
     expect(filterUserInvocableCommands(commands, [])).toEqual(commands);
+  });
+});
+
+describe("riskySkillProperties", () => {
+  it("lists executable frontmatter fields from an import payload", () => {
+    const data = JSON.stringify({
+      version: 1,
+      type: "skill",
+      name: "demo",
+      description: "d",
+      content: "body",
+      properties: {
+        hooks: { PreToolUse: [] },
+        "allowed-tools": "Read",
+        "argument-hint": "x",
+      },
+    });
+    expect(riskySkillProperties(data)).toEqual(["hooks", "allowed-tools"]);
+  });
+
+  it("returns an empty list for safe, missing, or malformed payloads", () => {
+    expect(
+      riskySkillProperties(JSON.stringify({ properties: { model: "x" } })),
+    ).toEqual(["model"]);
+    expect(riskySkillProperties(JSON.stringify({ properties: {} }))).toEqual(
+      [],
+    );
+    expect(riskySkillProperties("{")).toEqual([]);
   });
 });
 

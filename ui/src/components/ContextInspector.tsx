@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Copy, X } from "lucide-react";
 import type { ContextReport } from "../acp/connection";
 import type { TranscriptItem } from "../acp/transcript";
-import { useT } from "../i18n";
-import { estimateMessages, type MessageEstimate } from "../messageEstimates";
+import { getLanguage, useT } from "../i18n";
+import { estimateMessages } from "../messageEstimates";
 import { redactText } from "../redaction";
 import {
   listTranscriptArchives,
@@ -21,8 +21,12 @@ export interface ContextInspectorProps {
   onClose: () => void;
 }
 
+function locale(): string {
+  return getLanguage() === "zh" ? "zh-CN" : "en-US";
+}
+
 function formatTokens(value: number): string {
-  return value.toLocaleString("zh-CN");
+  return value.toLocaleString(locale());
 }
 
 function formatBytes(bytes: number): string {
@@ -41,8 +45,9 @@ export function ContextInspector({
   const t = useT();
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [estimates] = useState<MessageEstimate[]>(() =>
-    messageItems ? estimateMessages(messageItems, t) : [],
+  const estimates = useMemo(
+    () => (messageItems ? estimateMessages(messageItems, t) : []),
+    [messageItems, t],
   );
   const [archives, setArchives] = useState<TranscriptArchiveMeta[]>([]);
   const [archiveContent, setArchiveContent] = useState<string | null>(null);
@@ -87,6 +92,7 @@ export function ContextInspector({
     try {
       await navigator.clipboard.writeText(redactText(archiveContent));
       setArchiveCopied(true);
+      window.setTimeout(() => setArchiveCopied(false), 1500);
     } catch {
       // Clipboard access can be denied; the text stays visible for manual copy.
     }
@@ -96,6 +102,10 @@ export function ContextInspector({
   // no `isEnabled`: this component is the dialog layer for as long as it exists.
   useShortcutScope("dialog", { onEscape: onClose });
   useFocusTrap(dialogRef);
+
+  useEffect(() => {
+    dialogRef.current?.focus();
+  }, []);
 
   const share = (tokens: number) =>
     report.totalTokens > 0
@@ -154,6 +164,7 @@ export function ContextInspector({
       role="dialog"
       aria-modal="true"
       aria-label={t("上下文检查器")}
+      tabIndex={-1}
       className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={onClose}
     >
@@ -345,7 +356,7 @@ export function ContextInspector({
                     className="flex items-center justify-between gap-2 text-[11px]"
                   >
                     <span className="min-w-0 flex-1 truncate">
-                      {new Date(archive.createdAt).toLocaleString()}
+                      {new Date(archive.createdAt).toLocaleString(locale())}
                     </span>
                     <span className="shrink-0 text-muted-foreground">
                       {formatBytes(archive.bytes)}

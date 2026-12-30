@@ -60,9 +60,15 @@ export function PermissionDialog({
   const t = useT();
   const firstAllow = useRef<HTMLButtonElement | null>(null);
   const [detailsCopied, setDetailsCopied] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const openerRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLElement | null>(null);
-  useShortcutScope("dialog", { onEscape: onReject });
+  useShortcutScope("dialog", {
+    onEscape: () => {
+      if (!submittingRef.current) onReject();
+    },
+  });
   useFocusTrap(dialogRef);
   const firstAllowIndex = permission.options.findIndex(
     (option) => !isReject(option),
@@ -98,6 +104,8 @@ export function PermissionDialog({
     ? `${permission.sessionId}:${permission.options[0]?.optionId ?? ""}`
     : `${permission.title}:${permission.options[0]?.optionId ?? ""}`;
   useEffect(() => {
+    submittingRef.current = false;
+    setSubmitting(false);
     firstAllow.current?.focus();
   }, [focusKey]);
 
@@ -176,11 +184,17 @@ export function PermissionDialog({
               key={option.optionId}
               ref={index === firstAllowIndex ? firstAllow : undefined}
               type="button"
-              onClick={() => onAllow(option.optionId)}
+              disabled={submitting}
+              onClick={() => {
+                if (submittingRef.current) return;
+                submittingRef.current = true;
+                setSubmitting(true);
+                onAllow(option.optionId);
+              }}
               className={
                 isReject(option)
-                  ? "rounded-md border border-border px-3 py-1.5 text-sm"
-                  : "rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground"
+                  ? "rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+                  : "rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
               }
             >
               {t(optionLabel(option))}

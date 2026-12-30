@@ -12,6 +12,8 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { TaskLedger } from "./TaskLedger";
+import { SubagentPanel } from "./SubagentPanel";
+import { setFeatureEnabled } from "../features";
 
 const ledger = JSON.stringify({
   version: 1,
@@ -44,6 +46,7 @@ afterEach(() => {
   invokeMock.mockReset();
   isTauriMock.mockReset();
   isTauriMock.mockReturnValue(true);
+  setFeatureEnabled("SubagentTasks", true);
 });
 
 describe("TaskLedger", () => {
@@ -374,5 +377,101 @@ describe("TaskLedger", () => {
       "write_acceptance_sheet",
       expect.anything(),
     );
+  });
+});
+
+describe("ledger loading across chat panels", () => {
+  it("loads the ledger once for both panels on the same revision", async () => {
+    invokeMock.mockResolvedValue(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Shared task", status: "done" }],
+      }),
+    );
+
+    render(
+      <div>
+        <SubagentPanel items={[]} workspace={"G:\\work"} revision={5} />
+        <TaskLedger workspace={"G:\\work"} revision={5} />
+      </div>,
+    );
+
+    expect((await screen.findAllByText("Shared task")).length).toBeGreaterThan(
+      0,
+    );
+    const reads = invokeMock.mock.calls.filter(
+      ([command]) => command === "read_workspace_file",
+    );
+    expect(reads).toHaveLength(1);
+  });
+
+  it("does not read the ledger when the subagent feature is disabled", async () => {
+    setFeatureEnabled("SubagentTasks", false);
+
+    render(
+      <SubagentPanel items={[]} workspace={"G:\\work"} revision={7} />,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(invokeMock).not.toHaveBeenCalledWith(
+      "read_workspace_file",
+      expect.anything(),
+    );
+  });
+
+  it("clears the previous workspace's ledger while the next one loads", async () => {
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Task A", status: "done" }],
+      }),
+    );
+    const view = render(<TaskLedger workspace={"G:\\a"} revision={1} />);
+    expect(await screen.findByText("Task A")).toBeInTheDocument();
+
+    let resolveB!: (value: string) => void;
+    invokeMock.mockImplementationOnce(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveB = resolve;
+        }),
+    );
+    view.rerender(<TaskLedger workspace={"G:\\b"} revision={1} />);
+    expect(screen.queryByText("Task A")).not.toBeInTheDocument();
+
+    resolveB(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Task B", status: "done" }],
+      }),
+    );
+    expect(await screen.findByText("Task B")).toBeInTheDocument();
+  });
+});
+
+describe("task ledger auto-expand", () => {
+  it("stays open after an auto-opened running task finishes", async () => {
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Running task", status: "in_progress" }],
+      }),
+    );
+    const view = render(<TaskLedger workspace={"G:\\work"} revision={1} />);
+    expect(await screen.findByText("Running task")).toBeInTheDocument();
+    const details = screen
+      .getByLabelText("任务账本")
+      .closest("details") as HTMLDetailsElement;
+    await waitFor(() => expect(details.open).toBe(true));
+
+    invokeMock.mockResolvedValueOnce(
+      JSON.stringify({
+        version: 1,
+        tasks: [{ id: "1", title: "Running task", status: "done" }],
+      }),
+    );
+    view.rerender(<TaskLedger workspace={"G:\\work"} revision={2} />);
+    expect(await screen.findByText("已完成")).toBeInTheDocument();
+    expect(details.open).toBe(true);
   });
 });

@@ -98,9 +98,6 @@ export function createWorkspaceSwitchActions({
       // same slot `remote_disconnect` empties. Gating on scope would kill a backend the
       // user never asked to drop. This path is set only by `connectRemote` when
       // `remote_connect` resolves, and cleared by `releaseRemoteScope`.
-      if (getRemoteWorkspacePath()) await get().disconnectRemote();
-      if (get().sideChat) void get().closeSideChat();
-
       let trust: WorkspaceTrust | "unknown" = "unknown";
       if (isTauri()) {
         let status: WorkspaceTrust | null = null;
@@ -118,6 +115,8 @@ export function createWorkspaceSwitchActions({
         }
       }
 
+      if (getRemoteWorkspacePath()) await get().disconnectRemote();
+      if (get().sideChat) void get().closeSideChat();
       await setActiveWorkspace(path);
       saveWorkspace(path, backendScope(), get().workspaceScope);
       resolveAllPermissions({ outcome: { outcome: "cancelled" } });
@@ -148,6 +147,7 @@ export function createWorkspaceSwitchActions({
         currentThreadId: null,
         items: [],
         usage: null,
+        usageBySession: {},
 
         contextReport: null,
         queued: 0,
@@ -214,6 +214,7 @@ export function createWorkspaceSwitchActions({
       pendingSteerMessages.clear();
       hiddenSessionIds.clear();
       queuedBySession.clear();
+      saveQueued(queuedBySession);
       syncRunning();
       set({
         threadErrors: {},
@@ -228,6 +229,7 @@ export function createWorkspaceSwitchActions({
         currentThreadId: null,
         items: [],
         usage: null,
+        usageBySession: {},
         contextReport: null,
         queued: 0,
         permission: null,

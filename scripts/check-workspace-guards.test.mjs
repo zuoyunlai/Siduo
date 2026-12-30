@@ -17,6 +17,7 @@ function collectRust(dir, base = dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...collectRust(full, base));
+    else if (entry.name.endsWith("_unix.rs")) continue;
     else if (entry.name.endsWith(".rs")) {
       out.push({ path: relative(base, full).replace(/\\/g, "/"), text: readFileSync(full, "utf8") });
     }

@@ -29,7 +29,7 @@ import { createProject, type Project } from "../projects";
 import { useCapability } from "../backendCapabilities";
 import { scopedSessionKey } from "../sessionKeys";
 import { createVersionedStorage } from "../settings/schema";
-import { useT } from "../i18n";
+import { getLanguage, useT } from "../i18n";
 import { normalizeWorkspacePath, workspaceName } from "../workspace";
 import { isArchived } from "../sessionArchive";
 import { effectiveBindings } from "../shortcuts/conflicts";
@@ -148,7 +148,10 @@ function relativeTime(
   if (hours < 24) return t("{count} 小时前", { count: hours });
   const days = Math.floor(hours / 24);
   if (days < 30) return t("{count} 天前", { count: days });
-  return date.toLocaleDateString("zh-CN", { month: "2-digit", day: "2-digit" });
+  return date.toLocaleDateString(getLanguage() === "zh" ? "zh-CN" : "en-US", {
+    month: "2-digit",
+    day: "2-digit",
+  });
 }
 
 function loadCollapsed(): Set<string> {
@@ -575,7 +578,10 @@ function SessionListImpl({
                             <button
                               type="button"
                               onClick={() => onOpen(session)}
-                              aria-label={`${title}，${status.label}`}
+                              aria-label={t("{title}，{status}", {
+                                title,
+                                status: status.label,
+                              })}
                               className="flex min-w-0 flex-1 items-center gap-2 px-3 py-1.5 text-left text-sm transition-[padding] group-hover:pr-16"
                             >
                               {kinds.includes("permission") ? (
@@ -588,7 +594,8 @@ function SessionListImpl({
                                   aria-label={t("等待输入")}
                                   className="h-3.5 w-3.5 shrink-0 text-primary"
                                 />
-                              ) : runningIds.includes(session.sessionId) ? (
+                              ) : session.sessionId === streamingId ||
+                                runningIds.includes(session.sessionId) ? (
                                 <Loader2
                                   aria-label={t("生成中")}
                                   className="h-3.5 w-3.5 shrink-0 animate-spin text-info"

@@ -1,14 +1,19 @@
-let lastCloseReason: string | null = null;
-
-/** Records the WebSocket close reason the server sent with its close frame. */
-export function setAcpCloseReason(reason: string): void {
-  lastCloseReason = reason.trim() || null;
+/**
+ * A close reason travels on the error object raised by the WebSocket stream so
+ * concurrent connections cannot overwrite each other's reason.
+ */
+export interface AcpCloseReasonCarrier {
+  acpCloseReason?: string;
 }
 
-export function clearAcpCloseReason(): void {
-  lastCloseReason = null;
+export function createAcpClosedError(reason: string): Error {
+  return Object.assign(new Error("ACP connection closed"), {
+    acpCloseReason: reason.trim(),
+  } satisfies AcpCloseReasonCarrier);
 }
 
-export function getAcpCloseReason(): string | null {
-  return lastCloseReason;
+export function acpCloseReasonOf(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const reason = (error as AcpCloseReasonCarrier).acpCloseReason;
+  return typeof reason === "string" && reason.trim() ? reason.trim() : null;
 }

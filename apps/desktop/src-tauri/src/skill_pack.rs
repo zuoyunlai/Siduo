@@ -31,10 +31,13 @@ pub const BUNDLED_SKILLS: [(&str, &str); 7] = [
 
 const MANIFEST_NAME: &str = ".siduo-manifest.json";
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct Manifest {
     #[serde(default)]
     files: BTreeMap<String, String>,
+    /// Names the user removed; sync leaves them absent until an explicit restore.
+    #[serde(default)]
+    removed: std::collections::BTreeSet<String>,
 }
 
 fn manifest_path(skills_dir: &Path) -> std::path::PathBuf {
@@ -61,7 +64,7 @@ fn sync_into_skills_dir(skills_dir: &Path, skills: &[(&str, &str)]) -> io::Resul
     fs::create_dir_all(skills_dir)?;
     let manifest_file = manifest_path(skills_dir);
     let mut manifest = read_manifest(skills_dir);
-    let before = manifest.files.clone();
+    let before = manifest.clone();
 
     for (name, content) in skills {
         let dir = skills_dir.join(name);
@@ -69,17 +72,32 @@ fn sync_into_skills_dir(skills_dir: &Path, skills: &[(&str, &str)]) -> io::Resul
         let bytes = content.as_bytes();
         let existing = fs::read(&path).ok();
         let previous = manifest.files.get(*name).cloned();
+        let tombstoned = manifest.removed.contains(*name);
         let new_hash = crate::backend_profile::sha256_hex(bytes);
+        if existing.is_none() && previous.is_some() {
+            // Record the deletion once instead of resurrecting the skill on
+            // the next startup; restore_bundled_skills clears this tombstone.
+            manifest.files.remove(*name);
+            manifest.removed.insert(name.to_string());
+            continue;
+        }
+        if existing.is_none() && tombstoned {
+            continue;
+        }
         let should_write = match (&existing, &previous) {
-            // Absent: first install, or the user deleted it and Siduo restores it.
+            // Absent and never recorded: first install (unless tombstoned above).
             (None, _) => true,
             // Present and recorded by us: only rewrite while it is unchanged
             // since our last write (or already the new bytes).
             (Some(current), Some(last)) => {
+                manifest.removed.remove(*name);
                 crate::backend_profile::sha256_hex(current) == *last || current == bytes
             }
             // Present, never recorded by us: adopt only if it is exactly our content.
-            (Some(current), None) => current == bytes,
+            (Some(current), None) => {
+                manifest.removed.remove(*name);
+                current == bytes
+            }
         };
         if !should_write {
             continue;
@@ -91,10 +109,80 @@ fn sync_into_skills_dir(skills_dir: &Path, skills: &[(&str, &str)]) -> io::Resul
         manifest.files.insert(name.to_string(), new_hash);
     }
 
-    if manifest.files != before || !manifest_file.exists() {
+    if manifest != before || !manifest_file.exists() {
         let text = serde_json::to_string_pretty(&manifest)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         crate::fsutil::atomic_write(&manifest_file, format!("{text}\n").as_bytes())?;
+    }
+    Ok(())
+}
+
+fn restore_bundled_skills_at(config_dir: &Path) -> io::Result<()> {
+    restore_with(config_dir, &BUNDLED_SKILLS)
+}
+
+fn restore_with(config_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
+    restore_into_skills_dir(&config_dir.join("skills"), skills)
+}
+
+fn restore_into_skills_dir(skills_dir: &Path, skills: &[(&str, &str)]) -> io::Result<()> {
+    fs::create_dir_all(skills_dir)?;
+    let manifest_file = manifest_path(skills_dir);
+    let mut manifest = read_manifest(skills_dir);
+    for (name, _) in skills {
+        manifest.removed.remove(*name);
+    }
+    let text = serde_json::to_string_pretty(&manifest)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    crate::fsutil::atomic_write(&manifest_file, format!("{text}\n").as_bytes())?;
+    sync_into_skills_dir(skills_dir, skills)
+}
+
+/// Restores deleted bundled skills for configured external backend presets.
+pub fn restore_bundled_skills_for_external_backends(
+    home: &Path,
+    presets: &[String],
+) -> Vec<(String, io::Result<()>)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut outcomes = Vec::new();
+    for preset in presets {
+        let Some(relative) = external_global_skill_dir(preset) else {
+            continue;
+        };
+        if !seen.insert(relative) {
+            continue;
+        }
+        let result = restore_into_skills_dir(&home.join(relative), &BUNDLED_SKILLS);
+        outcomes.push((preset.clone(), result));
+    }
+    outcomes
+}
+
+/// Clears deletion tombstones for bundled skills and re-projects them.
+#[tauri::command]
+pub fn restore_bundled_skills() -> Result<(), String> {
+    let root = crate::data_root()?;
+    let config_dir = root
+        .join("goose-home")
+        .join("Block")
+        .join("goose")
+        .join("config");
+    restore_bundled_skills_at(&config_dir).map_err(|error| format!("无法恢复随包技能：{error}"))?;
+    let file = crate::backend::load(&root).unwrap_or_default();
+    let presets: Vec<String> = file
+        .profiles
+        .iter()
+        .filter_map(|profile| crate::backend::effective_preset(profile).map(str::to_string))
+        .collect();
+    if let Some(home) = dirs::home_dir() {
+        for (preset, outcome) in restore_bundled_skills_for_external_backends(&home, &presets) {
+            if let Err(error) = outcome {
+                crate::log_warn!(
+                    "skills",
+                    "failed to restore bundled skills for {preset}: {error}"
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -164,8 +252,9 @@ pub fn sync_external_bundled_skills(profiles: &[crate::backend::BackendProfile])
 /// directory name of the draft skill under test and is never overwritten.
 pub fn write_probe_pack(workspace: &Path, skip: &str) -> io::Result<()> {
     let root = workspace.join(".agents").join("skills");
+    let skip_key = normalized_skill_dir(skip);
     for (name, content) in BUNDLED_SKILLS {
-        if name == skip {
+        if normalized_skill_dir(name) == skip_key {
             continue;
         }
         let dir = root.join(name);
@@ -173,6 +262,11 @@ pub fn write_probe_pack(workspace: &Path, skip: &str) -> io::Result<()> {
         fs::write(dir.join("SKILL.md"), content.as_bytes())?;
     }
     Ok(())
+}
+
+/// Windows treats names as case-insensitive and strips trailing dots/spaces.
+fn normalized_skill_dir(name: &str) -> String {
+    name.trim_end_matches(['.', ' ']).to_lowercase()
 }
 
 #[cfg(test)]
@@ -220,6 +314,20 @@ mod tests {
         // Running the same version again keeps the manifest stable.
         sync_with(&config, &[("plan", "v2")]).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "v2");
+        let _ = fs::remove_dir_all(&config);
+    }
+
+    #[test]
+    fn user_deleted_skill_stays_deleted_until_explicit_restore() {
+        let config = temp_dir("deleted");
+        sync_with(&config, &[("plan", "v1"), ("tdd", "t1")]).unwrap();
+        let plan = config.join("skills").join("plan").join("SKILL.md");
+        fs::remove_file(&plan).unwrap();
+        sync_with(&config, &[("plan", "v2"), ("tdd", "t2")]).unwrap();
+        assert!(!plan.exists(), "deleted bundled skill must not be restored");
+
+        restore_with(&config, &[("plan", "v2"), ("tdd", "t2")]).unwrap();
+        assert_eq!(fs::read_to_string(&plan).unwrap(), "v2");
         let _ = fs::remove_dir_all(&config);
     }
 
@@ -274,6 +382,23 @@ mod tests {
             assert_eq!(text, content);
         }
         let _ = fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn probe_pack_skips_draft_name_case_insensitively_and_with_trailing_dots() {
+        for skip in ["Plan", "plan.", "PLAN "] {
+            let workspace = temp_dir("probe-skip-normalized");
+            write_probe_pack(&workspace, skip).unwrap();
+            assert!(
+                !workspace
+                    .join(".agents")
+                    .join("skills")
+                    .join("plan")
+                    .exists(),
+                "draft variant {skip:?} collides with the bundled plan skill"
+            );
+            let _ = fs::remove_dir_all(&workspace);
+        }
     }
 
     #[test]

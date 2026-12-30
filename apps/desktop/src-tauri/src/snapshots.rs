@@ -31,9 +31,24 @@ const DEFAULT_EXCLUDES: &[&str] = &[
     ".cache/",
     "__pycache__/",
     "*.pyc",
+    ".env",
+    ".env.*",
+    "*.pem",
+    "*.key",
+    "*.p12",
+    "*.pfx",
+    "id_rsa*",
+    "id_ed25519*",
 ];
 
 static SNAPSHOT_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serializes snapshot maintenance (prune/gc) with checkpoint writes.
+pub(crate) fn lock_snapshots() -> std::sync::MutexGuard<'static, ()> {
+    SNAPSHOT_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -229,9 +244,13 @@ fn ensure_store(store: &Store) -> Result<(), String> {
     fs::create_dir_all(&store.sessions).map_err(|error| error.to_string())?;
     let exclude = store.git_dir.join("info").join("exclude");
     if !exclude.exists() {
-        let fallback = DEFAULT_EXCLUDES.join("\n");
-        fs::write(exclude, format!("{fallback}\n")).map_err(|error| error.to_string())?;
+        fs::write(&exclude, "").map_err(|error| error.to_string())?;
     }
+    let defaults: Vec<String> = DEFAULT_EXCLUDES
+        .iter()
+        .map(|line| line.to_string())
+        .collect();
+    add_exclude_lines(store, &defaults)?;
     Ok(())
 }
 
@@ -437,15 +456,47 @@ fn read_snapshot_meta(path: &Path) -> Option<String> {
     }
 }
 
+fn backup_session_meta(path: &Path) {
+    let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+        return;
+    };
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    let backup = path.with_file_name(format!("{name}.corrupt-{stamp}"));
+    if let Err(error) = crate::fsutil::backup_corrupt(path, &backup) {
+        crate::log_warn!(
+            "snapshots",
+            "failed to back up corrupt session metadata {:?}: {}",
+            path,
+            error
+        );
+        return;
+    }
+    crate::log_warn!(
+        "snapshots",
+        "corrupt session metadata backed up to {:?}",
+        backup
+    );
+}
+
 fn load_session(store: &Store, session_id: &str) -> SessionCheckpoints {
     let path = session_path(store, session_id);
-    let Some(content) = read_snapshot_meta(&path) else {
-        return SessionCheckpoints {
-            session_id: session_id.to_string(),
-            checkpoints: Vec::new(),
-        };
+    let empty = || SessionCheckpoints {
+        session_id: session_id.to_string(),
+        checkpoints: Vec::new(),
     };
-    let mut parsed: SessionCheckpoints = serde_json::from_str(&content).unwrap_or_default();
+    let Some(content) = read_snapshot_meta(&path) else {
+        if path.exists() {
+            backup_session_meta(&path);
+        }
+        return empty();
+    };
+    let Ok(mut parsed) = serde_json::from_str::<SessionCheckpoints>(&content) else {
+        backup_session_meta(&path);
+        return empty();
+    };
     if parsed.session_id.is_empty() {
         parsed.session_id = session_id.to_string();
     }
@@ -564,6 +615,7 @@ pub fn snapshot_status(
     workspace: String,
 ) -> Result<SnapshotStatus, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     if workspace.trim().is_empty() {
         return Ok(SnapshotStatus {
             available: false,
@@ -589,10 +641,13 @@ pub async fn snapshot_checkpoint(
     session_id: String,
 ) -> Result<Option<String>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         checkpoint_store(&store, &session_id).map(Some)
     })
@@ -608,10 +663,13 @@ pub async fn snapshot_finish(
     checkpoint_id: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         finish_store(&store, &session_id, &checkpoint_id)
     })
@@ -627,10 +685,13 @@ pub async fn snapshot_mark_raced(
     checkpoint_id: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         mark_raced_store(&store, &session_id, &checkpoint_id)
     })
@@ -646,10 +707,13 @@ pub async fn snapshot_warm(
     workspace: String,
 ) -> Result<(), String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         ensure_store(&store)?;
         let scanned = ensure_scanned(&store);
@@ -1071,10 +1135,13 @@ pub async fn snapshot_plan_undo(
     checkpoint_id: Option<String>,
 ) -> Result<SnapshotPlan, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         let session = load_session(&store, &session_id);
         compute_plan(&store, &session, checkpoint_id.as_deref()).map(|(plan, _)| plan)
@@ -1093,6 +1160,102 @@ impl Store {
     }
 }
 
+enum UndoBackup {
+    Absent,
+    File(PathBuf),
+    Link(String),
+}
+
+/// Records what each target looked like before an undo started so a failure
+/// partway through a multi-file restore can put the earlier files back.
+struct UndoJournal {
+    dir: PathBuf,
+    entries: Vec<(PathBuf, UndoBackup)>,
+}
+
+impl UndoJournal {
+    fn new(store: &Store) -> Result<Self, String> {
+        let parent = store
+            .git_dir
+            .parent()
+            .ok_or_else(|| "快照目录无效".to_string())?
+            .join("undo-journal");
+        Ok(Self {
+            dir: parent.join(crate::goose::generate_token()),
+            entries: Vec::new(),
+        })
+    }
+
+    fn record(&mut self, target: &Path) -> Result<(), String> {
+        let backup = match fs::symlink_metadata(target) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => UndoBackup::Absent,
+            Err(error) => {
+                return Err(format!("无法记录撤销前文件 {}：{error}", target.display()));
+            }
+            Ok(meta) if meta.file_type().is_symlink() => {
+                let link = fs::read_link(target)
+                    .map_err(|error| format!("无法读取符号链接 {}：{error}", target.display()))?;
+                UndoBackup::Link(link.to_string_lossy().into_owned())
+            }
+            Ok(meta) if meta.is_file() => {
+                fs::create_dir_all(&self.dir)
+                    .map_err(|error| format!("无法创建撤销回滚目录：{error}"))?;
+                let path = self.dir.join(self.entries.len().to_string());
+                crate::fsutil::atomic_copy(target, &path)
+                    .map_err(|error| format!("无法备份撤销前文件 {}：{error}", target.display()))?;
+                UndoBackup::File(path)
+            }
+            Ok(_) => {
+                return Err(format!("撤销目标不是普通文件：{}", target.display()));
+            }
+        };
+        self.entries.push((target.to_path_buf(), backup));
+        Ok(())
+    }
+
+    fn discard(self) {
+        if self.dir.exists() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn rollback(self) -> Vec<String> {
+        let mut failures = Vec::new();
+        for (target, backup) in self.entries.iter().rev() {
+            let result = match backup {
+                UndoBackup::Absent => match fs::remove_file(target) {
+                    Ok(()) => Ok(()),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                    Err(error) => Err(error),
+                },
+                UndoBackup::File(path) => crate::fsutil::atomic_copy(path, target),
+                UndoBackup::Link(link) => {
+                    if fs::symlink_metadata(target).is_ok() {
+                        let _ = fs::remove_file(target);
+                    }
+                    create_symlink(target, link)
+                }
+            };
+            if let Err(error) = result {
+                failures.push(format!("{}：{error}", target.display()));
+            }
+        }
+        if self.dir.exists() {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+        failures
+    }
+}
+
+fn rollback_failure_error(error: String, journal: UndoJournal) -> String {
+    let failures = journal.rollback();
+    if failures.is_empty() {
+        error
+    } else {
+        format!("{error}；撤销回滚失败：{}", failures.join("；"))
+    }
+}
+
 fn undo_store(
     store: &Store,
     session_id: &str,
@@ -1103,92 +1266,105 @@ fn undo_store(
     let (plan, checkpoint) = compute_plan(store, &session, checkpoint_id)?;
     let mut restored = 0u32;
     let mut kept = 0u32;
+    let mut journal = UndoJournal::new(store)?;
 
-    for file in &plan.files {
-        let eligible = file.status == "restore"
-            || file.status == "merge"
-            || (force && file.status == "conflict");
-        if !eligible {
-            kept += 1;
-            continue;
-        }
-        let Some(target) = safe_join(&store.work_tree, &file.path) else {
-            kept += 1;
-            continue;
-        };
-        if force && file.status == "conflict" && target.exists() {
-            let backup = store
-                .overwrite_dir(&checkpoint.id)
-                .join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
-            let parent = backup
-                .parent()
-                .ok_or_else(|| format!("覆盖前备份路径无效：{}", file.path))?;
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("无法创建覆盖前备份目录 {}：{error}", file.path))?;
-            crate::fsutil::atomic_copy(&target, &backup)
-                .map_err(|error| format!("无法备份覆盖前文件 {}：{error}", file.path))?;
-        }
-        if file.status == "merge" {
-            let Some(merged) = file.merged.as_deref() else {
+    let outcome: Result<(), String> = (|| {
+        for file in &plan.files {
+            let eligible = file.status == "restore"
+                || file.status == "merge"
+                || (force && file.status == "conflict");
+            if !eligible {
                 kept += 1;
                 continue;
-            };
-            let Some(target) = checked_target(store, &file.path) else {
-                kept += 1;
-                continue;
-            };
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            fs::write(&target, merged.as_bytes()).map_err(|error| error.to_string())?;
-            restored += 1;
-            continue;
-        }
-        let pre = blob_at(store, &checkpoint.commit, &file.path)?;
-        match pre {
-            Some(oid) => {
-                let bytes = git_ok(store, &["cat-file", "blob", &oid])?;
+            let Some(target) = safe_join(&store.work_tree, &file.path) else {
+                kept += 1;
+                continue;
+            };
+            if force && file.status == "conflict" && target.exists() {
+                let backup = store
+                    .overwrite_dir(&checkpoint.id)
+                    .join(file.path.replace('/', std::path::MAIN_SEPARATOR_STR));
+                let parent = backup
+                    .parent()
+                    .ok_or_else(|| format!("覆盖前备份路径无效：{}", file.path))?;
+                fs::create_dir_all(parent)
+                    .map_err(|error| format!("无法创建覆盖前备份目录 {}：{error}", file.path))?;
+                crate::fsutil::atomic_copy(&target, &backup)
+                    .map_err(|error| format!("无法备份覆盖前文件 {}：{error}", file.path))?;
+            }
+            journal.record(&target)?;
+            if file.status == "merge" {
+                let Some(merged) = file.merged.as_deref() else {
+                    kept += 1;
+                    continue;
+                };
+                let Some(target) = checked_target(store, &file.path) else {
+                    kept += 1;
+                    continue;
+                };
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent).map_err(|error| error.to_string())?;
                 }
-                let Some(target) = checked_target(store, &file.path) else {
-                    kept += 1;
-                    continue;
-                };
-                if blob_mode(store, &checkpoint.commit, &file.path)?.as_deref() == Some("120000") {
-                    let link_text = String::from_utf8_lossy(&bytes).into_owned();
-                    if fs::symlink_metadata(&target).is_ok() {
+                crate::fsutil::atomic_write(&target, merged.as_bytes())
+                    .map_err(|error| error.to_string())?;
+                restored += 1;
+                continue;
+            }
+            let pre = blob_at(store, &checkpoint.commit, &file.path)?;
+            match pre {
+                Some(oid) => {
+                    let bytes = git_ok(store, &["cat-file", "blob", &oid])?;
+                    if let Some(parent) = target.parent() {
+                        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                    }
+                    let Some(target) = checked_target(store, &file.path) else {
+                        kept += 1;
+                        continue;
+                    };
+                    if blob_mode(store, &checkpoint.commit, &file.path)?.as_deref()
+                        == Some("120000")
+                    {
+                        let link_text = String::from_utf8_lossy(&bytes).into_owned();
+                        if fs::symlink_metadata(&target).is_ok() {
+                            fs::remove_file(&target).map_err(|error| error.to_string())?;
+                        }
+                        create_symlink(&target, &link_text)
+                            .map_err(|error| format!("无法恢复符号链接 {}：{error}", file.path))?;
+                        restored += 1;
+                        continue;
+                    }
+                    crate::fsutil::atomic_write(&target, &bytes)
+                        .map_err(|error| error.to_string())?;
+                    restored += 1;
+                }
+                None => {
+                    let Some(target) = checked_target(store, &file.path) else {
+                        kept += 1;
+                        continue;
+                    };
+                    if target.exists() {
                         fs::remove_file(&target).map_err(|error| error.to_string())?;
                     }
-                    create_symlink(&target, &link_text)
-                        .map_err(|error| format!("无法恢复符号链接 {}：{error}", file.path))?;
                     restored += 1;
-                    continue;
                 }
-                fs::write(&target, bytes).map_err(|error| error.to_string())?;
-                restored += 1;
-            }
-            None => {
-                let Some(target) = checked_target(store, &file.path) else {
-                    kept += 1;
-                    continue;
-                };
-                if target.exists() {
-                    fs::remove_file(&target).map_err(|error| error.to_string())?;
-                }
-                restored += 1;
             }
         }
-    }
 
-    if let Some(item) = session
-        .checkpoints
-        .iter_mut()
-        .find(|item| item.id == checkpoint.id)
-    {
-        item.undone = true;
+        if let Some(item) = session
+            .checkpoints
+            .iter_mut()
+            .find(|item| item.id == checkpoint.id)
+        {
+            item.undone = true;
+        }
+        save_session(store, &session)
+    })();
+
+    if let Err(error) = outcome {
+        return Err(rollback_failure_error(error, journal));
     }
-    save_session(store, &session)?;
+    journal.discard();
     Ok(UndoResult { restored, kept })
 }
 
@@ -1201,10 +1377,13 @@ pub async fn snapshot_undo(
     force: bool,
 ) -> Result<UndoResult, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         undo_store(&store, &session_id, checkpoint_id.as_deref(), force)
     })
@@ -1217,7 +1396,7 @@ fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, 
     if !root.exists() {
         return Ok(0);
     }
-    let mut restored = 0u32;
+    let mut pending: Vec<(String, PathBuf)> = Vec::new();
     let mut stack = vec![root.clone()];
     while let Some(directory) = stack.pop() {
         for entry in fs::read_dir(&directory)
@@ -1233,19 +1412,34 @@ fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, 
                 continue;
             };
             let relative = relative.to_string_lossy().replace('\\', "/");
-            let Some(target) = safe_join(&store.work_tree, &relative) else {
+            pending.push((relative, path));
+        }
+    }
+    pending.sort_by(|left, right| left.0.cmp(&right.0));
+
+    let mut restored = 0u32;
+    let mut journal = UndoJournal::new(store)?;
+    let outcome: Result<(), String> = (|| {
+        for (relative, source) in &pending {
+            let Some(target) = safe_join(&store.work_tree, relative) else {
                 continue;
             };
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|error| error.to_string())?;
             }
-            let Some(target) = checked_target(store, &relative) else {
+            journal.record(&target)?;
+            let Some(target) = checked_target(store, relative) else {
                 continue;
             };
-            fs::copy(&path, &target).map_err(|error| error.to_string())?;
+            crate::fsutil::atomic_copy(source, &target).map_err(|error| error.to_string())?;
             restored += 1;
         }
+        Ok(())
+    })();
+    if let Err(error) = outcome {
+        return Err(rollback_failure_error(error, journal));
     }
+    journal.discard();
     Ok(restored)
 }
 
@@ -1256,10 +1450,13 @@ pub async fn snapshot_restore_overwritten(
     checkpoint_id: String,
 ) -> Result<u32, String> {
     crate::workspace_scope::require_local_scope(&state)?;
+    crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
-        let _lock = SNAPSHOT_LOCK.lock().map_err(|_| "快照状态不可用")?;
+        let _lock = SNAPSHOT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let store = store_for(&home, &workspace)?;
         restore_overwritten_store(&store, &checkpoint_id)
     })
@@ -1270,6 +1467,76 @@ pub async fn snapshot_restore_overwritten(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn snapshot_commands_require_the_active_workspace() {
+        let source = include_str!("snapshots.rs").replace("\r\n", "\n");
+        for command in [
+            "snapshot_status",
+            "snapshot_checkpoint",
+            "snapshot_finish",
+            "snapshot_mark_raced",
+            "snapshot_warm",
+            "snapshot_plan_undo",
+            "snapshot_undo",
+            "snapshot_restore_overwritten",
+        ] {
+            let start = source
+                .find(&format!("fn {command}("))
+                .unwrap_or_else(|| panic!("missing command {command}"));
+            let next_command = source[start..]
+                .find("#[tauri::command]")
+                .map(|offset| start + offset)
+                .unwrap_or(source.len());
+            let body = &source[start..next_command];
+            assert!(
+                body.contains("require_active_workspace(&state, &workspace)"),
+                "{command} must check the active workspace before touching disk"
+            );
+        }
+    }
+
+    #[test]
+    fn corrupt_session_metadata_is_backed_up_before_overwrite() {
+        let (root, store) = test_store();
+        fs::create_dir_all(&store.sessions).unwrap();
+        let path = session_path(&store, "s1");
+        fs::write(&path, "{not json").unwrap();
+
+        let session = load_session(&store, "s1");
+
+        assert!(session.checkpoints.is_empty());
+        let backups: Vec<_> = fs::read_dir(&store.sessions)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".corrupt-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read_to_string(backups[0].path()).unwrap(), "{not json");
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn default_excludes_cover_secret_files() {
+        let (root, store) = test_store();
+        let exclude = read_snapshot_meta(&store.git_dir.join("info").join("exclude")).unwrap();
+        for pattern in [
+            ".env",
+            ".env.*",
+            "*.pem",
+            "*.key",
+            "*.p12",
+            "*.pfx",
+            "id_rsa*",
+            "id_ed25519*",
+        ] {
+            assert!(
+                exclude.lines().any(|line| line == pattern),
+                "missing default exclude {pattern}"
+            );
+        }
+        fs::remove_dir_all(root).ok();
+    }
 
     fn unique_root() -> PathBuf {
         static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1484,6 +1751,54 @@ mod tests {
             .unwrap();
         assert!(!checkpoint.undone);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn undo_rolls_back_earlier_files_when_a_later_file_fails() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "one\n");
+        write(&store, "b.txt", "one\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        write(&store, "a.txt", "two\n");
+        write(&store, "b.txt", "two\n");
+        finish_store(&store, "s1", &id).unwrap();
+
+        // Replacing b.txt with a directory makes the pre-overwrite backup of
+        // the second file fail after a.txt was already restored.
+        fs::remove_file(store.work_tree.join("b.txt")).unwrap();
+        fs::create_dir_all(store.work_tree.join("b.txt")).unwrap();
+
+        let error = undo_store(&store, "s1", None, true).unwrap_err();
+        assert!(error.contains("无法备份覆盖前文件"), "{error}");
+        assert_eq!(read(&store, "a.txt"), "two\n");
+        assert!(store.work_tree.join("b.txt").is_dir());
+        let session = load_session(&store, "s1");
+        assert!(!session.checkpoints[0].undone);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn restore_overwritten_rolls_back_earlier_files_on_failure() {
+        let (root, store) = test_store();
+        write(&store, "a.txt", "before\n");
+        write(&store, "b.txt", "before\n");
+        let id = checkpoint_store(&store, "s1").unwrap();
+        write(&store, "a.txt", "agent-a\n");
+        write(&store, "b.txt", "agent-b\n");
+        finish_store(&store, "s1", &id).unwrap();
+        write(&store, "a.txt", "user-a\n");
+        write(&store, "b.txt", "user-b\n");
+        undo_store(&store, "s1", None, true).unwrap();
+
+        // The backup of b.txt exists, but restoring into a directory fails;
+        // a.txt was already restored from the overwrite backup and must be
+        // put back to the pre-restore content.
+        fs::remove_file(store.work_tree.join("b.txt")).unwrap();
+        fs::create_dir_all(store.work_tree.join("b.txt")).unwrap();
+
+        assert!(restore_overwritten_store(&store, &id).is_err());
+        assert_eq!(read(&store, "a.txt"), "before\n");
         fs::remove_dir_all(root).ok();
     }
 

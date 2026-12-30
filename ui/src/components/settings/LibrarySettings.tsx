@@ -3,9 +3,11 @@ import { useT } from "../../i18n";
 import { logError } from "../../log";
 import { errorText as errorMessage } from "../../errors";
 import { LibraryProjection } from "./LibraryProjection";
+import { cachedNativeSkillTargets } from "../../nativeSkills";
 import {
   listLibrarySkills,
   planLibrarySkill,
+  type LibraryPlanAction,
   type LibraryPlanEntry,
   type LibraryUpdatePlan,
 } from "../../library";
@@ -17,13 +19,23 @@ interface MatrixRow {
   detail?: string;
 }
 
+function targetFact(target: string) {
+  return cachedNativeSkillTargets().find(
+    (item) => (item.projectionDir ?? item.projectDir) === target,
+  );
+}
+
 function targetBackend(target: string, t: (text: string) => string): string {
+  const fact = targetFact(target);
+  if (fact) return t(fact.displayName);
   if (target === ".claude/skills") return t("Claude Code");
   if (target === ".agents/skills") return t("goose（共享目录）");
   return t("不支持（未核实目录）");
 }
 
 function nativeSwitchFor(target: string): boolean {
+  const fact = targetFact(target);
+  if (fact) return fact.nativeSwitch;
   return target === ".claude/skills";
 }
 
@@ -43,12 +55,33 @@ function entryStatus(entry: LibraryPlanEntry, t: (text: string) => string): stri
 }
 
 function rowsForPlan(plan: LibraryUpdatePlan, t: (text: string) => string): MatrixRow[] {
-  return plan.entries.map((entry) => ({
-    backend: targetBackend(entry.target, t),
-    nativeSwitch: nativeSwitchFor(entry.target),
-    status: entryStatus(entry, t),
-    detail: entry.reason,
-  }));
+  const groups = new Map<string, LibraryPlanEntry[]>();
+  for (const entry of plan.entries) {
+    const list = groups.get(entry.target) ?? [];
+    list.push(entry);
+    groups.set(entry.target, list);
+  }
+  return [...groups.entries()].map(([target, entries]) => {
+    const actions = entries.map((entry) => entry.action);
+    const action: LibraryPlanAction = actions.includes("will-update")
+      ? "will-update"
+      : actions.includes("will-link")
+        ? "will-link"
+        : actions.every((item) => item === "no-change")
+          ? "no-change"
+          : "left-alone";
+    const reason = entries.find((entry) => entry.action === "left-alone")?.reason;
+    const files = entries.map((entry) => entry.relativeFile).join("、");
+    return {
+      backend: targetBackend(target, t),
+      nativeSwitch: nativeSwitchFor(target),
+      status: entryStatus(
+        { target, relativeFile: files, action, ...(reason ? { reason } : {}) },
+        t,
+      ),
+      detail: reason ?? (entries.length > 1 ? files : undefined),
+    };
+  });
 }
 
 /**
@@ -73,12 +106,23 @@ export function LibrarySettings({ workspace }: { workspace: string }) {
         const listed = await listLibrarySkills(target);
         const skills = Array.isArray(listed) ? listed : [];
         const plans = [];
+        const failures: string[] = [];
         for (const skill of skills) {
-          plans.push({ skill, plan: await planLibrarySkill(target, skill, false) });
+          try {
+            plans.push({ skill, plan: await planLibrarySkill(target, skill, false) });
+          } catch (planError) {
+            failures.push(`${skill}: ${errorMessage(planError)}`);
+          }
         }
         if (!cancelled) {
           setMatrix(plans);
-          setError(null);
+          setError(
+            failures.length > 0
+              ? t("部分技能计划生成失败：{failures}", {
+                  failures: failures.join("；"),
+                })
+              : null,
+          );
         }
       } catch (loadError) {
         logError("library-matrix", loadError);

@@ -203,4 +203,41 @@ describe("ConnectionPool", () => {
     await expect(pool.connectWithRetry()).rejects.toThrow("cancelled");
     expect(host.connectionFactory).toHaveBeenCalledTimes(1);
   });
+
+  it("initializes a connection dialed on demand and caches the handshake", async () => {
+    const { pool, host, state } = makePool();
+    const { conn, init } = fakeConnection();
+    host.connectionFactory.mockResolvedValueOnce(conn);
+
+    const first = await pool.ensureActive();
+    expect(first).toBe(conn);
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(state().backendInfo).toEqual({ protocolVersion: 1 });
+
+    await pool.ensureActive();
+    expect(init).toHaveBeenCalledTimes(1);
+  });
+
+  it("connectWithRetry initializes each new connection exactly once", async () => {
+    const { pool, host } = makePool();
+    const { conn, init } = fakeConnection();
+    host.connectionFactory.mockResolvedValueOnce(conn);
+
+    const result = await pool.connectWithRetry();
+    expect(result.conn).toBe(conn);
+    expect(result.info).toEqual({ protocolVersion: 1 });
+    expect(init).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes and forgets a connection whose on-demand handshake fails", async () => {
+    const { pool, host } = makePool();
+    const { conn, init, close } = fakeConnection();
+    init.mockRejectedValueOnce(new Error("initialize failed"));
+    host.connectionFactory.mockResolvedValueOnce(conn);
+
+    await expect(pool.ensureActive()).rejects.toThrow("initialize failed");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(pool.connections.has("bundled")).toBe(false);
+    expect(pool.connecting).toBeNull();
+  });
 });

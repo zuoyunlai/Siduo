@@ -1,12 +1,10 @@
 import {
   memo,
   useDeferredValue,
-  useMemo,
   useState,
 } from "react";
 import { Check, Copy, FileText, GitBranch, Quote, RotateCcw, Zap } from "lucide-react";
 import { transcriptText, type TranscriptItem } from "../acp/transcript";
-import { splitStableMarkdown } from "../acp/markdownSplit";
 import { useT } from "../i18n";
 import { formatCost, type WireUsage } from "../usage";
 import { MarkdownMessage } from "./MarkdownMessage";
@@ -239,10 +237,6 @@ function MessageBubbleComponent({
   const deferredText = useDeferredValue(
     item.kind === "assistant" ? text : "",
   );
-  const split = useMemo(
-    () => splitStableMarkdown(deferredText),
-    [deferredText],
-  );
   if (item.kind === "notice") {
     return (
       <div
@@ -267,7 +261,7 @@ function MessageBubbleComponent({
         data-item-kind="error"
         className="rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
       >
-        {text}
+        {t(text)}
       </div>
     );
   }
@@ -380,8 +374,7 @@ function MessageBubbleComponent({
       className="group flex max-w-[85%] flex-col items-start gap-0.5 self-start"
     >
       <div className="min-w-0 break-words rounded-2xl rounded-bl-md border border-border/60 bg-card px-3.5 py-2.5 text-sm text-foreground shadow-[var(--shadow-raised)]">
-        {split.stable ? <MarkdownMessage text={split.stable} /> : null}
-        <MarkdownMessage text={split.tail} />
+        <MarkdownMessage text={deferredText} />
       </div>
       <div className="flex w-full items-center gap-1">
         <CopyButton text={text} />

@@ -30,6 +30,7 @@ export function SideChatPanel({
 }: SideChatPanelProps) {
   const t = useT();
   const [value, setValue] = useState("");
+  const [pinned, setPinned] = useState(true);
   const listRef = useRef<HTMLDivElement>(null);
   const streaming = sideChat?.status === "streaming";
   const starting = sideChat?.status === "starting";
@@ -39,9 +40,18 @@ export function SideChatPanel({
     : "";
 
   useEffect(() => {
+    if (!pinned) return;
     const element = listRef.current;
     if (element) element.scrollTop = element.scrollHeight;
-  }, [items.length, lastText, sideChat?.status]);
+  }, [items.length, lastText, sideChat?.status, pinned]);
+
+  function handleScroll() {
+    const element = listRef.current;
+    if (!element) return;
+    const distance =
+      element.scrollHeight - element.scrollTop - element.clientHeight;
+    setPinned(distance < 48);
+  }
 
   function submit() {
     const text = value.trim();
@@ -74,6 +84,7 @@ export function SideChatPanel({
 
       <div
         ref={listRef}
+        onScroll={handleScroll}
         className="app-scroll min-h-0 flex-1 overflow-y-auto px-3 py-3"
       >
         {!sideChat ? (
@@ -142,7 +153,7 @@ export function SideChatPanel({
             )}
             {sideChat.status === "error" && sideChat.error ? (
               <p role="alert" className="text-xs text-destructive">
-                {sideChat.error}
+                {t("侧边对话失败：{message}", { message: sideChat.error })}
               </p>
             ) : null}
           </div>
@@ -155,7 +166,12 @@ export function SideChatPanel({
             value={value}
             onChange={(event) => setValue(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
+              if (
+                event.nativeEvent.isComposing ||
+                event.nativeEvent.keyCode === 229
+              ) {
+                return;
+              }
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
                 submit();
@@ -198,6 +214,10 @@ export function SideChatPanel({
 
       {sideChat?.permission ? (
         <PermissionDialog
+          key={
+            sideChat.permission.requestId ??
+            `${sideChat.permission.title}:${sideChat.permission.options[0]?.optionId ?? ""}`
+          }
           permission={sideChat.permission}
           onAllow={onAnswerPermission}
           onReject={onRejectPermission}

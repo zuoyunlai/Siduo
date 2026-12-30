@@ -274,29 +274,53 @@ async function deleteDraft(
   }
 }
 
-export async function hydrateDrafts(): Promise<DraftSnapshot> {
+export async function forgetDraft(
+  sessionId: string,
+  backendId?: string,
+): Promise<void> {
+  const key = scopedSessionKey(sessionId, backendId);
   const local = loadDrafts();
+  if (key in local) {
+    delete local[key];
+    saveDrafts(local);
+  }
+  synced.delete(key);
+  syncedAttachments.delete(key);
+  syncedAttachmentItems.delete(key);
   const transport = remoteTransport();
-  if (!transport) return { drafts: local, attachments: {} };
+  if (transport) await deleteDraft(transport, key);
+}
+
+export async function hydrateDrafts(): Promise<DraftSnapshot> {
+  const initial = loadDrafts();
+  const transport = remoteTransport();
+  if (!transport) return { drafts: initial, attachments: {} };
   try {
     const remote = await transport.list();
+    // Re-read local drafts after the await: typing that happened while the
+    // list was in flight must not be rolled back by a stale remote copy.
+    const local = loadDrafts();
     const drafts: Record<string, string> = { ...local };
     const attachments: Record<string, PromptAttachment[]> = {};
     const remoteIds = new Set<string>();
     for (const draft of remote) {
       const key = scopedSessionKey(draft.sessionId, draft.backendId);
       remoteIds.add(key);
-      drafts[key] = draft.text;
-      attachments[key] = draft.attachments ?? [];
+      const serverAttachments = draft.attachments ?? [];
+      attachments[key] = serverAttachments;
+      const localText = local[key];
+      const hasLocal =
+        typeof localText === "string" && localText.trim().length > 0;
+      // The local draft is this device's unsent edit; a remote copy that
+      // differs is older (its save was debounced away or lost), so keep local
+      // and push it back instead of silently discarding the user's text.
+      drafts[key] = hasLocal ? localText : draft.text;
       synced.set(key, draft.text);
-      syncedAttachments.set(
-        key,
-        attachmentSignature(draft.attachments),
-      );
-      syncedAttachmentItems.set(
-        key,
-        draft.attachments ?? [],
-      );
+      syncedAttachments.set(key, attachmentSignature(serverAttachments));
+      syncedAttachmentItems.set(key, serverAttachments);
+      if (hasLocal && localText !== draft.text) {
+        void pushDraft(transport, key, localText, serverAttachments);
+      }
     }
     for (const [key, text] of Object.entries(local)) {
       if (!remoteIds.has(key) && text.trim()) {
@@ -307,7 +331,7 @@ export async function hydrateDrafts(): Promise<DraftSnapshot> {
     return { drafts, attachments };
   } catch (error) {
     logWarn("drafts", error);
-    return { drafts: local, attachments: {} };
+    return { drafts: initial, attachments: {} };
   }
 }
 

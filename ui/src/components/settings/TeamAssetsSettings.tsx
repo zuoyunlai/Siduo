@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Package, Upload } from "lucide-react";
 import { useT } from "../../i18n";
+import { confirmDialog } from "../ConfirmDialog";
 import { errorText as errorMessage } from "../../errors";
 import { useAppStore } from "../../state/store";
 import {
@@ -86,6 +87,11 @@ export function TeamAssetsSettings() {
       const safePlan: TeamAssetsPlan = {
         assets: Array.isArray(next?.assets) ? next.assets : [],
         mcp: Array.isArray(next?.mcp) ? next.mcp : [],
+        riskyFields: Array.isArray(next?.riskyFields)
+          ? next.riskyFields.filter(
+              (field): field is string => typeof field === "string",
+            )
+          : [],
       };
       setPlan(safePlan);
     } catch (cause) {
@@ -97,13 +103,28 @@ export function TeamAssetsSettings() {
 
   async function applyImport() {
     if (!plan || !workspace) return;
+    const riskyFields = plan.riskyFields ?? [];
+    if (riskyFields.length > 0) {
+      const confirmed = await confirmDialog({
+        title: t("导入团队资产包含可执行 frontmatter 字段：{fields}", {
+          fields: riskyFields.join(", "),
+        }),
+        description: t(
+          "这些字段可能在技能加载时执行命令或扩大工具权限。确认仅导入你信任的来源。",
+        ),
+        confirmLabel: t("确认"),
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
     setError(null);
     setStatus(null);
     setBusy(true);
     try {
-      const applied = await applyTeamAssets(workspace, bundleText, [
-        ...overwrite,
-      ]);
+      const applied =
+        riskyFields.length > 0
+          ? await applyTeamAssets(workspace, bundleText, [...overwrite], true)
+          : await applyTeamAssets(workspace, bundleText, [...overwrite]);
       setResult(applied);
       setPlan(null);
       setOverwrite(new Set());
@@ -124,6 +145,15 @@ export function TeamAssetsSettings() {
     } finally {
       setBusy(false);
     }
+  }
+
+  function updateBundleText(next: string) {
+    setBundleText(next);
+    setPlan(null);
+    setOverwrite(new Set());
+    setResult(null);
+    setStatus(null);
+    setError(null);
   }
 
   function toggleOverwrite(path: string) {
@@ -168,7 +198,7 @@ export function TeamAssetsSettings() {
           <textarea
             aria-label={t("团队资产包 JSON")}
             value={bundleText}
-            onChange={(event) => setBundleText(event.target.value)}
+            onChange={(event) => updateBundleText(event.target.value)}
             rows={5}
             className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs"
           />
@@ -183,7 +213,7 @@ export function TeamAssetsSettings() {
             onChange={(event) => {
               const file = event.target.files?.[0];
               if (!file) return;
-              void file.text().then((text) => setBundleText(text));
+              void file.text().then((text) => updateBundleText(text));
               event.target.value = "";
             }}
           />
@@ -223,6 +253,13 @@ export function TeamAssetsSettings() {
       {plan ? (
         <div className="space-y-2 rounded-md border border-border p-3">
           <p className="text-xs font-medium">{t("导入计划")}</p>
+          {(plan.riskyFields?.length ?? 0) > 0 ? (
+            <p role="alert" className="text-xs text-warning">
+              {t("包内技能包含可执行 frontmatter 字段：{fields}", {
+                fields: (plan.riskyFields ?? []).join(", "),
+              })}
+            </p>
+          ) : null}
           {plan.assets.length === 0 && plan.mcp.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               {t("包中没有可导入的条目")}

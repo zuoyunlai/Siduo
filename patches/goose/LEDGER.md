@@ -312,3 +312,8 @@
 - **测试门禁**：`scripts/test-goose-patches.ps1` 删除已失效的 `test_agent_capabilities_advertise_siduo_deep_contract` 与 `acp::transport::tests` 步骤，`#[cfg(unix)]` 的 exit-zero hook 测试仅在非 Windows 运行；每个过滤套件必须至少运行 1 条测试（0 条匹配即失败）。
 
 - **2026-12-30 补充：provider 与其余子进程环境收口**：`crates/oi-kit-agent/src/subprocess.rs::configure_subprocess` 统一还原 `APPDATA` 并移除 `SIDUO_SECRET_*` / `GOOSE_SERVER__SECRET_KEY`（显式 env 优先；provider API Key 环境变量保留给 provider CLI 认证）；`azureauth`、`cursor_agent` 认证探测、`retry.rs` 成功检查 shell、`posthog.rs` Windows 探测与 `git_command` 全部接入同一策略。补丁仍为 42 个；重量基线刷新为 42 / +16,389 / −1,146（私有进程内 27 / +15,877 / −1,025）。
+
+## 2026-12-30 审计 P2 建议收口：子进程环境统一与工作区信任入口统一
+
+- **第 3 条剩余收口**：`oi-kit-agent::subprocess` 成为唯一子进程环境策略模块，提供 `apply_siduo_child_environment(_std)`（provider/ACP：还原 `APPDATA` + 移除 Siduo 私有密钥，保留 provider API Key）与 `apply_siduo_tool_environment(_std)`（tool 类：额外移除 `SIDUO_SECRET_ENV_NAMES` 全部名字）；显式 env 优先作为统一语义，0077 的 MCP 声明优先改为直接调用该 helper（删除独立清理循环）。`shell.rs` 删除本地实现，shell/hook/worktree/retry/posthog/flatpak 探测/`sh_available`/`git_command`/provider 全部走共享策略。
+- **第 4 条剩余收口**：`TrustSnapshot::revalidated_on_load` 在会话加载时复核实时注册表（撤销立即降级并打标，`prepare_session_for_activation` 持久化；授予不升格）；新增 `SessionUpdateBuilder::working_dir_with_trust` 统一「切换工作目录 + 重新解析快照」，用于 `prepare_session_for_activation`、`fork_session` 与 `on_update_working_dir`。规格 `docs/specs/workspace-trust/{PRODUCT,TECH}.md` 同步撤销语义。

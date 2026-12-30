@@ -15,6 +15,8 @@ export interface TeamMcpPlanItem {
 export interface TeamAssetsPlan {
   assets: TeamAssetPlanItem[];
   mcp: TeamMcpPlanItem[];
+  /** Executable frontmatter fields found in canonical skill assets. */
+  riskyFields?: string[];
 }
 
 export interface TeamAssetsApplyResult {
@@ -44,10 +46,9 @@ export function applyTeamAssets(
   workspace: string,
   bundle: string,
   overwrite: string[],
+  allowRiskyProperties = false,
 ): Promise<TeamAssetsApplyResult> {
-  return invoke<TeamAssetsApplyResult>("team_assets_import_apply", {
-    workspace,
-    bundle,
-    overwrite,
-  });
+  const args: Record<string, unknown> = { workspace, bundle, overwrite };
+  if (allowRiskyProperties) args.allowRiskyProperties = true;
+  return invoke<TeamAssetsApplyResult>("team_assets_import_apply", args);
 }

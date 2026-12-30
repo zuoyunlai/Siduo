@@ -1,5 +1,4 @@
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
-import { translate } from "./i18n";
 
 export interface PromptAttachment {
   id: string;
@@ -16,6 +15,12 @@ export type AttachmentInput = Pick<
   PromptAttachment,
   "name" | "mimeType" | "kind" | "dataUrl" | "text" | "path"
 >;
+
+// Error messages are i18n keys localized by the caller's error path.
+const READ_FAILED_TEXT = "读取文件失败";
+const IMAGE_TOO_LARGE_TEXT = "图片不能超过 5 MB";
+const TEXT_TOO_LARGE_TEXT = "文本文件不能超过 512 KB";
+const UNSUPPORTED_FILE_TEXT = "仅支持图片和文本文件";
 
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 export const MAX_TEXT_BYTES = 512 * 1024;
@@ -46,7 +51,7 @@ function readAsDataUrl(file: File): Promise<string> {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result ?? ""));
     reader.onerror = () =>
-      reject(reader.error ?? new Error(translate("读取文件失败")));
+      reject(reader.error ?? new Error(READ_FAILED_TEXT));
     reader.readAsDataURL(file);
   });
 }
@@ -54,11 +59,11 @@ function readAsDataUrl(file: File): Promise<string> {
 export async function fileToAttachment(file: File): Promise<PromptAttachment> {
   if (IMAGE_TYPES.has(file.type)) {
     if (file.size > MAX_IMAGE_BYTES) {
-      throw new Error(translate("图片不能超过 5 MB"));
+      throw new Error(IMAGE_TOO_LARGE_TEXT);
     }
     return {
       id: nextId(),
-      name: file.name || translate("图片"),
+      name: file.name || "图片",
       mimeType: file.type,
       kind: "image",
       size: file.size,
@@ -68,7 +73,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
 
   if (file.type.startsWith("text/") || TEXT_EXTENSION.test(file.name)) {
     if (file.size > MAX_TEXT_BYTES) {
-      throw new Error(translate("文本文件不能超过 512 KB"));
+      throw new Error(TEXT_TOO_LARGE_TEXT);
     }
     return {
       id: nextId(),
@@ -80,7 +85,7 @@ export async function fileToAttachment(file: File): Promise<PromptAttachment> {
     };
   }
 
-  throw new Error(translate("仅支持图片和文本文件"));
+  throw new Error(UNSUPPORTED_FILE_TEXT);
 }
 
 export function attachmentUri(name: string): string {

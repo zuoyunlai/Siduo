@@ -61,6 +61,22 @@ describe("SessionLoader", () => {
     expect(host.syncThreadIndex).toHaveBeenCalledTimes(1);
   });
 
+  it("syncs the thread index when the backend omits session/list", async () => {
+    const { loader, host, state } = makeLoader({
+      backendInfo: {
+        protocolVersion: 1,
+        agentCapabilities: { sessionCapabilities: {} },
+      } as never,
+    });
+    const conn = {
+      listAllSessions: vi.fn(),
+      listSessions: vi.fn(),
+    } as unknown as AcpConnection;
+    await loader.loadList(conn, 0);
+    expect(state().sessions).toEqual([]);
+    expect(host.syncThreadIndex).toHaveBeenCalledTimes(1);
+  });
+
   it("drops results and errors that arrive after the epoch was superseded", async () => {
     const { loader, host, state } = makeLoader({
       sessions: [session("old")],

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-bundled-skills"
+description = "Enables the restore_bundled_skills command without any pre-configured scope."
+commands.allow = ["restore_bundled_skills"]
+
+[[permission]]
+identifier = "deny-restore-bundled-skills"
+description = "Denies the restore_bundled_skills command without any pre-configured scope."
+commands.deny = ["restore_bundled_skills"]

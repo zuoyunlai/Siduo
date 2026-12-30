@@ -408,6 +408,11 @@ describe("ToolCallCard", () => {
     expect(marker?.querySelector("svg")).not.toBeNull();
   });
 
+  it("labels a running tool in Chinese instead of leaking the raw status", () => {
+    render(<ToolCallCard title="shell" status="running" />);
+    expect(screen.getByText("执行中")).toBeInTheDocument();
+  });
+
   it("renders no action icon for tools it cannot classify", () => {
     const { container } = render(
       <ToolCallCard

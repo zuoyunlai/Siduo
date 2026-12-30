@@ -29,6 +29,7 @@ import {
   splitMarkdownBlocks,
 } from "./MarkdownMessage";
 import { MessageBubble } from "./MessageBubble";
+import { setLanguage } from "../i18n";
 
 describe("MarkdownMessage", () => {
   beforeEach(() => {
@@ -118,6 +119,11 @@ describe("MarkdownMessage", () => {
     expect(safe.className).toContain("text-primary");
     expect(screen.queryByRole("link", { name: "bad" })).toBeNull();
     expect(screen.getByText("bad")).toBeInTheDocument();
+  });
+
+  it("does not render protocol-relative links", () => {
+    render(<MarkdownMessage text={"[evil](//evil.example/path)"} />);
+    expect(screen.queryByRole("link", { name: "evil" })).toBeNull();
   });
 
   it("renders task list checkboxes with the theme accent", () => {
@@ -312,6 +318,54 @@ describe("MarkdownMessage block rendering", () => {
     expect(screen.getByText("第一段")).toBe(firstParagraph);
     expect(screen.getByText("第二段开始，继续增长")).toBeInTheDocument();
   });
+
+  it("matches whole-document rendering for setext headings and continuation lines", () => {
+    const fixture =
+      "安装步骤\n---\n\n正文第一行\n    续行\n\n> 引用内容\n续行内容\n";
+    const view = render(
+      <div>
+        <div data-testid="chunked">
+          <MarkdownMessage text={fixture} />
+        </div>
+        <div data-testid="whole">
+          <MarkdownBlock text={fixture} />
+        </div>
+      </div>,
+    );
+    const chunked = view.getByTestId("chunked");
+    const chunkedBody = chunked.querySelector(".markdown-body");
+    expect(chunkedBody).not.toBeNull();
+    expect(normalizeHtml(chunkedBody!.innerHTML)).toBe(
+      normalizeHtml(view.getByTestId("whole").innerHTML),
+    );
+    expect(within(chunked).getByRole("heading", { name: "安装步骤" })).toBeInTheDocument();
+    expect(within(chunked).queryByText("---")).toBeNull();
+  });
+
+  it("resolves reference links and footnotes across the document", () => {
+    const fixture =
+      "详见 [文档][1]。\n\n[1]: https://example.com\n\n说明[^1]\n\n[^1]: 脚注内容";
+    const view = render(
+      <div>
+        <div data-testid="chunked">
+          <MarkdownMessage text={fixture} />
+        </div>
+        <div data-testid="whole">
+          <MarkdownBlock text={fixture} />
+        </div>
+      </div>,
+    );
+    const chunked = view.getByTestId("chunked");
+    const chunkedBody = chunked.querySelector(".markdown-body");
+    expect(chunkedBody).not.toBeNull();
+    expect(normalizeHtml(chunkedBody!.innerHTML)).toBe(
+      normalizeHtml(view.getByTestId("whole").innerHTML),
+    );
+    expect(within(chunked).getByRole("link", { name: "文档" })).toHaveAttribute(
+      "href",
+      "https://example.com",
+    );
+  });
 });
 
 describe("MessageBubble", () => {
@@ -325,6 +379,23 @@ describe("MessageBubble", () => {
     );
 
     expect(screen.getByText("好").tagName).toBe("STRONG");
+  });
+
+  it("resolves reference links defined after a blank line in an assistant reply", () => {
+    render(
+      <MessageBubble
+        item={{
+          kind: "assistant",
+          id: "ref",
+          text: "详见 [文档][1]。\n\n[1]: https://example.com",
+        }}
+      />,
+    );
+
+    expect(screen.getByRole("link", { name: "文档" })).toHaveAttribute(
+      "href",
+      "https://example.com",
+    );
   });
 
   it("keeps user messages literal", () => {
@@ -345,5 +416,21 @@ describe("MessageBubble", () => {
     expect(
       screen.getByRole("separator", { name: "上下文已压缩" }),
     ).toBeInTheDocument();
+  });
+
+  it("translates interrupted-turn errors at render time", () => {
+    setLanguage("en");
+    try {
+      render(
+        <MessageBubble
+          item={{ kind: "error", id: "e1", text: "上一轮回复在完成前中断" }}
+        />,
+      );
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "The previous reply was interrupted before it finished",
+      );
+    } finally {
+      setLanguage("zh");
+    }
   });
 });

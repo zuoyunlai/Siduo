@@ -1,16 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createWebSocketStream, type AcpSocket } from "./stream";
 
 class FakeSocket implements AcpSocket {
   sent: string[] = [];
   closeCount = 0;
-  private listeners = new Map<string, Set<(event: { data?: string }) => void>>();
+  bufferedAmount?: number;
+  private listeners = new Map<string, Set<(event: { data?: string; reason?: unknown }) => void>>();
 
   send(data: string) {
     this.sent.push(data);
   }
 
-  addEventListener(type: string, listener: (event: { data?: string }) => void) {
+  addEventListener(type: string, listener: (event: { data?: string; reason?: unknown }) => void) {
     const set = this.listeners.get(type) ?? new Set();
     set.add(listener);
     this.listeners.set(type, set);
@@ -18,7 +19,7 @@ class FakeSocket implements AcpSocket {
 
   removeEventListener(
     type: string,
-    listener: (event: { data?: string }) => void,
+    listener: (event: { data?: string; reason?: unknown }) => void,
   ) {
     this.listeners.get(type)?.delete(listener);
   }
@@ -32,7 +33,7 @@ class FakeSocket implements AcpSocket {
     this.emit("close", {});
   }
 
-  emit(type: string, event: { data?: string }) {
+  emit(type: string, event: { data?: string; reason?: unknown }) {
     for (const listener of this.listeners.get(type) ?? []) {
       listener(event);
     }
@@ -81,6 +82,108 @@ describe("createWebSocketStream", () => {
       value: undefined,
     });
     expect(socket.listenerCount("message")).toBe(0);
+  });
+
+  it("carries the close frame reason on the error that rejects the stream", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+
+    socket.emit("close", { reason: "ticket expired" });
+
+    await expect(reader.read()).rejects.toMatchObject({
+      message: "ACP connection closed",
+      acpCloseReason: "ticket expired",
+    });
+  });
+
+  it("keeps a plain close without a reason as a clean end of stream", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+
+    socket.emit("close", { reason: "   " });
+
+    await expect(reader.read()).resolves.toEqual({
+      done: true,
+      value: undefined,
+    });
+  });
+
+  it("delivers frames in order when they arrive faster than the reader consumes them", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+
+    for (const id of [1, 2, 3]) {
+      socket.emit("message", {
+        data: JSON.stringify({ jsonrpc: "2.0", id, result: {} }),
+      });
+    }
+
+    for (const id of [1, 2, 3]) {
+      await expect(reader.read()).resolves.toEqual({
+        done: false,
+        value: { jsonrpc: "2.0", id, result: {} },
+      });
+    }
+  });
+
+  it("fails the stream instead of buffering an unbounded frame backlog", async () => {
+    const socket = new FakeSocket();
+    const stream = createWebSocketStream(socket);
+    const reader = stream.readable.getReader();
+
+    for (let id = 0; id < 5000; id += 1) {
+      socket.emit("message", {
+        data: JSON.stringify({ jsonrpc: "2.0", id, result: {} }),
+      });
+    }
+
+    await expect(reader.read()).rejects.toThrow("ACP frame backlog exceeded");
+    expect(socket.closeCount).toBe(1);
+  });
+
+  it("waits for a saturated socket to drain before writing", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      socket.bufferedAmount = 16 * 1024 * 1024;
+      const stream = createWebSocketStream(socket);
+      const writer = stream.writable.getWriter();
+
+      const pending = writer.write({ jsonrpc: "2.0", id: 7, method: "ping" });
+      await Promise.resolve();
+      expect(socket.sent).toEqual([]);
+
+      socket.bufferedAmount = 0;
+      await vi.advanceTimersByTimeAsync(40);
+      await pending;
+      expect(socket.sent).toEqual([
+        JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" }),
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("rejects a write waiting for drain when the socket closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = new FakeSocket();
+      socket.bufferedAmount = 16 * 1024 * 1024;
+      const stream = createWebSocketStream(socket);
+      const writer = stream.writable.getWriter();
+
+      const pending = writer.write({ jsonrpc: "2.0", id: 8, method: "ping" });
+      const rejection = expect(pending).rejects.toThrow("websocket closed");
+      await Promise.resolve();
+      socket.close();
+      await vi.advanceTimersByTimeAsync(40);
+      await rejection;
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("ignores messages that arrive after close", async () => {

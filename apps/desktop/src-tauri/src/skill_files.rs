@@ -22,18 +22,43 @@ pub fn skill_supporting_digests(
     skill_dir: String,
 ) -> Result<Vec<SupportingFileDigest>, String> {
     // FR-005: this canonicalizes an arbitrary local directory and hashes every file in
-    // it, so the scope is read before `PathBuf::from` touches the filesystem.
+    // it, so the scope and active-workspace boundary are checked before any walk.
     crate::workspace_scope::require_local_scope(&backend)?;
-    supporting_digests_at(&skill_dir)
+    let active = backend
+        .active_workspace()
+        .ok_or_else(|| "尚未确定活动工作区，拒绝访问技能目录".to_string())?;
+    crate::workspace::require_active_workspace(&backend, &active)?;
+    supporting_digests_in_workspace(&skill_dir, Path::new(&active))
+}
+
+fn supporting_digests_in_workspace(
+    skill_dir: &str,
+    workspace: &Path,
+) -> Result<Vec<SupportingFileDigest>, String> {
+    let workspace_root = workspace
+        .canonicalize()
+        .map_err(|error| format!("无法定位当前工作区：{error}"))?;
+    let root = PathBuf::from(skill_dir)
+        .canonicalize()
+        .map_err(|error| format!("无法定位技能目录：{error}"))?;
+    if !root.starts_with(&workspace_root) {
+        return Err("技能目录不在当前活动工作区内".to_string());
+    }
+    supporting_digests_root(root)
 }
 
 /// The command body without the scope guard. `tauri::State` cannot be built in a unit
 /// test -- same split as `diagnose` under the guarded `lsp_diagnostics` command -- so
 /// the guard lives in the wrapper and the tests exercise this function.
+#[cfg(test)]
 fn supporting_digests_at(skill_dir: &str) -> Result<Vec<SupportingFileDigest>, String> {
     let root = PathBuf::from(skill_dir)
         .canonicalize()
         .map_err(|error| error.to_string())?;
+    supporting_digests_root(root)
+}
+
+fn supporting_digests_root(root: PathBuf) -> Result<Vec<SupportingFileDigest>, String> {
     if !root.is_dir() {
         return Err("技能目录不是文件夹".to_string());
     }
@@ -216,6 +241,34 @@ mod tests {
 
         assert_ne!(before, after);
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn workspace_wrapper_rejects_skills_outside_the_active_workspace() {
+        let workspace = temp_root("workspace-bound");
+        let outside = temp_root("workspace-outside");
+        write_skill(&outside);
+
+        let error = supporting_digests_in_workspace(
+            &outside.join("missing-skill").to_string_lossy(),
+            &workspace,
+        )
+        .unwrap_err();
+        assert!(!error.is_empty());
+
+        let outside_error =
+            supporting_digests_in_workspace(&outside.to_string_lossy(), &workspace).unwrap_err();
+        assert!(
+            outside_error.contains("工作区"),
+            "unexpected error: {outside_error}"
+        );
+
+        let inside = workspace.join("inside");
+        fs::create_dir_all(&inside).unwrap();
+        write_skill(&inside);
+        assert!(supporting_digests_in_workspace(&inside.to_string_lossy(), &workspace).is_ok());
+        fs::remove_dir_all(&workspace).ok();
+        fs::remove_dir_all(&outside).ok();
     }
 
     #[test]

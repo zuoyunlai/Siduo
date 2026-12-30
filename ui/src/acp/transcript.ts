@@ -5,6 +5,10 @@ import type {
 import type { WireUsage } from "../usage";
 import { translate } from "../i18n";
 
+// Stored as the i18n key; the error bubble translates it at render time so the
+// history follows a later language switch.
+const INTERRUPTED_ERROR_TEXT = "上一轮回复在完成前中断";
+
 export interface DiffFile {
   path: string;
   oldText?: string;
@@ -68,6 +72,8 @@ export type TranscriptItem =
       attachments?: UserAttachment[];
       messageId?: string;
       created?: number;
+      /** Optimistic local prompt awaiting the backend's echo of the same message. */
+      pendingEcho?: boolean;
       raw?: unknown;
     }
   | {
@@ -219,13 +225,13 @@ function attachmentName(uri: unknown, fallback: string): string {
 }
 
 function replayResourceAttachment(text: string): UserAttachment | null {
-  const match = /^--- Resource: (.+) ---\n([\s\S]*)\n---\n$/.exec(text);
+  const match = /^--- Resource: (.+) ---\r?\n([\s\S]*?)\r?\n---\r?\n$/.exec(text);
   if (!match) return null;
   return {
     name: attachmentName(match[1], translate("附件")),
     kind: "text",
     mimeType: "text/plain",
-    text: match[2],
+    text: match[2].replace(/\r\n/g, "\n"),
   };
 }
 
@@ -292,7 +298,13 @@ function appendText(
 ): TranscriptItem[] {
   const lastIndex = items.length - 1;
   const last = lastIndex >= 0 ? items[lastIndex] : undefined;
-  if (last?.kind === kind) {
+  // Only adjacent chunks of the same message merge. Text emitted after a tool
+  // call or another block is a new message and keeps its original position and
+  // messageId; searching backwards would move it before the tool card.
+  const sameMessage =
+    last?.kind === kind &&
+    (!last.messageId || !meta.messageId || last.messageId === meta.messageId);
+  if (sameMessage && last) {
     const next = items.slice();
     next[lastIndex] = {
       ...last,
@@ -302,23 +314,6 @@ function appendText(
       raw,
     };
     return next;
-  }
-  if (last?.kind !== "user") {
-    for (let index = lastIndex - 1; index >= 0; index -= 1) {
-      const item = items[index];
-      if (item.kind === "user") break;
-      if (item.kind === kind) {
-        const next = items.slice();
-        next[index] = {
-          ...item,
-          text: (item.text ?? "") + text,
-          messageId: item.messageId ?? meta.messageId,
-          created: item.created ?? meta.created,
-          raw,
-        };
-        return next;
-      }
-    }
   }
   return [
     ...items,
@@ -362,7 +357,7 @@ function interruptedError(): TranscriptItem {
   return {
     kind: "error",
     id: nextId(),
-    text: translate("上一轮回复在完成前中断"),
+    text: INTERRUPTED_ERROR_TEXT,
   };
 }
 
@@ -825,7 +820,7 @@ function toolOutcome(update: {
 export function applyUpdate(
   items: TranscriptItem[],
   notification: SessionNotification,
-  options?: { forceNewUserMessage?: boolean },
+  options?: { forceNewUserMessage?: boolean; replay?: boolean },
 ): TranscriptItem[] {
   const update = notification.update;
   const meta = gooseMessageMeta(update);
@@ -843,20 +838,47 @@ export function applyUpdate(
       const itemMessageId = messageId ?? meta.messageId;
       const last = items[items.length - 1];
       if (last?.kind === "user" && !options?.forceNewUserMessage) {
-        const sameMessage =
-          !itemMessageId || !last.messageId || last.messageId === itemMessageId;
-        if (sameMessage) {
-          return [
-            ...items.slice(0, -1),
-            {
-              ...last,
-              text: last.text + text,
-              attachments: mergeAttachments(last.attachments, attachments),
-              messageId: last.messageId ?? itemMessageId,
-              created: last.created ?? meta.created,
-              raw: update,
-            },
-          ];
+        if (last.pendingEcho) {
+          // The optimistic item already carries the full user text; the
+          // backend echo only confirms its message identity (and may add
+          // attachments). Appending its text would duplicate the message.
+          const sameMessage =
+            !itemMessageId ||
+            !last.messageId ||
+            last.messageId === itemMessageId;
+          if (sameMessage) {
+            return [
+              ...items.slice(0, -1),
+              {
+                ...last,
+                attachments: mergeAttachments(last.attachments, attachments),
+                messageId: last.messageId ?? itemMessageId,
+                created: last.created ?? meta.created,
+                raw: update,
+              },
+            ];
+          }
+        } else {
+          const sameMessage = options?.replay
+            ? Boolean(itemMessageId) &&
+              Boolean(last.messageId) &&
+              last.messageId === itemMessageId
+            : !itemMessageId ||
+              !last.messageId ||
+              last.messageId === itemMessageId;
+          if (sameMessage) {
+            return [
+              ...items.slice(0, -1),
+              {
+                ...last,
+                text: last.text + text,
+                attachments: mergeAttachments(last.attachments, attachments),
+                messageId: last.messageId ?? itemMessageId,
+                created: last.created ?? meta.created,
+                raw: update,
+              },
+            ];
+          }
         }
       }
       if (!text && attachments.length === 0) return items;

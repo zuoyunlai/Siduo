@@ -2,7 +2,28 @@ import type { TranscriptItem } from "./acp/transcript";
 import { skillHits } from "./skillUsage";
 
 const STORAGE_KEY = "siduo.skillUsage.v1";
-const SEEN_LIMIT = 2000;
+// Keep enough hashed history that long transcripts are never rescanned as new
+// hits; trimming used to evict ids after 2,000 entries and recount them on replay.
+const SEEN_LIMIT = 100_000;
+
+function hashId(id: string): string {
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < id.length; index += 1) {
+    const code = id.charCodeAt(index);
+    first ^= code;
+    first = Math.imul(first, 16777619) >>> 0;
+    second ^= code + index;
+    second = Math.imul(second, 2246822519) >>> 0;
+  }
+  return `${first.toString(16).padStart(8, "0")}${second
+    .toString(16)
+    .padStart(8, "0")}`;
+}
+
+function seenKey(entry: string): string {
+  return entry.startsWith("h:") ? entry : `h:${hashId(entry)}`;
+}
 
 export interface SkillUsageTotals {
   counts: Record<string, number>;
@@ -43,12 +64,13 @@ export function recordSkillUsage(
   items: TranscriptItem[] | null | undefined,
   totals: SkillUsageTotals = loadSkillUsage(),
 ): { totals: SkillUsageTotals; changed: boolean } {
-  const seen = new Set(totals.seen);
+  const seen = new Set(totals.seen.map(seenKey));
   const counts = { ...totals.counts };
   let changed = false;
   for (const hit of skillHits(items)) {
-    if (!hit.id || seen.has(hit.id)) continue;
-    seen.add(hit.id);
+    const key = hit.id ? `h:${hashId(hit.id)}` : "";
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     counts[hit.name] = (counts[hit.name] ?? 0) + 1;
     changed = true;
   }

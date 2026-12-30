@@ -121,7 +121,9 @@ import {
   type ContinuationSourceKind,
   type ContinuationTarget,
 } from "../continuation";
-import { listThreads, upsertThread, type ThreadHandoff, type SiduoThread } from "../threads";
+import { listThreads, setThreadBinding, upsertThread, type ThreadHandoff, type SiduoThread } from "../threads";
+import { forgetDraft } from "../drafts";
+import { deleteTranscriptArchives } from "../transcripts";
 import { isFeatureEnabled } from "../features";
 import {
   bridgePolicyNotice,
@@ -164,6 +166,7 @@ import {
   loadLastSession,
   normalizeWorkspacePath,
   saveLastSession,
+  sessionBackendIdFor,
   setActiveWorkspace,
 } from "../workspace";
 import {
@@ -178,7 +181,7 @@ import type {
 } from "../schedules";
 import type { RecipeDefinition, RecipeEntry } from "../recipes";
 import type { ExtensionList, GooseExtension } from "../extensions";
-import { type SkillEntry, type SkillInput } from "../skills";
+import { type SkillEntry, type SkillImportOptions, type SkillInput } from "../skills";
 import { createSkillUsageTracker } from "../skillUsageStore";
 import type { GooseApp } from "../apps";
 import type { SlashCommand } from "../slashCommands";
@@ -212,7 +215,7 @@ import { createWorkspaceSwitchActions } from "./workspaceSwitch";
 import { createBackendResetActions } from "./backendReset";
 import { registerConnectionNotifications } from "./connectionNotifications";
 import { ConnectionPool } from "./runtime/connectionPool";
-import { TurnRuntime } from "./runtime/turnRuntime";
+import { TurnRuntime, type TurnToken } from "./runtime/turnRuntime";
 import { SessionLoader } from "./runtime/sessionLoader";
 import { ReconnectController } from "./runtime/reconnect";
 
@@ -267,6 +270,8 @@ export interface SideChatState {
     kind?: string;
     details?: string;
     description?: string;
+    /** Unique identity of this request; lets the dialog remount per request. */
+    requestId?: string;
     bridgeNotice?: BridgePolicyNotice;
   } | null;
 }
@@ -321,6 +326,8 @@ export interface AppState {
     kind?: string;
     details?: string;
     description?: string;
+    /** Unique identity of this request; lets the dialog remount per request. */
+    requestId?: string;
     /** Session that owns this request (child sessions bubble to the parent). */
     sessionId?: string;
     /** Backend owning the pending request (FR-004 routing). */
@@ -522,7 +529,7 @@ export interface AppState {
   ): Promise<void>;
   deleteSkill(entry: SkillEntry): Promise<void>;
   exportSkill(entry: SkillEntry): Promise<{ json: string; filename: string }>;
-  importSkill(data: string, global: boolean): Promise<SkillEntry[]>;
+  importSkill(data: string, global: boolean, options?: SkillImportOptions): Promise<SkillEntry[]>;
   listApps(): Promise<GooseApp[]>;
   importApp(html: string): Promise<string>;
   exportApp(name: string): Promise<string>;
@@ -667,23 +674,29 @@ function createState(
   let reconnect!: ReconnectController;
   /** Maps `(backendId, acpSessionId)` to the persisted SiduoThread id. */
   const threadIdBySession = new Map<string, string>();
-  /** Sessions known to belong to each backend, for scoped failure cleanup. */
-  const sessionsByBackend = new Map<string, Set<string>>();
-  function rememberSessionBackend(sessionId: string, backendId: string) {
-    const existing = sessionsByBackend.get(backendId);
-    if (existing) {
-      existing.add(sessionId);
-    } else {
-      sessionsByBackend.set(backendId, new Set([sessionId]));
+  const MAX_THREAD_BINDINGS = 2000;
+  function rememberThreadId(key: string, threadId: string) {
+    threadIdBySession.delete(key);
+    threadIdBySession.set(key, threadId);
+    if (threadIdBySession.size <= MAX_THREAD_BINDINGS) return;
+    const active = get().currentId;
+    const activeKey = active ? `${backendScope()}:${active}` : null;
+    for (const candidate of threadIdBySession.keys()) {
+      if (threadIdBySession.size <= MAX_THREAD_BINDINGS) break;
+      if (candidate === key || candidate === activeKey) continue;
+      threadIdBySession.delete(candidate);
     }
   }
   const wakeInFlight = new Set<string>();
   const dispatchInFlight = new Set<string>();
   let nextNewSessionThreadId: string | null = null;
+  /** Latest session the user asked to open; stale loads must not own the view. */
+  let openSessionTarget: string | null = null;
   let collaborationAbort = false;
   let collaborationRunning = false;
   let pendingPermissions: Array<{
     attentionId: string;
+    requestId: string;
     sessionId: string;
     backendId: string;
     threadId?: string;
@@ -787,6 +800,7 @@ function createState(
     get,
     set,
     backendScope: () => backendScope(),
+    currentActionEpoch: () => reconnect?.actionEpoch ?? 0,
     bootstrapProvider,
     connectionFactory,
     rememberBackendScope,
@@ -807,8 +821,19 @@ function createState(
     connectEpoch: () => pool.epoch,
     bootstrapProvider,
     ensureConnection: () => pool.ensureActive(),
+    ensureInitialized: (conn) => pool.ensureInitialized(conn),
     evictScope: (scope) => pool.evictScope(scope),
     flushConnection: (conn) => pool.flush(conn),
+    persistLoadedSession: (loaded) => {
+      const target = capabilityIdentity();
+      if (loaded.modes) {
+        recordCapabilityProbeFor("modes", true, target);
+      }
+      if (Array.isArray(loaded.configOptions)) {
+        recordCapabilityProbeFor("configOptions", true, target);
+        saveBackendModels(backendScope(), loaded.configOptions);
+      }
+    },
     loadSessions: (conn, epoch) => sessions.loadList(conn, epoch),
     scopedKey: (sessionId, backendId) => scopedKey(sessionId, backendId),
     sessionRestoreMethod: () => sessions.restoreMethod(),
@@ -859,7 +884,16 @@ function createState(
     });
   }
 
+  function isMissingActiveRunError(error: unknown): boolean {
+  const message = errorMessage(error).toLowerCase();
+  return /no active run|no active turn|no active session|not running|unknown run|run (?:has )?(?:ended|finished)/.test(
+    message,
+  );
+}
+
   const idleWaiters = new Map<string, Set<() => void>>();
+  /** Resolves when the in-flight prompt/regenerate request for a turn settles. */
+  const turnInFlight = new Map<string, Promise<void>>();
   const pendingCheckpoints = new Set<string>();
   const pendingCheckpointPromises = new Map<string, Promise<string | null>>();
   const racedCheckpoints = new Set<string>();
@@ -871,17 +905,33 @@ function createState(
     conn: AcpConnection,
     sessionId: string,
     content: Parameters<AcpConnection["prompt"]>[1],
+    backendId: string = backendScope(),
   ) {
     let rejectInactivity!: (error: Error) => void;
     const inactivity = new Promise<never>((_, reject) => {
       rejectInactivity = reject;
     });
     const startedAt = Date.now();
-    const activityKey = scopedKey(sessionId);
+    const activityKey = scopedKey(sessionId, backendId);
     lastActivityBySession.set(activityKey, startedAt);
+    const waitingForUser = () =>
+      pendingPermissions.some(
+        (pending) =>
+          pending.sessionId === sessionId && pending.backendId === backendId,
+      ) ||
+      pendingElicitations.some(
+        (pending) =>
+          pending.sessionId === sessionId && pending.backendId === backendId,
+      );
     const watchdog = setInterval(() => {
       const last = lastActivityBySession.get(activityKey) ?? startedAt;
       if (Date.now() - last < PROMPT_INACTIVITY_MS) return;
+      if (waitingForUser()) {
+        // The backend is blocked on the user, not unresponsive; restart the
+        // inactivity window from now once the approval/answer is given.
+        lastActivityBySession.set(activityKey, Date.now());
+        return;
+      }
       clearInterval(watchdog);
       void conn
         .cancel(sessionId)
@@ -904,6 +954,7 @@ function createState(
       return await Promise.race(racers);
     } finally {
       clearInterval(watchdog);
+      lastActivityBySession.delete(activityKey);
     }
   }
 
@@ -981,6 +1032,7 @@ function createState(
       turns.activeRunBySession.get(key) ||
       (get().currentId === sessionId && get().status === "streaming");
     if (!running) return;
+    const settling = turnInFlight.get(key);
     if (get().currentId === sessionId) {
       await get().cancel();
     } else if (activeConnection()) {
@@ -994,7 +1046,16 @@ function createState(
       syncRunning();
       notifyIdle(sessionId);
     }
-    await awaitIdle(sessionId, 5000);
+    if (settling) {
+      await Promise.race([
+        settling,
+        new Promise<void>((resolve) => {
+          setTimeout(resolve, 5000);
+        }),
+      ]);
+    } else {
+      await awaitIdle(sessionId, 5000);
+    }
   }
 
   function stopNotice(response: unknown): string | null {
@@ -1072,7 +1133,10 @@ function createState(
     return (
       state.status === "streaming" ||
       state.permission !== null ||
-      state.elicitation !== null
+      state.elicitation !== null ||
+      state.running.length > 0 ||
+      state.sideChat?.status === "streaming" ||
+      state.sideChat?.status === "starting"
     );
   }
 
@@ -1089,7 +1153,7 @@ function createState(
       await reconnect.softReconnectAfterRestart();
       const boot = pool.bootstrap;
       if (boot) {
-        runtimeKey = `${boot.backendId || BUNDLED_BACKEND_ID}:${boot.backendKind || "bundled"}:${boot.generation ?? 0}:${boot.incarnation ?? "legacy"}`;
+        runtimeKey = runtimeKeyOf(boot) ?? runtimeKey;
       }
       set({ notice: null });
       return { status: "applied" };
@@ -1171,6 +1235,7 @@ function createState(
             title: first.request.toolCall?.title ?? "",
             options: first.request.options,
             kind: first.request.toolCall?.kind ?? undefined,
+            requestId: first.requestId,
             details: formatDetails(first.request.toolCall?.rawInput),
             description: textFromToolCallContent(
               first.request.toolCall?.content,
@@ -1207,6 +1272,7 @@ function createState(
                     title: first.request.toolCall?.title ?? "",
                     options: first.request.options,
                     kind: first.request.toolCall?.kind ?? undefined,
+                    requestId: first.requestId,
                     details: formatDetails(first.request.toolCall?.rawInput),
                     description: textFromToolCallContent(
                       first.request.toolCall?.content,
@@ -1429,6 +1495,33 @@ function createState(
     return pool.bootstrap?.backendId || BUNDLED_BACKEND_ID;
   }
 
+  /** Backend id used for session persistence and thread bindings: a remote
+   * session is keyed by its connected SSH profile, not the bundled backend it
+   * rides on. */
+  function sessionBackendId(): string {
+    const state = get();
+    return sessionBackendIdFor(
+      backendScope(),
+      state.workspaceScope,
+      state.remoteProfileId,
+    );
+  }
+
+  function threadBackendId(backendId?: string): string {
+    const active = backendScope();
+    const candidate = backendId ?? active;
+    return candidate === active
+      ? sessionBackendIdFor(active, get().workspaceScope, get().remoteProfileId)
+      : candidate;
+  }
+
+  function runtimeKeyOf(
+    boot: Bootstrap | null | undefined,
+  ): string | null {
+    if (!boot) return null;
+    return `${boot.backendId || BUNDLED_BACKEND_ID}:${boot.backendKind || "bundled"}:${boot.generation ?? 0}:${boot.incarnation ?? "legacy"}`;
+  }
+
   /** Scopes runtime-only session maps so equal ACP session ids on different
    * backends never share running, run, queue or capture state. */
   function scopedKey(sessionId: string, backendId: string = backendScope()): string {
@@ -1440,7 +1533,7 @@ function createState(
     sessionId: string,
     explicitBackendId?: string,
   ): string {
-    const backendId = explicitBackendId ?? backendScope();
+    const backendId = threadBackendId(explicitBackendId);
     return (
       threadIdBySession.get(`${backendId}:${sessionId}`) ??
       threadIdForSession(backendId, sessionId)
@@ -1505,7 +1598,7 @@ function createState(
       const file = await listThreads();
       for (const thread of file.threads) {
         if (thread.acpSessionId) {
-          threadIdBySession.set(
+          rememberThreadId(
             `${thread.backendId}:${thread.acpSessionId}`,
             thread.threadId,
           );
@@ -1527,11 +1620,10 @@ function createState(
     forcedThreadId?: string,
     handoff?: ThreadHandoff,
   ): Promise<string> {
-    const backendId = backendScope();
-    rememberSessionBackend(sessionId, backendId);
+    const backendId = sessionBackendId();
     const key = `${backendId}:${sessionId}`;
     const fallbackId = forcedThreadId ?? threadIdForSession(backendId, sessionId);
-    threadIdBySession.set(key, fallbackId);
+    rememberThreadId(key, fallbackId);
     if (!isTauri()) return fallbackId;
     try {
       const file = await listThreads();
@@ -1540,7 +1632,7 @@ function createState(
           thread.acpSessionId === sessionId && thread.backendId === backendId,
       );
       if (existing) {
-        threadIdBySession.set(key, existing.threadId);
+        rememberThreadId(key, existing.threadId);
         return existing.threadId;
       }
       const threadId = forcedThreadId ?? fallbackId;
@@ -1552,7 +1644,10 @@ function createState(
         acpSessionId: sessionId,
         workspace: session?.cwd || get().workspace,
         workspaceScope: get().workspaceScope,
-        hostId: hostIdForBackend(backendId),
+        hostId:
+          get().workspaceScope === "remote"
+            ? backendId
+            : hostIdForBackend(backendId),
         title: session?.title?.trim() || translate("新会话"),
         relation: "main",
         isolation: { kind: "shared" },
@@ -1560,7 +1655,7 @@ function createState(
         createdAt: now,
         updatedAt: now,
       });
-      threadIdBySession.set(key, threadId);
+      rememberThreadId(key, threadId);
       return threadId;
     } catch (error) {
       logError("thread-bind", error);
@@ -1606,7 +1701,7 @@ function createState(
     if (!isTauri()) return;
     try {
       const core = await import("@tauri-apps/api/core");
-      const backendId = explicitBackendId ?? backendScope();
+      const backendId = threadBackendId(explicitBackendId);
       let threadId = threadIdFor(sessionId, backendId);
       try {
         const file = await listThreads();
@@ -1832,6 +1927,7 @@ function createState(
       syncRunning,
       notifyIdle,
       resolvePermissionsForSession,
+      cancelPendingElicitations,
       patchActiveSession,
       sessionLabel: (sessionId, backendId) => sessionLabel(sessionId, backendId),
       addAttention,
@@ -1867,9 +1963,11 @@ function createState(
       }
       const sideSession = get().sideChat?.sessionId;
       if (scope === backendScope() && sideSession && target === sideSession) {
+        lastActivityBySession.set(scopedKey(target, scope), Date.now());
         return new Promise<RequestPermissionResponse>((resolve) => {
           pendingPermissions.push({
             attentionId: "",
+            requestId: uniqueId("permission"),
             sessionId: target,
             backendId: scope,
             threadId: threadIdFor(target, scope),
@@ -1879,11 +1977,13 @@ function createState(
           syncSidePermissionState();
         });
       }
+      lastActivityBySession.set(scopedKey(target, scope), Date.now());
       return new Promise<RequestPermissionResponse>((resolve) => {
         const attentionId = uniqueId("attention");
         const threadId = threadIdFor(target, scope);
         pendingPermissions.push({
           attentionId,
+          requestId: uniqueId("permission"),
           sessionId: target,
           backendId: scope,
           threadId,
@@ -1908,10 +2008,27 @@ function createState(
       if (pool.connections.get(scope) !== conn) {
         return Promise.resolve({ action: "cancel" } as CreateElicitationResponse);
       }
+      const sideChatSession =
+        scope === backendScope() ? get().sideChat?.sessionId : undefined;
+      const requestedSession = (request as { sessionId?: string }).sessionId;
+      if (
+        sideChatSession &&
+        typeof requestedSession === "string" &&
+        requestedSession === sideChatSession
+      ) {
+        // Side chat is a hidden fork with no elicitation UI; decline instead
+        // of parking the request in the main funnel where it could never be
+        // answered and clicking its attention item would open the fork.
+        set({ notice: translate("侧边对话中的表单提问已自动取消") });
+        return Promise.resolve({ action: "cancel" } as CreateElicitationResponse);
+      }
       return new Promise<CreateElicitationResponse>((resolve) => {
         const sessionId = (request as { sessionId?: string }).sessionId ?? "";
         const attentionId = sessionId ? uniqueId("attention") : "";
         const threadId = sessionId ? threadIdFor(sessionId, scope) : undefined;
+        if (sessionId) {
+          lastActivityBySession.set(scopedKey(sessionId, scope), Date.now());
+        }
         pendingElicitations.push({
           attentionId,
           sessionId,
@@ -2038,6 +2155,8 @@ function createState(
     let sessionId: string | null = get().currentId;
     let checkpoint: Promise<string | null> | null = null;
     let turnGeneration: { key: string; value: number } | null = null;
+    const turnSettled: { fn: (() => void) | null } = { fn: null };
+    let settledPromise: Promise<void> | null = null;
     const staleTurn = () => turns.isStale(turnGeneration);
     try {
       let conn = await ensureConnection();
@@ -2057,8 +2176,19 @@ function createState(
       }
 
       const activeKey = scopedKey(sessionId, turnBackendId);
+      // Another prompt for this session may have won the dial race while both
+      // callers awaited `ensureConnection`; queue this one instead of starting
+      // a concurrent turn for the same session.
+      if (get().status === "streaming") {
+        enqueueMessage(sessionId, text, attachments);
+        return;
+      }
       turnGeneration = turns.beginTurn(activeKey);
-      checkpoint = checkpointTurn(startWorkspace, sessionId);
+      settledPromise = new Promise<void>((resolve) => {
+        turnSettled.fn = resolve;
+      });
+      turnInFlight.set(activeKey, settledPromise);
+      checkpoint = checkpointTurn(startWorkspace, sessionId, turnBackendId);
       pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
       pendingCheckpointPromises.set(activeKey, checkpointPromise);
@@ -2082,6 +2212,7 @@ function createState(
             kind: "user",
             id: localUserId,
             text,
+            pendingEcho: true,
             attachments:
               attachments.length > 0
                 ? attachments.map((attachment) => ({
@@ -2118,8 +2249,9 @@ function createState(
       // A late return from a cancelled/superseded turn must not touch the
       // state of the turn that replaced it (B5).
       if (staleTurn()) return;
+      pool.flush(conn);
       recordTurnMetrics(turnBackendId, sessionId, response);
-      await settleDelegationTurn(sessionId, "completed");
+      await settleDelegationTurn(sessionId, "completed", turnBackendId);
       const promptMessageId = (
         response as
           | {
@@ -2128,17 +2260,24 @@ function createState(
           | undefined
       )?._meta?.goose?.promptMessageId;
       if (typeof promptMessageId === "string" && promptMessageId) {
-        patchActiveSession(sessionId, (state) => ({
-          items: state.items.map((item) =>
-            item.id === localUserId && item.kind === "user"
-              ? { ...item, messageId: item.messageId ?? promptMessageId }
-              : item,
-          ),
-        }));
+        patchActiveSession(
+          sessionId,
+          (state) => ({
+            items: state.items.map((item) =>
+              item.id === localUserId && item.kind === "user"
+                ? { ...item, messageId: item.messageId ?? promptMessageId }
+                : item,
+            ),
+          }),
+          turnBackendId,
+        );
       }
       await loadSessions(conn, sessionEpoch);
       turns.activeRunBySession.delete(activeKey);
-      if (get().currentId === sessionId) {
+      if (
+        get().currentId === sessionId &&
+        backendScope() === turnBackendId
+      ) {
         if (get().status === "streaming") {
           set({ status: "ready" });
         }
@@ -2152,24 +2291,33 @@ function createState(
       if (staleTurn()) return;
       recordTurnFailed();
       if (sessionId) {
-        void settleDelegationTurn(sessionId, "error");
+        void settleDelegationTurn(sessionId, "error", turnBackendId);
         turns.activeRunBySession.delete(scopedKey(sessionId, turnBackendId));
         turns.failedSessions.add(scopedKey(sessionId, turnBackendId));
-      }
-      if (get().currentId === sessionId) {
-        patchActiveSession(sessionId, {
-          status: "error",
-          error: errorMessage(error),
-        });
-      } else if (
-        sessionId &&
-        get().sessions.some((session) => session.sessionId === sessionId)
-      ) {
         resolvePermissionsForSession(
           sessionId,
           { outcome: { outcome: "cancelled" } },
           turnBackendId,
         );
+        cancelPendingElicitations(sessionId, turnBackendId);
+      }
+      if (
+        sessionId &&
+        get().currentId === sessionId &&
+        backendScope() === turnBackendId
+      ) {
+        patchActiveSession(
+          sessionId,
+          {
+            status: "error",
+            error: errorMessage(error),
+          },
+          turnBackendId,
+        );
+      } else if (
+        sessionId &&
+        get().sessions.some((session) => session.sessionId === sessionId)
+      ) {
         attentionItems = removeAttentionForSession(
           attentionItems,
           sessionId,
@@ -2181,9 +2329,10 @@ function createState(
           sessionId,
           kind: "error",
           title: "",
-          summary: sessionLabel(sessionId),
+          summary: sessionLabel(sessionId, turnBackendId),
           createdAt: Date.now(),
           read: false,
+          backendId: turnBackendId,
         });
       }
     } finally {
@@ -2192,7 +2341,7 @@ function createState(
         const key = scopedKey(sessionId, turnBackendId);
         turns.runningSessions.delete(key);
         syncRunning();
-        notifyIdle(sessionId);
+        notifyIdle(sessionId, turnBackendId);
       }
       if (sessionId && checkpoint) {
         const key = scopedKey(sessionId, turnBackendId);
@@ -2207,9 +2356,14 @@ function createState(
         }
         if (checkpointId) {
           if (raced) {
-            await markSnapshotRaced(startWorkspace, sessionId, checkpointId);
+            await markSnapshotRaced(
+              startWorkspace,
+              sessionId,
+              checkpointId,
+              turnBackendId,
+            );
           }
-          await finishTurn(startWorkspace, sessionId, checkpointId);
+          await finishTurn(startWorkspace, sessionId, checkpointId, turnBackendId);
         }
       } else if (sessionId) {
         const key = scopedKey(sessionId, turnBackendId);
@@ -2220,6 +2374,13 @@ function createState(
         }
       }
       if (turnGeneration && !stale) turns.finishGeneration(turnGeneration);
+      if (sessionId && turnSettled.fn) {
+        const key = scopedKey(sessionId, turnBackendId);
+        if (turnInFlight.get(key) === settledPromise) {
+          turnInFlight.delete(key);
+        }
+        turnSettled.fn();
+      }
     }
   }
 
@@ -2763,7 +2924,7 @@ function createState(
         if (epoch !== pool.epoch) return;
         let currentId = get().currentId;
         if (!currentId) {
-          const saved = loadLastSession(get().workspace, backendScope(), get().workspaceScope);
+          const saved = loadLastSession(get().workspace, sessionBackendId(), get().workspaceScope);
           const session = get().sessions.find(
             (item) => item.sessionId === saved,
           ) as { _meta?: { archivedAt?: string } } | undefined;
@@ -2879,6 +3040,15 @@ function createState(
       pendingSteerMessages: turns.pendingSteerMessages,
       hiddenSessionIds,
       queuedBySession,
+      clearBackendRunningSessions,
+      syncRunning,
+      saveLeavingSnapshot,
+      rememberRuntimeKey: (boot) => {
+        if (runtimeKeyOf(boot)) runtimeKey = runtimeKeyOf(boot);
+      },
+      rememberRuntimeKeyFromPool: () => {
+        runtimeKey = runtimeKeyOf(pool.bootstrap) ?? runtimeKey;
+      },
     }),
 
     /**
@@ -2970,6 +3140,7 @@ function createState(
       },
       scopedKey,
       resolvePermissionsForSession,
+      cancelPendingElicitations,
       backendScope,
       promptWithWatchdog,
     }),
@@ -3123,6 +3294,7 @@ function createState(
         const usageBySession = { ...get().usageBySession };
         delete usageBySession[created.sessionId];
         saveBackendModels(backendScope(), created.configOptions);
+        saveLeavingSnapshot(created.sessionId);
         set({
           currentId: created.sessionId,
           currentThreadId: threadId,
@@ -3281,7 +3453,6 @@ function createState(
           if (!(await selectBackendWithConfirm(preview.target.backendId))) {
             return;
           }
-          await get().init();
           if (get().status === "error" || get().error) return;
         }
         await get().newSession(undefined, undefined, preview.target.backendId);
@@ -3310,7 +3481,6 @@ function createState(
           if (!(await selectBackendWithConfirm(preview.targetBackendId))) {
             return;
           }
-          await get().init();
           if (get().status === "error" || get().error) return;
         }
         await get().newSession(
@@ -3400,12 +3570,16 @@ function createState(
           createdAt: now,
           updatedAt: now,
         });
-        threadIdBySession.set(
+        rememberThreadId(
           `${targetBackendId}:${session.sessionId}`,
           threadId,
         );
-        rememberSessionBackend(session.sessionId, targetBackendId);
-        await conn.prompt(session.sessionId, promptContent(prompt, []));
+        await promptWithWatchdog(
+          conn,
+          session.sessionId,
+          promptContent(prompt, []),
+          targetBackendId,
+        );
         set({
           notice:
             targetBackendId === backendScope()
@@ -3416,6 +3590,7 @@ function createState(
           error: null,
         });
         if (targetBackendId === backendScope()) {
+          saveLeavingSnapshot(session.sessionId);
           set({
             currentId: session.sessionId,
             currentThreadId: threadId,
@@ -3591,11 +3766,10 @@ function createState(
               createdAt: now,
               updatedAt: now,
             });
-            threadIdBySession.set(
+            rememberThreadId(
               `${lane.backendId}:${session.sessionId}`,
               lane.threadId,
             );
-            rememberSessionBackend(session.sessionId, lane.backendId);
             prepared.push({ lane, workspacePath, conn, sessionId: session.sessionId });
             created.push({ ...lane, workspace: workspacePath });
             laneRecords.push({
@@ -3626,6 +3800,7 @@ function createState(
             (lane) => lane.lane.backendId === activeBackend,
           );
           if (target) {
+            saveLeavingSnapshot(target.sessionId);
             set({
               workspace: target.workspacePath,
               currentId: target.sessionId,
@@ -3648,7 +3823,12 @@ function createState(
           }
           for (const lane of prepared) {
             const blocks = promptContent(text, []);
-            void lane.conn.prompt(lane.sessionId, blocks).catch((error) => {
+            void promptWithWatchdog(
+              lane.conn,
+              lane.sessionId,
+              blocks,
+              lane.lane.backendId,
+            ).catch((error) => {
               logError("fanout-prompt", error);
             });
           }
@@ -3718,11 +3898,10 @@ function createState(
                   createdAt: now,
                   updatedAt: now,
                 });
-                threadIdBySession.set(
+                rememberThreadId(
                   `${lane.backendId}:${sessionId}`,
                   lane.threadId,
                 );
-                rememberSessionBackend(sessionId, lane.backendId);
                 set({ currentThreadId: lane.threadId });
                 await get().send(text, []);
               }
@@ -4002,7 +4181,12 @@ function createState(
               const conn = isActiveBackend
                 ? await ensureConnection()
                 : await ensureConnectionFor(parent.backendId);
-              await conn.prompt(sessionId, promptContent(message.body, []));
+              await promptWithWatchdog(
+                conn,
+                sessionId,
+                promptContent(message.body, []),
+                parent.backendId,
+              );
             }
             await core.invoke("orchestration_ack_wake", {
               messageId: message.messageId,
@@ -4079,13 +4263,17 @@ function createState(
               acpSessionId: sessionId,
               updatedAt: new Date().toISOString(),
             });
-            threadIdBySession.set(
+            rememberThreadId(
               `${dispatch.backendId}:${sessionId}`,
               thread.threadId,
             );
-            rememberSessionBackend(sessionId, dispatch.backendId);
             const delegationPrompt = `[Siduo delegation task ${task.taskId}, dispatch ${dispatch.dispatchId}; call worker_done with these IDs when done]\n${task.spec ?? ""}`;
-            await conn.prompt(sessionId, promptContent(delegationPrompt, []));
+            await promptWithWatchdog(
+              conn,
+              sessionId,
+              promptContent(delegationPrompt, []),
+              dispatch.backendId,
+            );
             // A4: confirm delivery only after the prompt was accepted, so a
             // failed prompt does not mark the dispatch delivered.
             await core.invoke("orchestration_ack_dispatch", {
@@ -4196,7 +4384,7 @@ function createState(
         await gooseAction("sessionOps", translate("移动会话"), () =>
           conn.updateSessionWorkingDir!(id, workingDir),
         );
-        forgetLastSession(id, backendScope());
+        forgetLastSession(id, sessionBackendId());
         await loadSessions(conn, sessionEpoch);
       } catch (error) {
         set({ error: errorMessage(error) });
@@ -4213,21 +4401,41 @@ function createState(
         }
         await quiesceSession(id);
         await conn.deleteSession(id);
+        const deletedBackendId = backendScope();
+        const deletedSessionBackend = sessionBackendId();
         resolvePermissionsForSession(
           id,
           { outcome: { outcome: "cancelled" } },
-          backendScope(),
+          deletedBackendId,
         );
         attentionItems = removeAttentionForSession(
           attentionItems,
           id,
           undefined,
-          backendScope(),
+          deletedBackendId,
         );
         publishAttention();
-        forgetLastSession(id, backendScope());
-        forgetBranchSeed(id, backendScope());
-        clearRetainedUpdates(scopedKey(id));
+        forgetLastSession(id, deletedSessionBackend);
+        forgetBranchSeed(id, deletedBackendId);
+        clearRetainedUpdates(scopedKey(id, deletedBackendId));
+        const deletedThreadId = threadIdFor(id, deletedBackendId);
+        threadIdBySession.delete(`${threadBackendId(deletedBackendId)}:${id}`);
+        turns.forgetSession(scopedKey(id, deletedBackendId));
+        sessionSnapshots.delete(deletedThreadId);
+        if (isTauri()) {
+          // Unbind the ACP session so a reused goose id (same-day counter)
+          // cannot inherit the deleted thread's identity or delegation data.
+          void setThreadBinding(deletedThreadId, null).catch(() => {});
+          void deleteTranscriptArchives(id, deletedBackendId);
+        }
+        void forgetDraft(id, deletedBackendId);
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("siduo:draft-deleted", {
+              detail: { sessionId: id, backendId: deletedBackendId },
+            }),
+          );
+        }
         const removingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (removingCurrent) {
@@ -4276,7 +4484,7 @@ function createState(
           backendScope(),
         );
         publishAttention();
-        forgetLastSession(id, backendScope());
+        forgetLastSession(id, sessionBackendId());
         const archivingCurrent = get().currentId === id;
         await loadSessions(conn, sessionEpoch);
         if (archivingCurrent) {
@@ -4395,13 +4603,18 @@ function createState(
     },
 
     async openSession(id: string) {
+      openSessionTarget = id;
       const active = activeConnection();
       if (active) pool.flush(active);
       // A session id can belong to another backend: goose's date-counter ids
       // and Claude's UUIDs do not overlap. Opening such an id on the active
       // connection would fail (or worse, bind the id to the wrong backend in
       // `threads.json`), so route it to the backend that already owns it.
-      if (isTauri() && !get().sessions.some((session) => session.sessionId === id)) {
+      if (
+        isTauri() &&
+        get().workspaceScope !== "remote" &&
+        !get().sessions.some((session) => session.sessionId === id)
+      ) {
         const owner = await sessionOwnerBackend(id, backendScope());
         if (owner && owner !== backendScope()) {
           if (!(await selectBackendWithConfirm(owner))) return;
@@ -4422,6 +4635,7 @@ function createState(
           const inFlightThreadId = isTauri()
             ? await ensureThreadBinding(id)
             : threadIdFor(id);
+          if (openSessionTarget !== id) return inFlight;
           const inFlightSnapshot = takeSnapshot(
             sessionSnapshots,
             inFlightThreadId,
@@ -4463,11 +4677,16 @@ function createState(
       const openEpoch = pool.epoch;
       const openBackendId = backendScope();
       const stillOpen = () =>
+        openSessionTarget === id &&
         openEpoch === pool.epoch &&
         openBackendId === backendScope() &&
         get().currentId === id;
       const openThreadId = isTauri() ? await ensureThreadBinding(id) : threadIdFor(id);
-      if (openEpoch !== pool.epoch || openBackendId !== backendScope()) {
+      if (
+        openEpoch !== pool.epoch ||
+        openBackendId !== backendScope() ||
+        openSessionTarget !== id
+      ) {
         release();
         return;
       }
@@ -4578,7 +4797,7 @@ function createState(
           modes: loaded.modes ?? get().modes,
           configOptions,
         });
-        saveLastSession(cwd, id, backendScope(), get().workspaceScope);
+        saveLastSession(cwd, id, sessionBackendId(), get().workspaceScope);
         if (
           !resumed &&
           get().currentId === id &&
@@ -4733,8 +4952,9 @@ function createState(
         return;
       }
       const sessionId = get().currentId;
+      const backendId = backendScope();
       const runId = sessionId
-        ? turns.activeRunBySession.get(scopedKey(sessionId))
+        ? turns.activeRunBySession.get(scopedKey(sessionId, backendId))
         : undefined;
       if (
         !sessionId ||
@@ -4761,19 +4981,32 @@ function createState(
           conn.steer!(sessionId, blocks, runId),
         );
         set({ notice: translate("已插话，将在下一步生效") });
-      } catch {
-        // The run may have finished between the update and this request.
-        // Queue it as a normal follow-up instead of losing the message.
-        turns.activeRunBySession.delete(scopedKey(sessionId));
-        enqueueMessage(sessionId, text, attachments);
-        void drainQueue(sessionId);
+      } catch (error) {
+        if (isMissingActiveRunError(error)) {
+          // The run finished between the update and this request: queue it as
+          // a normal follow-up instead of losing the message.
+          turns.activeRunBySession.delete(scopedKey(sessionId, backendId));
+          enqueueMessage(sessionId, text, attachments);
+          void drainQueue(sessionId);
+        } else {
+          // Any other failure (timeout, transport) does not prove the run is
+          // over: keep its active-run marker so turn.end / delegation settle
+          // still fire, and surface the error instead of silently queuing.
+          set({
+            notice: translate("插话失败：{message}", {
+              message: errorMessage(error),
+            }),
+          });
+        }
       }
     },
 
     async regenerate() {
+      if (get().readOnly) return;
       if (get().status === "streaming") return;
       cancelReconnect();
       const sessionEpoch = pool.epoch;
+      const turnBackendId = backendScope();
       const items = get().items;
       let lastUser = -1;
       for (let index = items.length - 1; index >= 0; index -= 1) {
@@ -4789,49 +5022,105 @@ function createState(
       const attachments = userItem.attachments ?? [];
       const sessionId = get().currentId;
       if (!sessionId) return;
-
+      const activeKey = scopedKey(sessionId, turnBackendId);
+      if (turns.activeRunBySession.has(activeKey)) return;
+      let turnGeneration: TurnToken | null = null;
+      const turnSettled: { fn: (() => void) | null } = { fn: null };
+      let settledPromise: Promise<void> | null = null;
+      const staleTurn = () => turns.isStale(turnGeneration);
+      const stillOwned = () =>
+        !staleTurn() &&
+        sessionEpoch === pool.epoch &&
+        backendScope() === turnBackendId &&
+        get().currentId === sessionId;
       try {
         const conn = await ensureConnection();
+        if (!stillOwned()) return;
         // Drop the stored user message and the reply after it; the prompt
         // below writes the message again exactly once.
         await gooseAction("sessionOps", translate("重试上一条"), async () => {
           await conn.truncateLastUser?.(sessionId);
         });
+        if (!stillOwned()) return;
+        turnGeneration = turns.beginTurn(activeKey);
+        settledPromise = new Promise<void>((resolve) => {
+          turnSettled.fn = resolve;
+        });
+        turnInFlight.set(activeKey, settledPromise);
+        turns.runningSessions.add(activeKey);
+        syncRunning();
         resolvePermissionsForSession(
           sessionId,
           { outcome: { outcome: "cancelled" } },
-          backendScope(),
+          turnBackendId,
         );
-        patchActiveSession(sessionId, {
-          items: items.slice(0, lastUser + 1),
-          status: "streaming",
-          notice: null,
-          suggestion: null,
-          permission: null,
-        });
+        cancelPendingElicitations(sessionId, turnBackendId);
+        patchActiveSession(
+          sessionId,
+          {
+            items: items.slice(0, lastUser + 1),
+            status: "streaming",
+            notice: null,
+            suggestion: null,
+            permission: null,
+          },
+          turnBackendId,
+        );
         const response = await promptWithWatchdog(
           conn,
           sessionId,
           promptContent(text, attachments),
+          turnBackendId,
         );
-        recordTurnMetrics(backendScope(), sessionId, response);
-        if (get().currentId === sessionId) {
+        if (staleTurn()) return;
+        recordTurnMetrics(turnBackendId, sessionId, response);
+        // The run is over for this session regardless of which session is on
+        // screen now: leaving the marker behind makes a backgrounded
+        // regenerate reopen as streaming and blocks all further sends.
+        turns.activeRunBySession.delete(activeKey);
+        if (get().currentId === sessionId && backendScope() === turnBackendId) {
           if (get().status === "streaming") {
             await loadSessions(conn, sessionEpoch);
-            set({ status: "ready" });
+            if (staleTurn()) return;
           }
-          turns.activeRunBySession.delete(scopedKey(sessionId));
+          patchActiveSession(sessionId, { status: "ready" }, turnBackendId);
           const notice = turnNotice(response, userItem.id);
           if (notice) set({ notice });
           await drainQueue(sessionId);
-        void maybeSuggestQuestion(sessionId);
+          void maybeSuggestQuestion(sessionId);
         }
       } catch (error) {
+        if (staleTurn()) return;
         recordTurnFailed();
-        patchActiveSession(sessionId, {
-          status: "error",
-          error: errorMessage(error),
-        });
+        turns.activeRunBySession.delete(activeKey);
+        turns.failedSessions.add(activeKey);
+        resolvePermissionsForSession(
+          sessionId,
+          { outcome: { outcome: "cancelled" } },
+          turnBackendId,
+        );
+        cancelPendingElicitations(sessionId, turnBackendId);
+        patchActiveSession(
+          sessionId,
+          {
+            status: "error",
+            error: errorMessage(error),
+          },
+          turnBackendId,
+        );
+      } finally {
+        if (!staleTurn()) {
+          turns.runningSessions.delete(activeKey);
+          syncRunning();
+          notifyIdle(sessionId, turnBackendId);
+        }
+        if (turnGeneration) turns.finishGeneration(turnGeneration);
+        if (turnSettled.fn) {
+          if (turnInFlight.get(activeKey) === settledPromise) {
+            turnInFlight.delete(activeKey);
+          }
+          turnSettled.fn();
+        }
       }
     },
 
@@ -4842,6 +5131,9 @@ function createState(
         const key = scopedKey(sessionId);
         turns.bumpGeneration(key);
         turns.activeRunBySession.delete(key);
+        pendingCheckpoints.delete(key);
+        pendingCheckpointPromises.delete(key);
+        racedCheckpoints.delete(key);
         queuedBySession.delete(queuedKey(sessionId));
         turns.runningSessions.delete(key);
         syncQueued();
@@ -5021,14 +5313,21 @@ function createState(
 
     async setMode(modeId: string) {
       const sessionId = get().currentId;
-      if (sessionId && activeConnection()) {
-        await activeConnection()!.setMode(sessionId, modeId);
-        const modes = get().modes as {
-          currentModeId?: string;
-        } | null;
-        if (modes) {
-          set({ modes: { ...modes, currentModeId: modeId } });
-        }
+      const conn = activeConnection();
+      if (!sessionId || !conn) return;
+      const sessionEpoch = pool.epoch;
+      const backendId = backendScope();
+      const stillCurrent = () =>
+        sessionEpoch === pool.epoch &&
+        backendId === backendScope() &&
+        get().currentId === sessionId;
+      await conn.setMode(sessionId, modeId);
+      if (!stillCurrent()) return;
+      const modes = get().modes as {
+        currentModeId?: string;
+      } | null;
+      if (modes) {
+        set({ modes: { ...modes, currentModeId: modeId } });
       }
     },
 

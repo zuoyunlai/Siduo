@@ -24,6 +24,19 @@ describe("syntax highlighting", () => {
     expect(tokens[0].length).toBeGreaterThan(0);
   }, 30_000);
 
+  it("keeps a bounded LRU cache and refreshes recently used entries", async () => {
+    const codes = Array.from({ length: 41 }, (_, index) => `${index}`);
+    const first = await highlightTokens(codes[0], "json");
+    expect(await highlightTokens(codes[0], "json")).toBe(first);
+    for (const code of codes.slice(1, 40)) {
+      await highlightTokens(code, "json");
+    }
+    // Touch the first entry so the next insertion evicts the second, not it.
+    await highlightTokens(codes[0], "json");
+    await highlightTokens(codes[40], "json");
+    expect(await highlightTokens(codes[0], "json")).toBe(first);
+  }, 30_000);
+
   it("renders shiki tokens with light and dark colors", async () => {
     const view = render(
       <HighlightedCode code={"const answer = 42;"} language="ts" />,

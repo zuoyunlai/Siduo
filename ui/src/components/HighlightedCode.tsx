@@ -1,7 +1,8 @@
+import { memo } from "react";
 import type { ThemedToken } from "shiki";
 import { tokenStyle, useHighlightedTokens } from "../highlight";
 
-export function HighlightedCode({
+export const HighlightedCode = memo(function HighlightedCode({
   code,
   language,
   className,
@@ -34,7 +35,7 @@ export function HighlightedCode({
       ))}
     </code>
   );
-}
+});
 
 export function TokenLine({
   tokens,

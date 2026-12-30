@@ -12,6 +12,7 @@ import type {
 import type { AcpConnection } from "../acp/connection";
 import { transcriptText } from "../acp/transcript";
 import { branchSeed } from "../branchSeeds";
+import { loadQueued } from "../queued";
 import {
   recordCapabilityProbe,
   resetCapabilityProbes,
@@ -94,6 +95,7 @@ class FakeConnection implements AcpConnection {
   holdNext = false;
   holdLoads = false;
   failSteer = false;
+  failSteerMessage = "no active run to steer";
   failPrompt = false;
   private releasePrompt: (() => void) | null = null;
   private pendingPromptReleases: Array<() => void> = [];
@@ -267,7 +269,7 @@ class FakeConnection implements AcpConnection {
     prompt: unknown,
     expectedRunId: string,
   ) {
-    if (this.failSteer) throw new Error("no active run to steer");
+    if (this.failSteer) throw new Error(this.failSteerMessage);
     this.steered.push({ sessionId, prompt, expectedRunId });
     return { runId: expectedRunId, messageId: "steer_1" };
   }
@@ -310,8 +312,10 @@ class FakeConnection implements AcpConnection {
     return {};
   }
   async setMode() {
+    if (this.modeGate) await this.modeGate;
     return {};
   }
+  modeGate: Promise<void> | null = null;
   configChanges: Array<[string, string, string]> = [];
   async setConfigOption(sessionId: string, configId: string, value: string) {
     this.configChanges.push([sessionId, configId, value]);
@@ -881,6 +885,7 @@ describe("app store sessions", () => {
       store.getState().workspace,
       expect.any(String),
       "cp1",
+      "bundled",
     );
   });
 
@@ -955,11 +960,13 @@ describe("app store sessions", () => {
       store.getState().workspace,
       sessionId,
       "cp2",
+      "bundled",
     );
     expect(snapshotMocks.finishTurn).toHaveBeenCalledWith(
       store.getState().workspace,
       sessionId,
       "cp2",
+      "bundled",
     );
   });
 
@@ -997,6 +1004,7 @@ describe("app store sessions", () => {
       store.getState().workspace,
       sessionId,
       "cp3",
+      "bundled",
     );
   });
 
@@ -1130,6 +1138,7 @@ describe("app store sessions", () => {
       store.getState().workspace,
       sessionId,
       "cp3",
+      "bundled",
     );
   });
 
@@ -1691,6 +1700,40 @@ describe("app store sessions", () => {
     store.getState().answerPermission("allow");
     await expect(pending).resolves.toEqual({
       outcome: { outcome: "selected", optionId: "allow" },
+    });
+  });
+
+  it("gives each pending permission a distinct requestId", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s1");
+
+    const first = connection.requestPermission({
+      sessionId: "s1",
+      toolCall: { toolCallId: "t1", title: "写文件一" },
+      options: [{ optionId: "allow_once", name: "允许一次", kind: "allow_once" }],
+    });
+    const second = connection.requestPermission({
+      sessionId: "s1",
+      toolCall: { toolCallId: "t2", title: "写文件二" },
+      options: [{ optionId: "allow_once", name: "允许一次", kind: "allow_once" }],
+    });
+    const firstId = store.getState().permission?.requestId;
+    expect(typeof firstId).toBe("string");
+    expect(firstId).toBeTruthy();
+
+    store.getState().answerPermission("allow_once");
+    await expect(first).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
+    });
+    const secondId = store.getState().permission?.requestId;
+    expect(secondId).toBeTruthy();
+    expect(secondId).not.toBe(firstId);
+
+    store.getState().answerPermission("allow_once");
+    await expect(second).resolves.toEqual({
+      outcome: { outcome: "selected", optionId: "allow_once" },
     });
   });
 
@@ -2357,6 +2400,54 @@ describe("app store sessions", () => {
       ),
     ).toBe(false);
     expect(store.getState().status).not.toBe("streaming");
+  });
+
+  it("clears the active run when regenerate finishes after a session switch", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.holdNext = true;
+
+    const pending = store.getState().regenerate();
+    await tick();
+    expect(store.getState().status).toBe("streaming");
+
+    await store.getState().openSession("s1");
+    expect(store.getState().currentId).toBe("s1");
+    expect(connection.prompts).toBe(1);
+    connection.releaseOldestPrompt();
+    await pending;
+
+    await store.getState().openSession("s2");
+    expect(store.getState().status).toBe("ready");
+    await store.getState().send("after regenerate");
+    expect(connection.prompts).toBe(2);
+  });
+
+  it("does not let a cancelled regenerate finish over a newer turn", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.holdNext = true;
+    const regenerating = store.getState().regenerate();
+    await tick();
+    expect(store.getState().status).toBe("streaming");
+
+    await store.getState().cancel();
+    connection.holdNext = true;
+    const sending = store.getState().send("新问题");
+    await tick();
+    expect(store.getState().status).toBe("streaming");
+
+    connection.releaseOldestPrompt();
+    await regenerating;
+    expect(store.getState().status).toBe("streaming");
+
+    connection.releaseOldestPrompt();
+    await sending;
+    expect(store.getState().status).toBe("ready");
   });
 
   it("reloads the current session on reconnect so pending approvals are replayed", async () => {
@@ -3354,5 +3445,299 @@ describe("app store active-session view patches", () => {
     expect(seen[0].items).toBe(items);
     expect(seen[0].currentId).toBe("s2");
     expect(store.getState().notice).toBe(`s2:${items.length}`);
+  });
+});
+
+describe("chat P2 regressions", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("enterScope drops persisted queued messages", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const first = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    await store.getState().send("queued follow-up");
+    expect(store.getState().queued).toBe(1);
+
+    await store.getState().enterScope("remote", "/srv/app");
+    expect(loadQueued().size).toBe(0);
+
+    connection.releasePendingPrompt();
+    await first;
+  });
+
+  it("keeps the active run when steer fails for a non-missing-run error", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+    connection.failSteer = true;
+    connection.failSteerMessage = "steer request timed out";
+
+    await store.getState().steer("insert this");
+
+    expect(connection.prompts).toBe(0);
+    expect(store.getState().notice).toContain("插话失败");
+    await store.getState().send("next");
+    expect(store.getState().queued).toBe(1);
+    expect(connection.prompts).toBe(0);
+  });
+
+  it("serializes two sends issued while the connection is still dialing", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    let resolveConn!: (value: AcpConnection) => void;
+    const store = createAppStore(
+      () =>
+        new Promise<AcpConnection>((resolve) => {
+          resolveConn = resolve;
+        }),
+      {
+        acpUrl: "ws://127.0.0.1:1/acp",
+        token: "token",
+        cwd: "C:\\",
+      },
+    );
+    store.setState({ workspace: "C:\\", currentId: "s1", status: "ready" });
+
+    const first = store.getState().send("first");
+    const second = store.getState().send("second");
+    await vi.waitFor(() => expect(typeof resolveConn).toBe("function"));
+    resolveConn(connection);
+
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    await tick();
+    expect(connection.prompts).toBe(1);
+    expect(store.getState().queued).toBe(1);
+
+    connection.releasePendingPrompt();
+    await first;
+    await vi.waitFor(() => expect(connection.prompts).toBe(2));
+    await second;
+  });
+
+  it("watchdog waits while the turn is blocked on a permission request", async () => {
+    vi.useFakeTimers();
+    try {
+      const connection = new FakeConnection();
+      connection.holdNext = true;
+      const store = makeStore(connection);
+      await store.getState().init();
+      await store.getState().openSession("s2");
+
+      const sending = store.getState().send("first");
+      await vi.advanceTimersByTimeAsync(0);
+      expect(connection.prompts).toBe(1);
+
+      const pending = connection.requestPermission({
+        sessionId: "s2",
+        toolCall: { toolCallId: "t1", title: "写文件" },
+        options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+      });
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 30 * 1000);
+      expect(connection.cancelled).not.toContain("s2");
+      expect(store.getState().status).toBe("streaming");
+
+      store.getState().answerPermission("allow");
+      await pending;
+      await vi.advanceTimersByTimeAsync(31 * 1000);
+      expect(connection.cancelled).not.toContain("s2");
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+      expect(connection.cancelled).toContain("s2");
+      await sending;
+      expect(store.getState().status).toBe("error");
+      connection.releasePendingPrompt();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the permission dialog when the prompt fails on the current session", async () => {
+    const connection = new FakeConnection();
+    connection.failPrompt = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const pending = connection.requestPermission({
+      sessionId: "s2",
+      toolCall: { toolCallId: "t1", title: "写文件" },
+      options: [{ optionId: "allow", name: "允许", kind: "allow_once" }],
+    });
+    expect(store.getState().permission).not.toBeNull();
+
+    await store.getState().send("hi");
+
+    expect(store.getState().status).toBe("error");
+    expect(store.getState().permission).toBeNull();
+    await expect(pending).resolves.toEqual({
+      outcome: { outcome: "cancelled" },
+    });
+  });
+
+  it("waits for the cancelled turn to settle before archiving", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+
+    const archiving = store.getState().archiveSession("s2");
+    await tick();
+    expect(connection.archived).toEqual([]);
+
+    connection.releasePendingPrompt();
+    await vi.waitFor(() => expect(connection.archived).toEqual(["s2"]));
+    await archiving;
+    await sending;
+  });
+
+  it("setMode ignores a late response after switching sessions", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    store.setState({ modes: { currentModeId: "auto" } });
+    let release!: () => void;
+    connection.modeGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const pending = store.getState().setMode("approve");
+    await store.getState().openSession("s1");
+    release();
+    await pending;
+
+    expect(
+      (store.getState().modes as { currentModeId?: string }).currentModeId,
+    ).toBe("auto");
+  });
+
+  it("keeps the leaving transcript when starting a new session mid-turn", async () => {
+    const connection = new FakeConnection();
+    connection.holdNext = true;
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    const sending = store.getState().send("first");
+    await vi.waitFor(() => expect(connection.prompts).toBe(1));
+    await store.getState().newSession();
+    expect(store.getState().currentId).toBe("s3");
+
+    connection.emitUpdate("s2", {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: "while away" },
+    } as never);
+    connection.holdLoads = true;
+    const opening = store.getState().openSession("s2");
+    await tick();
+    const texts = store
+      .getState()
+      .items.map((item) => transcriptText(item))
+      .join("|");
+    expect(texts).toContain("first");
+    expect(texts).toContain("while away");
+
+    connection.releasePendingLoad();
+    await opening;
+    connection.releasePendingPrompt();
+    await sending;
+  });
+
+  it("auto-cancels a side-chat elicitation instead of parking it in the main funnel", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    await store.getState().openSideChat();
+    const sideSession = store.getState().sideChat?.sessionId;
+    expect(sideSession).toBe("s9");
+
+    const result = connection.emitElicitation({
+      sessionId: sideSession,
+      mode: "form",
+      message: "Need details",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    await tick();
+    expect(store.getState().notice).toContain("侧边对话");
+    expect(store.getState().elicitation).toBeNull();
+    await store.getState().cancelElicitation();
+    await expect(result).resolves.toEqual({ action: "cancel" });
+  });
+
+  it("keeps background subagent progress in the session snapshot", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+
+    connection.emitCustom({
+      sessionId: "s1",
+      update: {
+        sessionUpdate: "subagent_task",
+        parentToolCallId: "tc1",
+        event: {
+          type: "task_execution",
+          subtype: "tasks_update",
+          stats: { total: 1, pending: 0, running: 1, completed: 0, failed: 0 },
+          tasks: [{ id: "t1", name: "scan repo", status: "running" }],
+        },
+      },
+    });
+
+    connection.holdLoads = true;
+    const opening = store.getState().openSession("s1");
+    await tick();
+    const tool = store
+      .getState()
+      .items.find((item) => item.kind === "tool" && item.toolCallId === "tc1");
+    expect(tool).toMatchObject({
+      kind: "tool",
+      subagent: { state: "running", tasks: [{ id: "t1", name: "scan repo" }] },
+    });
+    connection.releasePendingLoad();
+    await opening;
+  });
+
+  it("cancels pending elicitations when the active run ends", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().openSession("s2");
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    } as never);
+    const pending = connection.emitElicitation({
+      sessionId: "s2",
+      mode: "form",
+      message: "Need details",
+      requestedSchema: { type: "object", properties: {} },
+    });
+    expect(store.getState().elicitation).not.toBeNull();
+
+    connection.emitUpdate("s2", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: null } },
+    } as never);
+
+    await expect(pending).resolves.toEqual({ action: "cancel" });
+    expect(store.getState().elicitation).toBeNull();
   });
 });

@@ -649,6 +649,26 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
             // NUL is refused by the control-character loop above.
             if !remote_workspace.starts_with('/') {
                 problems.push("SSH 后端的远程工作目录必须是 POSIX 绝对路径".to_string());
+            } else {
+                // `resolve_within` rejects a root with no segments, and a path
+                // that resolves to `/` would leave the SFTP channel unusable
+                // while passing save-time validation.
+                let mut normalized: Vec<&str> = Vec::new();
+                let mut escaped = false;
+                for segment in remote_workspace.split('/').filter(|part| !part.is_empty()) {
+                    match segment {
+                        "." => {}
+                        ".." => {
+                            if normalized.pop().is_none() {
+                                escaped = true;
+                            }
+                        }
+                        other => normalized.push(other),
+                    }
+                }
+                if escaped || normalized.is_empty() {
+                    problems.push("SSH 后端的远程工作目录不能是文件系统根目录".to_string());
+                }
             }
         }
     }

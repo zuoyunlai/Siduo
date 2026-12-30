@@ -318,6 +318,12 @@ export function ChatPane({
     },
     [onSend],
   );
+  const revealItem = useCallback((itemId: string) => {
+    const target = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-item-id]"),
+    ).find((element) => element.dataset.itemId === itemId);
+    target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, []);
 
   return (
     <div className="flex min-h-0 min-w-0 w-full flex-1 flex-col">
@@ -531,12 +537,7 @@ export function ChatPane({
         workspace={workspace}
         revision={items.length}
         contentWidth={contentWidth}
-        onReveal={(itemId) => {
-          const target = Array.from(
-            document.querySelectorAll<HTMLElement>("[data-item-id]"),
-          ).find((element) => element.dataset.itemId === itemId);
-          target?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-        }}
+        onReveal={revealItem}
       />
       <TaskLedger
         workspace={workspace}

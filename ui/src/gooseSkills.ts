@@ -3,7 +3,13 @@ import { listNativeSkills } from "./nativeSkills";
 import type { SkillEntry } from "./skills";
 
 function normalizePath(path: string): string {
-  return path.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+  let normalized = path.replace(/\\/g, "/");
+  if (normalized.startsWith("//?/UNC/")) {
+    normalized = `//${normalized.slice(8)}`;
+  } else if (normalized.startsWith("//?/")) {
+    normalized = normalized.slice(4);
+  }
+  return normalized.replace(/\/+$/, "").toLowerCase();
 }
 
 /**

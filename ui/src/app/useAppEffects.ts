@@ -237,15 +237,9 @@ export function useRemoteStatusEvents(enabled: boolean): void {
       unlisten = dispose;
     })().catch((error) => logError("remote-changed", error));
     // A fallback for a session that predates this window, not an update. Events
-    // carry the connection transitions, so one that lands while this read is in
-    // flight is the fresher answer for them. A liveness degrade that `remote_status`
-    // discovers while reading is not emitted at that moment — that writer has no app
-    // handle. So for a window that has not shown a session yet (the guard below) this
-    // read is the only way it learns the truth, and any other window learns it at the
-    // next event (`emit_remote_changed` converges before it builds the view) or on a
-    // remount. The backend effect above uses a generation counter for the same rule;
-    // there is no generation on `RemoteStatusView`, so "nothing has been applied yet
-    // and the store has not moved" is the guard available without a wire change.
+    // carry the connection transitions and the backend monitor emits a degraded
+    // `error` when the session child exits; this read still covers a window that
+    // attached after a transition happened, guarded so a fresher event wins.
     void remoteStatus()
       .then((status) => {
         if (disposed || eventArrived) return;

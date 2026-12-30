@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { LibraryProjection } from "./LibraryProjection";
+import { setNativeSkillTargetsForTest } from "../../nativeSkills";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -16,6 +17,7 @@ function route(handler: (cmd: string, args: Record<string, unknown>) => unknown)
 afterEach(() => {
   cleanup();
   mockedInvoke.mockReset();
+  setNativeSkillTargetsForTest(null);
 });
 
 describe("LibraryProjection", () => {
@@ -147,6 +149,54 @@ describe("LibraryProjection", () => {
     fireEvent.click(screen.getByRole("button", { name: "查看计划" }));
     expect(await screen.findByText("digest-reviewed-1")).toBeTruthy();
     expect(screen.getByText(/后端：共享根/)).toBeTruthy();
+  });
+
+  it("shows each planned file and follows workspace changes", async () => {
+    route((cmd) => {
+      if (cmd === "library_list") return ["demo"];
+      if (cmd === "library_bindings_list") return [];
+      if (cmd === "library_plan") {
+        return {
+          skill: "demo",
+          canonicalHash: "abc",
+          digest: "digest-multi",
+          entries: [
+            { target: ".claude/skills", relativeFile: "demo/SKILL.md", action: "will-update" },
+            { target: ".claude/skills", relativeFile: "demo/references/a.md", action: "will-update" },
+          ],
+        };
+      }
+      return [];
+    });
+    const { rerender } = render(<LibraryProjection workspace="G:/a" />);
+    fireEvent.click(await screen.findByRole("button", { name: "查看计划" }));
+    expect(await screen.findByText("demo/references/a.md")).toBeTruthy();
+    expect(screen.getByText("demo/SKILL.md")).toBeTruthy();
+
+    rerender(<LibraryProjection workspace="G:/b" />);
+    await waitFor(() =>
+      expect(screen.getByLabelText("工作区路径")).toHaveValue("G:/b"),
+    );
+  });
+
+  it("derives projection binding rows from the exported targets table", async () => {
+    setNativeSkillTargetsForTest([
+      {
+        preset: "brand",
+        displayName: "Brand CLI",
+        projectDir: ".brand/skills",
+        globalDir: "~/.brand/skills",
+        projectable: true,
+        projectionDir: ".brand/skills",
+        bindingId: "brand",
+        nativeSwitch: false,
+      },
+    ]);
+    route((cmd) => (cmd === "library_list" ? [] : []));
+    render(<LibraryProjection workspace="G:/demo" />);
+    expect(
+      await screen.findByLabelText("启用投影：Brand CLI（.brand/skills）"),
+    ).toBeTruthy();
   });
 
   it("removes every projection with one explicit action", async () => {

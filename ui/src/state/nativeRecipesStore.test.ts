@@ -103,6 +103,7 @@ function fakeConnection(recipes: RecipeEntry[] = [gooseEntry]) {
     parseRecipe: vi.fn(async () => gooseEntry.recipe),
     recipeToYaml: vi.fn(async () => "title: Goose Only\n"),
     deleteRecipe: vi.fn(async () => undefined),
+    initialize: vi.fn(async () => ({ protocolVersion: 1 })),
     onSessionUpdate: vi.fn(),
     onPermissionRequest: vi.fn(),
     onClosed: vi.fn(),

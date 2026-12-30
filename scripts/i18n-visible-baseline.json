@@ -2,6 +2,46 @@
   "version": 1,
   "entries": [
     {
+      "fingerprint": "ui/src/acp/transcript.ts|ts-literal|上一轮回复在完成前中断",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/attachments.ts|ts-literal|仅支持图片和文本文件",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/attachments.ts|ts-literal|图片",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/attachments.ts|ts-literal|图片不能超过 5 MB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/attachments.ts|ts-literal|文本文件不能超过 512 KB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/attachments.ts|ts-literal|读取文件失败",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SFTP 请求包过大（{bytes} 字节），已拒绝发送",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端启动失败：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端已退出",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端已退出：{error}",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端的{label}不能以 - 开头",
       "count": 1
     },
@@ -46,6 +86,10 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端的远程工作目录不能是文件系统根目录",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 后端的远程工作目录必须是 POSIX 绝对路径",
       "count": 1
     },
@@ -59,6 +103,10 @@
     },
     {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 终端不支持调整尺寸",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|SSH 终端工作目录必须位于远程工作区之内",
       "count": 1
     },
     {
@@ -95,6 +143,18 @@
     },
     {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|WebSocket 后端缺少凭据：请先在设置中保存 token",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|goose（内置）无需测试连接",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|remote_connect 仅支持 SSH 后端配置",
       "count": 1
     },
     {
@@ -138,6 +198,10 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|功能开关未开启：{id}",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|单次终端输入超过 64 KB",
       "count": 1
     },
@@ -158,7 +222,19 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|后端正在切换或重启，请稍候",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|后端配置尚未确认信任，或命令/目标已变更，请先重新确认后再使用",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|后端配置已变更，请重新确认信任",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|后端配置的信任指纹与当前命令/目标不一致，请重新确认",
       "count": 1
     },
     {
@@ -174,6 +250,10 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|外部后端已退出",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|外部后端未提供标准输入输出管道",
       "count": 1
     },
@@ -183,6 +263,14 @@
     },
     {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|工作区不是目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|应用正在退出",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|找不到 SSH 后端配置",
       "count": 1
     },
     {
@@ -274,6 +362,10 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|无法连接 WebSocket 后端：{error}",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|明文 ws:// 只允许本机回环地址；远程后端请使用 wss://",
       "count": 1
     },
@@ -290,7 +382,51 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|此操作只在远程工作区模式下可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|此操作在远程工作区模式下不可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|测试已取消",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|测试连接暂不支持该传输（SSH 在 remote-workspace 规格中启用）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|测试连接暂不支持该传输（WebSocket 凭据接入后启用）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|测试连接超时（5 秒）",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|环境变量名 {name} 不合法：不能为空，也不能包含 = 或 NUL",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端托管后端不使用 ACP 测试连接，请在原始终端中确认 CLI 可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端托管后端的命令不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端托管后端的命令包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端托管后端的工作目录包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端托管后端的第 {index} 个参数包含控制字符",
       "count": 1
     },
     {
@@ -311,6 +447,46 @@
     },
     {
       "fingerprint": "ui/src/backendMessages.ts|ts-literal|终端缓冲不可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件不是 UTF-8 文本: {error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件会话已断开，请重新连接",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件访问仅支持 SSH 后端配置",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件访问只能使用当前已连接的后端配置",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件超过 {kb} KB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件通道不可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程文件通道状态不可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程目录在打开前发生变化，已拒绝列出",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程目标不是文件",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/backendMessages.ts|ts-literal|远程路径在打开前发生变化，已拒绝读取",
       "count": 1
     },
     {
@@ -367,6 +543,938 @@
     },
     {
       "fingerprint": "ui/src/continuation.ts|ts-literal|目标后端不支持原生续接或导入，无法继续",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|.siduo 不是目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|.siduo 目录不能是符号链接或 junction",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|.siduo 目录逃出工作区",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|HTTP MCP 地址不是有效的 URL",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|HTTP MCP 地址不能包含用户名或密码",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|HTTP MCP 地址必须以 http:// 或 https:// 开头",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|HTTP MCP 地址缺少主机",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP OAuth 凭据目标不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP OAuth 尚未授权：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP OAuth 目标标识不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP header 名称重复",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP host id 不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP transport 只能是 stdio 或 http",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 凭据字段不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 凭据目标不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 凭据目标标识不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 参数数量或长度超限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 命令包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 工作目录不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 授权标识不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器 id 不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器 id 已存在：{id}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器不存在",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器不存在：{target}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器名称不能为空且不超过 200 个字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器名称包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器来源值不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 服务器状态值不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 条目名称重复，拒绝注入：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 条目字段不合法：{id}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 条目未授权或授权目标已变化：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 条目缺少 name",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 环境变量名称重复",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 环境变量或 header 名称不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|MCP 请求目标与已确认条目不一致：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|OAuth 客户端 ID 不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|OAuth 授权目标已变化，需要重新授权",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|mcpServers 必须是数组",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|siduo 为保留的 MCP 标识，仅内置条目可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|stdio MCP 必须填写命令",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|{path} 的版本 {version} 不受支持",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|下载失败：HTTP {status}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|下载失败：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|不允许从本机或内网地址导入",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|不支持的团队资产包版本：{version}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|不支持的技能导出格式版本",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|内置 MCP 条目不可修改",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|内置 MCP 条目不可删除",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|写入后无法读取技能",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|只支持 http/https 地址",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|只支持导入技能类型的 JSON",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|只有 HTTP MCP 服务器支持 OAuth",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|同一 host 下 MCP 服务器名称已存在或重复：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|同一 host 下 MCP 服务器名称必须唯一：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|同名技能已存在",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|同时最多运行两个技能探测",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|团队资产包不是合法 JSON：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|团队资产包超过 16 MiB 上限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|地址不能包含用户名或密码",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|地址缺少主机名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|导入候选存在重复条目",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|导入前需要逐条确认",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|导入团队资产包含需要确认的可执行 frontmatter 字段：{fields}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|导入技能包含需要确认的可执行 frontmatter 字段：{fields}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|导入模式只能是 copy 或 move",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|尚未确定活动工作区，拒绝访问技能目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|工作区不是文件夹",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|工作区未受信任，不能投影技能",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|工作区覆盖缺少 workspaceId",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|当前后端没有原生技能目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能内容不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能内容包含秘密或秘密引用，不能复制到远端",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能内容超过 1 MB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称不能包含换行",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称不能包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称包含不允许的字符或连续空格",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称无法生成目录名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称是 Windows 保留名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称生成的目录名过长",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能名称过长",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能投影 manifest 过大",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能投影目标位于符号链接或 junction 内，拒绝写入",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能投影目标逃出了工作区，拒绝写入",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能投影计划引用了不存在的文件：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能投影计划条目路径不合法：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能描述不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能描述不能包含换行",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能描述不能包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能描述过长",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能文件超过 1 MB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能文件超过 512 KiB 上限：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能文件路径不合法：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能文件路径不能包含 .. 或空路径段：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能文件路径必须是技能目录内的相对路径：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录不在当前活动工作区内",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录不存在",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录不是文件夹",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录包含符号链接或 junction：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录总大小超过上限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录总大小超过上限（{mb} MiB）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录文件数量超过上限（{max} 个）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录是符号链接或 junction",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录深度超过上限（{depth} 层）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能目录缺少 SKILL.md",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能路径不在允许的技能目录内",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能路径不是文件夹",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件不存在：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件不是有效的 UTF-8 文本：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件总大小超过 {mb} MB 上限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件总大小超过上限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件数量超过上限（{max} 个）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件超过 1 MB 上限：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不合法：{raw}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不能包含 . 或 ..：{raw}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不能包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不能是绝对路径：{raw}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径不能覆盖 SKILL.md",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径冲突：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径包含符号链接或 junction：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径指向文件夹：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径是 Windows 保留名：{raw}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径过长",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件路径重复：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件过大",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|技能附属文件逃出了技能目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影方式只能是 copy 或 junction",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定已关闭该目标",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定数量超过上限（{max}）",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定状态只能是 on 或 off",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定的 hostId 或 backendId 不合法",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定的 workspaceId 不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|投影绑定的 workspaceId 过长或包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|授权服务器不支持动态客户端注册",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测引擎启动超时",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测技能内容不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测技能内容超过 1 MB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测技能名称不能为空",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测技能名称过长或包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测技能描述过长或包含控制字符",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|探测状态不可用",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无效的地址：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无效的技能 JSON：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法写入技能投影：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法写入技能附属文件：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法写入技能：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法写入探测工作区技能：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法写入探测技能：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法准备探测配置：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建技能附属目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建投影目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建探测技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建探测配置目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法创建请求：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法删除技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法启动探测代理：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法启动探测引擎：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法备份资产：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法复制探测配置 {name}：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法复制文件 {path}：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法定位当前工作区：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法定位技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法定位用户目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法恢复随包技能：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法生成技能 frontmatter：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法解析主机名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法解析主机名：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法解析规范技能文件：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法计算资产相对路径",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取 {path}：文件不存在",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取技能投影 manifest：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取技能附属文件：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取技能附属目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取目标文件",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取目标目录",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取规范技能文件：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取规范技能文件：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|无法读取规范技能目录：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|未受信任的工作区配置不能导入",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|未授权的 MCP 条目：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|来源配置已变化，请重新扫描后再导入",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|用户修改过该副本或该文件不是司舵写入的",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目录缺少 SKILL.md",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目标位置已有同名文件夹，保持原样",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目标文件超过 512 KiB 上限",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目标路径位于符号链接或 junction 内",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目标路径是符号链接",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|目标链接指向已变化或不是司舵管理的链接",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|缺少 MCP 凭据：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能不存在",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能文件越出了技能目录：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录包含不合法的文件名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录包含符号链接或 junction（重解析点）：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录包含链接或 junction，拒绝投影",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录包含非 UTF-8 文件名",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录包含非普通文件：{relative}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能目录逃出了工作区",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|规范技能路径包含链接，拒绝投影",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|读取失败：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产文件不是 UTF-8",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产文件必须是普通文件：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产文件数量超过上限 {max}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产文件超过 2 MiB：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产文件逃出 .siduo 目录：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产校验和不匹配：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产目录不能是符号链接：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产目录内不允许符号链接：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产目录层级过深",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产目录逃出 .siduo 目录：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径不合法：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径不在受支持范围：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径不是 UTF-8",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径为空或过长",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径包含不允许的部分：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径包含符号链接或 junction：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径必须位于 .siduo 内",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径必须位于 .siduo 内：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径逃出工作区",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|资产路径重复：{path}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|远程文件不是 UTF-8 文本",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|远程文件超过 1 MB",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|远端 host 只能使用复制投影，不能使用链接",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|远端 host 未确认凭据投递：{name}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|重定向地址无效：{error}",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|重定向次数过多",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|重定向缺少地址",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/errors.ts|ts-literal|非本机 HTTP MCP 地址必须使用 HTTPS",
       "count": 1
     },
     {
@@ -491,6 +1599,10 @@
     },
     {
       "fingerprint": "ui/src/specs.ts|ts-literal|验收标准",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/state/connectionNotifications.ts|ts-literal|上下文已压缩",
       "count": 1
     },
     {

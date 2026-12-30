@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import type { TranscriptItem } from "./acp/transcript";
 import { skillNameFromTitle, skillUsage } from "./skillUsage";
 
-function tool(title: string, toolName?: string): TranscriptItem {
+function tool(
+  title: string,
+  toolName?: string,
+  rawInput?: Record<string, unknown>,
+): TranscriptItem {
   return {
     kind: "tool",
     id: title,
@@ -10,6 +14,7 @@ function tool(title: string, toolName?: string): TranscriptItem {
     title,
     status: "completed",
     toolName,
+    rawInput,
   };
 }
 
@@ -41,5 +46,16 @@ describe("skillUsage", () => {
 
   it("ignores unrelated tools", () => {
     expect(skillUsage([tool("Read file", "read_file")]).size).toBe(0);
+  });
+
+  it("recognizes namespaced load_skill tools and raw input names", () => {
+    const counts = skillUsage([
+      tool("Load Skill", "mcp__siduo__load_skill", { name: "deploy" }),
+      tool("Skill", "Skill", { skill: "review" }),
+      tool("Load Skill · verify", "load_skill"),
+    ]);
+    expect(counts.get("deploy")).toBe(1);
+    expect(counts.get("review")).toBe(1);
+    expect(counts.get("verify")).toBe(1);
   });
 });

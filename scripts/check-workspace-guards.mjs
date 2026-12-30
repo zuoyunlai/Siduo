@@ -387,6 +387,10 @@ function collectRustFiles(dir, base = dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) out.push(...collectRustFiles(full, base));
+    // `*_unix.rs` stubs exist only for non-Windows builds and intentionally
+    // declare the same command names as their Windows counterparts; this
+    // Windows-only app scans the active (Windows) definitions.
+    else if (entry.name.endsWith("_unix.rs")) continue;
     else if (entry.name.endsWith(".rs")) {
       out.push({ path: normalizePath(relative(base, full)), text: readFileSync(full, "utf8") });
     }

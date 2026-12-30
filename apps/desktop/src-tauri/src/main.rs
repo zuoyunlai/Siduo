@@ -174,7 +174,8 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         .join("data")
         .join("sessions")
         .join("sessions.db");
-    match session_db::ensure_readable(&sessions_db, &goose_bin, &home) {
+    let session_db_outcome = session_db::ensure_readable(&sessions_db, &goose_bin, &home);
+    match &session_db_outcome {
         Ok(session_db::SessionDbOutcome::Repaired { backup }) => {
             crate::log_error!(
                 "app",
@@ -192,6 +193,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         Ok(session_db::SessionDbOutcome::Untouched) => {}
         Err(error) => crate::log_error!("app", "failed to check sessions.db: {error}"),
     }
+    let session_db_notice = session_db_outcome.ok().and_then(|outcome| outcome.notice());
 
     let token = goose::try_generate_token()?;
     let broker = crate::secret_broker::SecretBroker::start()
@@ -212,7 +214,7 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         backend::BackendsFile::default()
     });
     crate::skill_pack::sync_external_bundled_skills(&backends.profiles);
-    let plan = crate::bootstrap::startup_plan(&backends);
+    let plan = crate::bootstrap::startup_plan_with_features(&root, &backends);
     let (active, status) = match &plan {
         crate::bootstrap::StartupPlan::Bundled => {
             (ActiveBackend::Bundled, BackendRunStatus::Starting)
@@ -246,10 +248,12 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
         remote_state: std::sync::RwLock::new(crate::bootstrap::RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_profile_id: std::sync::RwLock::new(None),
+        remote_active: std::sync::atomic::AtomicBool::new(false),
         diagnostics: std::sync::Mutex::new(std::collections::VecDeque::new()),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),
         active_workspace: std::sync::RwLock::new(Some(active_workspace)),
+        session_db_notice,
     });
     app.manage(broker);
 
@@ -329,6 +333,13 @@ fn initialize_backend(app: &tauri::App) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn session_db_notice(
+    state: tauri::State<'_, goose::BackendState>,
+) -> Option<session_db::SessionDbNotice> {
+    state.session_db_notice.clone()
+}
+
 fn start_preview_proxy(app: &tauri::App) -> Result<(), String> {
     let preview = preview_proxy::PreviewProxy::start()
         .map_err(|error| format!("无法启动预览代理：{error}"))?;
@@ -366,6 +377,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            session_db_notice,
             bootstrap::bootstrap,
             bootstrap::set_provider_key,
             bootstrap::has_provider_key,
@@ -436,6 +448,7 @@ fn main() {
             library::library_apply,
             library::library_remove,
             library::siduo_stub_sync,
+            skill_pack::restore_bundled_skills,
             library::library_bindings_list,
             library::library_binding_set,
             library::library_copy_remote,
@@ -515,6 +528,7 @@ fn main() {
             transcript_archive::archive_transcript_write,
             transcript_archive::archive_transcript_list,
             transcript_archive::archive_transcript_read,
+            transcript_archive::archive_transcript_delete,
             terminal::terminal_start,
             terminal::terminal_start_ssh,
             terminal::terminal_input,

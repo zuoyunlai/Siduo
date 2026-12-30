@@ -268,12 +268,16 @@ impl PairingState {
     }
 }
 
+type AcpTargetProvider = Arc<dyn Fn() -> Option<(u16, String)> + Send + Sync>;
+
 #[derive(Clone)]
 struct Gateway {
-    acp_port: std::sync::Arc<std::sync::atomic::AtomicU16>,
+    /// Resolves the active ACP bridge (port, current one-time ticket) per
+    /// connection, so pairing traffic goes through the same policy/credential
+    /// pipeline as the desktop WebView and never speaks to the sidecar directly.
+    acp_target: AcpTargetProvider,
     pair_port: u16,
     pair_token: String,
-    goose_token: String,
     lan_ip: String,
     cwd: String,
     config_path: PathBuf,
@@ -282,16 +286,15 @@ struct Gateway {
     read_only: bool,
 }
 
-/// The gateway proxies `/acp` into the bundled sidecar's loopback port, so a
-/// pairing session only makes sense while that sidecar is the active backend.
+/// The gateway proxies `/acp` into the active bundled ACP bridge (the same
+/// policy/credential pipeline the desktop WebView uses), so a pairing session
+/// only makes sense while the bundled backend is active.
 ///
-/// With an external backend active the shared port is 0 and the proxy would dial
-/// a dead loopback address, so the request is refused (EB T011). Reworking the
-/// gateway for external upstreams is out of scope; the check runs before
-/// `pairing.stop()`, so a refused request changes nothing. A session that was
-/// started while bundled keeps running after a switch: its proxy then hits port 0
-/// and fails closed, and the user stops or restarts pairing (automatic
-/// stop-on-switch belongs to T021/T022).
+/// With an external backend active the gateway refuses the request (EB T011).
+/// Reworking the gateway for external upstreams is out of scope; the check runs
+/// before `pairing.stop()`, so a refused request changes nothing. If a paired
+/// connection was started while bundled and the backend is later switched away,
+/// its per-connection target lookup returns `None` and fails closed (503).
 fn ensure_pairing_backend(active: &ActiveBackend) -> Result<(), String> {
     if active.is_external() {
         return Err("当前活动后端不是 goose（内置），无法开始配对".to_string());
@@ -320,9 +323,15 @@ pub fn start_pairing(
         .map_err(|error| error.to_string())?;
     let listen_addr = listener.local_addr().map_err(|error| error.to_string())?;
     let port = listen_addr.port();
-    let acp_port = goose.runtimes.sidecar_port_arc();
+    let target_app = app.clone();
+    let acp_target: AcpTargetProvider = Arc::new(move || {
+        let state = target_app.state::<BackendState>();
+        if state.active_backend().is_external() {
+            return None;
+        }
+        state.acp_target()
+    });
     let pair_token = crate::goose::generate_token();
-    let goose_token = goose.token.clone();
     let cwd = goose.cwd.clone();
     let config_path = goose
         .home
@@ -333,10 +342,9 @@ pub fn start_pairing(
     let stop = Arc::new(AtomicBool::new(false));
     let tokens = Arc::new(TokenStore::default());
     let gateway = Gateway {
-        acp_port,
+        acp_target,
         pair_port: port,
         pair_token: pair_token.clone(),
-        goose_token,
         lan_ip: ip.clone(),
         cwd,
         config_path,
@@ -470,13 +478,11 @@ fn handle_connection(
         if !origin_allowed(&head, &gateway.lan_ip, gateway.pair_port) {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         }
-        let Some((client_token, upstream_target)) =
-            authorize_ws_target(target, &gateway.tokens, &gateway.goose_token)
-        else {
+        let Some(client_token) = authorize_ws_target(target, &gateway.tokens) else {
             return write_response(&mut client, 403, "text/plain", b"Forbidden");
         };
         client.set_read_timeout(None)?;
-        return proxy_websocket(client, &head, &upstream_target, &client_token, gateway);
+        return proxy_websocket(client, &head, &client_token, gateway);
     }
 
     if path == "/config.json" {
@@ -660,6 +666,12 @@ fn handle_draft_request(
     {
         return write_response(client, 403, "text/plain", b"Forbidden");
     }
+    // Read-only pairing pages have no composer and never touch the draft
+    // store; refusing the whole route keeps unsent drafts (which can carry
+    // pasted secrets and images) out of a read-only share.
+    if gateway.read_only || gateway.tokens.is_read_only(token) {
+        return write_response(client, 403, "text/plain", b"Forbidden");
+    }
 
     match (method, path) {
         ("GET", "/draft/list") => match crate::drafts::list(state, data_root) {
@@ -671,9 +683,6 @@ fn handle_draft_request(
             Err(error) => write_json_error(client, 500, &error),
         },
         ("POST", "/draft/set") => {
-            if gateway.read_only || gateway.tokens.is_read_only(token) {
-                return write_response(client, 403, "text/plain", b"Forbidden");
-            }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
             let body = match read_body(client, head, MAX_DRAFT_BODY) {
                 Ok(body) => body,
@@ -700,9 +709,6 @@ fn handle_draft_request(
             }
         }
         ("POST", "/draft/delete") => {
-            if gateway.read_only || gateway.tokens.is_read_only(token) {
-                return write_response(client, 403, "text/plain", b"Forbidden");
-            }
             client.set_read_timeout(Some(Duration::from_secs(30)))?;
             let body = match read_body(client, head, MAX_DRAFT_BODY) {
                 Ok(body) => body,
@@ -904,18 +910,13 @@ fn origin_allowed(head: &str, lan_ip: &str, pair_port: u16) -> bool {
         .any(|candidate| candidate.eq_ignore_ascii_case(origin))
 }
 
-/// Browsers only ever see the pairing token; the goose token is injected
-/// here so a leaked pairing link cannot be replayed against the ACP port.
-fn authorize_ws_target(
-    target: &str,
-    tokens: &TokenStore,
-    goose_token: &str,
-) -> Option<(String, String)> {
+/// Browsers only ever see the pairing token. Pairing traffic is forwarded to
+/// the active ACP bridge, which applies the same ticket/policy/credential
+/// pipeline as the desktop WebView, so the upstream ticket is fetched per
+/// connection instead of being baked into the gateway.
+fn authorize_ws_target(target: &str, tokens: &TokenStore) -> Option<String> {
     let token = decode_query_value(query_param(target, "token")?);
-    if !tokens.contains(&token) {
-        return None;
-    }
-    Some((token, format!("/acp?token={goose_token}")))
+    tokens.contains(&token).then_some(token)
 }
 
 pub(crate) fn read_only_allows(method: &str) -> bool {
@@ -1057,10 +1058,17 @@ fn allowed_client_message(payload: &[u8]) -> bool {
     // allowed and binary frames fell through unfiltered; both now fail
     // closed and the upstream decides nothing.
     match serde_json::from_slice::<serde_json::Value>(payload) {
-        Ok(value) => value
-            .get("method")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(read_only_allows),
+        Ok(value) => {
+            if let Some(method) = value.get("method").and_then(serde_json::Value::as_str) {
+                return read_only_allows(method);
+            }
+            // JSON-RPC responses to server-initiated requests (permission,
+            // elicitation) carry no method. Dropping them left the agent's
+            // pending request unresolved until it timed out; only forward a
+            // well-formed response that has an id and a result/error.
+            value.get("id").is_some()
+                && (value.get("result").is_some() || value.get("error").is_some())
+        }
         Err(_) => false,
     }
 }
@@ -1147,13 +1155,15 @@ fn filter_client_stream(
 fn proxy_websocket(
     mut client: TcpStream,
     head: &str,
-    upstream_target: &str,
     client_token: &str,
     gateway: &Gateway,
 ) -> std::io::Result<()> {
-    let acp_port = gateway.acp_port.load(std::sync::atomic::Ordering::SeqCst);
+    let Some((bridge_port, bridge_ticket)) = (gateway.acp_target)() else {
+        return write_response(&mut client, 503, "text/plain", b"ACP unavailable");
+    };
+    let upstream_target = format!("/acp?token={}", encode(&bridge_ticket));
     let pair_port = gateway.pair_port;
-    let mut upstream = TcpStream::connect(("127.0.0.1", acp_port))?;
+    let mut upstream = TcpStream::connect(("127.0.0.1", bridge_port))?;
     upstream.set_write_timeout(Some(Duration::from_secs(30)))?;
     upstream.set_read_timeout(Some(Duration::from_secs(10)))?;
     enable_keepalive(&upstream, 60, 10);
@@ -1162,7 +1172,7 @@ fn proxy_websocket(
     for (index, line) in head.lines().enumerate() {
         if index == 0 {
             rewritten.push_str("GET ");
-            rewritten.push_str(upstream_target);
+            rewritten.push_str(&upstream_target);
             rewritten.push_str(" HTTP/1.1\r\n");
             continue;
         }
@@ -1173,7 +1183,7 @@ fn proxy_websocket(
         if lower.starts_with("origin:") {
             rewritten.push_str(&format!("Origin: http://127.0.0.1:{pair_port}\r\n"));
         } else if lower.starts_with("host:") {
-            rewritten.push_str(&format!("Host: 127.0.0.1:{acp_port}\r\n"));
+            rewritten.push_str(&format!("Host: 127.0.0.1:{bridge_port}\r\n"));
         } else {
             rewritten.push_str(line);
             rewritten.push_str("\r\n");
@@ -1291,10 +1301,9 @@ mod tests {
     fn backoff_is_tracked_per_peer() {
         fn gateway() -> Gateway {
             Gateway {
-                acp_port: std::sync::Arc::new(std::sync::atomic::AtomicU16::new(0)),
+                acp_target: Arc::new(|| None),
                 pair_port: 51789,
                 pair_token: "pair".to_string(),
-                goose_token: "goose".to_string(),
                 lan_ip: "127.0.0.1".to_string(),
                 cwd: "G:\\work".to_string(),
                 config_path: std::env::temp_dir().join("siduo-missing-config.json"),
@@ -1334,16 +1343,13 @@ mod tests {
     #[test]
     fn ws_target_requires_an_issued_client_token() {
         let tokens = TokenStore::default();
-        assert_eq!(
-            authorize_ws_target("/acp?token=pair", &tokens, "goose"),
-            None
-        );
-        assert_eq!(authorize_ws_target("/acp", &tokens, "goose"), None);
+        assert_eq!(authorize_ws_target("/acp?token=pair", &tokens), None);
+        assert_eq!(authorize_ws_target("/acp", &tokens), None);
 
         let token = tokens.issue("test", false);
         assert_eq!(
-            authorize_ws_target(&format!("/acp?foo=1&token={token}"), &tokens, "goose"),
-            Some((token, "/acp?token=goose".to_string()))
+            authorize_ws_target(&format!("/acp?foo=1&token={token}"), &tokens),
+            Some(token.clone())
         );
     }
 
@@ -1360,9 +1366,65 @@ mod tests {
             }
         }
         assert_eq!(
-            authorize_ws_target(&format!("/acp?token={encoded}"), &tokens, "goose"),
-            Some((token, "/acp?token=goose".to_string()))
+            authorize_ws_target(&format!("/acp?token={encoded}"), &tokens),
+            Some(token)
         );
+    }
+
+    #[test]
+    fn acp_proxy_dials_the_bridge_with_a_fresh_ticket() {
+        let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
+        let upstream_port = upstream.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(String::new()));
+        let seen_write = seen.clone();
+        let upstream_thread = thread::spawn(move || {
+            let (mut stream, _) = upstream.accept().unwrap();
+            let mut head = String::new();
+            let mut buf = [0u8; 1024];
+            while !head.contains("\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                head.push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+            *seen_write.lock().unwrap() = head;
+            let _ = stream.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 7\r\n\r\ndenied!");
+            let _ = stream.flush();
+        });
+        let gateway = Gateway {
+            acp_target: Arc::new(move || Some((upstream_port, "bridge-ticket".to_string()))),
+            pair_port: 51789,
+            pair_token: "pair".to_string(),
+            lan_ip: "127.0.0.1".to_string(),
+            cwd: "G:\\work".to_string(),
+            config_path: std::env::temp_dir().join("siduo-missing-config.json"),
+            tokens: Arc::new(TokenStore::default()),
+            pair_failures: Arc::new(Mutex::new(HashMap::new())),
+            read_only: false,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let proxy = thread::spawn(move || {
+            let (server, _) = listener.accept().unwrap();
+            let head = "GET /acp?token=pair HTTP/1.1\r\nHost: 127.0.0.1:51789\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nOrigin: http://127.0.0.1:51789\r\n\r\n";
+            proxy_websocket(server, head, "client-token", &gateway).unwrap();
+        });
+        let mut client = TcpStream::connect(addr).unwrap();
+        let mut response = String::new();
+        client.read_to_string(&mut response).unwrap();
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+        proxy.join().unwrap();
+        upstream_thread.join().unwrap();
+
+        let head = seen.lock().unwrap().clone();
+        assert_eq!(
+            head.lines().next().unwrap_or(""),
+            "GET /acp?token=bridge-ticket HTTP/1.1"
+        );
+        assert!(head
+            .to_ascii_lowercase()
+            .contains(&format!("host: 127.0.0.1:{upstream_port}")));
     }
 
     #[test]
@@ -1464,10 +1526,9 @@ mod tests {
 
     fn draft_gateway() -> Gateway {
         Gateway {
-            acp_port: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            acp_target: Arc::new(|| None),
             pair_port: 51789,
             pair_token: "pair".to_string(),
-            goose_token: "goose".to_string(),
             lan_ip: "127.0.0.1".to_string(),
             cwd: "G:\\work".to_string(),
             config_path: std::env::temp_dir().join("siduo-missing-config.json"),
@@ -1613,13 +1674,15 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 403"), "{response}");
         assert!(crate::drafts::list(&state, &root).unwrap().is_empty());
 
+        // A read-only pairing token must not read every draft in the local
+        // draft store; the read-only page has no composer and never lists them.
         let response = draft_request(
             &gateway,
             &state,
             &root,
             format!("GET /draft/list HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"),
         );
-        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        assert!(response.starts_with("HTTP/1.1 403"), "{response}");
     }
 
     #[test]
@@ -1750,10 +1813,9 @@ mod tests {
 
     fn runtime_gateway() -> Gateway {
         Gateway {
-            acp_port: Arc::new(std::sync::atomic::AtomicU16::new(0)),
+            acp_target: Arc::new(|| None),
             pair_port: 51789,
             pair_token: "pair".to_string(),
-            goose_token: "goose".to_string(),
             lan_ip: "127.0.0.1".to_string(),
             cwd: "G:\\work".to_string(),
             config_path: std::env::temp_dir().join(format!(
@@ -1844,6 +1906,24 @@ mod read_only_tests {
         assert!(read_only.contains("readonly=1"));
         let writable = build_link("192.168.0.5", 51789, "abc123", "G:\\work", false);
         assert!(!writable.contains("readonly=1"));
+    }
+
+    #[test]
+    fn read_only_filter_forwards_responses_to_server_requests() {
+        assert!(allowed_client_message(
+            br#"{"jsonrpc":"2.0","id":1,"method":"session/load"}"#
+        ));
+        assert!(!allowed_client_message(
+            br#"{"jsonrpc":"2.0","id":1,"method":"session/prompt"}"#
+        ));
+        assert!(allowed_client_message(
+            br#"{"jsonrpc":"2.0","id":7,"result":{"outcome":{"outcome":"cancelled"}}}"#
+        ));
+        assert!(allowed_client_message(
+            br#"{"jsonrpc":"2.0","id":"p1","error":{"code":-32000,"message":"no"}}"#
+        ));
+        assert!(!allowed_client_message(br#"{"jsonrpc":"2.0","result":{}}"#));
+        assert!(!allowed_client_message(b"not json"));
     }
 
     #[test]

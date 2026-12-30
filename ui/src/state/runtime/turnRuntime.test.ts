@@ -85,6 +85,38 @@ describe("TurnRuntime", () => {
     expect(runtime.runningSessionIds("other")).toEqual(["s2"]);
   });
 
+  it("drops failure markers for the cleared backend and for a new turn", () => {
+    const { runtime } = makeRuntime();
+    runtime.markFailed("bundled:s1");
+    runtime.markFailed("other:s2");
+    expect(runtime.clearBackendRunning("bundled")).toEqual([]);
+    expect(runtime.failedSessions.has("bundled:s1")).toBe(false);
+    expect(runtime.failedSessions.has("other:s2")).toBe(true);
+
+    runtime.markFailed("other:s2");
+    runtime.beginTurn("other:s2");
+    expect(runtime.failedSessions.has("other:s2")).toBe(false);
+  });
+
+  it("forgets all runtime state for a deleted session without touching others", () => {
+    const { runtime } = makeRuntime();
+    runtime.beginTurn("bundled:s1");
+    runtime.markRunning("bundled:s1");
+    runtime.markActive("bundled:s1", "run-1");
+    runtime.markFailed("bundled:s1");
+    runtime.markFailed("bundled:s2");
+    runtime.markRunning("bundled:s2");
+
+    runtime.forgetSession("bundled:s1");
+
+    expect(runtime.promptGenerations.has("bundled:s1")).toBe(false);
+    expect(runtime.activeRunBySession.has("bundled:s1")).toBe(false);
+    expect(runtime.runningSessions.has("bundled:s1")).toBe(false);
+    expect(runtime.failedSessions.has("bundled:s1")).toBe(false);
+    expect(runtime.failedSessions.has("bundled:s2")).toBe(true);
+    expect(runtime.runningSessions.has("bundled:s2")).toBe(true);
+  });
+
   it("treats a current streaming session and active runs as busy", () => {
     const { runtime, state } = makeRuntime({
       currentId: "s1",

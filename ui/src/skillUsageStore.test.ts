@@ -50,6 +50,19 @@ describe("skillUsageStore", () => {
     expect(totalFor(second.totals, "verify")).toBe(2);
   });
 
+  it("does not recount hits whose ids were evicted from the seen window", () => {
+    const items = Array.from({ length: 2001 }, (_, index) =>
+      tool(`t${index}`, "Load Skill · verify"),
+    );
+    const first = recordSkillUsage(items, { counts: {}, seen: [] });
+    expect(totalFor(first.totals, "verify")).toBe(2001);
+    expect(first.totals.seen).toHaveLength(2001);
+
+    const replay = recordSkillUsage([items[0]], first.totals);
+    expect(replay.changed).toBe(false);
+    expect(totalFor(replay.totals, "verify")).toBe(2001);
+  });
+
   it("persists and reloads totals", () => {
     saveSkillUsage({ counts: { verify: 3 }, seen: ["x"] });
     const loaded = loadSkillUsage();

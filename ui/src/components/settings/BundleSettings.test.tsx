@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BundleSettings } from "./BundleSettings";
+import { renderWithShortcuts } from "../../test-utils";
 import {
   bundleManifest,
   recipeBundleItem,
@@ -99,6 +100,25 @@ describe("BundleSettings", () => {
     );
   });
 
+  it("skips read-only skills when exporting a bundle", async () => {
+    const readOnly = { ...skill, name: "builtin", writable: false };
+    storeState.listSkills.mockResolvedValue([skill, readOnly]);
+    render(<BundleSettings />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "导出全部技能与配方" }),
+    );
+
+    await waitFor(
+      () =>
+        expect(
+          (screen.getByLabelText("集合包 JSON") as HTMLTextAreaElement).value,
+        ).toContain('"kind": "skill"'),
+      { timeout: 5000 },
+    );
+    expect(storeState.exportSkill).toHaveBeenCalledTimes(1);
+    expect(storeState.exportSkill).toHaveBeenCalledWith(skill);
+  });
+
   it("verifies and imports a bundle", async () => {
     const bundle = bundleManifest(
       { name: "team", title: "团队包" },
@@ -126,6 +146,46 @@ describe("BundleSettings", () => {
     );
     expect(storeState.saveRecipe).toHaveBeenCalledWith(recipe.recipe);
     expect(await screen.findByText(/已导入集合包/)).toBeInTheDocument();
+  });
+
+  it("confirms executable frontmatter fields before importing a bundle skill", async () => {
+    const riskyData = JSON.stringify({
+      version: 1,
+      type: "skill",
+      name: "review",
+      description: "d",
+      content: "body",
+      properties: { hooks: { PreToolUse: [] } },
+    });
+    const bundle = bundleManifest(
+      { name: "team", title: "团队包" },
+      [await skillBundleItem("review", riskyData)],
+    );
+    renderWithShortcuts(<BundleSettings />);
+    fireEvent.change(screen.getByLabelText("导入集合包 JSON"), {
+      target: { value: JSON.stringify(bundle) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
+
+    const dialog = await screen.findByRole("dialog", { name: /hooks/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(storeState.importSkill).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "校验并导入" }),
+      ).not.toBeDisabled(),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
+    const second = await screen.findByRole("dialog", { name: /hooks/ });
+    fireEvent.click(within(second).getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(storeState.importSkill).toHaveBeenCalledWith(
+        riskyData,
+        false,
+        { allowRiskyProperties: true },
+      ),
+    );
   });
 
   it("rejects a tampered bundle", async () => {

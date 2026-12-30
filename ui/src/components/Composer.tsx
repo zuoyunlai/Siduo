@@ -545,17 +545,22 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function 
   async function addFiles(files: FileList | File[]) {
     const incoming = Array.from(files);
     if (incoming.length === 0) return;
+    const epoch = attachmentEpoch.current;
     setAttachmentError(null);
     const added: PromptAttachment[] = [];
     for (const file of incoming) {
       try {
-        added.push(await fileToAttachment(file));
+        const attachment = await fileToAttachment(file);
+        if (epoch !== attachmentEpoch.current) return;
+        added.push(attachment);
       } catch (error) {
+        if (epoch !== attachmentEpoch.current) return;
         setAttachmentError(
           errorText(error),
         );
       }
     }
+    if (epoch !== attachmentEpoch.current) return;
     if (added.length > 0) {
       if (added.length > MAX_ATTACHMENTS - attachmentsRef.current.length) {
         setAttachmentError(t("附件最多 20 个"));
@@ -1070,6 +1075,11 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function 
             onBlur={() => setMention(null)}
             rows={3}
             spellCheck={spellCheck}
+            aria-label={
+              streaming
+                ? t("输入消息，本轮结束后发送")
+                : t("发送消息，/ 调用指令")
+            }
             placeholder={
               streaming
                 ? t("输入消息，本轮结束后发送")
@@ -1115,9 +1125,6 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function 
                       <Paperclip className="h-4 w-4 shrink-0 text-muted-foreground" />
                       <span className="flex min-w-0 items-baseline gap-2">
                         <span className="text-sm">{t("文件")}</span>
-                        <span className="text-xs text-muted-foreground">
-                          file
-                        </span>
                       </span>
                       <span className="ml-auto max-w-[55%] truncate text-right text-xs text-muted-foreground">
                         {t("添加图片或文本文件")}
@@ -1302,6 +1309,8 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function 
                   <button
                     type="button"
                     aria-label={t("模式")}
+                    aria-haspopup="menu"
+                    aria-expanded={modeOpen}
                     onClick={() => {
                       setModeOpen((open) => !open);
                       setPlusOpen(false);
@@ -1346,6 +1355,8 @@ export const Composer = memo(forwardRef<ComposerHandle, ComposerProps>(function 
                   <button
                     type="button"
                     aria-label={t("模型")}
+                    aria-haspopup="menu"
+                    aria-expanded={modelOpen}
                     title={
                       model.providerLabel
                         ? `${model.providerLabel}/${model.modelLabel}`

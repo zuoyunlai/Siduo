@@ -110,4 +110,67 @@ describe("SideChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(props.onOpen).toHaveBeenCalled();
   });
+
+  it("ignores Enter while an IME composition ends with keyCode 229", () => {
+    const props = renderPanel(baseSideChat());
+    const input = screen.getByLabelText("侧边问题");
+    fireEvent.change(input, { target: { value: "拼音" } });
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229 });
+    expect(props.onSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps the scroll position when content grows while reading history", () => {
+    const side = baseSideChat({
+      items: [{ kind: "user", id: "u1", text: "更早消息" }],
+    });
+    const props = {
+      sideChat: side,
+      onOpen: vi.fn(),
+      onClose: vi.fn(),
+      onSend: vi.fn(),
+      onCancel: vi.fn(),
+      onAnswerPermission: vi.fn(),
+      onRejectPermission: vi.fn(),
+    };
+    const { rerender } = render(<SideChatPanel {...props} />);
+    const list = screen
+      .getByText("更早消息")
+      .closest(".app-scroll") as HTMLElement;
+    Object.defineProperty(list, "scrollHeight", {
+      configurable: true,
+      get: () => 1000,
+    });
+    Object.defineProperty(list, "clientHeight", {
+      configurable: true,
+      value: 200,
+    });
+    list.scrollTop = 0;
+    fireEvent.scroll(list);
+
+    rerender(
+      <SideChatPanel
+        {...props}
+        sideChat={{
+          ...side,
+          items: [
+            ...side.items,
+            { kind: "assistant", id: "a1", text: "新回答" },
+          ],
+        }}
+      />,
+    );
+    expect(list.scrollTop).toBe(0);
+  });
+
+  it("labels mid-conversation side chat errors like fork failures", () => {
+    renderPanel(
+      baseSideChat({
+        items: [{ kind: "user", id: "u1", text: "问题" }],
+        status: "error",
+        error: "请求失败",
+      }),
+    );
+
+    expect(screen.getByRole("alert")).toHaveTextContent("侧边对话失败：请求失败");
+  });
 });

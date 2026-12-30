@@ -14,13 +14,42 @@ import {
   type LibraryUpdatePlan,
 } from "../../library";
 
-const BINDING_ROWS = [
+import {
+  cachedNativeSkillTargets,
+  type NativeSkillTarget,
+} from "../../nativeSkills";
+
+interface BindingRow {
+  backendId: string;
+  label: string;
+  target: string;
+}
+
+const DEFAULT_BINDING_ROWS: readonly BindingRow[] = [
   { backendId: "shared", label: "共享根（.agents/skills）", target: ".agents/skills" },
   { backendId: "claude-code", label: "Claude Code（.claude/skills）", target: ".claude/skills" },
-] as const;
+];
+
+function bindingRows(): readonly BindingRow[] {
+  const targets = cachedNativeSkillTargets().filter(
+    (target): target is NativeSkillTarget & {
+      projectionDir: string;
+      bindingId: string;
+    } => target.projectable && Boolean(target.projectionDir) && Boolean(target.bindingId),
+  );
+  if (targets.length === 0) return DEFAULT_BINDING_ROWS;
+  return targets.map((target) => ({
+    backendId: target.bindingId,
+    label:
+      target.bindingId === "shared"
+        ? `共享根（${target.projectionDir}）`
+        : `${target.displayName}（${target.projectionDir}）`,
+    target: target.projectionDir,
+  }));
+}
 
 function targetBackendLabel(target: string, t: (text: string) => string): string {
-  const row = BINDING_ROWS.find((entry) => entry.target === target);
+  const row = bindingRows().find((entry) => entry.target === target);
   return row ? t(row.label) : target;
 }
 
@@ -54,8 +83,9 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!path && workspace) setPath(workspace);
-  }, [path, workspace]);
+    setPath(workspace);
+    setPlan(null);
+  }, [workspace]);
 
   const load = useCallback(async () => {
     const target = path.trim();
@@ -163,7 +193,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
         <p className="text-[11px] text-muted-foreground">
           {t("按后端控制是否投影及投递方式；复制为默认，链接使用目录 junction 并在不可用时回退。")}
         </p>
-        {BINDING_ROWS.map((row) => {
+        {bindingRows().map((row) => {
           const existing = bindings.find(
             (binding) =>
               binding.hostId === "local" &&
@@ -279,9 +309,12 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
               {plan?.skill === skill ? (
                 <div className="mt-2 space-y-2">
                   <ul className="space-y-1 text-xs">
-                    {plan.entries.map((entry) => (
-                      <li key={entry.target} className="flex flex-wrap items-center gap-2">
+                    {plan.entries.map((entry, index) => (
+                      <li key={`${entry.target}:${entry.relativeFile}:${index}`} className="flex flex-wrap items-center gap-2">
                         <span className="font-mono">{entry.target}</span>
+                        <span className="font-mono text-muted-foreground">
+                          {entry.relativeFile}
+                        </span>
                         <span className="text-muted-foreground">
                           {t("后端")}：{targetBackendLabel(entry.target, t)}
                         </span>

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
+import { errorText } from "../errors";
 import { getPlatformCapabilities } from "../platform/policy";
 import { remoteBrowseProfileId } from "../remoteStatus";
 import { useAppStore } from "../state/store";
@@ -108,9 +109,7 @@ export function useFilePreview(
           if (remote && !remoteBrowseProfileId(useAppStore.getState())) {
             return;
           }
-          setFileError(
-            readError instanceof Error ? readError.message : String(readError),
-          );
+          setFileError(errorText(readError));
           if (mediaActiveRef.current) {
             mediaActiveRef.current = false;
             void releaseWorkspaceMedia().catch(() => {});

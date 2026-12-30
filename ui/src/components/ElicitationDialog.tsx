@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CreateElicitationRequest } from "@agentclientprotocol/sdk/unstable";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
+import { useFocusTrap } from "../useFocusTrap";
 
 interface LooseProperty {
   type?: string;
@@ -97,6 +98,7 @@ export function ElicitationDialog({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   useShortcutScope("dialog", { onEscape: onCancel });
+  useFocusTrap(dialogRef);
   const isForm = request.mode === "form";
   const schema: LooseSchema = isForm
     ? (((request as { requestedSchema?: LooseSchema }).requestedSchema ??
@@ -137,7 +139,14 @@ export function ElicitationDialog({
   const missing = (schema.required ?? []).filter((name) => {
     const value = values[name];
     if (value === undefined || value === null) return true;
-    if (typeof value === "string") return value.trim() === "";
+    if (typeof value === "string") {
+      const property = schema.properties?.[name];
+      if (property?.type === "number" || property?.type === "integer") {
+        const trimmed = value.trim();
+        return trimmed === "" || !Number.isFinite(Number(trimmed));
+      }
+      return value.trim() === "";
+    }
     if (Array.isArray(value)) return value.length === 0;
     return false;
   });
@@ -145,7 +154,17 @@ export function ElicitationDialog({
 
   function submit() {
     const content: Record<string, unknown> = {};
-    for (const [name, value] of Object.entries(values)) {
+    for (const [name, raw] of Object.entries(values)) {
+      let value = raw;
+      const property = schema.properties?.[name];
+      if (
+        (property?.type === "number" || property?.type === "integer") &&
+        typeof value === "string"
+      ) {
+        const trimmed = value.trim();
+        if (trimmed === "" || !Number.isFinite(Number(trimmed))) continue;
+        value = Number(trimmed);
+      }
       if (value === undefined || value === "") continue;
       content[name] = value;
     }
@@ -156,6 +175,7 @@ export function ElicitationDialog({
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={t("需要补充信息")}
         ref={dialogRef}
         tabIndex={-1}
@@ -270,17 +290,17 @@ export function ElicitationDialog({
                   ) : property.type === "number" ||
                     property.type === "integer" ? (
                     <input
-                      type="number"
-                      aria-label={label}
-                      value={value === undefined ? "" : String(value)}
-                      onChange={(event) =>
-                        setValue(
-                          name,
-                          event.target.value === ""
-                            ? undefined
-                            : Number(event.target.value),
-                        )
+                      type="text"
+                      inputMode={
+                        property.type === "integer" ? "numeric" : "decimal"
                       }
+                      aria-label={label}
+                      value={
+                        value === undefined || value === null
+                          ? ""
+                          : String(value)
+                      }
+                      onChange={(event) => setValue(name, event.target.value)}
                       className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm"
                     />
                   ) : property.type === "array" ? (

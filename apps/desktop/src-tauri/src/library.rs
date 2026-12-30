@@ -338,12 +338,25 @@ fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub fn valid_skill_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
-        && !name.contains("..")
+    if name.is_empty()
+        || name.len() > 64
+        || name == "."
+        || name.ends_with('.')
+        || name.contains("..")
+    {
+        return false;
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return false;
+    }
+    let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
+    !(matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit()))
 }
 
 pub fn canonical_skill_path(workspace: &Path, name: &str) -> PathBuf {
@@ -682,6 +695,15 @@ fn plan_from_files(
             _ => link,
         };
         if target_link {
+            if has_link_in_chain(workspace, Path::new(target)) {
+                entries.push(PlanEntry {
+                    target: target.to_string(),
+                    relative_file: name.to_string(),
+                    action: PlanAction::LeftAlone,
+                    reason: Some("目标路径位于符号链接或 junction 内".to_string()),
+                });
+                continue;
+            }
             let target_dir = workspace.join(target).join(name);
             let (action, reason) = match fs::symlink_metadata(&target_dir) {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -986,15 +1008,14 @@ fn apply_plan_with_link(
                 let canonical_dir = workspace.join(LIBRARY_SKILLS_DIR).join(name);
                 let manifest_file = manifest_path(workspace, &entry.target);
                 let mut manifest = load_manifest(&manifest_file)?;
-                let link_ok = if let Some(parent) = target_dir.parent() {
-                    fs::create_dir_all(parent).is_ok()
-                        && canonical_inside(workspace, &canonical_dir)
-                        && canonical_inside(workspace, parent)
-                        && create_link(&canonical_dir, &target_dir)
-                        && link_points_to_canonical(workspace, &target_dir, name)
-                } else {
-                    false
-                };
+                let parent_ok =
+                    crate::fsutil::ensure_dir_under(workspace, &entry.target, "技能投影")
+                        .map(|parent| canonical_inside(workspace, &parent))
+                        .unwrap_or(false);
+                let link_ok = parent_ok
+                    && canonical_inside(workspace, &canonical_dir)
+                    && create_link(&canonical_dir, &target_dir)
+                    && link_points_to_canonical(workspace, &target_dir, name);
                 if link_ok {
                     manifest.version = MANIFEST_VERSION;
                     manifest
@@ -1009,6 +1030,13 @@ fn apply_plan_with_link(
                 }
                 // Junction creation unavailable (e.g. missing privilege): fall
                 // back to the default copy projection and write every file.
+                if has_link_in_chain(workspace, Path::new(&entry.target)) {
+                    return Err("技能投影目标位于符号链接或 junction 内，拒绝写入".to_string());
+                }
+                let parent = crate::fsutil::ensure_dir_under(workspace, &entry.target, "技能投影")?;
+                if !canonical_inside(workspace, &parent) {
+                    return Err("技能投影目标逃出了工作区，拒绝写入".to_string());
+                }
                 for file in &files {
                     let relative_file = format!("{name}/{}", file.relative);
                     let target_file = workspace.join(&entry.target).join(&relative_file);
@@ -1019,7 +1047,8 @@ fn apply_plan_with_link(
                         &target_file,
                     )?;
                     if let Some(parent) = target_file.parent() {
-                        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                        fs::create_dir_all(parent)
+                            .map_err(|error| format!("无法创建投影目录：{error}"))?;
                     }
                     crate::fsutil::atomic_write(&target_file, &file.bytes)
                         .map_err(|error| format!("无法写入技能投影：{error}"))?;
@@ -1575,7 +1604,7 @@ pub fn library_apply(
     state: tauri::State<'_, crate::goose::BackendState>,
 ) -> Result<ApplyOutcome, String> {
     crate::features::require(crate::features::SHARED_LIBRARY)?;
-    require_library_workspace(&state, &workspace)?;
+    require_trusted_library_workspace(&state, &workspace, "在工作区投影技能")?;
     let trusted = workspace_trusted(&state, &workspace);
     if junction.unwrap_or(false) {
         apply_plan_with_options(Path::new(&workspace), &skill, &digest, trusted, true)
@@ -1880,6 +1909,10 @@ mod tests {
         assert!(plan_update(&root, "demo", false).is_err());
         assert!(plan_update(&root, "../escape", true).is_err());
         assert!(plan_update(&root, "missing", true).is_err());
+        assert!(!valid_skill_name("."));
+        assert!(!valid_skill_name("demo."));
+        assert!(!valid_skill_name("CON"));
+        assert!(valid_skill_name("demo"));
         assert_eq!(list_skills(&root), vec!["demo".to_string()]);
         fs::remove_dir_all(root).ok();
     }
@@ -1942,6 +1975,41 @@ mod tests {
         assert_eq!(agents.action, PlanAction::LeftAlone);
         apply_plan(&root, "demo", &plan.digest, true).unwrap();
         assert!(!outside.join("demo/SKILL.md").exists());
+        fs::remove_dir_all(&root).ok();
+        fs::remove_dir_all(&outside).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn link_projection_rejects_ancestor_junction_and_fallback_never_writes_outside() {
+        let root = temp_workspace("link-ancestor-junction");
+        let outside = std::env::temp_dir().join(format!(
+            "siduo-library-link-ancestor-outside-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(root.join(".agents")).unwrap();
+        if create_dir_link(&outside, &root.join(".agents/skills")).is_err() {
+            fs::remove_dir_all(&root).ok();
+            fs::remove_dir_all(&outside).ok();
+            return;
+        }
+
+        let plan = plan_update_with_options(&root, "demo", true, true).unwrap();
+        let agents = plan
+            .entries
+            .iter()
+            .find(|entry| entry.target == ".agents/skills")
+            .unwrap();
+        assert_eq!(agents.action, PlanAction::LeftAlone);
+
+        apply_plan_with_link(&root, "demo", &plan.digest, true, true, |_, _| false).unwrap();
+        assert!(!outside.join("demo/SKILL.md").exists());
+        fs::remove_dir(root.join(".agents/skills")).ok();
         fs::remove_dir_all(&root).ok();
         fs::remove_dir_all(&outside).ok();
     }

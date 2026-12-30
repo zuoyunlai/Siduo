@@ -438,6 +438,7 @@ fn restart_runtime(
 pub fn restart_backend(
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<(), String> {
     let active_id = state.active_backend().id().to_string();
     let _runtime_guard = state
@@ -446,6 +447,24 @@ pub fn restart_backend(
 
     if state.exiting.load(Ordering::SeqCst) {
         return Err("应用正在退出".to_string());
+    }
+
+    // A restart replaces the runtime a remote session was riding on; retire
+    // that session and its SFTP channel rather than leaving a stale override.
+    let had_remote = state.is_remote_active()
+        || state
+            .remote_profile_id
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some();
+    if had_remote {
+        let retired = retire_remote_session(&state);
+        sftp.close_all();
+        clear_remote_connection_state(&state);
+        if retired {
+            bump_reconnect_epoch(&state);
+        }
+        emit_remote_changed(&app, &state);
     }
 
     // Only the external arm needs the file: loading it unconditionally would let
@@ -769,6 +788,7 @@ pub fn backend_save(
     profile: backend::BackendProfile,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<BackendListView, String> {
     crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
     // A draft may be saved with no confirmation yet (`trusted_hash: None`), but a
@@ -784,7 +804,34 @@ pub fn backend_save(
             return Err("后端配置的信任指纹与当前命令/目标不一致，请重新确认".to_string());
         }
     }
+    // Editing the profile that owns the live remote session invalidates that
+    // session: the ACP child and any SFTP channel are still bound to the old
+    // host/root while `backends.json` now names the new one.
+    let remote_bound = state
+        .remote_profile_id
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .as_deref()
+        == Some(profile.id.as_str());
+    let _runtime_guard = if remote_bound {
+        Some(
+            state
+                .try_enter_restart(&profile.id)
+                .ok_or("后端正在切换或重启，请稍候")?,
+        )
+    } else {
+        None
+    };
     let (file, changed) = mutate_backends(|file| backend::upsert_profile(file, profile))?;
+    if remote_bound {
+        let retired = retire_remote_session(&state);
+        sftp.close_all();
+        clear_remote_connection_state(&state);
+        if retired {
+            bump_reconnect_epoch(&state);
+        }
+        emit_remote_changed(&app, &state);
+    }
     if changed {
         let active_id = file.active_id.clone();
         state.bump_generation(&active_id);
@@ -904,16 +951,13 @@ pub fn backend_delete(
             .as_deref()
             == Some(profile.id.as_str());
         if remote_bound {
-            if retire_remote_session(&state) {
-                bump_reconnect_epoch(&state);
-            }
+            let retired = retire_remote_session(&state);
             // A second ssh.exe child per open channel; none may outlive the profile.
             sftp.close_all();
-            *state
-                .remote_profile_id
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-            set_remote_state(&state, RemoteConnectionState::Idle, None);
+            clear_remote_connection_state(&state);
+            if retired {
+                bump_reconnect_epoch(&state);
+            }
             emit_remote_changed(&app, &state);
         }
     }
@@ -1069,6 +1113,26 @@ pub fn startup_plan(file: &backend::BackendsFile) -> StartupPlan {
         StartupPlan::External(Box::new(profile.clone()))
     } else {
         StartupPlan::Blocked(problems)
+    }
+}
+
+/// [`startup_plan`] plus the Rust-side feature gates. A selected transport
+/// whose feature is off stays inert on the bundled path (NFR-007): an SSH
+/// profile with `RemoteWorkspace` disabled must not spawn `ssh.exe` at boot,
+/// even though the selection is still recorded in `backends.json`.
+pub fn startup_plan_with_features(
+    root: &std::path::Path,
+    file: &backend::BackendsFile,
+) -> StartupPlan {
+    match startup_plan(file) {
+        StartupPlan::External(profile) => {
+            if crate::features::require_backend_transport(root, &profile.transport).is_err() {
+                StartupPlan::Bundled
+            } else {
+                StartupPlan::External(profile)
+            }
+        }
+        other => other,
     }
 }
 
@@ -2033,6 +2097,7 @@ pub fn ensure_pooled_runtime(state: &BackendState, profile_id: &str) -> Result<B
         SwitchTarget::External(profile) => *profile,
         SwitchTarget::Bundled => return Err("内置传输后端请使用 bundled id".to_string()),
     };
+    crate::features::require_backend_transport(&crate::data_root()?, &profile.transport)?;
     if state.runtimes.proxy_target(profile_id).is_some()
         && state.runtime_snapshot(profile_id).liveness == crate::backend_runtime::Liveness::Live
     {
@@ -2132,6 +2197,7 @@ pub fn backend_select(
     id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<BackendListView, String> {
     let _runtime_guard = state
         .try_enter_restart(&id)
@@ -2150,6 +2216,24 @@ pub fn backend_select(
 
     // The `changed` flag is ignored on purpose: a select always bumps.
     let (file, _) = mutate_backends(|file| backend::select_profile(file, &id))?;
+
+    // A backend switch is a session switch: a live remote workspace (or its
+    // SFTP child) cannot keep overriding the new active backend's bridge.
+    let had_remote = state.is_remote_active()
+        || state
+            .remote_profile_id
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some();
+    if had_remote {
+        let retired = retire_remote_session(&state);
+        sftp.close_all();
+        clear_remote_connection_state(&state);
+        if retired {
+            bump_reconnect_epoch(&state);
+        }
+        emit_remote_changed(&app, &state);
+    }
 
     // Ruling: the outcome is conveyed by the status/event, not by the result.
     // The one bump per select happens at the end of the switch. With
@@ -3929,6 +4013,59 @@ mod tests {
     }
 
     #[test]
+    fn startup_plan_with_features_keeps_a_disabled_ssh_backend_inert() {
+        use crate::features::{EXTERNAL_BACKEND, REMOTE_WORKSPACE};
+        let root = temp_root("startup-ssh-gate");
+        let mut ssh = profile(
+            "ssh-dev",
+            BackendTransport::Ssh {
+                host: "dev.example.com".to_string(),
+                user: "siduo".to_string(),
+                port: 2222,
+                identity_file: None,
+                remote_command: "goose acp".to_string(),
+                remote_workspace: "/srv/app".to_string(),
+                connect_timeout_ms: 10_000,
+            },
+        );
+        ssh.trusted_hash = Some(backend::profile_fingerprint(&ssh));
+        let file = backends_file("ssh-dev", vec![ssh]);
+
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), true),
+                (REMOTE_WORKSPACE.to_string(), false),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                startup_plan_with_features(&root, &file),
+                StartupPlan::Bundled
+            ),
+            "RemoteWorkspace off must keep the SSH selection inert at boot"
+        );
+
+        crate::features::set_flags(
+            &root,
+            std::collections::BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), true),
+                (REMOTE_WORKSPACE.to_string(), true),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            matches!(
+                startup_plan_with_features(&root, &file),
+                StartupPlan::External(_)
+            ),
+            "both flags on may start the SSH backend"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn startup_plan_accepts_a_valid_active_profile() {
         let file = backends_file("local", vec![profile("local", stdio("goose.exe"))]);
 
@@ -4021,10 +4158,12 @@ mod tests {
             remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
             remote_reason: std::sync::RwLock::new(None),
             remote_profile_id: std::sync::RwLock::new(None),
+            remote_active: std::sync::atomic::AtomicBool::new(false),
             remote_error_type: std::sync::RwLock::new(None),
             remote_error_details: std::sync::RwLock::new(None),
             diagnostics: std::sync::Mutex::new(std::collections::VecDeque::new()),
             active_workspace: std::sync::RwLock::new(None),
+            session_db_notice: None,
         }
     }
 
@@ -5113,6 +5252,40 @@ mod tests {
         std::fs::remove_dir_all(root).ok();
     }
 
+    #[test]
+    fn retiring_remote_workspace_clears_scope_latches() {
+        let root = temp_root("retire-workspace");
+        let state = test_state(&root);
+        *state.remote_state.write().unwrap() = RemoteConnectionState::Connected;
+        *state
+            .remote_profile_id
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some("ssh-dev".to_string());
+        state.set_remote_active(true);
+        assert!(crate::workspace_scope::remote_scope_declared(&state));
+
+        let retired = retire_remote_workspace_services(&state, None, true);
+        assert!(!retired, "no live session existed to retire");
+        assert!(!state.is_remote_active());
+        assert!(state
+            .remote_profile_id
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_none());
+        assert_eq!(
+            *state
+                .remote_state
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            RemoteConnectionState::Idle
+        );
+        assert!(
+            crate::workspace_scope::require_local_scope(&state).is_ok(),
+            "clearing the latches must hand the scope back to local"
+        );
+        std::fs::remove_dir_all(root).ok();
+    }
+
     /// The remote state transitions are reflected in the status view.
     #[test]
     fn remote_status_reflects_the_connection_state() {
@@ -5535,6 +5708,36 @@ mod tests {
         assert!(
             attribute.starts_with("#[tauri::command(async)]"),
             "remote_disconnect is not dispatched to the blocking pool: {attribute}"
+        );
+    }
+
+    /// W-17: a slow dial must not hold the runtime gate. The initial claim covers
+    /// validation and retiring the old session; the gate is released before the
+    /// network dial and re-claimed before installing the new session.
+    #[test]
+    fn remote_connect_releases_the_runtime_gate_before_dialling() {
+        let source = production_source(include_str!("bootstrap/remote.rs"));
+        let connect = body_of(&source, "pub fn remote_connect(");
+        let release = connect
+            .find("drop(runtime_guard)")
+            .expect("remote_connect never releases the runtime gate before dialling");
+        let dial = connect
+            .find("try_start_ssh_runtime(")
+            .expect("remote_connect no longer dials");
+        assert!(
+            release < dial,
+            "the runtime gate is still held across the whole SSH dial"
+        );
+        let settle = connect
+            .rfind("try_enter_command()")
+            .expect("remote_connect does not re-claim the gate to install");
+        assert!(
+            settle > dial,
+            "the gate must be re-claimed after the dial before storing the session"
+        );
+        assert!(
+            connect.contains("dial_still_owns("),
+            "the late install does not check the dial still owns the runtime"
         );
     }
 

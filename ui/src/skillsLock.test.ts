@@ -44,6 +44,29 @@ describe("skill locks", () => {
     isTauriMock.mockReturnValue(false);
   });
 
+  it("keeps valid entries when another lock entry is malformed", () => {
+    const parsed = parseSkillsLock(
+      JSON.stringify({
+        version: 1,
+        skills: {
+          good: { hash: "abc", version: "1.0" },
+          broken: null,
+          emptyHash: { hash: "" },
+          oddSource: { hash: "def", source: 42 },
+        },
+      }),
+    );
+    expect(parsed).toEqual({
+      version: 1,
+      skills: {
+        good: { hash: "abc", version: "1.0", source: undefined },
+        oddSource: { hash: "def", version: undefined, source: undefined },
+      },
+    });
+    expect(parseSkillsLock("{not json")).toBeNull();
+    expect(parseSkillsLock(JSON.stringify({ version: 2, skills: {} }))).toBeNull();
+  });
+
   it("hashes skill content deterministically", async () => {
     const first = await skillHash(skill("review", "check the diff"));
     const second = await skillHash(skill("review", "check the diff"));

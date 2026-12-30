@@ -22,6 +22,10 @@ export interface SkillInput {
   global: boolean;
 }
 
+export interface SkillImportOptions {
+  allowRiskyProperties?: boolean;
+}
+
 export type SkillLintLevel = "error" | "warning";
 
 export interface SkillLintIssue {
@@ -255,6 +259,43 @@ export interface SkillMeta {
 }
 
 export type SkillFieldSupport = "enforced" | "stored" | "ignored";
+
+/** Imported frontmatter fields that need explicit confirmation before writing. */
+export const RISKY_SKILL_FIELDS = [
+  "hooks",
+  "allowed-tools",
+  "disallowed-tools",
+  "model",
+  "effort",
+  "context",
+  "agent",
+  "shell",
+  "background",
+] as const;
+
+/**
+ * Reads the risky frontmatter field names from a skill import payload without
+ * trusting its shape; malformed JSON has no risky fields to confirm here (the
+ * backend will reject it with a parse error).
+ */
+export function riskySkillProperties(data: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return [];
+    }
+    const properties = (parsed as { properties?: unknown }).properties;
+    if (!properties || typeof properties !== "object" || Array.isArray(properties)) {
+      return [];
+    }
+    const risky = new Set<string>(RISKY_SKILL_FIELDS);
+    return Object.keys(properties).filter((key) =>
+      risky.has(key.trim().toLowerCase()),
+    );
+  } catch {
+    return [];
+  }
+}
 
 const FIELD_SUPPORT: Record<string, SkillFieldSupport> = {
   name: "enforced",

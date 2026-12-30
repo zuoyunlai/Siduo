@@ -10,6 +10,7 @@ import {
   saveArchivedWorkspaces,
   saveLastSession,
   saveWorkspace,
+  sessionBackendIdFor,
 } from "./workspace";
 
 describe("workspace storage", () => {
@@ -178,5 +179,12 @@ describe("canonicalWorkspaceKey under remote scope", () => {
     expect(archivedWorkspaceKeys(["/srv/proj", "/srv/proj"], "remote").size).toBe(1);
     expect(archivedWorkspaceKeys(["/srv/Proj", "/srv/proj"], "remote").size).toBe(2);
     expect(archivedWorkspaceKeys(["/srv/Proj", "/srv/proj"], "local").size).toBe(1);
+  });
+
+  it("namespaces remote session state by the connected profile", () => {
+    expect(sessionBackendIdFor("bundled", "local", null)).toBe("bundled");
+    expect(sessionBackendIdFor("bundled", "local", "ssh-dev")).toBe("bundled");
+    expect(sessionBackendIdFor("bundled", "remote", "ssh-dev")).toBe("ssh-dev");
+    expect(sessionBackendIdFor("bundled", "remote", null)).toBe("bundled");
   });
 });

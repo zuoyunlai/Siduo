@@ -108,7 +108,7 @@ index 3731bec..659d088 100644
  async fn session_start_hook_reports_startup_trigger() -> Result<()> {
      let env = HookTestEnv::new("SessionStart", RECORD_AND_ALLOW_SCRIPT);
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 313bfa8..5044879 100644
+index 313bfa8..341331d 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -1692,7 +1692,7 @@ impl HookManager {
@@ -200,13 +200,26 @@ index 313bfa8..5044879 100644
 +/// their environment so a hook can never call the secret broker or reuse the
 +/// sidecar's secret key (same contract as the shell and MCP scrub).
 +fn scrub_hook_secret_environment(process: &mut Command) {
-+    crate::agents::platform_extensions::developer::shell::scrub_secret_environment(process);
++    crate::subprocess::apply_siduo_tool_environment(process);
 +}
 +
  fn normalize_hook_shell(shell: Option<&str>) -> Option<String> {
      match shell.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
          Some("powershell") | Some("pwsh") => Some("powershell".to_string()),
-@@ -3772,37 +3792,30 @@ mod tests {
+@@ -3575,8 +3595,10 @@ fn sh_available() -> bool {
+ 
+     static AVAILABLE: OnceLock<bool> = OnceLock::new();
+     *AVAILABLE.get_or_init(|| {
+-        std::process::Command::new("sh")
+-            .args(["-c", "exit 0"])
++        let mut command = std::process::Command::new("sh");
++        command.args(["-c", "exit 0"]);
++        crate::subprocess::apply_siduo_tool_environment_std(&mut command);
++        command
+             .stdin(Stdio::null())
+             .stdout(Stdio::null())
+             .stderr(Stdio::null())
+@@ -3772,37 +3794,30 @@ mod tests {
              .await
      }
  
@@ -256,7 +269,7 @@ index 313bfa8..5044879 100644
      #[test]
      fn classify_output_pins_every_boundary() {
          let denies = |reason: &str| HookVerdict::PolicyDeny {
-@@ -3826,15 +3839,30 @@ mod tests {
+@@ -3826,15 +3841,30 @@ mod tests {
              denies("denied by plugin hook")
          );
  
@@ -292,7 +305,7 @@ index 313bfa8..5044879 100644
              exited(1, "", ""),
              signalled(9),
          ] {
-@@ -3846,6 +3874,26 @@ mod tests {
+@@ -3846,6 +3876,26 @@ mod tests {
          }
      }
  
@@ -319,7 +332,7 @@ index 313bfa8..5044879 100644
      #[test]
      fn on_failure_block_denies_pre_tool_use_failures_and_leaves_stop_alone() {
          let failure = || HookVerdict::HookFailure {
-@@ -3928,12 +3976,6 @@ mod tests {
+@@ -3928,12 +3978,6 @@ mod tests {
              ),
              ("termination by signal", action("kill -9 $$"), false),
              ("an unexpected exit", action("exit 3"), false),
@@ -332,7 +345,7 @@ index 313bfa8..5044879 100644
              (
                  "allow JSON with a non-zero exit",
                  action(r#"printf '%s' '{"decision":"allow"}'; exit 1"#),
-@@ -3978,6 +4020,27 @@ mod tests {
+@@ -3978,6 +4022,27 @@ mod tests {
          }
      }
  
@@ -360,7 +373,7 @@ index 313bfa8..5044879 100644
      #[cfg(unix)]
      #[tokio::test]
      async fn a_hook_that_never_received_the_payload_cannot_allow_but_can_still_deny() {
-@@ -6728,4 +6791,28 @@ mod tests {
+@@ -6728,4 +6793,28 @@ mod tests {
  
          assert!(manager.rules.is_empty());
      }

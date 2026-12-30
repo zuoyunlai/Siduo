@@ -1187,4 +1187,45 @@ describe("Composer", () => {
     fireEvent.click(dictation);
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
+
+  it("drops an attachment that finishes loading after the message was sent", async () => {
+    const onSend = vi.fn();
+    render(<Harness onSend={onSend} />);
+    const composer = screen.getByPlaceholderText(/发送消息/);
+    let resolveText!: (value: string) => void;
+    const file = new File(["placeholder"], "late.txt", {
+      type: "text/plain",
+    });
+    file.text = () =>
+      new Promise<string>((resolve) => {
+        resolveText = resolve;
+      });
+
+    fireEvent.change(composer, { target: { value: "hello" } });
+    fireEvent.paste(composer, { clipboardData: { files: [file] } });
+    fireEvent.keyDown(composer, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("hello", []);
+
+    resolveText("late attachment");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.queryByText("late.txt")).not.toBeInTheDocument();
+  });
+
+  it("re-translates an attachment error after switching language", async () => {
+    act(() => setLanguage("en"));
+    render(<Harness onSend={() => {}} />);
+    const composer = screen.getByPlaceholderText(/Message/);
+    const file = new File(["pdf"], "doc.pdf", { type: "application/pdf" });
+
+    fireEvent.paste(composer, { clipboardData: { files: [file] } });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Only images and text files are supported",
+    );
+
+    act(() => setLanguage("zh"));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "仅支持图片和文本文件",
+    );
+  });
 });

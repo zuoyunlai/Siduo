@@ -201,19 +201,40 @@ fn handshake_probe<S: Read + Write>(
         key
     );
     let request = build_remote_head(&head, target, token);
+    let stage = if target.tls {
+        "TLS handshake"
+    } else {
+        "upstream handshake"
+    };
     stream
         .write_all(request.as_bytes())
         .and_then(|()| stream.flush())
-        .map_err(|error| format!("upstream handshake write failed: {error}"))?;
-    let response = read_head_stream(stream)
-        .map_err(|error| format!("upstream handshake read failed: {error}"))?;
+        .map_err(|error| format!("{stage} write failed: {error}"))?;
+    let response =
+        read_head_stream(stream).map_err(|error| format!("{stage} read failed: {error}"))?;
     match head_status(&response) {
         Some(101) => Ok(()),
-        Some(status) => Err(format!(
-            "upstream rejected the WebSocket handshake (HTTP {status})"
-        )),
-        None => Err("upstream answered with a non-HTTP response".to_string()),
+        Some(status) => Err(remote_handshake_message(Some(status))),
+        None => Err(remote_handshake_message(None)),
     }
+}
+
+fn remote_handshake_message(status: Option<u16>) -> String {
+    match status {
+        Some(status) => format!("remote upstream rejected the WebSocket handshake (HTTP {status})"),
+        None => {
+            "remote upstream answered the WebSocket handshake with a non-HTTP response".to_string()
+        }
+    }
+}
+
+pub(crate) fn remote_handshake_rejected(status: Option<u16>) -> io::Error {
+    let kind = if matches!(status, Some(401 | 403)) {
+        io::ErrorKind::PermissionDenied
+    } else {
+        io::ErrorKind::ConnectionAborted
+    };
+    io::Error::new(kind, remote_handshake_message(status))
 }
 
 /// Relay for an external ACP server reached over a WebSocket. The WebView only
@@ -331,13 +352,8 @@ fn relay_remote_plain(
         head,
         strip_protocol,
     ) {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(io::Error::new(
-                io::ErrorKind::ConnectionAborted,
-                "remote upstream rejected the WebSocket handshake",
-            ))
-        }
+        Ok(RemoteUpgrade::Switched) => {}
+        Ok(RemoteUpgrade::Rejected(status)) => return Err(remote_handshake_rejected(status)),
         Err(error) => return remote_failure(client, target, "handshake", &error),
     }
     // Both plain sockets poll on a short timeout so a broker stop or idle
@@ -480,9 +496,9 @@ fn relay_remote_tls(
         head,
         strip_protocol,
     ) {
-        Ok(true) => {}
-        Ok(false) => return Ok(()),
-        Err(error) => return remote_failure(client, target, "handshake", &error),
+        Ok(RemoteUpgrade::Switched) => {}
+        Ok(RemoteUpgrade::Rejected(status)) => return Err(remote_handshake_rejected(status)),
+        Err(error) => return remote_failure(client, target, "TLS handshake", &error),
     }
     client.set_read_timeout(Some(TUNNEL_IDLE_TIMEOUT))?;
     stream.sock.set_read_timeout(Some(REMOTE_PUMP_POLL))?;
@@ -595,6 +611,20 @@ fn pump_remote_client(
     )
 }
 
+/// Writes everything the client pump has queued so far and returns the byte
+/// count flushed. Shared by the steady-state loop and the client-exit path so
+/// frames pushed just before EOF/completion are never dropped.
+pub(crate) fn flush_client_queue(stream: &mut impl Write, queue: &ByteQueue) -> io::Result<usize> {
+    let pending = queue.take();
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    stream.write_all(&pending)?;
+    stream.flush()?;
+    queue.written(pending.len());
+    Ok(pending.len())
+}
+
 /// The single thread that owns the TLS stream: it flushes what the client
 /// queued, forwards what the remote sent, and reports the first real failure.
 fn pump_tls_downstream(
@@ -614,17 +644,22 @@ fn pump_tls_downstream(
         }
         // Whatever the client queued goes out before the read that may block:
         // the short read timeout is what keeps this loop turning.
-        let pending = queue.take();
-        if !pending.is_empty() {
-            stream.write_all(&pending).and_then(|()| stream.flush())?;
-            queue.written(pending.len());
+        if flush_client_queue(stream, queue)? > 0 {
             if let Ok(mut last) = activity.lock() {
                 *last = Instant::now();
             }
         }
         match client_stop.try_recv() {
-            // The client is gone, or its queue overflowed: nothing more to send.
-            Ok(result) => return result,
+            // The client is gone, or its queue overflowed: flush anything it
+            // managed to push right before finishing, then return its result.
+            Ok(result) => {
+                if let Err(error) = flush_client_queue(stream, queue) {
+                    if result.is_ok() {
+                        return Err(error);
+                    }
+                }
+                return result;
+            }
             Err(mpsc::TryRecvError::Empty) => {}
             Err(mpsc::TryRecvError::Disconnected) => return Ok(()),
         }

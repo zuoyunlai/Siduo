@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-archive-transcript-delete"
+description = "Enables the archive_transcript_delete command without any pre-configured scope."
+commands.allow = ["archive_transcript_delete"]
+
+[[permission]]
+identifier = "deny-archive-transcript-delete"
+description = "Denies the archive_transcript_delete command without any pre-configured scope."
+commands.deny = ["archive_transcript_delete"]

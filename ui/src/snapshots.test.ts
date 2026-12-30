@@ -54,6 +54,30 @@ describe("snapshots", () => {
     expect(await checkpointTurn("w", "s")).toBeNull();
   });
 
+  it("scopes snapshot session keys by backend", async () => {
+    invokeMock.mockResolvedValueOnce("cp1");
+    await checkpointTurn("w", "s", "alpha");
+    expect(invokeMock).toHaveBeenCalledWith("snapshot_checkpoint", {
+      workspace: "w",
+      sessionId: "alpha|s",
+    });
+
+    invokeMock.mockResolvedValueOnce({ checkpointId: "cp1", files: [] });
+    await planUndo("w", "s", undefined, "beta");
+    expect(invokeMock).toHaveBeenCalledWith("snapshot_plan_undo", {
+      workspace: "w",
+      sessionId: "beta|s",
+    });
+
+    invokeMock.mockResolvedValueOnce({ restored: 0, kept: 0 });
+    await undoSnapshot("w", "s", false, undefined, "beta");
+    expect(invokeMock).toHaveBeenCalledWith("snapshot_undo", {
+      workspace: "w",
+      sessionId: "beta|s",
+      force: false,
+    });
+  });
+
   it("plans and applies an undo", async () => {
     invokeMock.mockResolvedValueOnce({ checkpointId: "cp1", files: [] });
     await planUndo("w", "s");

@@ -59,11 +59,11 @@ pub const MAX_READ_LEN: u32 = 32 * 1024;
 /// Largest directory listing [`decode_names`] will parse. A sanity bound on one
 /// NAME packet; callers pick their own, much smaller, cap.
 pub(crate) const MAX_DIR_ENTRIES: usize = 10_000;
-/// Longest path Siduo will put in a request (POSIX `PATH_MAX`). Without it a
-/// caller could hand us a megabyte-long path whose packet overflows the child's
-/// stdin pipe buffer, and the write would block with nobody draining the other
-/// end.
-pub(crate) const MAX_PATH_BYTES: usize = 4096;
+/// Longest path Siduo will put in a request. Below POSIX `PATH_MAX` so the
+/// encoded request (resolved path + header) stays under the ~4 KiB anonymous-pipe
+/// write budget; without a cap a megabyte-long path would block `write_all` with
+/// nobody draining the other end.
+pub(crate) const MAX_PATH_BYTES: usize = 4000;
 /// Longest server-issued file handle accepted. Real OpenSSH handles are a few
 /// bytes; the cap bounds what a later READ/CLOSE write can carry.
 pub(crate) const MAX_HANDLE_LEN: usize = 1024;
@@ -566,5 +566,11 @@ pub(crate) fn resolve_within(root: &str, path: &str) -> Result<String, String> {
             other => out.push(other),
         }
     }
-    Ok(format!("/{}", out.join("/")))
+    let resolved = format!("/{}", out.join("/"));
+    // The resolved target is what the request encodes, so a short relative path
+    // under a long root must not slip past the length check on the input alone.
+    if resolved.len() > MAX_PATH_BYTES {
+        return Err(format!("remote path is longer than {MAX_PATH_BYTES} bytes"));
+    }
+    Ok(resolved)
 }

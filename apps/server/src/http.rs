@@ -367,6 +367,30 @@ fn current_workspace(state: &ServerState) -> PathBuf {
     }
 }
 
+fn runtime_read_only(state: &ServerState) -> bool {
+    state
+        .runtime
+        .lock()
+        .map(|config| config.read_only)
+        .unwrap_or(true)
+}
+
+fn reject_read_only(stream: &mut TcpStream, state: &ServerState, route: &str) -> bool {
+    if runtime_read_only(state) {
+        state.log.warn(
+            "read-only",
+            &format!("rejected write request while read-only: {route}"),
+        );
+        respond_json(
+            stream,
+            403,
+            &json!({"error": "服务器处于只读模式".to_string()}),
+        );
+        return true;
+    }
+    false
+}
+
 fn handle_settings(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>) {
     let valid = request
         .bearer()
@@ -449,6 +473,17 @@ fn handle_workspace(
             "rejected workspace change without a valid client token",
         );
         respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    if reject_read_only(
+        stream,
+        state,
+        if create {
+            "/api/workspace"
+        } else {
+            "/api/workspace/active"
+        },
+    ) {
         return;
     }
     let raw = match String::from_utf8(body) {
@@ -539,6 +574,13 @@ fn handle_files(stream: &mut TcpStream, request: &Request, state: &Arc<ServerSta
             "rejected files request without a valid client token",
         );
         respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    if matches!(
+        path,
+        "/api/files/write" | "/api/files/create" | "/api/files/rename" | "/api/files/delete"
+    ) && reject_read_only(stream, state, path)
+    {
         return;
     }
     let raw = String::from_utf8_lossy(&body_bytes).to_string();
@@ -1061,6 +1103,9 @@ fn handle_git(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState
             .log
             .warn("git", "rejected git request without a valid client token");
         respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    if path == "/api/git/checkout" && reject_read_only(stream, state, path) {
         return;
     }
     let raw = String::from_utf8_lossy(&body_bytes).to_string();

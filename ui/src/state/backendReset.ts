@@ -21,7 +21,7 @@ interface BackendResetDeps {
   activeConnection: () => AcpConnection | null;
   discardConnection: (conn: AcpConnection) => void;
   cancelBackendRequests: (backendId: string) => void;
-  cancelPendingElicitations: () => void;
+  cancelPendingElicitations: (sessionId?: string, backendId?: string) => void;
   resolveAllPermissions: (response: RequestPermissionResponse) => void;
   resolvePermissionsForSession: (
     sessionId: string,
@@ -49,6 +49,11 @@ interface BackendResetDeps {
   pendingSteerMessages: Set<string>;
   hiddenSessionIds: Set<string>;
   queuedBySession: Map<string, QueuedMessage[]>;
+  clearBackendRunningSessions: (backendId: string) => void;
+  syncRunning: () => void;
+  saveLeavingSnapshot: (targetId: string) => void;
+  rememberRuntimeKey: (boot: Bootstrap) => void;
+  rememberRuntimeKeyFromPool: () => void;
 }
 
 /**
@@ -89,6 +94,11 @@ export function createBackendResetActions({
   pendingSteerMessages,
   hiddenSessionIds,
   queuedBySession,
+  clearBackendRunningSessions,
+  syncRunning,
+  saveLeavingSnapshot,
+  rememberRuntimeKey,
+  rememberRuntimeKeyFromPool,
 }: BackendResetDeps): BackendResetActions {
   return {
     async resetBackend() {
@@ -117,6 +127,7 @@ export function createBackendResetActions({
           { outcome: { outcome: "cancelled" } },
           backendScope(),
         );
+        cancelPendingElicitations(side.sessionId, previousScope);
         rememberSideSession(null);
         set({ sideChat: null });
         if (old && side.sessionId) {
@@ -149,6 +160,7 @@ export function createBackendResetActions({
         // backend's stale connection. Background sessions, approvals and
         // per-backend usage stay intact so other runtimes keep working.
         rememberBackendScope(nextBootstrap);
+        rememberRuntimeKey(nextBootstrap);
         const nextScope = nextBootstrap.backendId || BUNDLED_BACKEND_ID;
         rememberBackendKind(nextScope, nextBootstrap.backendKind);
         if (nextScope === previousScope) {
@@ -159,6 +171,10 @@ export function createBackendResetActions({
             connectingByBackend.delete(previousScope);
           }
           cancelBackendRequests(previousScope);
+          // The replaced connection owned any run still tracked under this
+          // scope; leaving those entries behind makes sessions reopen as
+          // "streaming" and their queue never drains.
+          clearBackendRunningSessions(previousScope);
         }
         setBootstrap(nextBootstrap);
         setConnecting(null);
@@ -169,6 +185,7 @@ export function createBackendResetActions({
           nextScope,
           effectiveScope,
         );
+        saveLeavingSnapshot("");
         set({
           status: "connecting",
           backendInfo: null,
@@ -194,6 +211,7 @@ export function createBackendResetActions({
           suggestion: null,
           elicitation: null,
         });
+        syncRunning();
         void warmSnapshots(nextWorkspace);
         if (isTauri()) {
           await setActiveWorkspace(
@@ -216,6 +234,7 @@ export function createBackendResetActions({
       hiddenSessionIds.clear();
       queuedBySession.clear();
       saveQueued(queuedBySession);
+      saveLeavingSnapshot("");
       set({
         status: "connecting",
         threadErrors: {},
@@ -247,6 +266,7 @@ export function createBackendResetActions({
       });
       if (isTauri()) await setActiveWorkspace(null);
       await get().init();
+      rememberRuntimeKeyFromPool();
     },
   };
 }

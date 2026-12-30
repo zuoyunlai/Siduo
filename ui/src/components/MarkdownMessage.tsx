@@ -70,6 +70,7 @@ const SAFE_LINK = /^(https?:|mailto:|#|\/|\.{1,2}\/)/i;
 function safeHref(href: string | undefined): string | null {
   if (!href) return null;
   const value = href.trim();
+  if (value.startsWith("//")) return null;
   return SAFE_LINK.test(value) ? value : null;
 }
 
@@ -379,16 +380,33 @@ const CONTINUABLE_KINDS: ReadonlySet<BlockKind> = new Set<BlockKind>([
   "indented",
 ]);
 
+const SETEXT_UNDERLINE = /^ {0,3}(?:=+|-+)[ \t]*$/;
+/** Link reference and footnote definitions are resolved document-wide. */
+const REFERENCE_DEFINITION = /^ {0,3}\[[^\]\n]+\]:[ \t]*\S/m;
+
 function shouldMergeBlock(
   previous: BlockKind | null,
   next: BlockKind,
   nextLine: string,
+  hasBlank: boolean,
 ): boolean {
   if (previous === null) return false;
   if (previous === "list" && next === "indented") return true;
-  if (previous === "list" && next === "paragraph" && /^ {2,}/.test(nextLine)) {
-    // Indented paragraph continuation of the previous list item.
-    return true;
+  if (previous === "list" && next === "paragraph") {
+    // A non-indented line right after a list item continues that item; after
+    // a blank line only an indented paragraph continues it.
+    return !hasBlank || /^ {2,}/.test(nextLine);
+  }
+  if (previous === "quote" && next === "paragraph") {
+    // Lazy continuation of a blockquote paragraph.
+    return !hasBlank;
+  }
+  if (previous === "paragraph" && !hasBlank) {
+    // Consecutive plain lines form one paragraph; an indented line without a
+    // blank line is a paragraph continuation, not an indented code block; a
+    // `---`/`===` line directly under a paragraph is a Setext heading underline.
+    if (next === "paragraph" || next === "indented") return true;
+    if (SETEXT_UNDERLINE.test(nextLine)) return true;
   }
   return previous === next && CONTINUABLE_KINDS.has(previous);
 }
@@ -403,6 +421,12 @@ function shouldMergeBlock(
  * block of the same continuable kind keeps growing as it receives more lines.
  */
 function splitMarkdownSpans(input: string): MarkdownBlockSpan[] {
+  // Reference and footnote definitions resolve across the whole document;
+  // splitting them from their uses would break the links, so render the
+  // document as one block in that case.
+  if (REFERENCE_DEFINITION.test(input)) {
+    return input.trim() ? [{ text: input, lineOffset: 0 }] : [];
+  }
   const lines = input.replace(/\r\n?/g, "\n").split("\n");
   const spans: MarkdownBlockSpan[] = [];
   let current: string[] = [];
@@ -424,11 +448,12 @@ function splitMarkdownSpans(input: string): MarkdownBlockSpan[] {
     }
     const openFence = matchFenceOpen(line);
     const kind: BlockKind = openFence ? "fence" : classifyLine(line);
+    const hasBlank = pendingBlank.length > 0;
     if (current.length === 0) {
       current = [line];
       currentOffset = index;
       currentKind = kind;
-    } else if (shouldMergeBlock(currentKind, kind, line)) {
+    } else if (shouldMergeBlock(currentKind, kind, line, hasBlank)) {
       current.push(...pendingBlank, line);
     } else {
       spans.push({ text: current.join("\n"), lineOffset: currentOffset });

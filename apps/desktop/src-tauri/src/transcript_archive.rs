@@ -83,7 +83,7 @@ pub(crate) fn write_scoped_at(
     let bytes = content.as_bytes();
     crate::fsutil::atomic_write(&dir.join(format!("{id}.json")), bytes)
         .map_err(|error| error.to_string())?;
-    prune_at(root, session_id, backend_id)?;
+    prune_at(root, session_id, backend_id, Some(&id))?;
     Ok(TranscriptArchiveMeta {
         id,
         created_at,
@@ -156,13 +156,39 @@ pub(crate) fn read_scoped_at(
     String::from_utf8(bytes).map_err(|_| "归档不是有效的 UTF-8".to_string())
 }
 
-fn prune_at(root: &Path, session_id: &str, backend_id: Option<&str>) -> Result<(), String> {
+fn prune_at(
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+    keep_id: Option<&str>,
+) -> Result<(), String> {
     let archives = list_scoped_at(root, session_id, backend_id)?;
     let dir = session_dir(root, session_id, backend_id)?;
-    for archive in archives.into_iter().skip(MAX_ARCHIVES_PER_SESSION) {
+    let mut kept = 0usize;
+    for archive in archives {
+        if Some(archive.id.as_str()) == keep_id {
+            continue;
+        }
+        if kept < MAX_ARCHIVES_PER_SESSION.saturating_sub(keep_id.map_or(0, |_| 1)) {
+            kept += 1;
+            continue;
+        }
         let _ = fs::remove_file(dir.join(format!("{}.json", archive.id)));
     }
     Ok(())
+}
+
+pub(crate) fn delete_scoped_at(
+    root: &Path,
+    session_id: &str,
+    backend_id: Option<&str>,
+) -> Result<(), String> {
+    let dir = session_dir(root, session_id, backend_id)?;
+    match fs::remove_dir_all(&dir) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("无法删除会话归档：{error}")),
+    }
 }
 
 fn root() -> Result<PathBuf, String> {
@@ -195,6 +221,14 @@ pub fn archive_transcript_read(
     read_scoped_at(&root()?, &session_id, backend_id.as_deref(), &id)
 }
 
+#[tauri::command(async)]
+pub fn archive_transcript_delete(
+    session_id: String,
+    backend_id: Option<String>,
+) -> Result<(), String> {
+    delete_scoped_at(&root()?, &session_id, backend_id.as_deref())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,6 +254,7 @@ mod tests {
             "archive_transcript_write",
             "archive_transcript_list",
             "archive_transcript_read",
+            "archive_transcript_delete",
         ] {
             assert!(
                 source.contains(&format!("#[tauri::command(async)]\npub fn {command}(")),
@@ -299,6 +334,41 @@ mod tests {
         let listed = list_at(&root, "s").unwrap();
         assert_eq!(listed.len(), MAX_ARCHIVES_PER_SESSION);
 
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn prune_keeps_the_archive_just_written_when_its_clock_is_earlier() {
+        let root = temp_root();
+        let dir = session_dir(&root, "s", None).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        for index in 0..MAX_ARCHIVES_PER_SESSION {
+            let id = format!("9999999999999-a{index:02}");
+            fs::write(dir.join(format!("{id}.json")), "{\"items\":[]}").unwrap();
+        }
+
+        let written = write_scoped_at(&root, "s", None, "{\"items\":[1]}").unwrap();
+
+        let listed = list_at(&root, "s").unwrap();
+        assert_eq!(listed.len(), MAX_ARCHIVES_PER_SESSION);
+        assert!(listed.iter().any(|archive| archive.id == written.id));
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn delete_scoped_at_removes_only_the_target_session() {
+        let root = temp_root();
+        write_scoped_at(&root, "s1", Some("alpha"), "{\"items\":[]}").unwrap();
+        write_scoped_at(&root, "s1", Some("beta"), "{\"items\":[]}").unwrap();
+        write_scoped_at(&root, "s2", None, "{\"items\":[]}").unwrap();
+
+        delete_scoped_at(&root, "s1", Some("alpha")).unwrap();
+
+        assert!(list_scoped_at(&root, "s1", Some("alpha"))
+            .unwrap()
+            .is_empty());
+        assert_eq!(list_scoped_at(&root, "s1", Some("beta")).unwrap().len(), 1);
+        assert_eq!(list_scoped_at(&root, "s2", None).unwrap().len(), 1);
         fs::remove_dir_all(root).ok();
     }
 

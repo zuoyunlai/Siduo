@@ -26,6 +26,16 @@ pub(crate) fn spawn_external_backend_monitor(app: &tauri::App) {
         // Hold the runtime apply lock across observation + cleanup so a switch
         // cannot change the active backend between the check and the status write.
         let _guard = crate::bootstrap::lock_runtime();
+        // The remote workspace session's ssh child is watched by the same 1 s
+        // tick: converge a dead child and push `remote://changed` so the UI
+        // leaves "connected" without waiting for a status read or remount.
+        let remote_was_connected =
+            crate::bootstrap::remote_status_view(&state).state == "connected";
+        crate::bootstrap::reconcile_remote_liveness(&state);
+        if remote_was_connected && crate::bootstrap::remote_status_view(&state).state != "connected"
+        {
+            crate::bootstrap::emit_remote_changed(&handle, &state);
+        }
         // Bridge-reported failures (WebSocket handshake rejection / upstream
         // close) become the same visible error + diagnostics as a dead child.
         for (id, reason) in state.runtimes.take_upstream_errors() {
@@ -133,4 +143,27 @@ pub(crate) fn spawn_sidecar_monitor(app: &tauri::App) {
         // policy as the other monitors), not a permanent monitor exit.
         state.runtimes.poll_exited_sidecar();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn external_monitor_converges_and_emits_remote_session_liveness() {
+        let source = include_str!("runtime_monitor.rs").replace("\r\n", "\n");
+        let production = &source[..source.find("#[cfg(test)]").unwrap()];
+        let start = production
+            .find("pub(crate) fn spawn_external_backend_monitor(")
+            .expect("missing external backend monitor");
+        let body = &production[start..];
+        let poll = body
+            .find("reconcile_remote_liveness(")
+            .expect("monitor no longer polls the remote session child");
+        let emit = body
+            .find("emit_remote_changed(")
+            .expect("monitor never emits the remote session death");
+        assert!(
+            poll < emit,
+            "the remote death must be converged before it is emitted"
+        );
+    }
 }

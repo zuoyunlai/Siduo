@@ -1,3 +1,4 @@
+use serde::Serialize;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -12,6 +13,32 @@ pub enum SessionDbOutcome {
     Untouched,
     Repaired { backup: PathBuf },
     Quarantined { backup: PathBuf },
+}
+
+/// Surfaced once at startup so the UI can tell the user their session history
+/// was repaired or set aside instead of leaving only a log line.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDbNotice {
+    /// `"repaired"` or `"quarantined"`.
+    pub kind: &'static str,
+    pub backup: String,
+}
+
+impl SessionDbOutcome {
+    pub fn notice(&self) -> Option<SessionDbNotice> {
+        match self {
+            Self::Untouched => None,
+            Self::Repaired { backup } => Some(SessionDbNotice {
+                kind: "repaired",
+                backup: backup.display().to_string(),
+            }),
+            Self::Quarantined { backup } => Some(SessionDbNotice {
+                kind: "quarantined",
+                backup: backup.display().to_string(),
+            }),
+        }
+    }
 }
 
 /// Repairs a truncated sessions.db when possible, then asks the sidecar's
@@ -133,7 +160,7 @@ fn backup_files(db_path: &Path) -> io::Result<PathBuf> {
         .unwrap_or_else(|| Path::new("."))
         .join(format!("backup-auto-{stamp}"));
     fs::create_dir_all(&backup_dir)?;
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
         let source = PathBuf::from(format!("{}{suffix}", db_path.display()));
         if source.exists() {
             if let Some(name) = source.file_name() {
@@ -173,7 +200,7 @@ fn prune_backups(parent: &Path) {
 }
 
 fn quarantine(db_path: &Path) -> io::Result<()> {
-    for suffix in ["", "-wal", "-shm"] {
+    for suffix in ["", "-wal", "-shm", "-journal"] {
         let path = PathBuf::from(format!("{}{suffix}", db_path.display()));
         match fs::remove_file(&path) {
             Ok(()) => {}
@@ -457,6 +484,27 @@ mod tests {
         let log = fs::read_to_string(dir.join("session-db.log")).unwrap();
         assert!(log.contains("quarantined"));
         fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn notices_describe_repair_and_quarantine_with_backup() {
+        let repaired = SessionDbOutcome::Repaired {
+            backup: PathBuf::from("backup-repaired"),
+        }
+        .notice()
+        .expect("repaired notice");
+        assert_eq!(repaired.kind, "repaired");
+        assert_eq!(repaired.backup, "backup-repaired");
+        let json = serde_json::to_value(&repaired).unwrap();
+        assert_eq!(json["backup"], "backup-repaired");
+
+        let quarantined = SessionDbOutcome::Quarantined {
+            backup: PathBuf::from("backup-quarantined"),
+        }
+        .notice()
+        .expect("quarantined notice");
+        assert_eq!(quarantined.kind, "quarantined");
+        assert!(SessionDbOutcome::Untouched.notice().is_none());
     }
 
     #[test]

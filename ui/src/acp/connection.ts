@@ -1,5 +1,4 @@
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
-import { clearAcpCloseReason, setAcpCloseReason } from "./closeReason";
 import type {
   ContentBlock,
   CreateElicitationRequest,
@@ -402,7 +401,6 @@ async function openSocket(
           else signal.addEventListener("abort", onAbort, { once: true });
         }
         socket?.addEventListener("open", () => {
-          clearAcpCloseReason();
           settle();
         });
         socket?.addEventListener("error", () => settle(new Error("websocket error")));
@@ -454,13 +452,6 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
     options.signal,
   );
 
-  // Registered before the SDK client so the close reason is recorded
-  // before the SDK rejects its pending requests with ACP connection closed.
-  socket.addEventListener("close", (event) => {
-    const reason = (event as CloseEvent).reason;
-    if (reason) setAcpCloseReason(reason);
-  });
-
   const stream = createWebSocketStream(socket);
 
 let updateHandler = (_notification: SessionNotification) => {};
@@ -493,8 +484,10 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       elicitationHandler(params),
     )
     .onNotification(methods.client.session.update, ({ params }) => {
+      if (!params || typeof params !== "object") return;
       const update = (
         params as {
+          sessionId?: unknown;
           update?: {
             sessionUpdate?: string;
             availableCommands?: Array<{
@@ -549,6 +542,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
   const controlRequest = <T = Record<string, unknown>, P = unknown>(
     method: string,
     params?: P,
+    timeoutMs: number = requestTimeoutMs,
   ): Promise<T> => {
     const controller = new AbortController();
     let timedOut = false;
@@ -558,11 +552,11 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       if (connectionSignal.aborted) controller.abort();
       else connectionSignal.addEventListener("abort", onAbort, { once: true });
     }
-    if (requestTimeoutMs > 0) {
+    if (timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
         controller.abort();
-      }, requestTimeoutMs);
+      }, timeoutMs);
     }
     const settle = () => {
       if (timer !== null) clearTimeout(timer);
@@ -730,6 +724,13 @@ const sessionCommands = new Map<string, SlashCommand[]>();
             : {}),
         },
       );
+      if (transport === "goose") {
+        try {
+          await setGoosePrompt(sessionId, instruction ?? "");
+        } catch {
+          // Best effort: resuming a session must not fail on the preference.
+        }
+      }
       return resumed;
     },
     applyPromptLanguage: async (sessionId) => {
@@ -814,6 +815,7 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       const response = await controlRequest<{ data: string }, Record<string, unknown>>(
         "_goose/unstable/session/export",
         { sessionId, format },
+        120_000,
       );
       return redactText(response.data);
     },
@@ -869,11 +871,11 @@ const sessionCommands = new Map<string, SlashCommand[]>();
       const response = await controlRequest<
         { text: string },
         Record<string, unknown>
-      >("_goose/unstable/dictation/transcribe", {
-        audio,
-        mimeType,
-        provider,
-      });
+      >(
+        "_goose/unstable/dictation/transcribe",
+        { audio, mimeType, provider },
+        120_000,
+      );
       return response.text;
     },
     getDiagnostics: async (sessionId, level) => {

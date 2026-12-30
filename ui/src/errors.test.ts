@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
-import { errorMessage } from "./errors";
+import { errorMessage, errorText } from "./errors";
 import { setLanguage } from "./i18n";
 
 describe("errorMessage", () => {
+  it("uses the close reason carried by each closed connection error", () => {
+    const first = Object.assign(new Error("ACP connection closed"), {
+      acpCloseReason: "ticket expired",
+    });
+    const second = Object.assign(new Error("ACP connection closed"), {
+      acpCloseReason: "backend restarted",
+    });
+    expect(errorMessage(first)).toBe("后端连接已断开：ticket expired");
+    expect(errorMessage(second)).toBe("后端连接已断开：backend restarted");
+    expect(errorMessage(new Error("ACP connection closed"))).toBe(
+      "ACP connection closed",
+    );
+  });
+
   it("keeps plain error messages unchanged", () => {
     expect(errorMessage(new Error("boom"))).toBe("boom");
   });
@@ -83,6 +97,50 @@ describe("errorMessage", () => {
     expect(errorMessage(new Error("Network error: connection refused"))).toBe(
       "网络连接异常，请检查网络后重试。",
     );
+  });
+
+  it("localizes skill and library errors for the English UI", () => {
+    try {
+      setLanguage("en");
+      expect(errorText(new Error("同名技能已存在"))).toBe(
+        "A skill with the same name already exists",
+      );
+      expect(
+        errorText(new Error("技能附属文件数量超过上限（200 个）")),
+      ).toBe("Too many supporting files (limit 200)");
+      expect(
+        errorText(new Error("技能目录包含符号链接或 junction：references")),
+      ).toBe("The skill directory contains a symlink or junction: references");
+      expect(
+        errorText(new Error("技能附属文件超过 1 MB 上限：scripts/run.ps1")),
+      ).toBe("Supporting file exceeds 1 MB: scripts/run.ps1");
+      expect(
+        errorText(new Error("下载失败：HTTP 404")),
+      ).toBe("Download failed: HTTP 404");
+      expect(
+        errorText(new Error("导入技能包含需要确认的可执行 frontmatter 字段：hooks")),
+      ).toBe(
+        "The imported skill contains executable frontmatter fields that need confirmation: hooks",
+      );
+      setLanguage("zh");
+      expect(errorText(new Error("同名技能已存在"))).toBe("同名技能已存在");
+    } finally {
+      setLanguage("zh");
+    }
+  });
+
+  it("localizes remote workspace guard errors for the English UI", () => {
+    try {
+      setLanguage("en");
+      expect(errorText(new Error("此操作在远程工作区模式下不可用"))).toBe(
+        "This operation is unavailable in a remote workspace",
+      );
+      expect(errorText(new Error("远程文件超过 200 KB"))).toBe(
+        "The remote file exceeds 200 KB",
+      );
+    } finally {
+      setLanguage("zh");
+    }
   });
 
   it("localizes common MCP command errors for the English UI", () => {

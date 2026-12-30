@@ -209,8 +209,8 @@ fn inject_siduo_server(
 
 #[derive(Clone)]
 struct CachedSnapshot {
-    registry_sig: Option<(std::time::SystemTime, u64)>,
-    grants_sig: Option<(std::time::SystemTime, u64)>,
+    registry_sig: Option<(std::time::SystemTime, u64, u64)>,
+    grants_sig: Option<(std::time::SystemTime, u64, u64)>,
     registry: crate::mcp_registry::McpRegistryFile,
     grants: crate::mcp_registry::McpGrantsFile,
 }
@@ -219,10 +219,14 @@ static SNAPSHOT_CACHE: std::sync::LazyLock<
     Mutex<std::collections::HashMap<std::path::PathBuf, CachedSnapshot>>,
 > = std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-fn file_signature(path: &std::path::Path) -> Option<(std::time::SystemTime, u64)> {
-    std::fs::metadata(path)
-        .ok()
-        .and_then(|meta| meta.modified().ok().map(|modified| (modified, meta.len())))
+fn file_signature(path: &std::path::Path) -> Option<(std::time::SystemTime, u64, u64)> {
+    use std::hash::{Hash, Hasher};
+    let meta = std::fs::metadata(path).ok()?;
+    let modified = meta.modified().ok()?;
+    let bytes = std::fs::read(path).ok()?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some((modified, meta.len(), hasher.finish()))
 }
 
 /// Loads registry + grants through a small in-process cache keyed by the two

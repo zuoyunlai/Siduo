@@ -10,6 +10,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { textAttachment } from "./attachments";
 import {
   flushRemoteDrafts,
+  forgetDraft,
   hydrateDrafts,
   loadDrafts,
   saveDrafts,
@@ -58,6 +59,19 @@ describe("drafts", () => {
     expect(sizeResult.dropped).toBe(1);
   });
 
+  it("forgets a deleted session's draft locally and remotely", async () => {
+    saveDrafts({ "s1": "unsent text", "s2": "keep" });
+    invoke.mockResolvedValue(undefined);
+
+    await forgetDraft("s1");
+
+    expect(loadDrafts()).toEqual({ s2: "keep" });
+    expect(invoke).toHaveBeenCalledWith("draft_delete", {
+      sessionId: "s1",
+      backendId: null,
+    });
+  });
+
   it("reports remote save failures", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     invoke.mockRejectedValue(new Error("磁盘已满"));
@@ -71,7 +85,7 @@ describe("drafts", () => {
     expect(onError).toHaveBeenCalledWith("磁盘已满");
   });
 
-  it("merges remote drafts and attachments over local ones", async () => {
+  it("keeps local drafts over stale remote copies and adopts remote-only ones", async () => {
     const attachment = textAttachment({
       name: "note.txt",
       text: "remote note",
@@ -86,6 +100,13 @@ describe("drafts", () => {
               seq: 5,
               updatedAt: 1,
               attachments: [attachment],
+            },
+            {
+              sessionId: "remote-only-1",
+              text: "from remote",
+              seq: 6,
+              updatedAt: 2,
+              attachments: [],
             },
           ]);
         }
@@ -109,10 +130,19 @@ describe("drafts", () => {
     const merged = await hydrateDrafts();
 
     expect(merged.drafts).toEqual({
-      "remote-1": "remote",
+      "remote-1": "local",
+      "remote-only-1": "from remote",
       "local-only-1": "keep me",
     });
     expect(merged.attachments["remote-1"]).toEqual([attachment]);
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({
+        sessionId: "remote-1",
+        text: "local",
+        attachments: [attachment],
+      }),
+    );
     expect(invoke).toHaveBeenCalledWith(
       "draft_set",
       expect.objectContaining({
@@ -120,6 +150,47 @@ describe("drafts", () => {
         text: "keep me",
         attachments: [],
       }),
+    );
+  });
+
+  it("keeps drafts typed while hydration is in flight", async () => {
+    let resolveList!: (value: unknown) => void;
+    invoke.mockImplementation(
+      (command: string, args?: Record<string, unknown>) => {
+        if (command === "draft_list") {
+          return new Promise((resolve) => {
+            resolveList = resolve;
+          });
+        }
+        if (command === "draft_set") {
+          return Promise.resolve({
+            accepted: true,
+            entry: {
+              sessionId: args?.sessionId,
+              text: args?.text,
+              seq: args?.seq,
+              updatedAt: 1,
+              attachments: [],
+            },
+          });
+        }
+        return Promise.resolve(undefined);
+      },
+    );
+    saveDrafts({ s1: "old local" });
+
+    const hydrating = hydrateDrafts();
+    saveDrafts({ s1: "typed while awaiting" });
+    resolveList([
+      { sessionId: "s1", text: "stale remote", seq: 1, updatedAt: 1 },
+    ]);
+    const merged = await hydrating;
+
+    expect(merged.drafts.s1).toBe("typed while awaiting");
+    expect(loadDrafts().s1).toBe("typed while awaiting");
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({ sessionId: "s1", text: "typed while awaiting" }),
     );
   });
 
@@ -168,11 +239,19 @@ describe("drafts", () => {
     const merged = await hydrateDrafts();
 
     expect(merged.drafts).toEqual({
-      "alpha:shared": "alpha remote",
+      "alpha:shared": "local alpha",
       "beta:shared": "beta remote",
       shared: "legacy remote",
       "local-only": "keep",
     });
+    expect(invoke).toHaveBeenCalledWith(
+      "draft_set",
+      expect.objectContaining({
+        sessionId: "shared",
+        backendId: "alpha",
+        text: "local alpha",
+      }),
+    );
     expect(invoke).toHaveBeenCalledWith(
       "draft_set",
       expect.objectContaining({ sessionId: "local-only" }),

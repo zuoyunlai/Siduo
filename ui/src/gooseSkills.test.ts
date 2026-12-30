@@ -63,6 +63,18 @@ describe("mergeGooseSkillLayers", () => {
     expect(merged[3].hostManaged).toBe(false);
   });
 
+  it("normalizes verbatim and trailing-slash paths so one skill is not duplicated", () => {
+    const host = [
+      skill("shared", "\\\\?\\G:\\work\\.agents\\skills\\shared", false),
+    ];
+    const rpc = [
+      skill("shared", "G:/work/.agents/skills/shared/", false),
+    ];
+    const merged = mergeGooseSkillLayers(host, rpc);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].hostManaged).toBe(true);
+  });
+
   it("lets a project skill shadow a same-name global Host skill", () => {
     const host = [
       skill("same", "G:\\work\\.agents\\skills\\same", false),

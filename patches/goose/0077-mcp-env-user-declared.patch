@@ -1,32 +1,25 @@
 diff --git a/crates/oi-kit-agent/src/mcp/stdio.rs b/crates/oi-kit-agent/src/mcp/stdio.rs
-index 02b1b99..8495e61 100644
+index 02b1b99..30ec438 100644
 --- a/crates/oi-kit-agent/src/mcp/stdio.rs
 +++ b/crates/oi-kit-agent/src/mcp/stdio.rs
-@@ -39,12 +39,27 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
+@@ -39,14 +39,14 @@ pub(super) async fn connect<C: super::ExtensionSpec>(
              Some(container) => docker_exec(container, envs.clone(), cmd, args),
              None => Command::new(host.resolve_command(cmd)).configure(|command| {
                  command.args(args).envs(&envs);
-+                // Audit S6: a value the MCP entry declares explicitly wins over
-+                // the scrub. The scrub exists so Siduo-injected credentials
-+                // (provider keys, broker tokens) never leak into tool child
-+                // processes, not to override user configuration.
-+                let declared: std::collections::HashSet<&str> =
-+                    envs.keys().map(String::as_str).collect();
-                 if let Ok(names) = std::env::var("SIDUO_SECRET_ENV_NAMES") {
-                     for name in names.split(',').map(str::trim).filter(|name| !name.is_empty()) {
-+                        if declared.contains(name) {
-+                            continue;
-+                        }
-                         command.env_remove(name);
-                     }
-                     command.env_remove("SIDUO_SECRET_ENV_NAMES");
-                 }
-+                if !declared.contains("APPDATA") {
-+                    if let Some(original) = std::env::var_os("SIDUO_ORIGINAL_APPDATA") {
-+                        command.env("APPDATA", original);
-+                    }
-+                }
-+                command.env_remove("SIDUO_ORIGINAL_APPDATA");
+-                if let Ok(names) = std::env::var("SIDUO_SECRET_ENV_NAMES") {
+-                    for name in names.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+-                        command.env_remove(name);
+-                    }
+-                    command.env_remove("SIDUO_SECRET_ENV_NAMES");
+-                }
              }),
          };
++        // Audit S6: a value the MCP entry declares explicitly wins over the
++        // scrub (it is already set on the command); the shared helper removes
++        // every remaining Siduo-injected credential and restores the user's
++        // APPDATA. Docker entries pass explicit `-e` vars, so only the host
++        // docker command inherits this policy.
++        crate::subprocess::apply_siduo_tool_environment(&mut command);
          if let Some(path) = &search_path {
+             command.env("PATH", path);
+         }

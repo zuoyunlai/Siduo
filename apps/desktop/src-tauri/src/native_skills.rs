@@ -22,6 +22,19 @@ const MAX_SUPPORTING_FILE_BYTES: usize = 1024 * 1024;
 const MAX_SUPPORTING_TOTAL_BYTES: usize = 8 * 1024 * 1024;
 const MAX_SUPPORTING_DEPTH: usize = 8;
 const SKILL_FILE: &str = "SKILL.md";
+/// Frontmatter fields that can execute commands or widen tool approvals when a
+/// skill is loaded. Imports carry them only after the user explicitly confirms.
+pub(crate) const RISKY_FRONTMATTER_FIELDS: &[&str] = &[
+    "hooks",
+    "allowed-tools",
+    "disallowed-tools",
+    "model",
+    "effort",
+    "context",
+    "agent",
+    "shell",
+    "background",
+];
 
 /// Presets whose backend natively loads `SKILL.md` from a verified directory
 /// layout, derived from the single adapter facts table (FR-035).
@@ -194,6 +207,7 @@ fn parse_frontmatter(raw: &str, dir_name: &str) -> (String, String, String, Map<
             content = lines[end + 1..].join("\n");
         }
     }
+    properties.remove("shadowed");
     let name = properties
         .get("name")
         .and_then(Value::as_str)
@@ -423,6 +437,22 @@ fn validate_text(label: &str, value: &str, max_chars: usize) -> Result<String, S
     if trimmed.chars().any(char::is_control) {
         return Err(format!("技能{label}不能包含控制字符"));
     }
+    if label == "名称"
+        && (trimmed.contains("  ")
+            || trimmed.chars().any(|ch| {
+                matches!(ch, '<' | '>')
+                    || matches!(
+                        ch as u32,
+                        0x200B..=0x200F
+                            | 0x202A..=0x202E
+                            | 0x2060..=0x2069
+                            | 0xFEFF
+                            | 0xE000..=0xF8FF
+                    )
+            }))
+    {
+        return Err("技能名称包含不允许的字符或连续空格".to_string());
+    }
     if trimmed.chars().count() > max_chars {
         return Err(format!("技能{label}过长"));
     }
@@ -479,6 +509,7 @@ fn render_markdown(
     properties: &Map<String, Value>,
 ) -> Result<String, String> {
     let mut map = properties.clone();
+    map.remove("shadowed");
     map.insert("name".to_string(), Value::String(name.to_string()));
     map.insert(
         "description".to_string(),
@@ -992,6 +1023,7 @@ pub fn native_skill_import(
     workspace: String,
     data: String,
     global: bool,
+    allow_risky_properties: Option<bool>,
 ) -> Result<Vec<NativeSkillEntry>, String> {
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
@@ -1004,10 +1036,46 @@ pub fn native_skill_import(
         crate::workspace_trust::require_trusted(&state.home, &workspace, "导入 Claude 技能")?;
         project_root(&workspace, preset)?
     };
-    import_at(&root, &data, global)
+    import_at_with_options(
+        &root,
+        &data,
+        global,
+        allow_risky_properties.unwrap_or(false),
+    )
 }
 
+fn validate_import_properties(
+    properties: &mut Map<String, Value>,
+    allow_risky: bool,
+) -> Result<(), String> {
+    properties.remove("shadowed");
+    let risky: Vec<String> = properties
+        .keys()
+        .filter(|key| RISKY_FRONTMATTER_FIELDS.contains(&key.trim().to_ascii_lowercase().as_str()))
+        .cloned()
+        .collect();
+    if risky.is_empty() || allow_risky {
+        return Ok(());
+    }
+    Err(format!(
+        "导入技能包含需要确认的可执行 frontmatter 字段：{}",
+        risky.join(", ")
+    ))
+}
+
+// Only tests call the no-options import helper; production passes explicit
+// `allow_risky` through `import_at_with_options`.
+#[cfg_attr(not(test), allow(dead_code))]
 fn import_at(root: &Path, data: &str, global: bool) -> Result<Vec<NativeSkillEntry>, String> {
+    import_at_with_options(root, data, global, false)
+}
+
+fn import_at_with_options(
+    root: &Path,
+    data: &str,
+    global: bool,
+    allow_risky: bool,
+) -> Result<Vec<NativeSkillEntry>, String> {
     let parsed: NativeSkillExport =
         serde_json::from_str(data).map_err(|error| format!("无效的技能 JSON：{error}"))?;
     if parsed.version != Some(1) {
@@ -1017,13 +1085,17 @@ fn import_at(root: &Path, data: &str, global: bool) -> Result<Vec<NativeSkillEnt
         return Err("只支持导入技能类型的 JSON".to_string());
     }
     let supporting_files = validate_export_supporting_files(&parsed.supporting_files)?;
+    let mut properties = parsed.properties;
+    if let Some(ref mut properties) = properties {
+        validate_import_properties(properties, allow_risky)?;
+    }
     let entry = create_at_with_supporting(
         root,
         global,
         &parsed.name,
         &parsed.description,
         &parsed.content,
-        parsed.properties,
+        properties,
         supporting_files,
         true,
     )?;
@@ -1134,6 +1206,12 @@ mod tests {
         let root = temp_dir("validate");
         assert!(create_at(&root, false, " ", "d", "c", None, false).is_err());
         assert!(create_at(&root, false, "a\nb", "d", "c", None, false).is_err());
+        for bad in ["a<b", "a>b", "a\u{200b}b", "a\u{202e}b", "a  b"] {
+            assert!(
+                create_at(&root, false, bad, "d", "c", None, false).is_err(),
+                "expected invalid name: {bad:?}"
+            );
+        }
         assert!(create_at(&root, false, "name", "d", "  ", None, false).is_err());
         assert!(create_at(
             &root,
@@ -1460,6 +1538,58 @@ mod tests {
         assert_eq!(imported.len(), 1);
         assert!(imported[0].supporting_files.is_empty());
         assert!(root.join("legacy/SKILL.md").exists());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_rejects_risky_frontmatter_properties_by_default() {
+        let root = temp_dir("import-risky");
+        let data = serde_json::to_string(&serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "risky",
+            "description": "d",
+            "content": "body",
+            "properties": {
+                "hooks": { "PreToolUse": [] },
+                "allowed-tools": "Read"
+            }
+        }))
+        .unwrap();
+        let error = import_at(&root, &data, false).unwrap_err();
+        assert!(error.contains("hooks"), "unexpected error: {error}");
+        assert!(error.contains("allowed-tools"), "unexpected error: {error}");
+        assert!(list_in_root(&root, false).unwrap().is_empty());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn import_keeps_confirmed_risky_properties_and_drops_reserved_shadowed() {
+        let root = temp_dir("import-risky-allowed");
+        let data = serde_json::to_string(&serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "confirmed",
+            "description": "d",
+            "content": "body",
+            "properties": { "hooks": { "PreToolUse": [] }, "shadowed": true }
+        }))
+        .unwrap();
+        let imported = import_at_with_options(&root, &data, false, true).unwrap();
+        assert!(imported[0].properties.get("hooks").is_some());
+        assert!(imported[0].properties.get("shadowed").is_none());
+
+        let shadow = serde_json::to_string(&serde_json::json!({
+            "version": 1,
+            "type": "skill",
+            "name": "shadowed-only",
+            "description": "d",
+            "content": "body",
+            "properties": { "shadowed": true }
+        }))
+        .unwrap();
+        let imported = import_at(&root, &shadow, false).unwrap();
+        assert!(imported[0].properties.get("shadowed").is_none());
         fs::remove_dir_all(root).ok();
     }
 

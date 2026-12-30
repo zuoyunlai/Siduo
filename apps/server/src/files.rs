@@ -347,7 +347,10 @@ pub fn write_text(workspace: &Path, relative: &str, content: &str) -> Result<Val
     }
     let (parent, name) = ensure_parent_within(&root, relative)?;
     let target = parent.join(&name);
-    if target.exists() {
+    if let Ok(metadata) = fs::symlink_metadata(&target) {
+        if metadata.file_type().is_symlink() {
+            return Err("目标是符号链接".to_string());
+        }
         let canonical =
             fs::canonicalize(&target).map_err(|error| format!("无法写入文件：{error}"))?;
         if !canonical.starts_with(&root) {

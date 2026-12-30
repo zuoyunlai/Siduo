@@ -105,7 +105,38 @@ pub fn prune_at(root: &Path, older_than_days: u64, now: SystemTime) -> SnapshotP
             bytes += size;
         }
     }
+    gc_at(root);
     SnapshotPrune { removed, bytes }
+}
+
+/// Packs and prunes unreachable objects in every surviving snapshot store.
+/// Checkpoints are pruned independently of git history, so without this the
+/// loose objects of dropped checkpoints accumulate indefinitely.
+pub fn gc_at(root: &Path) -> u32 {
+    let mut collected = 0;
+    for dir in workspace_dirs(root) {
+        let store = dir.join("store");
+        if !store.join("HEAD").exists() {
+            continue;
+        }
+        match crate::platform::quiet_command("git")
+            .arg("--git-dir")
+            .arg(&store)
+            .args(["gc", "--prune=now", "--quiet"])
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+        {
+            Ok(output) if output.status.success() => collected += 1,
+            Ok(output) => {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                crate::log_warn!("snapshots", "snapshot gc failed: {}", stderr.trim());
+            }
+            Err(error) => {
+                crate::log_warn!("snapshots", "snapshot gc failed to start: {}", error);
+            }
+        }
+    }
+    collected
 }
 
 #[tauri::command]
@@ -125,6 +156,7 @@ pub async fn snapshot_prune(
 ) -> Result<SnapshotPrune, String> {
     let home = state.home.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _lock = crate::snapshots::lock_snapshots();
         Ok(prune_at(
             &crate::snapshots::snapshots_root(&home),
             older_than_days,
@@ -202,6 +234,54 @@ mod tests {
         assert_eq!(result.bytes, 40);
         assert!(!old.exists());
         assert!(fresh.exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prune_collects_garbage_in_surviving_snapshot_stores() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+
+        let root = temp_root();
+        let now = SystemTime::now();
+        let fresh = root.join("dddddddddddddddd");
+        let store = fresh.join("store");
+        let init = Command::new("git")
+            .args(["init", "--bare", "--quiet"])
+            .arg(&store)
+            .status()
+            .unwrap();
+        assert!(init.success());
+        let mut child = Command::new("git")
+            .arg("--git-dir")
+            .arg(&store)
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(b"unreachable snapshot blob\n")
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let hash = String::from_utf8(output.stdout).unwrap();
+        let hash = hash.trim();
+        let object = store.join("objects").join(&hash[..2]).join(&hash[2..]);
+        assert!(object.exists());
+
+        let result = prune_at(&root, 30, now);
+
+        assert_eq!(result.removed, 0);
+        assert!(fresh.exists());
+        assert!(
+            !object.exists(),
+            "unreachable loose object should be collected"
+        );
 
         let _ = fs::remove_dir_all(&root);
     }

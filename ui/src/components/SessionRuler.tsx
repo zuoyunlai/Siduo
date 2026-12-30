@@ -167,7 +167,21 @@ function SessionRulerComponent({
 
   useEffect(() => {
     measure();
-  }, [measure, measureKey]);
+    syncMarker();
+  }, [measure, measureKey, syncMarker]);
+
+  useEffect(() => {
+    const content = contentRef.current;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    // Streaming text grows the last item without changing the item count or
+    // ids, so `measureKey` stays put; watch the content box instead.
+    const observer = new ResizeObserver(() => {
+      measure();
+      syncMarker();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [contentRef, measure, syncMarker]);
 
   useEffect(() => {
     const list = listRef.current;
@@ -277,8 +291,8 @@ function SessionRulerComponent({
     >
       <span className="sr-only" aria-live="polite">
         {t("第 {current} / {total} 条", {
-          current: activeIndex + 1,
-          total: ticks.length,
+          current: ticks[activeIndex]?.messageIndex ?? activeIndex + 1,
+          total: ticks[activeIndex]?.messageTotal ?? ticks.length,
         })}
       </span>
       {ticks.map((tick) => (

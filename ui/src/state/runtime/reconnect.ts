@@ -14,8 +14,13 @@ export interface ReconnectHost {
   connectEpoch: () => number;
   bootstrapProvider: () => Promise<Bootstrap>;
   ensureConnection: () => Promise<AcpConnection>;
+  ensureInitialized: (conn: AcpConnection) => Promise<InitializeResponse>;
   evictScope: (scope: string) => AcpConnection | null;
   flushConnection: (conn: AcpConnection) => void;
+  persistLoadedSession?: (loaded: {
+    modes?: unknown;
+    configOptions?: unknown;
+  }) => void;
   loadSessions: (conn: AcpConnection, epoch: number) => Promise<void>;
   scopedKey: (sessionId: string, backendId?: string) => string;
   sessionRestoreMethod: () => "load" | "resume";
@@ -113,7 +118,7 @@ export class ReconnectController {
         let info: InitializeResponse;
         try {
           conn = await host.ensureConnection();
-          info = await conn.initialize();
+          info = await host.ensureInitialized(conn);
         } catch {
           if (epoch !== this.actionEpochValue) return;
           // Only connection-level failures restart the shared backend. A
@@ -163,30 +168,39 @@ export class ReconnectController {
             // A resumed session has no history replay; keep the live view
             // instead of clearing it (acp-session-resume FR-003/FR-006).
             if (!useResume) host.set({ items: [] });
-            if (useResume) {
-              await conn.resumeSession!(
-                currentId,
-                host.cwdForSession(currentId),
-                await host.resolveMcpServers(
-                  undefined,
+            const loaded = useResume
+              ? await conn.resumeSession!(
+                  currentId,
                   host.cwdForSession(currentId),
-                ),
-                host.threadIdFor(currentId),
-              );
-            } else {
-              await conn.loadSession(
-                currentId,
-                host.cwdForSession(currentId),
-                await host.resolveMcpServers(
-                  undefined,
+                  await host.resolveMcpServers(
+                    undefined,
+                    host.cwdForSession(currentId),
+                  ),
+                  host.threadIdFor(currentId),
+                )
+              : await conn.loadSession(
+                  currentId,
                   host.cwdForSession(currentId),
-                ),
-                host.threadIdFor(currentId),
-              );
-            }
+                  await host.resolveMcpServers(
+                    undefined,
+                    host.cwdForSession(currentId),
+                  ),
+                  host.threadIdFor(currentId),
+                );
             // Replay chunks may still be inside a batching window; flush
             // before the interrupted check below reads `items`.
             host.flushConnection(conn);
+            if (loaded && typeof loaded === "object") {
+              const result = loaded as {
+                modes?: unknown;
+                configOptions?: unknown;
+              };
+              if (result.modes) host.set({ modes: result.modes });
+              if (Array.isArray(result.configOptions)) {
+                host.set({ configOptions: result.configOptions });
+              }
+              host.persistLoadedSession?.(result);
+            }
           } catch (error) {
             host.set({ error: errorMessage(error) });
             // Audit C3: `items` was cleared before the load; a failed reload
@@ -244,7 +258,7 @@ export class ReconnectController {
     host.set({ status: "connecting", error: null });
     try {
       const conn = await host.ensureConnection();
-      const info = await conn.initialize();
+      const info = await host.ensureInitialized(conn);
       if (epoch !== host.connectEpoch()) return;
       host.set({ status: "ready", error: null, backendInfo: info });
       await host.loadSessions(conn, epoch);

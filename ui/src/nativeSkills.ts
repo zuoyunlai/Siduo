@@ -214,6 +214,9 @@ export function exportNativeSkill(
     description: entry.description,
     content: entry.content,
   };
+  if (entry.properties && Object.keys(entry.properties).length > 0) {
+    payload.properties = entry.properties;
+  }
   if (supportingFiles.length > 0) {
     payload.supportingFiles = supportingFiles;
   }
@@ -248,11 +251,10 @@ export async function importNativeSkills(
   workspace: string,
   data: string,
   global: boolean,
+  allowRiskyProperties = false,
 ): Promise<SkillEntry[]> {
-  const imported = await invoke<SkillEntry[]>("native_skill_import", {
-    workspace,
-    data,
-    global,
-  });
+  const args: Record<string, unknown> = { workspace, data, global };
+  if (allowRiskyProperties) args.allowRiskyProperties = true;
+  const imported = await invoke<SkillEntry[]>("native_skill_import", args);
   return Array.isArray(imported) ? imported : [];
 }

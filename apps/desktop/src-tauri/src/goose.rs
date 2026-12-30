@@ -132,6 +132,12 @@ pub struct BackendState {
     /// The profile id of the active remote connection (T004). Set by
     /// `remote_connect` on success, cleared by `remote_disconnect`.
     pub remote_profile_id: std::sync::RwLock<Option<String>>,
+    /// Latched remote-workspace authority: true from a successful
+    /// `remote_connect` until `remote_disconnect` / feature shutdown. Unlike
+    /// `remote_state == Connected` it stays true when the SSH child dies and the
+    /// state degrades to `Error`, so a failed session cannot reopen local
+    /// workspace commands while the UI is still on the remote directory.
+    pub remote_active: std::sync::atomic::AtomicBool,
     /// Classified SSH error type for UI display (T011). Only meaningful when
     /// `remote_state` is `Error`.
     pub remote_error_type: std::sync::RwLock<Option<String>>,
@@ -144,6 +150,8 @@ pub struct BackendState {
     /// Synchronized by `workspace_set_active`; local file commands compare the
     /// renderer-supplied root against this value. `None` fails closed.
     pub active_workspace: std::sync::RwLock<Option<String>>,
+    /// Startup notice when `sessions.db` was repaired or quarantined.
+    pub session_db_notice: Option<crate::session_db::SessionDbNotice>,
 }
 
 impl BackendState {
@@ -171,6 +179,18 @@ impl BackendState {
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
+    }
+
+    /// Latches/clears the remote-workspace scope authority. Cleared only by an
+    /// explicit disconnect, a failed/cancelled dial, or feature shutdown; a
+    /// liveness failure keeps it set (see the field docs).
+    pub fn set_remote_active(&self, active: bool) {
+        self.remote_active
+            .store(active, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_remote_active(&self) -> bool {
+        self.remote_active.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn set_active(&self, active: ActiveBackend) -> u64 {

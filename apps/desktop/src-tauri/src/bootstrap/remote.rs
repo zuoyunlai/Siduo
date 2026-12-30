@@ -3,7 +3,7 @@
 use super::*;
 
 /// The remote connection lifecycle state (FR-002, T004).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RemoteConnectionState {
     Idle,
     Connecting,
@@ -440,10 +440,50 @@ pub fn remote_disconnect(
         .remote_profile_id
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    state.set_remote_active(false);
 
     set_remote_state(&state, RemoteConnectionState::Idle, None);
     emit_remote_changed(&app, &state);
     Ok(())
+}
+
+/// Clears the remote-session identity after its services have been stopped.
+/// Shared by feature shutdown, profile edits and backend switches so every
+/// path that ends a session leaves the scope latches consistent.
+pub fn clear_remote_connection_state(state: &BackendState) {
+    *state
+        .remote_profile_id
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    state.set_remote_active(false);
+    set_remote_state(state, RemoteConnectionState::Idle, None);
+}
+
+/// Stops every remote-workspace-owned process and clears the session state.
+/// `stop_ssh_runtimes` also stops the active/pooled SSH backend slots for
+/// feature shutdown; profile edits only retire the `remote_connect` session.
+/// Returns whether anything was retired so callers can bump the epoch once.
+pub fn retire_remote_workspace_services(
+    state: &BackendState,
+    sftp: Option<&crate::remote_fs::SftpState>,
+    stop_ssh_runtimes: bool,
+) -> bool {
+    let mut retired = retire_remote_session(state);
+    if let Some(sftp) = sftp {
+        sftp.close_all();
+    }
+    if stop_ssh_runtimes {
+        if let Some(mut child) = state.runtimes.take_remote_ssh() {
+            child.stop();
+            retired = true;
+        }
+        for mut child in state.runtimes.drain_pooled_ssh() {
+            child.stop();
+            retired = true;
+        }
+    }
+    clear_remote_connection_state(state);
+    retired
 }
 
 /// Records a pre-spawn refusal as a classified error event, then hands back the
@@ -459,10 +499,39 @@ pub fn refuse_remote_connect(
     state: &BackendState,
     message: String,
 ) -> String {
+    state.set_remote_active(false);
     set_remote_state(state, RemoteConnectionState::Error, None);
     set_remote_ssh_error(state, "unknown".to_string(), message.clone());
     emit_remote_changed(app, state);
     message
+}
+
+/// Whether the dial that started at `dial_epoch` still owns the runtime it is
+/// about to install into. Checked under the command gate after the network dial:
+/// a backend switch/restart/delete or a newer connect that landed meanwhile
+/// clears/changes one of these, so this dial must discard its child instead of
+/// overwriting the newer state.
+fn dial_still_owns(
+    state: &BackendState,
+    active_id: &str,
+    profile_id: &str,
+    dial_epoch: u64,
+) -> bool {
+    state.apply_epoch.load(Ordering::SeqCst) == dial_epoch
+        && state.active_backend().id() == active_id
+        && state
+            .remote_profile_id
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .as_deref()
+            == Some(profile_id)
+        && matches!(
+            *state
+                .remote_state
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            RemoteConnectionState::Connecting
+        )
 }
 
 /// Establishes an SSH connection and starts the ACP bridge (T004).
@@ -476,25 +545,25 @@ pub fn refuse_remote_connect(
 ///
 /// The runtime gate is claimed before anything is read or written, so the refusal
 /// `后端正在切换或重启，请稍候` leaves the remote status exactly as it was — unlike
-/// the configuration refusals below, which do record an error event.
+/// the configuration refusals below, which do record an error event. The gate is
+/// released before the network dial (a timing-out SSH connect must not block
+/// select/restart/delete) and re-claimed for the result, where
+/// [`dial_still_owns`] rejects a dial superseded during the wait.
 #[tauri::command(async)]
 pub fn remote_connect(
     profile_id: String,
     app: tauri::AppHandle,
     state: State<'_, BackendState>,
+    sftp: State<'_, crate::remote_fs::SftpState>,
 ) -> Result<String, String> {
     crate::features::require(crate::features::REMOTE_WORKSPACE)?;
     // The same single claim as `restart_backend` and `backend_select` (EB T011,
-    // ruling 2): this dials, tears the previous session down and installs a new
-    // runtime, so it may not run beside a switch. Refusing here changes nothing —
-    // no profile is recorded, no state is written, no `remote://changed` goes out —
-    // which is why the refusal does not go through `refuse_remote_connect`.
-    //
-    // The guard is held across the dial on purpose. That is also what makes a
-    // slow external `apply_external` and a remote dial mutually exclusive rather
-    // than interleaved, and the refusal text is the user-facing answer.
+    // ruling 2) while validating and retiring the previous session. Refusing here
+    // changes nothing — no profile is recorded, no state is written, no
+    // `remote://changed` goes out — which is why the refusal does not go through
+    // `refuse_remote_connect`.
     let active_id = state.active_backend().id().to_string();
-    let _runtime_guard = state
+    let runtime_guard = state
         .try_enter_restart(&active_id)
         .ok_or("后端正在切换或重启，请稍候")?;
 
@@ -552,6 +621,7 @@ pub fn remote_connect(
         .remote_profile_id
         .write()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile.id.clone());
+    state.set_remote_active(false);
     set_remote_state(&state, RemoteConnectionState::Connecting, None);
     emit_remote_changed(&app, &state);
 
@@ -562,6 +632,14 @@ pub fn remote_connect(
     if retire_remote_session(&state) {
         bump_reconnect_epoch(&state);
     }
+    // An SFTP channel opened by the previous session is a second ssh.exe child
+    // for a profile/root that is no longer the connected one.
+    sftp.close_all();
+
+    // The network dial runs outside the runtime gate; the epoch + state check
+    // after it is what fences a switch that landed while ssh was connecting.
+    let dial_epoch = state.apply_epoch.load(Ordering::SeqCst);
+    drop(runtime_guard);
 
     // 6. Extract the remote workspace before spawning (FR-005: the caller uses
     //    it to enterScope after the connection is up).
@@ -588,12 +666,17 @@ pub fn remote_connect(
             if state.exiting.load(Ordering::SeqCst) {
                 // Cancelled: stop and report.
                 drop(supervisor);
-                set_remote_state(
-                    &state,
-                    RemoteConnectionState::Error,
-                    Some("应用正在退出".to_string()),
-                );
-                emit_remote_changed(&app, &state);
+                if let Some(_settle) = state.runtimes.try_enter_command() {
+                    if dial_still_owns(&state, &active_id, &profile.id, dial_epoch) {
+                        state.set_remote_active(false);
+                        set_remote_state(
+                            &state,
+                            RemoteConnectionState::Error,
+                            Some("应用正在退出".to_string()),
+                        );
+                        emit_remote_changed(&app, &state);
+                    }
+                }
                 return Err("应用正在退出".to_string());
             }
             if cancel.load(Ordering::SeqCst) {
@@ -603,9 +686,42 @@ pub fn remote_connect(
                 // the child, so the cancel also leaves no `ssh.exe` behind.
                 drop(supervisor);
                 drop(bridge);
-                set_remote_state(&state, RemoteConnectionState::Idle, None);
-                emit_remote_changed(&app, &state);
+                if let Some(_settle) = state.runtimes.try_enter_command() {
+                    if dial_still_owns(&state, &active_id, &profile.id, dial_epoch) {
+                        state.set_remote_active(false);
+                        set_remote_state(&state, RemoteConnectionState::Idle, None);
+                        emit_remote_changed(&app, &state);
+                    }
+                }
                 return Err(backend::SPAWN_CANCELLED.to_string());
+            }
+            let Some(_settle) = state.runtimes.try_enter_command() else {
+                drop(supervisor);
+                drop(bridge);
+                return Err("后端正在切换或重启，请稍候".to_string());
+            };
+            if !dial_still_owns(&state, &active_id, &profile.id, dial_epoch) {
+                drop(supervisor);
+                drop(bridge);
+                let ours = state
+                    .remote_profile_id
+                    .read()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .as_deref()
+                    == Some(profile.id.as_str())
+                    && matches!(
+                        *state
+                            .remote_state
+                            .read()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                        RemoteConnectionState::Connecting
+                    );
+                if ours {
+                    state.set_remote_active(false);
+                    set_remote_state(&state, RemoteConnectionState::Idle, None);
+                    emit_remote_changed(&app, &state);
+                }
+                return Err("远程连接已被新的运行时切换取消".to_string());
             }
             state.runtimes.set_remote_session_ssh(Some(supervisor));
             state.set_remote_proxy(Some(bridge));
@@ -622,6 +738,7 @@ pub fn remote_connect(
                 .remote_profile_id
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(profile.id.clone());
+            state.set_remote_active(true);
             set_remote_state(&state, RemoteConnectionState::Connected, None);
             emit_remote_changed(&app, &state);
             Ok(remote_workspace)
@@ -632,21 +749,31 @@ pub fn remote_connect(
             // non-error state, the UI is left with no tag to paint a banner from
             // (AC-002). Before T017c this arm was unreachable — nothing but app
             // exit could raise the flag it keys on.
-            set_remote_state(&state, RemoteConnectionState::Idle, None);
-            emit_remote_changed(&app, &state);
+            let settle = state.runtimes.try_enter_command();
+            if settle.is_some() && dial_still_owns(&state, &active_id, &profile.id, dial_epoch) {
+                state.set_remote_active(false);
+                set_remote_state(&state, RemoteConnectionState::Idle, None);
+                emit_remote_changed(&app, &state);
+            }
+            drop(settle);
             Err(error)
         }
         Err(error) => {
-            // Classify the SSH error for UI display (T011).
-            let classified = crate::remote_ssh::classify_ssh_error(&error);
-            let sanitized = crate::remote_ssh::sanitize_stderr(&error);
-            // `reason` deliberately stays empty: this string is the child's raw
-            // stderr, and it is serialized straight into `RemoteStatusView`, so
-            // anything rendered later would bypass `sanitize_stderr` (NFR-005).
-            // The tag and the sanitized details already carry what is displayable.
-            set_remote_state(&state, RemoteConnectionState::Error, None);
-            set_remote_ssh_error(&state, classified.type_tag().to_string(), sanitized);
-            emit_remote_changed(&app, &state);
+            let settle = state.runtimes.try_enter_command();
+            if settle.is_some() && dial_still_owns(&state, &active_id, &profile.id, dial_epoch) {
+                // Classify the SSH error for UI display (T011).
+                let classified = crate::remote_ssh::classify_ssh_error(&error);
+                let sanitized = crate::remote_ssh::sanitize_stderr(&error);
+                // `reason` deliberately stays empty: this string is the child's raw
+                // stderr, and it is serialized straight into `RemoteStatusView`, so
+                // anything rendered later would bypass `sanitize_stderr` (NFR-005).
+                // The tag and the sanitized details already carry what is displayable.
+                state.set_remote_active(false);
+                set_remote_state(&state, RemoteConnectionState::Error, None);
+                set_remote_ssh_error(&state, classified.type_tag().to_string(), sanitized);
+                emit_remote_changed(&app, &state);
+            }
+            drop(settle);
             Err(error)
         }
     }

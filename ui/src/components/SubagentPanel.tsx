@@ -1,3 +1,4 @@
+import { memo, useEffect, useRef, useState } from "react";
 import type { TranscriptItem } from "../acp/transcript";
 import { useFeature } from "../features";
 import { useT } from "../i18n";
@@ -35,7 +36,28 @@ export interface SubagentPanelProps {
   contentWidth?: number | null;
 }
 
-export function SubagentPanel({
+function sameSubagentInputs(
+  previous: TranscriptItem[],
+  next: TranscriptItem[],
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < next.length; index += 1) {
+    const before = previous[index];
+    const after = next[index];
+    if (before === after) continue;
+    // Streaming text updates replace items even though only tool items with
+    // subagent progress can change anything this panel displays.
+    const hadSubagent = before.kind === "tool" && Boolean(before.subagent);
+    const hasSubagent = after.kind === "tool" && Boolean(after.subagent);
+    if (hadSubagent !== hasSubagent) return false;
+    if (hasSubagent && before !== after) return false;
+  }
+  return true;
+}
+
+export const SubagentPanel = memo(
+  function SubagentPanel({
   items,
   onReveal,
   workspace = null,
@@ -46,8 +68,15 @@ export function SubagentPanel({
   const enabled = useFeature("SubagentTasks");
   const runs = subagentRuns(items);
   const totals = subagentTotals(runs);
-  const { ledger } = useLedger(workspace, revision);
+  const { ledger } = useLedger(workspace, revision, enabled);
   const ledgerTasks = ledger?.tasks ?? [];
+  const autoOpen = totals.running > 0;
+  const [open, setOpen] = useState(autoOpen);
+  const previousAutoOpen = useRef(autoOpen);
+  useEffect(() => {
+    if (autoOpen && !previousAutoOpen.current) setOpen(true);
+    previousAutoOpen.current = autoOpen;
+  }, [autoOpen]);
   if (!enabled || (runs.length === 0 && ledgerTasks.length === 0)) return null;
 
   const done = totals.completed + totals.failed;
@@ -56,7 +85,12 @@ export function SubagentPanel({
     <details
       style={contentWidth ? { maxWidth: `${contentWidth}px` } : undefined}
       className="mx-auto mb-2 w-full rounded-xl border border-border/70 bg-card text-xs"
-      open={totals.running > 0 ? true : undefined}
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) {
+          setOpen(event.currentTarget.open);
+        }
+      }}
     >
       <summary className="cursor-pointer px-3 py-2 font-medium">
         {runs.length > 0 ? t("子代理运行") : t("SDD 任务")}
@@ -124,4 +158,11 @@ export function SubagentPanel({
       ) : null}
     </details>
   );
-}
+  },
+  (previous, next) =>
+    previous.onReveal === next.onReveal &&
+    previous.workspace === next.workspace &&
+    previous.revision === next.revision &&
+    previous.contentWidth === next.contentWidth &&
+    sameSubagentInputs(previous.items, next.items),
+);

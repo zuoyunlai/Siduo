@@ -479,7 +479,8 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async exportSkill(entry) {
       const workspace = get().workspace;
-      if (await nativeSkillScope(workspace)) {
+      const scope = await nativeSkillScope(workspace);
+      if (scope && (scope.preset !== "goose" || entry.hostManaged)) {
         return exportNativeSkillWithFiles(workspace, entry);
       }
       const conn = await ensureConnection();
@@ -489,10 +490,15 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
       return gooseAction("skills", translate("技能"), () => conn.exportSkill!(entry));
     },
 
-    async importSkill(data, global) {
+    async importSkill(data, global, options) {
       const workspace = get().workspace;
       if (await nativeSkillScope(workspace)) {
-        return importNativeSkills(workspace, data, global);
+        return importNativeSkills(
+          workspace,
+          data,
+          global,
+          options?.allowRiskyProperties === true,
+        );
       }
       const conn = await ensureConnection();
       if (!conn.importSkill) {

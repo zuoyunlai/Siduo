@@ -24,6 +24,7 @@ function fakeConnection(apps: GooseApp[]) {
     importApp: vi.fn(async () => ({ name: "rpc-import", message: "ok" })),
     exportApp: vi.fn(async () => "<html>rpc</html>"),
     deleteApp: vi.fn(async () => undefined),
+    initialize: vi.fn(async () => ({ protocolVersion: 1 })),
     onSessionUpdate: vi.fn(),
     onPermissionRequest: vi.fn(),
     onClosed: vi.fn(),

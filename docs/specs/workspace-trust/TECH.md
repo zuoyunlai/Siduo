@@ -26,14 +26,14 @@
 - 注册表为 JSON，键为规范化路径，值为信任或不信任；写入使用模块级锁与原子写（FR-007、NFR-001）。
 - 路径规范化：可 canonicalize 时优先，否则绝对路径；去掉长路径前缀与尾部分隔符；Windows 下折叠大小写；按组件前缀比较（FR-005、FR-006）。
 - 状态查询先精确匹配，再取最长覆盖条目；最长条目为不信任时返回不信任（FR-005）。
-- 侧车在创建会话时计算快照并写入会话字段；加载器只读会话快照（FR-004、NFR-003）。旧会话或信任根为空的记录在加载时按当前注册表重新解析 `TrustSnapshot::for_dir(working_dir)`（未配置注册表时整体放行）。
+- 侧车在创建会话时计算快照并写入会话字段；加载器读取会话快照（FR-004、NFR-003）。旧会话或信任根为空的记录在加载时按当前注册表重新解析 `TrustSnapshot::for_dir(working_dir)`（未配置注册表时整体放行）。加载/激活会话时 `TrustSnapshot::revalidated_on_load` 复核撤销（存储信任但实时不信任时降级并打标），ACP 激活路径持久化降级；`SessionUpdateBuilder::working_dir_with_trust` 统一「切换工作目录 + 重新解析快照」入口，用于 `prepare_session_for_activation`、fork 与 `on_update_working_dir`。
 - 项目内容加载器在快照不允许时跳过项目目录，全局目录不受影响（FR-002、FR-003）。
 - 界面仅在 Tauri 环境查询信任；浏览器模式不提示，侧车仍按注册表执行（FR-001、FR-009）。
 - 宿主入口统一判定：`lsp` 诊断、技能投影与移除、仓库 MCP 导入、HTML 预览在副作用前调用 `require_trusted` / `is_trusted`；`workspace_trust.rs` 的结构测试锁定守卫先于动作（FR-011）。
 - 活动工作区根：界面在 `setWorkspace`、`enterScope`、连接初始化、后端切换与并行扇出切换工作区时调用 `workspace_set_active`（远程 scope 传 `None`）；文件与 git 命令比较规范化后的根，缺失或不一致即拒绝（FR-012）。信任根与活动根是两层：前者决定项目内容是否加载/执行，后者限制渲染层能把文件命令指向哪里。
 - git 面板只读命令与审查包/验收单的 git 读取统一经 `platform::git_command`（禁 fsmonitor、禁 `log.showSignature`、禁系统配置）；`git log` 显式加 `--no-show-signature`，所有 `git diff`（含 `--stat`）加 `--no-ext-diff --no-textconv`，避免仓库配置的 `gpg.program`/diff/textconv 驱动执行命令（FR-015，2026-12-28）。
 - 工作区监听、hooks 与 agents 列举的入参是工作区根，与文件命令同口径比较规范化后的活动根（FR-014）。`open_path` 的入参是任意绝对路径，改为要求目标落在活动工作区根之内：`workspace.rs` 的 `resolve_within` 已提供「相对路径 + 根」的 containment 判定，`open_path` 复用同一套根内解析而不是新写一套包含检查。`reveal_path` 保持只挡 UNC：设置页的「数据目录 / 后端目录 / 日志」按钮定位的是工作区外的本机目录，加活动根约束会破坏该功能。
-- 未选方案：每次加载实时读注册表；这会让已创建会话在注册表变化后改变行为，违背快照语义。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
+- 未选方案：加载时按实时注册表自动升格已存的不信任快照（会改写“授予只对新会话生效”的快照语义）；撤销必须生效，因此加载时复核只允许降级。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
 - 工作区命令守卫门禁按「参数名含路径词元」或「经同文件 helper 可达守卫 token」判定入清单；清单 `requires` 与代码可达集合必须一致，新增未分类命令直接失败。它只验证守卫可达，不判断顺序（顺序由既有结构测试锁定）；接受「新守卫也要登记」的维护成本，换取删除 guard 与新增未登记命令都会在提交前暴露。
 
 ## 宪法检查
@@ -62,7 +62,7 @@
 - `workspace.rs` / `review_package.rs` 内联测试：带仓库级 `log.showSignature` + `gpg.program` 与 `.gitattributes` textconv 驱动的仓库下，Git 面板 log 与审查包生成不创建探测 marker（FR-015）；`platform.rs` 单测断言 `git_command` 携带 `-c log.showSignature=false`。
 - `scripts/check-workspace-guards.test.mjs`：10 个合成夹具覆盖未分类路径命令、删除直接/helper 守卫、注释中的假守卫、新增守卫未登记、空 `requires` 必须有说明、陈旧条目/文件不符/未知 token 等；`scripts/check-workspace-guards.mjs` 在真实仓库上 exit 0。
 - `library::tests::command_workspace_guard_requires_local_active_and_trust` 与 `mcp_import::tests::workspace_scan_scope_requires_local_active_and_skips_absent_workspace`：覆盖活动根不匹配、未信任/可信、SSH 远程 scope、home-only 扫描豁免；全量 `cargo test` 966 passed / 0 failed / 10 ignored，fmt 与 clippy（`-D warnings`）通过。
-- 侧车补丁测试：快照创建、恢复使用快照、旧会话按当前注册表重解析、各加载器过滤（FR-002 至 FR-004、NFR-003）。
+- 侧车补丁测试：快照创建、加载时撤销复核与降级打标、切换工作目录刷新快照、旧会话按当前注册表重解析、各加载器过滤（FR-002 至 FR-004、NFR-003）。
 - `ui/src/workspaceTrust.test.ts`、`state/workspace.test.ts`：提示流程、取消、已知状态不提示（FR-001、FR-009）。
 - `WorkspaceTrustDialog.test.tsx`、`WorkspaceTrustBanner.test.tsx`、`WorkspaceTrustSettings.test.tsx`：说明、横幅与列表切换（FR-008 至 FR-010）。
 - 手工冒烟：6 步流程与路径别名（SC-002）。

@@ -65,6 +65,10 @@ describe("localizeBackendMessage", () => {
         "SSH 后端的远程工作目录必须是 POSIX 绝对路径",
         "The SSH remote workspace must be an absolute POSIX path",
       ],
+      [
+        "SSH 后端的远程工作目录不能是文件系统根目录",
+        "The SSH remote workspace cannot be the filesystem root",
+      ],
       ["「bundled」是 goose（内置），不能删除", "“bundled” is goose (built-in) and cannot be deleted"],
       ["不存在的后端配置 id：prod", "No backend profile with id “prod” exists"],
       ["后端配置超过 64 KiB 上限", "The backend configuration exceeds the 64 KiB limit"],
@@ -97,6 +101,24 @@ describe("localizeBackendMessage", () => {
         "OpenSSH client not found: no ssh.exe on PATH. Install the Windows OpenSSH client and retry.",
       ],
       ["外部后端启动失败：boom", "The external backend failed to start: boom"],
+      ["此操作在远程工作区模式下不可用", "This operation is unavailable in a remote workspace"],
+      ["此操作只在远程工作区模式下可用", "This operation is only available in a remote workspace"],
+      [
+        "远程文件访问只能使用当前已连接的后端配置",
+        "Remote file access is only allowed for the currently connected backend profile",
+      ],
+      ["远程文件访问仅支持 SSH 后端配置", "Remote file access only supports SSH backend profiles"],
+      ["remote_connect 仅支持 SSH 后端配置", "remote_connect only supports SSH backend profiles"],
+      ["远程目标不是文件", "The remote target is not a file"],
+      ["远程文件超过 200 KB", "The remote file exceeds 200 KB"],
+      ["远程路径在打开前发生变化，已拒绝读取", "The remote path changed before it was opened; the read was refused"],
+      ["远程目录在打开前发生变化，已拒绝列出", "The remote directory changed before it was opened; the listing was refused"],
+      ["远程文件会话已断开，请重新连接", "The remote file session was disconnected; reconnect first"],
+      ["SFTP 请求包过大（3010 字节），已拒绝发送", "The SFTP request packet is too large (3010 bytes) and was not sent"],
+      [
+        "远程文件不是 UTF-8 文本: invalid utf-8 sequence of 1 bytes",
+        "The remote file is not UTF-8 text: invalid utf-8 sequence of 1 bytes",
+      ],
     ];
     for (const [source, expected] of cases) {
       expect(localizeBackendMessage(source, tEn), source).toBe(expected);

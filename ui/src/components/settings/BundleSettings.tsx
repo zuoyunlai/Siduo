@@ -21,7 +21,8 @@ import {
 } from "../../bundles";
 import { recordRecipeImport } from "../../recipeSources";
 import { recordSkillLocks } from "../../skillsLock";
-import type { SkillEntry } from "../../skills";
+import { riskySkillProperties, type SkillEntry } from "../../skills";
+import { confirmDialog } from "../ConfirmDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 
 export function BundleSettings() {
@@ -53,9 +54,15 @@ export function BundleSettings() {
     setMessage(null);
     try {
       const items: BundleItem[] = [];
+      const failures: string[] = [];
       for (const skill of await listSkills()) {
-        const exported = await exportSkill(skill);
-        items.push(await skillBundleItem(skill.name, exported.json));
+        if (!skill.writable) continue;
+        try {
+          const exported = await exportSkill(skill);
+          items.push(await skillBundleItem(skill.name, exported.json));
+        } catch (skillError) {
+          failures.push(`${skill.name}: ${errorMessage(skillError)}`);
+        }
       }
       try {
         for (const entry of await listRecipes()) {
@@ -66,7 +73,13 @@ export function BundleSettings() {
         // can still export/import a skills-only bundle.
       }
       if (items.length === 0) {
-        setError(t("没有可导出的技能或配方"));
+        setError(
+          failures.length > 0
+            ? t("没有可导出的技能或配方：{failures}", {
+                failures: failures.join("；"),
+              })
+            : t("没有可导出的技能或配方"),
+        );
         return;
       }
       setBundleText(
@@ -79,6 +92,13 @@ export function BundleSettings() {
       setMessage(
         t("已生成集合包（{count} 个条目）", { count: items.length }),
       );
+      if (failures.length > 0) {
+        setError(
+          t("部分技能未能导出：{failures}", {
+            failures: failures.join("；"),
+          }),
+        );
+      }
     } catch (exportError) {
       setError(errorMessage(exportError));
     } finally {
@@ -89,6 +109,26 @@ export function BundleSettings() {
   async function importBundleText(text: string): Promise<void> {
     const bundle = parseBundle(text);
     await verifyBundle(bundle);
+    const riskyFields = bundle.items.flatMap((item) =>
+      item.kind === "skill"
+        ? riskySkillProperties(item.data).map(
+            (field) => `${item.name}: ${field}`,
+          )
+        : [],
+    );
+    if (riskyFields.length > 0) {
+      const confirmed = await confirmDialog({
+        title: t("导入集合包包含可执行 frontmatter 字段：{fields}", {
+          fields: riskyFields.join("；"),
+        }),
+        description: t(
+          "这些字段可能在技能加载时执行命令或扩大工具权限。确认仅导入你信任的来源。",
+        ),
+        confirmLabel: t("确认"),
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
     let skills = 0;
     let recipes = 0;
     const failures: string[] = [];
@@ -96,7 +136,13 @@ export function BundleSettings() {
     for (const item of bundle.items) {
       try {
         if (item.kind === "skill") {
-          const entries = await importSkill(item.data, globalSkills);
+          const fields = riskySkillProperties(item.data);
+          const entries =
+            fields.length > 0
+              ? await importSkill(item.data, globalSkills, {
+                  allowRiskyProperties: true,
+                })
+              : await importSkill(item.data, globalSkills);
           importedSkills.push(...entries);
           skills += entries.length;
         } else {

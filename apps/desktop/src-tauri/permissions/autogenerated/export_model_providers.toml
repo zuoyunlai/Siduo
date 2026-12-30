@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-model-providers"
+description = "Enables the export_model_providers command without any pre-configured scope."
+commands.allow = ["export_model_providers"]
+
+[[permission]]
+identifier = "deny-export-model-providers"
+description = "Denies the export_model_providers command without any pre-configured scope."
+commands.deny = ["export_model_providers"]

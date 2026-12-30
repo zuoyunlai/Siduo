@@ -587,6 +587,12 @@
   scrollbar-color: color-mix(in srgb, var(--muted-foreground) 40%, transparent)
     transparent;
 }
+/* Off-screen transcript items skip layout and paint; the intrinsic size keeps
+   the scrollbar stable until the browser has measured each item. */
+[data-testid="message-list"] [data-item-id] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
+}
 .app-scroll::-webkit-scrollbar {
   width: 10px;
   height: 10px;

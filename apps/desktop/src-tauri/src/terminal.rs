@@ -280,6 +280,26 @@ fn validate_ssh_workspace(workspace: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// FR-009: an SSH terminal may only start while both the terminal feature and
+/// the remote-workspace feature are on. Checked against the persisted Rust-side
+/// flags so a direct IPC call cannot bypass the hidden UI entry.
+fn require_terminal_features(root: &Path) -> Result<(), String> {
+    crate::features::require_enabled(root, crate::features::TERMINAL)?;
+    crate::features::require_enabled(root, crate::features::REMOTE_WORKSPACE)
+}
+
+/// FR-006 / FR-005: SSH terminals exist only inside a connected remote
+/// workspace, and only for the profile that owns that session. The terminal is
+/// independent of ACP failure (an open tab is not killed by a disconnect), but
+/// a new or restarted tab needs the same authority as `remote_fs_*`.
+fn require_ssh_terminal_scope(
+    state: &crate::goose::BackendState,
+    profile_id: &str,
+) -> Result<(), String> {
+    crate::workspace_scope::require_remote_scope(state)?;
+    crate::workspace_scope::require_connected_profile(state, profile_id)
+}
+
 fn posix_single_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -325,7 +345,19 @@ fn ssh_terminal_command_line(
     transport: &crate::backend::BackendTransport,
     workspace: &str,
 ) -> Result<String, String> {
-    let shell_command = remote_shell_command(workspace)?;
+    validate_ssh_workspace(workspace)?;
+    let crate::backend::BackendTransport::Ssh {
+        remote_workspace, ..
+    } = transport
+    else {
+        return Err("SSH 后端配置缺少传输信息".to_string());
+    };
+    // The interactive shell is only authorised inside the configured remote
+    // workspace: `remote_fs` confines every read to the same root, and a
+    // terminal that could `cd` anywhere would bypass that boundary.
+    let confined = crate::remote_fs::resolve_within(remote_workspace, workspace)
+        .map_err(|_| "SSH 终端工作目录必须位于远程工作区之内".to_string())?;
+    let shell_command = remote_shell_command(&confined)?;
     let argv = crate::remote_ssh::build_ssh_terminal_argv(transport, &shell_command);
     if argv.is_empty() {
         return Err("SSH 后端配置缺少传输信息".to_string());
@@ -1487,7 +1519,9 @@ pub async fn terminal_start_ssh(
     backend_state: State<'_, crate::goose::BackendState>,
     state: State<'_, TerminalState>,
 ) -> Result<TerminalInfo, String> {
-    crate::features::require(crate::features::TERMINAL)?;
+    let root = crate::data_root()?;
+    require_terminal_features(&root)?;
+    require_ssh_terminal_scope(&backend_state, &profile_id)?;
     let command_line = resolve_ssh_terminal(&profile_id, &workspace)?;
     {
         let guard = lock_terminal_map(&state.0)?;
@@ -1502,7 +1536,6 @@ pub async fn terminal_start_ssh(
     let guard = lock_terminal_map(&state.0)?;
     insert_started_terminal(&state, guard, terminal, generation)?;
 
-    let _ = backend_state;
     Ok(info)
 }
 
@@ -1657,6 +1690,33 @@ pub(crate) fn stop_all_terminals(state: &TerminalState) -> Result<(), String> {
     Ok(())
 }
 
+/// Stops only the SSH terminals, leaving local shells untouched. Used by the
+/// RemoteWorkspace kill switch: turning the feature off must not leave
+/// `ssh.exe` children running, while a local PowerShell tab is unrelated.
+pub(crate) fn stop_ssh_terminals(state: &TerminalState) -> Result<usize, String> {
+    let removed = {
+        let mut guard = lock_terminal_map(&state.0)?;
+        let ids: Vec<String> = guard
+            .values()
+            .filter(|terminal| terminal.kind == "ssh")
+            .map(|terminal| terminal.id.clone())
+            .collect();
+        let mut removed = Vec::new();
+        for id in ids {
+            if let Some(terminal) = take_terminal(&mut guard, &id) {
+                removed.push(terminal);
+            }
+        }
+        if !removed.is_empty() {
+            state.1.fetch_add(1, Ordering::SeqCst);
+        }
+        removed
+    };
+    let count = removed.len();
+    drop(removed);
+    Ok(count)
+}
+
 #[tauri::command(async)]
 pub fn terminal_stop_all(state: State<'_, TerminalState>) -> Result<(), String> {
     stop_all_terminals(&state)
@@ -1740,6 +1800,9 @@ pub fn terminal_restart(
             profile_id,
             workspace: remote_workspace,
         } => {
+            let root = crate::data_root()?;
+            require_terminal_features(&root)?;
+            require_ssh_terminal_scope(&backend, &profile_id)?;
             let command_line = resolve_ssh_terminal(&profile_id, &remote_workspace)?;
             let removed = {
                 let mut guard = lock_terminal_map(&state.0)?;
@@ -2252,6 +2315,29 @@ mod tests {
     }
 
     #[test]
+    fn stop_ssh_terminals_keeps_local_ones() {
+        let state = TerminalState::default();
+        let local = spawn_test_id("local", "cmd.exe /Q", |_| {}, |_| {}).unwrap();
+        let ssh = create_ssh_terminal(
+            "ssh-1".to_string(),
+            "/srv/app".to_string(),
+            "ssh-dev".to_string(),
+            None,
+        );
+        {
+            let mut guard = state.0.lock().unwrap();
+            guard.insert("local".to_string(), local);
+            guard.insert("ssh-1".to_string(), ssh);
+        }
+
+        let stopped = stop_ssh_terminals(&state).unwrap();
+        assert_eq!(stopped, 1);
+        let guard = state.0.lock().unwrap();
+        assert!(guard.contains_key("local"));
+        assert!(!guard.contains_key("ssh-1"));
+    }
+
+    #[test]
     fn stop_all_terminals_drains_every_instance() {
         let mut terminals: HashMap<String, Terminal> = HashMap::new();
         terminals.insert(
@@ -2709,7 +2795,7 @@ mod tests {
             port: 2222,
             identity_file: None,
             remote_command: "goose acp".to_string(),
-            remote_workspace: "/home/deploy".to_string(),
+            remote_workspace: "/srv".to_string(),
             connect_timeout_ms: 10_000,
         }
     }
@@ -2740,6 +2826,88 @@ mod tests {
     }
 
     #[test]
+    fn ssh_terminal_features_require_terminal_and_remote_workspace() {
+        let root = std::env::temp_dir().join(format!(
+            "siduo-terminal-features-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let flags = |terminal: bool, remote: bool| {
+            std::collections::BTreeMap::from([
+                (crate::features::TERMINAL.to_string(), terminal),
+                (crate::features::REMOTE_WORKSPACE.to_string(), remote),
+            ])
+        };
+
+        crate::features::set_flags(&root, flags(true, false)).unwrap();
+        assert!(
+            require_terminal_features(&root).is_err(),
+            "RemoteWorkspace off must refuse to start an SSH terminal"
+        );
+        crate::features::set_flags(&root, flags(false, true)).unwrap();
+        assert!(
+            require_terminal_features(&root).is_err(),
+            "Terminal off must still refuse"
+        );
+        crate::features::set_flags(&root, flags(true, true)).unwrap();
+        assert!(require_terminal_features(&root).is_ok());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn ssh_terminal_scope_requires_a_connected_matching_profile() {
+        let state = crate::workspace_scope::test_backend_state();
+        assert!(require_ssh_terminal_scope(&state, "ssh-dev").is_err());
+
+        *state.remote_state.write().unwrap() = crate::bootstrap::RemoteConnectionState::Connected;
+        assert!(
+            require_ssh_terminal_scope(&state, "ssh-dev").is_err(),
+            "a connected scope without a bound profile must refuse"
+        );
+
+        *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
+        assert!(require_ssh_terminal_scope(&state, "ssh-dev").is_ok());
+        assert!(
+            require_ssh_terminal_scope(&state, "ssh-other").is_err(),
+            "another profile's terminal must not be authorised"
+        );
+    }
+
+    #[test]
+    fn ssh_terminal_commands_gate_before_resolving_the_profile() {
+        let source = include_str!("terminal.rs").replace("\r\n", "\n");
+        let production = &source[..source.find("#[cfg(test)]\nmod tests").unwrap()];
+        for (signature, label) in [
+            ("pub async fn terminal_start_ssh(", "terminal_start_ssh"),
+            ("pub fn terminal_restart(", "terminal_restart"),
+        ] {
+            let start = production
+                .find(signature)
+                .unwrap_or_else(|| panic!("missing {label}"));
+            let rest = &production[start..];
+            let end = rest.find("\n}").unwrap_or(rest.len());
+            let body = &rest[..end];
+            let feature = body
+                .find("require_terminal_features(&")
+                .unwrap_or_else(|| panic!("{label} lost its feature gate"));
+            let scope = body
+                .find("require_ssh_terminal_scope(&")
+                .unwrap_or_else(|| panic!("{label} lost its remote scope gate"));
+            let resolve = body
+                .find("resolve_ssh_terminal(")
+                .unwrap_or_else(|| panic!("{label} no longer resolves the profile"));
+            assert!(
+                feature < resolve && scope < resolve,
+                "{label} resolves the profile before checking features/scope"
+            );
+        }
+    }
+
+    #[test]
     fn windows_command_line_quotes_spaces_quotes_and_trailing_backslashes() {
         assert_eq!(quote_windows_arg("simple"), "simple");
         assert_eq!(quote_windows_arg("/srv/app dir"), "\"/srv/app dir\"");
@@ -2764,6 +2932,30 @@ mod tests {
         assert!(line.contains("cd -- '/srv/o'\\''neil app'"), "{line}");
         assert!(line.contains("exec \\\"${SHELL:-/bin/sh}\\\" -l"), "{line}");
         assert!(!line.contains(" -T "), "{line}");
+    }
+
+    #[test]
+    fn ssh_terminal_command_line_confines_the_workspace_to_the_profile_root() {
+        let transport = test_ssh_profile();
+        for allowed in ["/srv", "/srv/project", "/srv/a/../project"] {
+            assert!(
+                ssh_terminal_command_line(&transport, allowed).is_ok(),
+                "{allowed} is inside the profile root and must be accepted"
+            );
+        }
+        for refused in [
+            "/etc",
+            "/srv/../etc",
+            "/srv2",
+            "/srv2/project",
+            "relative/path",
+            "C:\\Users\\deploy",
+        ] {
+            assert!(
+                ssh_terminal_command_line(&transport, refused).is_err(),
+                "{refused} must not open a shell outside the remote workspace"
+            );
+        }
     }
 
     #[test]

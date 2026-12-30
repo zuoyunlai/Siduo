@@ -110,6 +110,22 @@ export interface DirListing {
 /** Unscoped legacy keys are the bundled backend's namespace (FR-010). */
 export const BUNDLED_BACKEND_ID = "bundled";
 
+/**
+ * Namespace for session-scoped persistence and thread identity. A remote
+ * workspace session rides on the active backend (`bundled` usually) but belongs
+ * to one SSH profile; using that profile's id keeps same-named workspaces and
+ * date-counter session ids from colliding across hosts (FR-011).
+ */
+export function sessionBackendIdFor(
+  backendId: string,
+  workspaceScope: "local" | "remote",
+  remoteProfileId: string | null,
+): string {
+  return workspaceScope === "remote" && remoteProfileId
+    ? remoteProfileId
+    : backendId;
+}
+
 const STORAGE_KEY = "siduo.workspace";
 const ARCHIVED_KEY = "siduo.archivedWorkspaces";
 const LAST_SESSIONS_KEY = "siduo.lastSessions";

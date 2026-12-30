@@ -111,6 +111,7 @@ fn into_reply(packet: RawPacket, id: u32) -> Result<Reply, String> {
 #[derive(Debug)]
 pub struct SftpChannel {
     child: Child,
+    job: Option<usize>,
     stdin: Option<ChildStdin>,
     stdout: Option<ChildStdout>,
     stderr: Option<ChildStderr>,
@@ -203,6 +204,13 @@ impl SftpChannel {
         let mut child = command
             .spawn()
             .map_err(|e| format!("SFTP spawn failed: {e}"))?;
+        let job = crate::platform::keep_child_alive_with_app(&child);
+        if job.is_none() {
+            crate::log_warn!(
+                "remote_fs",
+                "SFTP child is not attached to a job object; its process tree may outlive Siduo"
+            );
+        }
 
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
@@ -210,11 +218,13 @@ impl SftpChannel {
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
             let _ = child.kill();
             let _ = child.wait();
+            crate::platform::close_child_job(job);
             return Err("SFTP child is missing its protocol pipes".to_string());
         };
 
         let mut channel = Self {
             child,
+            job,
             stdin: Some(stdin),
             stdout: Some(stdout),
             stderr,
@@ -228,6 +238,15 @@ impl SftpChannel {
 
         if let Err(e) = channel.handshake() {
             return Err(describe_failure(&e, &channel.terminate()));
+        }
+        // Canonicalize the configured root once with the server's REALPATH.
+        // Containment compares the server's canonical answers, so a symlinked
+        // workspace (`/tmp/...` on macOS, `/var/www -> /srv/app`) would otherwise
+        // be refused as "outside" the raw configured string.
+        let configured = remote_workspace.clone();
+        match canonicalize_sftp_root(&configured, &mut |target| channel.realpath_at(target)) {
+            Ok(root) => channel.root = root,
+            Err(error) => return Err(describe_failure(&error, &channel.terminate())),
         }
         Ok(channel)
     }
@@ -444,6 +463,7 @@ impl SftpChannel {
             self.stdin = None;
             let _ = crate::process_util::kill_and_wait(&mut self.child);
             self.stderr_tail = self.drain_stderr();
+            crate::platform::close_child_job(self.job.take());
             self.stdout = None;
         }
         self.stderr_tail.clone()
@@ -630,6 +650,26 @@ impl Drop for SftpChannel {
 
 // -- Path, paging and text limits -------------------------------------------
 
+/// Canonicalizes the configured remote workspace root with the server's
+/// REALPATH answer. The containment check later compares canonical targets
+/// against this root, so keeping the raw configured spelling would reject every
+/// path under a symlinked root.
+fn canonicalize_sftp_root(
+    configured: &str,
+    realpath: &mut dyn FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
+    if !configured.starts_with('/') {
+        return Err("the SSH profile has no remote workspace path".to_string());
+    }
+    let resolved = realpath(configured)?;
+    if !resolved.starts_with('/') {
+        return Err(format!(
+            "remote workspace `{configured}` resolved to a non-absolute path `{resolved}`"
+        ));
+    }
+    resolve_within(&resolved, &resolved)
+}
+
 /// A directory entry the tree must not show. A live `sftp-server` answers the
 /// first READDIR page with 602 entries for a 600-file directory precisely
 /// because it includes `.` and `..`.
@@ -782,7 +822,15 @@ fn fetch_text(
     // this cannot fabricate a request for a file that was never opened.
     let opened = open();
     let read = match opened {
-        Ok(()) => read_budget(budget, read_at),
+        Ok(()) => read_budget(budget, read_at).and_then(|(bytes, hit_budget)| {
+            // Hitting the byte budget is only proof of a complete file when the
+            // next byte is EOF. A server that omitted the size, or a file that
+            // grew after STAT, must be refused rather than silently truncated.
+            if hit_budget && !read_at(bytes.len() as u64, 1)?.is_empty() {
+                return Err(format!("远程文件超过 {} KB", MAX_TEXT_BYTES / 1024));
+            }
+            Ok((bytes, hit_budget))
+        }),
         Err(error) => Err(error),
     };
     // Every exit path — EOF, the byte cap, a failed or timed out read, a body
@@ -916,10 +964,28 @@ fn verify_after_open(
 
 // -- Command layer ----------------------------------------------------------
 
-/// A cached channel plus the profile it was opened for.
+/// A cached channel plus the profile and transport it was opened for.
 struct CachedChannel {
     profile_id: String,
+    transport: BackendTransport,
     channel: SftpChannel,
+}
+
+/// Whether the cached channel may serve a request. The transport is part of the
+/// identity: editing a connected profile (host/user/port/key/workspace) while
+/// keeping its id must not reuse a channel bound to the old target or root.
+fn cache_is_reusable(
+    cached: Option<&CachedChannel>,
+    profile_id: &str,
+    transport: &BackendTransport,
+) -> bool {
+    matches!(
+        cached,
+        Some(cached)
+            if cached.profile_id == profile_id
+                && &cached.transport == transport
+                && !cached.channel.is_poisoned()
+    )
 }
 
 /// The read-only file channel, kept alive across calls so expanding a tree does
@@ -937,8 +1003,10 @@ struct CachedChannel {
 /// keeping that off the async runtime.
 /// Audit C5: request packets stay below the ~4 KiB Windows anonymous-pipe
 /// default buffer so `write_all` never blocks on a full pipe against a hung
-/// peer; a stalled peer is caught by the read-side deadline instead.
-const MAX_REQUEST_PACKET_BYTES: usize = 3_000;
+/// peer; a stalled peer is caught by the read-side deadline instead. The cap is
+/// derived from the maximum resolved path so every path `resolve_within` accepts
+/// still fits one request packet (the largest encoder is OPEN at path + 21 bytes).
+const MAX_REQUEST_PACKET_BYTES: usize = MAX_PATH_BYTES + 64;
 
 #[derive(Clone, Default)]
 pub struct SftpState {
@@ -981,16 +1049,14 @@ impl SftpState {
         }
         let mut retired: Vec<CachedChannel> = Vec::new();
 
-        let reusable = matches!(
-            guard.as_ref(),
-            Some(cached) if cached.profile_id == profile_id && !cached.channel.is_poisoned()
-        );
+        let reusable = cache_is_reusable(guard.as_ref(), profile_id, transport);
         if !reusable {
             retired.extend(guard.take());
             match SftpChannel::start(transport, &[]) {
                 Ok(channel) => {
                     *guard = Some(CachedChannel {
                         profile_id: profile_id.to_string(),
+                        transport: transport.clone(),
                         channel,
                     });
                 }
@@ -1778,6 +1844,34 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_path_still_fits_one_sftp_request_packet() {
+        let path = format!("/{}", "a".repeat(MAX_PATH_BYTES - 1));
+        assert_eq!(path.len(), MAX_PATH_BYTES);
+        let packet = encode_open(0, &path);
+        assert!(
+            packet.len() <= MAX_REQUEST_PACKET_BYTES,
+            "packet {} exceeds request cap {}",
+            packet.len(),
+            MAX_REQUEST_PACKET_BYTES
+        );
+        const {
+            assert!(
+                MAX_REQUEST_PACKET_BYTES < 4096,
+                "request packets must stay below the 4 KiB anonymous-pipe buffer"
+            );
+        }
+
+        // A short relative path under a long root must not resolve past the
+        // same limit (the request encodes the resolved target, not the input).
+        let long_root = format!("/{}", "r".repeat(50));
+        let relative = "a".repeat(MAX_PATH_BYTES - 10);
+        assert!(
+            resolve_within(&long_root, &relative).is_err(),
+            "the resolved target length is what the request carries"
+        );
+    }
+
+    #[test]
     fn siduo_never_opens_the_identity_file() {
         let argv = build_sftp_argv(&ssh_profile());
 
@@ -1879,6 +1973,64 @@ mod tests {
             "a stale request must not cache a new channel"
         );
         state.close_all();
+    }
+
+    #[test]
+    fn sftp_root_is_canonicalized_before_containment_checks() {
+        let mut calls: Vec<String> = Vec::new();
+        let canonical = canonicalize_sftp_root("/tmp/project", &mut |target| {
+            calls.push(target.to_string());
+            Ok("/private/tmp/project".to_string())
+        })
+        .unwrap();
+        assert_eq!(canonical, "/private/tmp/project");
+        assert_eq!(calls, vec!["/tmp/project".to_string()]);
+        assert!(
+            resolve_within(&canonical, "/private/tmp/project/src").is_ok(),
+            "paths under the canonical root must stay confined to it"
+        );
+        assert!(
+            resolve_within("/tmp/project", "/private/tmp/project/src").is_err(),
+            "the raw symlinked root must not be the containment base"
+        );
+        assert!(
+            canonicalize_sftp_root("/tmp/other", &mut |_| Ok("relative/path".into())).is_err(),
+            "a non-absolute REALPATH answer must be refused"
+        );
+    }
+
+    #[test]
+    fn cached_channel_requires_same_profile_and_transport() {
+        let transport = ssh_profile();
+        let cached = CachedChannel {
+            profile_id: "ssh-prod".to_string(),
+            transport: transport.clone(),
+            channel: fake_channel(),
+        };
+        assert!(cache_is_reusable(Some(&cached), "ssh-prod", &transport));
+        assert!(!cache_is_reusable(Some(&cached), "ssh-other", &transport));
+        let mut changed = transport.clone();
+        if let BackendTransport::Ssh { port, .. } = &mut changed {
+            *port = 2223;
+        }
+        assert!(
+            !cache_is_reusable(Some(&cached), "ssh-prod", &changed),
+            "editing the profile (host/user/port/root) must not reuse the old channel"
+        );
+        assert!(!cache_is_reusable(None, "ssh-prod", &transport));
+    }
+
+    #[test]
+    fn sftp_channel_adopts_its_ssh_child_into_the_app_job() {
+        let source = production_source(include_str!("remote_fs.rs"));
+        assert!(
+            source.contains("keep_child_alive_with_app(&child)"),
+            "the SFTP ssh.exe must be placed in the app Job Object"
+        );
+        assert!(
+            source.contains("close_child_job(self.job.take())"),
+            "terminate must close the SFTP job object"
+        );
     }
 
     /// The module body without its test section, so the scan above does not
@@ -2061,6 +2213,7 @@ mod tests {
             stdout: child.stdout.take(),
             stderr: child.stderr.take(),
             child,
+            job: None,
             root: "/srv/app".to_string(),
             next_id: 0,
             closed: false,
@@ -2170,6 +2323,7 @@ mod tests {
             stdout: child.stdout.take(),
             stderr: child.stderr.take(),
             child,
+            job: None,
             root: "/srv/app".to_string(),
             next_id: 0,
             closed: false,
@@ -2236,6 +2390,7 @@ mod tests {
             stdout: child.stdout.take(),
             stderr: child.stderr.take(),
             child,
+            job: None,
             root: "/srv/app".to_string(),
             next_id: 0,
             closed: false,
@@ -2627,8 +2782,11 @@ mod tests {
         let run = drive_fetch(Some(small.len() as u64), &small, FetchFaults::default());
         assert_eq!(run.outcome.unwrap(), "hello remote");
         assert_eq!((run.opens, run.closes), (1, 1));
-        assert_eq!(run.reads.len(), 1, "a 12 byte file costs one READ");
-        assert_eq!(run.reads[0], (0, 12));
+        assert_eq!(
+            run.reads,
+            vec![(0, 12), (12, 1)],
+            "a 12 byte file costs one READ plus the EOF probe"
+        );
 
         // A chunked server that dribbles bytes out still delivers the whole file.
         let run = drive_fetch(
@@ -2640,6 +2798,23 @@ mod tests {
             },
         );
         assert_eq!(run.outcome.unwrap(), "hello remote");
+        assert_eq!(run.closes, 1);
+    }
+
+    #[test]
+    fn fetch_text_refuses_a_file_that_exceeds_the_budget_without_a_reported_size() {
+        let oversized = vec![b'a'; MAX_TEXT_BYTES as usize + 5];
+        let run = drive_fetch(None, &oversized, FetchFaults::default());
+        let error = run
+            .outcome
+            .expect_err("a file that keeps going past the budget must be refused");
+        assert!(error.contains("200 KB"), "{error}");
+        assert_eq!(run.closes, 1, "the handle must still be closed on refusal");
+
+        // Exactly at the cap is a complete file: the EOF probe returns empty.
+        let exact = vec![b'a'; MAX_TEXT_BYTES as usize];
+        let run = drive_fetch(None, &exact, FetchFaults::default());
+        assert_eq!(run.outcome.unwrap().len(), MAX_TEXT_BYTES as usize);
         assert_eq!(run.closes, 1);
     }
 
@@ -2699,19 +2874,21 @@ mod tests {
     #[test]
     fn a_missing_size_still_buys_a_bounded_read() {
         // The server lied about (or omitted) the size, so the budget is the only
-        // ceiling. These assertions pin the request sequence: no overlap, no gap,
-        // no single READ over the protocol cap, and no byte asked past the budget.
+        // ceiling. Reaching it is not proof of EOF: the probe byte is non-empty
+        // here, so the oversized file is refused instead of silently truncated.
         let data = vec![b'a'; 300 * 1024];
         let run = drive_fetch(None, &data, FetchFaults::default());
-        assert_eq!(run.outcome.unwrap().len() as u64, MAX_TEXT_BYTES);
+        let error = run
+            .outcome
+            .expect_err("an oversized file without a reported size must be refused");
+        assert!(error.contains("200 KB"), "{error}");
         assert_eq!((run.opens, run.closes), (1, 1));
-        assert_eq!(run.reads.len(), 7);
-        assert!(run
-            .reads
-            .iter()
-            .all(|&(_, len)| len > 0 && len <= MAX_READ_LEN));
-        let asked: u64 = u64::from(run.reads.iter().map(|(_, len)| *len).sum::<u32>());
-        assert_eq!(asked, MAX_TEXT_BYTES);
+        assert_eq!(run.reads.len(), 8);
+        let (&(probe_offset, probe_len), body) = run.reads.split_last().unwrap();
+        assert_eq!((probe_offset, probe_len), (MAX_TEXT_BYTES, 1));
+        assert!(body.iter().all(|&(_, len)| len > 0 && len <= MAX_READ_LEN));
+        let asked: u64 = u64::from(body.iter().map(|(_, len)| *len).sum::<u32>());
+        assert_eq!(asked, MAX_TEXT_BYTES, "the body never asks past the budget");
         assert_eq!(run.reads[0].0, 0);
         assert!(
             run.reads

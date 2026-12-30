@@ -46,10 +46,20 @@ class FakeConnection implements AcpConnection {
   async setConfigOption() {
     return { configOptions: [] };
   }
-  onSessionUpdate(_handler: (notification: SessionNotification) => void) {}
+  onSessionUpdate(_handler: (notification: SessionNotification) => void) {
+    this.updateHandler = _handler;
+  }
   onPermissionRequest() {}
   onClosed() {}
   close() {}
+
+  private updateHandler: (notification: SessionNotification) => void = () => {};
+  emit(sessionId: string, update: Record<string, unknown>) {
+    this.updateHandler({
+      sessionId,
+      update,
+    } as unknown as SessionNotification);
+  }
 }
 
 function boot(generation: number): Bootstrap {
@@ -164,5 +174,86 @@ describe("provider config hot reload (differentiation-visibility FR-005)", () =>
     const result = await store.getState().reloadAfterProviderChange();
     expect(result.status).toBe("skipped");
     expect(invokeMock).not.toHaveBeenCalledWith("restart_backend");
+  });
+
+  it("defers the reload while a side chat is streaming and does not kill its turn", async () => {
+    vi.useFakeTimers();
+    try {
+      mockCommands();
+      let generation = 1;
+      const connections: FakeConnection[] = [];
+      const store = createAppStore(
+        async () => {
+          const conn = new FakeConnection(["s1"]);
+          connections.push(conn);
+          return conn;
+        },
+        async () => boot(generation),
+      );
+      await store.getState().init();
+      store.setState({
+        sideChat: {
+          sessionId: "side-1",
+          items: [],
+          status: "streaming",
+          error: null,
+          permission: null,
+        },
+      });
+      generation = 2;
+
+      const first = await store.getState().reloadAfterProviderChange();
+      expect(first.status).toBe("deferred");
+      expect(invokeMock).not.toHaveBeenCalledWith("restart_backend");
+
+      store.setState({ sideChat: null });
+      await vi.advanceTimersByTimeAsync(600);
+      expect(invokeMock).toHaveBeenCalledWith("restart_backend");
+      expect(connections).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears stale background running state when an in-place backend reset replaces the connection", async () => {
+    mockCommands();
+    let generation = 1;
+    const connections: FakeConnection[] = [];
+    const store = createAppStore(
+      async () => {
+        const conn = new FakeConnection(["s1", "s2"]);
+        connections.push(conn);
+        return conn;
+      },
+      async () => boot(generation),
+    );
+    await store.getState().init();
+    store.getState().applyBackendStatus({
+      generation: 1,
+      activeId: "bundled",
+      kind: "bundled",
+      state: "ready",
+    });
+    await store.getState().openSession("s2");
+    const first = connections[0]!;
+    first.emit("s1", {
+      sessionUpdate: "session_info_update",
+      _meta: { goose: { activeRunId: "run-1" } },
+    });
+    expect(store.getState().running).toEqual(["s1"]);
+
+    generation = 2;
+    store.getState().applyBackendStatus({
+      generation: 2,
+      activeId: "bundled",
+      kind: "bundled",
+      state: "ready",
+    });
+    await vi.waitFor(() => expect(connections).toHaveLength(2));
+    await vi.waitFor(() => expect(store.getState().status).toBe("ready"));
+
+    expect(store.getState().running).toEqual([]);
+    await store.getState().openSession("s1");
+    expect(store.getState().status).toBe("ready");
   });
 });

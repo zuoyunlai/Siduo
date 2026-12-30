@@ -83,7 +83,7 @@ index 849ed63..992a77c 100644
  }
  
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index ad88bdb..04f52e2 100644
+index ad88bdb..ea0e8cd 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
 @@ -43,6 +43,7 @@ use crate::session::{
@@ -115,7 +115,19 @@ index ad88bdb..04f52e2 100644
              push_or_replace_extension(&mut extensions, extension);
          }
          add_mcp_servers(&mut extensions, mcp_servers)?;
-@@ -1228,6 +1232,7 @@ impl AcpConnection {
+@@ -1166,7 +1170,10 @@ impl AcpConnection {
+         let mut session_needs_update = false;
+ 
+         if cwd != session.working_dir {
+-            builder = builder.working_dir(cwd);
++            builder = builder.working_dir_with_trust(cwd);
++            session_needs_update = true;
++        } else if session.workspace_trust_downgraded {
++            builder = builder.workspace_trust(session.trust_snapshot());
+             session_needs_update = true;
+         }
+ 
+@@ -1228,6 +1235,7 @@ impl AcpConnection {
              config,
              &self.builtin_selection,
              &session.working_dir,
@@ -123,7 +135,7 @@ index ad88bdb..04f52e2 100644
              mcp_servers,
              goose_extensions,
              recipe_extensions,
-@@ -2770,6 +2775,13 @@ mod tests {
+@@ -2770,6 +2778,13 @@ mod tests {
      use tempfile::NamedTempFile;
      use test_case::test_case;
  
@@ -137,7 +149,7 @@ index ad88bdb..04f52e2 100644
      #[test]
      fn prompt_message_id_is_assigned_and_reported_in_meta() {
          let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
-@@ -2929,6 +2941,7 @@ extensions:
+@@ -2929,6 +2944,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::default(),
              project_root.path(),
@@ -145,7 +157,7 @@ index ad88bdb..04f52e2 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -2962,6 +2975,7 @@ extensions:
+@@ -2962,6 +2978,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::from_requested(Vec::new()),
              project_root.path(),
@@ -153,7 +165,7 @@ index ad88bdb..04f52e2 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3010,6 +3024,7 @@ extensions:
+@@ -3010,6 +3027,7 @@ extensions:
                  &config,
                  &selection,
                  project_root.path(),
@@ -161,7 +173,7 @@ index ad88bdb..04f52e2 100644
                  vec![],
                  Some(vec![requested_builtin("memory")]),
                  None,
-@@ -3030,6 +3045,7 @@ extensions:
+@@ -3030,6 +3048,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -169,7 +181,7 @@ index ad88bdb..04f52e2 100644
              vec![],
              Some(vec![]),
              None,
-@@ -3060,6 +3076,7 @@ extensions:
+@@ -3060,6 +3079,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -177,7 +189,7 @@ index ad88bdb..04f52e2 100644
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3083,6 +3100,7 @@ extensions:
+@@ -3083,6 +3103,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
@@ -206,7 +218,7 @@ index 0fa7862..0c917bf 100644
          let mut seen = HashSet::new();
  
 diff --git a/crates/goose/src/acp/server/fork_session.rs b/crates/goose/src/acp/server/fork_session.rs
-index 42ab8ca..074f1c6 100644
+index 42ab8ca..9e750ac 100644
 --- a/crates/goose/src/acp/server/fork_session.rs
 +++ b/crates/goose/src/acp/server/fork_session.rs
 @@ -53,6 +53,13 @@ impl AcpConnection {
@@ -216,13 +228,26 @@ index 42ab8ca..074f1c6 100644
 +            self.services
 +                .session_manager
 +                .update(&new_session_id)
-+                .workspace_trust(crate::workspace_trust::TrustSnapshot::for_dir(&cwd))
++                .working_dir_with_trust(cwd.clone())
 +                .apply()
 +                .await?;
 +
              if let Some(message_id) = keep_through {
                  self.services
                      .session_manager
+diff --git a/crates/goose/src/acp/server/manage_sessions.rs b/crates/goose/src/acp/server/manage_sessions.rs
+index dda48bf..ba2d55d 100644
+--- a/crates/goose/src/acp/server/manage_sessions.rs
++++ b/crates/goose/src/acp/server/manage_sessions.rs
+@@ -28,7 +28,7 @@ impl AcpConnection {
+         self.services
+             .session_manager
+             .update(&session.id)
+-            .working_dir(path)
++            .working_dir_with_trust(path)
+             .apply()
+             .await
+             .internal_err_ctx("Failed to update working directory")?;
 diff --git a/crates/goose/src/acp/server/slash_commands.rs b/crates/goose/src/acp/server/slash_commands.rs
 index 4497a8d..bd9827a 100644
 --- a/crates/goose/src/acp/server/slash_commands.rs
@@ -2322,7 +2347,7 @@ index 71950a6..eb95e33 100644
          for ext in &extensions {
              services.enable_extension(&session.id, ext.clone()).await?;
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
-index 0bed64b..7774071 100644
+index 0bed64b..2cfa85a 100644
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
 @@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
@@ -2334,7 +2359,7 @@ index 0bed64b..7774071 100644
  pub const SESSIONS_FOLDER: &str = "sessions";
  pub const DB_NAME: &str = "sessions.db";
  const MILLISECOND_TIMESTAMP_THRESHOLD: i64 = 10_000_000_000;
-@@ -122,6 +122,14 @@ pub struct Session {
+@@ -122,6 +122,19 @@ pub struct Session {
      pub system_prompt_extras: IndexMap<String, String>,
      #[serde(default)]
      pub container: Option<Container>,
@@ -2342,6 +2367,11 @@ index 0bed64b..7774071 100644
 +    pub workspace_trusted: bool,
 +    #[serde(default)]
 +    pub workspace_trust_root: Option<PathBuf>,
++    /// Transient: set when loading downgraded a stored trusted snapshot because
++    /// the live registry revoked trust. The activation path persists the
++    /// downgrade so a later grant cannot resurrect the old snapshot.
++    #[serde(skip)]
++    pub workspace_trust_downgraded: bool,
 +}
 +
 +fn default_workspace_trusted() -> bool {
@@ -2349,7 +2379,7 @@ index 0bed64b..7774071 100644
  }
  
  impl From<&Session> for TokenState {
-@@ -197,6 +205,7 @@ pub struct SessionUpdateBuilder<'a> {
+@@ -197,6 +210,7 @@ pub struct SessionUpdateBuilder<'a> {
      system_prompt_override: Option<Option<String>>,
      system_prompt_extras: Option<IndexMap<String, String>>,
      container: Option<Option<Container>>,
@@ -2357,7 +2387,7 @@ index 0bed64b..7774071 100644
  }
  
  #[derive(Serialize, Debug)]
-@@ -237,6 +246,7 @@ impl<'a> SessionUpdateBuilder<'a> {
+@@ -237,6 +251,7 @@ impl<'a> SessionUpdateBuilder<'a> {
              system_prompt_override: None,
              system_prompt_extras: None,
              container: None,
@@ -2365,7 +2395,22 @@ index 0bed64b..7774071 100644
          }
      }
  
-@@ -359,6 +369,11 @@ impl<'a> SessionUpdateBuilder<'a> {
+@@ -272,6 +287,14 @@ impl<'a> SessionUpdateBuilder<'a> {
+         self
+     }
+ 
++    /// Update the working directory and re-resolve its trust snapshot through
++    /// the single trust-resolution entry point (`TrustSnapshot::for_dir`).
++    pub fn working_dir_with_trust(mut self, working_dir: PathBuf) -> Self {
++        self.workspace_trust = Some(crate::workspace_trust::TrustSnapshot::for_dir(&working_dir));
++        self.working_dir = Some(working_dir);
++        self
++    }
++
+     pub fn extension_data(mut self, data: ExtensionData) -> Self {
+         self.extension_data = Some(data);
+         self
+@@ -359,6 +382,11 @@ impl<'a> SessionUpdateBuilder<'a> {
          self.container = Some(container);
          self
      }
@@ -2377,16 +2422,17 @@ index 0bed64b..7774071 100644
  }
  
  pub struct SessionManager {
-@@ -944,6 +959,8 @@ impl Default for Session {
+@@ -944,6 +972,9 @@ impl Default for Session {
              system_prompt_override: None,
              system_prompt_extras: IndexMap::new(),
              container: None,
 +            workspace_trusted: false,
 +            workspace_trust_root: None,
++            workspace_trust_downgraded: false,
          }
      }
  }
-@@ -953,6 +970,13 @@ impl Session {
+@@ -953,6 +984,13 @@ impl Session {
          self.conversation = None;
          self
      }
@@ -2400,7 +2446,7 @@ index 0bed64b..7774071 100644
  }
  
  fn deserialize_session_model_config(
-@@ -1015,9 +1039,25 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
+@@ -1015,9 +1053,33 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
              .flatten()
              .and_then(message_timestamp_to_datetime);
  
@@ -2420,6 +2466,14 @@ index 0bed64b..7774071 100644
 +            workspace_trusted = snapshot.trusted;
 +            workspace_trust_root = snapshot.root;
 +        }
++        let stored_snapshot = crate::workspace_trust::TrustSnapshot {
++            trusted: workspace_trusted,
++            root: workspace_trust_root.clone(),
++        };
++        let revalidated = stored_snapshot.revalidated_on_load(&working_dir);
++        let workspace_trust_downgraded = stored_snapshot.trusted && !revalidated.trusted;
++        workspace_trusted = revalidated.trusted;
++        workspace_trust_root = revalidated.root;
          Ok(Session {
              id: row.try_get("id")?,
 -            working_dir: PathBuf::from(row.try_get::<String, _>("working_dir")?),
@@ -2427,16 +2481,17 @@ index 0bed64b..7774071 100644
              name,
              user_set_name,
              session_type,
-@@ -1073,6 +1113,8 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
+@@ -1073,6 +1135,9 @@ impl sqlx::FromRow<'_, sqlx::sqlite::SqliteRow> for Session {
              container: row
                  .try_get::<Option<String>, _>("container_id")?
                  .map(Container::new),
 +            workspace_trusted,
 +            workspace_trust_root,
++            workspace_trust_downgraded,
          })
      }
  }
-@@ -1237,7 +1279,9 @@ impl SessionStorage {
+@@ -1237,7 +1302,9 @@ impl SessionStorage {
                  parent_session_id TEXT,
                  system_prompt_override TEXT,
                  system_prompt_extras_json TEXT,
@@ -2447,7 +2502,7 @@ index 0bed64b..7774071 100644
              )
          "#,
          )
-@@ -1401,8 +1445,8 @@ impl SessionStorage {
+@@ -1401,8 +1468,8 @@ impl SessionStorage {
              accumulated_cache_read_tokens, accumulated_cache_write_tokens,
              accumulated_cost,
              schedule_id, recipe_json, user_recipe_values_json,
@@ -2458,7 +2513,7 @@ index 0bed64b..7774071 100644
          "#,
          )
          .bind(&session.id)
-@@ -1430,6 +1474,13 @@ impl SessionStorage {
+@@ -1430,6 +1497,13 @@ impl SessionStorage {
          .bind(&session.provider_name)
          .bind(model_config_json)
          .bind(session.goose_mode.to_string())
@@ -2472,7 +2527,7 @@ index 0bed64b..7774071 100644
          .execute(&mut *tx)
          .await?;
  
-@@ -1818,6 +1869,27 @@ impl SessionStorage {
+@@ -1818,6 +1892,27 @@ impl SessionStorage {
              18 => {
                  Self::create_session_tags_table(tx).await?;
              }
@@ -2500,7 +2555,7 @@ index 0bed64b..7774071 100644
              _ => {
                  anyhow::bail!("Unknown migration version: {}", version);
              }
-@@ -1889,15 +1961,26 @@ impl SessionStorage {
+@@ -1889,15 +1984,26 @@ impl SessionStorage {
                  "session ID date-prefixed numeric suffix must be fewer than 10 digits"
              );
          }
@@ -2528,7 +2583,7 @@ index 0bed64b..7774071 100644
                  VALUES (
                      COALESCE(?, ? || '_' || CAST(COALESCE((
                          SELECT MAX(CAST(SUBSTR(id, 10) AS INTEGER))
-@@ -1909,6 +1992,8 @@ impl SessionStorage {
+@@ -1909,6 +2015,8 @@ impl SessionStorage {
                      ?,
                      ?,
                      '{}',
@@ -2537,7 +2592,7 @@ index 0bed64b..7774071 100644
                      ?
                  )
                  RETURNING id, working_dir, name, description, user_set_name, session_type,
-@@ -1920,7 +2005,8 @@ impl SessionStorage {
+@@ -1920,7 +2028,8 @@ impl SessionStorage {
                            accumulated_cost, schedule_id, recipe_json, user_recipe_values_json,
                            provider_name, model_config_json, goose_mode,
                            archived_at, project_id, parent_session_id,
@@ -2547,7 +2602,7 @@ index 0bed64b..7774071 100644
                  "#,
          )
              .bind(id)
-@@ -1930,6 +2016,8 @@ impl SessionStorage {
+@@ -1930,6 +2039,8 @@ impl SessionStorage {
              .bind(session_type.to_string())
              .bind(&*working_dir.to_string_lossy())
              .bind(goose_mode.to_string())
@@ -2556,7 +2611,7 @@ index 0bed64b..7774071 100644
              .fetch_one(&mut *tx)
              .await
              .map_err(|error| match (id, &error) {
-@@ -1962,7 +2050,8 @@ impl SessionStorage {
+@@ -1962,7 +2073,8 @@ impl SessionStorage {
                 schedule_id, recipe_json, user_recipe_values_json,
                 provider_name, model_config_json, goose_mode,
                 archived_at, project_id, parent_session_id,
@@ -2566,7 +2621,7 @@ index 0bed64b..7774071 100644
          FROM sessions
          WHERE id = ?
      "#,
-@@ -2052,6 +2141,14 @@ impl SessionStorage {
+@@ -2052,6 +2164,14 @@ impl SessionStorage {
          add_update!(builder.system_prompt_extras, "system_prompt_extras_json");
          add_update!(builder.container, "container_id");
  
@@ -2581,7 +2636,7 @@ index 0bed64b..7774071 100644
          if updates.is_empty() {
              return Ok(());
          }
-@@ -2139,6 +2236,17 @@ impl SessionStorage {
+@@ -2139,6 +2259,17 @@ impl SessionStorage {
          if let Some(container) = builder.container {
              q = q.bind(container.map(|container| container.id().to_string()));
          }
@@ -2599,7 +2654,7 @@ index 0bed64b..7774071 100644
  
          let pool = self.pool().await?;
          let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-@@ -2472,6 +2580,7 @@ impl SessionStorage {
+@@ -2472,6 +2603,7 @@ impl SessionStorage {
                     s.provider_name, s.model_config_json, s.goose_mode,
                     s.archived_at, s.project_id, s.parent_session_id,
                     s.system_prompt_override, s.system_prompt_extras_json, s.container_id,
@@ -2607,7 +2662,7 @@ index 0bed64b..7774071 100644
                     page.message_count, page.last_message_timestamp, page.sort_timestamp
              FROM (
                  SELECT s.id,
-@@ -3373,6 +3482,179 @@ mod tests {
+@@ -3373,6 +3505,216 @@ mod tests {
          assert!(cleared.extension_data.extension_states.is_empty());
      }
  
@@ -2663,7 +2718,7 @@ index 0bed64b..7774071 100644
 +    }
 +
 +    #[tokio::test]
-+    async fn load_uses_stored_snapshot_not_live_registry() {
++    async fn load_revalidates_revoked_trust() {
 +        let temp_dir = TempDir::new().unwrap();
 +        let workspace = TempDir::new().unwrap();
 +        let trusted = trust_registry(&[(workspace.path(), "trusted")]);
@@ -2675,7 +2730,7 @@ index 0bed64b..7774071 100644
 +            manager
 +                .create_session(
 +                    workspace.path().to_path_buf(),
-+                    "s".to_string(),
++                    "test-session".to_owned(),
 +                    SessionType::User,
 +                    GooseMode::Auto,
 +                )
@@ -2688,8 +2743,45 @@ index 0bed64b..7774071 100644
 +        let _guard = trust_env(&untrusted);
 +        assert!(!crate::workspace_trust::TrustSnapshot::for_dir(workspace.path()).trusted);
 +        let loaded = manager.get_session(&session.id, false).await.unwrap();
-+        assert!(loaded.workspace_trusted);
-+        assert_eq!(loaded.workspace_trust_root, session.workspace_trust_root);
++        assert!(!loaded.workspace_trusted);
++        assert!(loaded.workspace_trust_downgraded);
++        assert!(!loaded.trust_snapshot().allows(workspace.path()));
++    }
++
++    #[tokio::test]
++    async fn working_dir_with_trust_refreshes_snapshot() {
++        let temp_dir = TempDir::new().unwrap();
++        let trusted_workspace = TempDir::new().unwrap();
++        let untrusted_workspace = TempDir::new().unwrap();
++        let trusted = trust_registry(&[(trusted_workspace.path(), "trusted")]);
++        let untrusted = trust_registry(&[(untrusted_workspace.path(), "untrusted")]);
++        let manager = SessionManager::new(temp_dir.path().to_path_buf());
++
++        let session = {
++            let _guard = trust_env(&trusted);
++            manager
++                .create_session(
++                    trusted_workspace.path().to_path_buf(),
++                    "test-session".to_owned(),
++                    SessionType::User,
++                    GooseMode::Auto,
++                )
++                .await
++                .unwrap()
++        };
++        assert!(session.workspace_trusted);
++
++        let _guard = trust_env(&untrusted);
++        manager
++            .update(&session.id)
++            .working_dir_with_trust(untrusted_workspace.path().to_path_buf())
++            .apply()
++            .await
++            .unwrap();
++        let loaded = manager.get_session(&session.id, false).await.unwrap();
++        assert_eq!(loaded.working_dir, untrusted_workspace.path());
++        assert!(!loaded.workspace_trusted);
++        assert!(!loaded.trust_snapshot().allows(untrusted_workspace.path()));
 +    }
 +
 +    #[tokio::test]
@@ -3590,10 +3682,10 @@ index 7584566..5884bdb 100644
          let tmp = TempDir::new().unwrap();
 diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
 new file mode 100644
-index 0000000..f3ec9fb
+index 0000000..043b079
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
-@@ -0,0 +1,352 @@
+@@ -0,0 +1,366 @@
 +//! Workspace trust for Siduo.
 +//!
 +//! Siduo records per-workspace trust decisions in `workspace-trust.json` under
@@ -3691,6 +3783,20 @@ index 0000000..f3ec9fb
 +    /// Whether `dir` is allowed by this decision. Unrestricted snapshots allow
 +    /// everything; otherwise comparison is component-aware, so `C:\repo2` is
 +    /// not covered by a `C:\repo` root.
++    /// Recheck a stored snapshot when a session is loaded.
++    ///
++    /// Revocation takes effect on the next load: a stored trusted snapshot
++    /// that the live registry no longer trusts is downgraded to the live
++    /// decision. This never upgrades an untrusted snapshot.
++    pub fn revalidated_on_load(&self, working_dir: &Path) -> Self {
++        let live = Self::for_dir(working_dir);
++        if self.trusted && !live.trusted {
++            live
++        } else {
++            self.clone()
++        }
++    }
++
 +    pub fn allows(&self, dir: &Path) -> bool {
 +        if !self.trusted {
 +            return false;

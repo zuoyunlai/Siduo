@@ -134,8 +134,10 @@ class PoolConnection implements AcpConnection {
           .join("")
       : String(content);
     this.prompts.push({ sessionId, text });
+    if (this.promptGate) await this.promptGate;
     return { stopReason: "end_turn" } as PromptResponse;
   }
+  promptGate: Promise<void> | null = null;
   async cancel() {}
   async setMode() {
     return {};
@@ -1123,5 +1125,165 @@ describe("multi-backend active switch", () => {
     });
     alpha.disconnect();
     await expect(alphaElicitation).resolves.toEqual({ action: "cancel" });
+  });
+
+  it("unbinds the thread and clears drafts when deleting a session", async () => {
+    const alpha = new PoolConnection("alpha");
+    alpha.sessionList = [{ sessionId: "s1", cwd: "C:\work" }];
+    const store = createAppStore(
+      async () => alpha,
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    await store.getState().openSession("s1");
+    const deleted: string[] = [];
+    const listener = (event: Event) => {
+      deleted.push(JSON.stringify((event as CustomEvent).detail));
+    };
+    window.addEventListener("siduo:draft-deleted", listener);
+
+    await store.getState().deleteSession("s1");
+    window.removeEventListener("siduo:draft-deleted", listener);
+
+    const upsert = invokeMock.mock.calls.find(([command]) => command === "thread_upsert");
+    const threadId = (upsert?.[1] as { thread?: { threadId?: string } } | undefined)?.thread?.threadId;
+    expect(threadId).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledWith("thread_set_binding", {
+      threadId,
+      acpSessionId: null,
+    });
+    expect(invokeMock).toHaveBeenCalledWith("draft_delete", {
+      sessionId: "s1",
+      backendId: "alpha",
+    });
+    expect(deleted).toEqual([
+      JSON.stringify({ sessionId: "s1", backendId: "alpha" }),
+    ]);
+  });
+
+  it("keeps a late prompt completion from touching the same-id session on another backend", async () => {
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    alpha.sessionList = [{ sessionId: "shared", cwd: "C:\\work" }];
+    beta.sessionList = [{ sessionId: "shared", cwd: "C:\\work" }];
+    const store = createAppStore(
+      async () => (activeId === "alpha" ? alpha : beta),
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    await store.getState().openSession("shared");
+    let releaseAlpha!: () => void;
+    alpha.promptGate = new Promise<void>((resolve) => {
+      releaseAlpha = resolve;
+    });
+    const alphaSending = store.getState().send("alpha prompt");
+    await vi.waitFor(() => expect(alpha.prompts).toHaveLength(1));
+
+    await store.getState().newSession(undefined, undefined, "beta");
+    await store.getState().openSession("shared");
+    let releaseBeta!: () => void;
+    beta.promptGate = new Promise<void>((resolve) => {
+      releaseBeta = resolve;
+    });
+    const betaSending = store.getState().send("beta prompt");
+    await vi.waitFor(() => expect(beta.prompts).toHaveLength(1));
+    expect(store.getState().status).toBe("streaming");
+
+    releaseAlpha();
+    await alphaSending;
+    expect(store.getState().status).toBe("streaming");
+    expect(store.getState().currentId).toBe("shared");
+
+    releaseBeta();
+    await betaSending;
+    expect(store.getState().status).toBe("ready");
+  });
+
+  it("keeps the last clicked session when two opens race", async () => {
+    const alpha = new PoolConnection("alpha");
+    alpha.sessionList = [
+      { sessionId: "s1", cwd: "C:\\work" },
+      { sessionId: "s2", cwd: "C:\\work" },
+    ];
+    const store = createAppStore(
+      async () => alpha,
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    const base = invokeMock.getMockImplementation()!;
+    let threadListCalls = 0;
+    invokeMock.mockImplementation(async (...args: unknown[]) => {
+      if (String(args[0]) === "thread_list") {
+        threadListCalls += 1;
+        if (threadListCalls === 1) {
+          await new Promise((resolve) => setTimeout(resolve, 30));
+        }
+      }
+      return base(...args);
+    });
+
+    const first = store.getState().openSession("s1");
+    const second = store.getState().openSession("s2");
+    await Promise.all([first, second]);
+
+    expect(store.getState().currentId).toBe("s2");
+    expect(alpha.loadCalls).toEqual(["s2"]);
+  });
+
+  it("does not reset a second time when the ready event for an explicit switch arrives", async () => {
+    setFeatureEnabled("MultiBackend", true);
+    const alpha = new PoolConnection("alpha");
+    const beta = new PoolConnection("beta");
+    const created: string[] = [];
+    const store = createAppStore(
+      async () => {
+        created.push(activeId);
+        return activeId === "alpha" ? alpha : beta;
+      },
+      async () => bootFor(activeId),
+    );
+    await store.getState().init();
+    store.getState().applyBackendStatus({
+      generation: 1,
+      incarnation: 1,
+      activeId: "alpha",
+      kind: "stdio",
+      state: "ready",
+    });
+    store.setState({
+      currentId: "alpha-session-1",
+      currentThreadId: "source-thread",
+      sessions: [
+        { sessionId: "alpha-session-1", cwd: "C:\\work", title: "Source" } as never,
+      ],
+      items: [
+        { kind: "user", id: "u1", text: "carry this over" },
+        { kind: "assistant", id: "a1", text: "done" },
+      ],
+    });
+    store.getState().openHandoffPreview({
+      backendId: "beta",
+      backendName: "Beta",
+      targets: [
+        { backendId: "alpha", backendName: "Alpha" },
+        { backendId: "beta", backendName: "Beta" },
+      ],
+    });
+    await store.getState().confirmHandoff();
+    expect(activeId).toBe("beta");
+    expect(store.getState().currentId).toBe("beta-session-1");
+    const createdBefore = created.length;
+
+    store.getState().applyBackendStatus({
+      generation: 1,
+      incarnation: 1,
+      activeId: "beta",
+      kind: "stdio",
+      state: "ready",
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(created.length).toBe(createdBefore);
+    expect(store.getState().currentId).toBe("beta-session-1");
   });
 });

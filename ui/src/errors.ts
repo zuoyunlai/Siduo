@@ -1,9 +1,10 @@
 import { translate } from "./i18n";
-import { getAcpCloseReason } from "./acp/closeReason";
+import { localizeBackendMessage } from "./backendMessages";
+import { acpCloseReasonOf } from "./acp/closeReason";
 
-function withCloseReason(message: string): string {
+function withCloseReason(message: string, error: unknown): string {
   if (!message.includes("ACP connection closed")) return message;
-  const reason = getAcpCloseReason();
+  const reason = acpCloseReasonOf(error);
   return reason ? translate("后端连接已断开：{reason}", { reason }) : message;
 }
 
@@ -34,9 +35,534 @@ function isTurnFailed(data: unknown): boolean {
 }
 
 export function errorText(error: unknown): string {
-  return localizeMcpError(
-    withCloseReason(error instanceof Error ? error.message : String(error)),
+  return localizeBackendMessage(
+    localizeSkillError(
+      localizeMcpError(
+        withCloseReason(
+          error instanceof Error ? error.message : String(error),
+          error,
+        ),
+      ),
+    ),
+    (text, params) => translate(text, params),
   );
+}
+
+interface SkillErrorTemplate {
+  pattern: RegExp;
+  key: string;
+  /** Capture group names in order (group i + 1 maps to params[i]). */
+  params?: string[];
+}
+
+const SKILL_ERROR_TEMPLATES: SkillErrorTemplate[] = [
+  {
+    pattern: /^导入技能包含需要确认的可执行 frontmatter 字段：(.+)$/,
+    key: "导入技能包含需要确认的可执行 frontmatter 字段：{fields}",
+    params: ["fields"],
+  },
+  {
+    pattern: /^导入团队资产包含需要确认的可执行 frontmatter 字段：(.+)$/,
+    key: "导入团队资产包含需要确认的可执行 frontmatter 字段：{fields}",
+    params: ["fields"],
+  },
+  { pattern: /^无法读取技能目录：(.+)$/, key: "无法读取技能目录：{error}", params: ["error"] },
+  {
+    pattern: /^技能目录包含符号链接或 junction：(.+)$/,
+    key: "技能目录包含符号链接或 junction：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能附属文件数量超过上限（(\d+) 个）$/,
+    key: "技能附属文件数量超过上限（{max} 个）",
+    params: ["max"],
+  },
+  {
+    pattern: /^技能附属文件超过 1 MB 上限：(.+)$/,
+    key: "技能附属文件超过 1 MB 上限：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^技能附属文件总大小超过 (\d+) MB 上限$/,
+    key: "技能附属文件总大小超过 {mb} MB 上限",
+    params: ["mb"],
+  },
+  {
+    pattern: /^技能附属文件不存在：(.+)$/,
+    key: "技能附属文件不存在：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法读取技能附属文件：(.+)$/,
+    key: "无法读取技能附属文件：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^技能附属文件不是有效的 UTF-8 文本：(.+)$/,
+    key: "技能附属文件不是有效的 UTF-8 文本：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法生成技能 frontmatter：(.+)$/,
+    key: "无法生成技能 frontmatter：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法写入技能：(.+)$/,
+    key: "无法写入技能：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法创建技能目录：(.+)$/,
+    key: "无法创建技能目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^技能附属文件路径不能是绝对路径：(.+)$/,
+    key: "技能附属文件路径不能是绝对路径：{raw}",
+    params: ["raw"],
+  },
+  {
+    pattern: /^技能附属文件路径不能包含 \. 或 \.\.：(.+)$/,
+    key: "技能附属文件路径不能包含 . 或 ..：{raw}",
+    params: ["raw"],
+  },
+  {
+    pattern: /^技能附属文件路径不合法：(.+)$/,
+    key: "技能附属文件路径不合法：{raw}",
+    params: ["raw"],
+  },
+  {
+    pattern: /^技能附属文件路径是 Windows 保留名：(.+)$/,
+    key: "技能附属文件路径是 Windows 保留名：{raw}",
+    params: ["raw"],
+  },
+  {
+    pattern: /^技能附属文件路径重复：(.+)$/,
+    key: "技能附属文件路径重复：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^技能附属文件路径包含符号链接或 junction：(.+)$/,
+    key: "技能附属文件路径包含符号链接或 junction：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^技能附属文件路径指向文件夹：(.+)$/,
+    key: "技能附属文件路径指向文件夹：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法写入技能附属文件：(.+)$/,
+    key: "无法写入技能附属文件：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^技能附属文件路径冲突：(.+)$/,
+    key: "技能附属文件路径冲突：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法创建技能附属目录：(.+)$/,
+    key: "无法创建技能附属目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法读取技能附属目录：(.+)$/,
+    key: "无法读取技能附属目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法删除技能目录：(.+)$/,
+    key: "无法删除技能目录：{error}",
+    params: ["error"],
+  },
+  { pattern: /^无效的技能 JSON：(.+)$/, key: "无效的技能 JSON：{error}", params: ["error"] },
+  {
+    pattern: /^(.+) 的版本 (\d+) 不受支持$/,
+    key: "{path} 的版本 {version} 不受支持",
+    params: ["path", "version"],
+  },
+  {
+    pattern: /^投影绑定数量超过上限（(\d+)）$/,
+    key: "投影绑定数量超过上限（{max}）",
+    params: ["max"],
+  },
+  {
+    pattern: /^技能文件路径必须是技能目录内的相对路径：(.+)$/,
+    key: "技能文件路径必须是技能目录内的相对路径：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能文件路径不能包含 \.\. 或空路径段：(.+)$/,
+    key: "技能文件路径不能包含 .. 或空路径段：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能文件路径不合法：(.+)$/,
+    key: "技能文件路径不合法：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能目录深度超过上限（(\d+) 层）$/,
+    key: "技能目录深度超过上限（{depth} 层）",
+    params: ["depth"],
+  },
+  {
+    pattern: /^无法读取规范技能目录：(.+)$/,
+    key: "无法读取规范技能目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法读取规范技能文件：(.+)$/,
+    key: "无法读取规范技能文件：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^规范技能目录包含符号链接或 junction（重解析点）：(.+)$/,
+    key: "规范技能目录包含符号链接或 junction（重解析点）：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^无法解析规范技能文件：(.+)$/,
+    key: "无法解析规范技能文件：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^规范技能文件越出了技能目录：(.+)$/,
+    key: "规范技能文件越出了技能目录：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能目录文件数量超过上限（(\d+) 个）$/,
+    key: "技能目录文件数量超过上限（{max} 个）",
+    params: ["max"],
+  },
+  {
+    pattern: /^技能文件超过 512 KiB 上限：(.+)$/,
+    key: "技能文件超过 512 KiB 上限：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^技能目录总大小超过上限（(\d+) MiB）$/,
+    key: "技能目录总大小超过上限（{mb} MiB）",
+    params: ["mb"],
+  },
+  {
+    pattern: /^无法读取规范技能文件：(.+)$/,
+    key: "无法读取规范技能文件：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^规范技能目录包含非普通文件：(.+)$/,
+    key: "规范技能目录包含非普通文件：{relative}",
+    params: ["relative"],
+  },
+  {
+    pattern: /^无法读取技能投影 manifest：(.+)$/,
+    key: "无法读取技能投影 manifest：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法创建投影目录：(.+)$/,
+    key: "无法创建投影目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法写入技能投影：(.+)$/,
+    key: "无法写入技能投影：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^技能投影计划条目路径不合法：(.+)$/,
+    key: "技能投影计划条目路径不合法：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^技能投影计划引用了不存在的文件：(.+)$/,
+    key: "技能投影计划引用了不存在的文件：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法定位当前工作区：(.+)$/,
+    key: "无法定位当前工作区：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法定位技能目录：(.+)$/,
+    key: "无法定位技能目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法读取 (.+)：文件不存在$/,
+    key: "无法读取 {path}：文件不存在",
+    params: ["path"],
+  },
+  {
+    pattern: /^无法创建探测技能目录：(.+)$/,
+    key: "无法创建探测技能目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法写入探测技能：(.+)$/,
+    key: "无法写入探测技能：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法创建探测配置目录：(.+)$/,
+    key: "无法创建探测配置目录：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法复制探测配置 (.+?)：(.+)$/,
+    key: "无法复制探测配置 {name}：{error}",
+    params: ["name", "error"],
+  },
+  {
+    pattern: /^无法恢复随包技能：(.+)$/,
+    key: "无法恢复随包技能：{error}",
+    params: ["error"],
+  },
+  { pattern: /^无法创建目录：(.+)$/, key: "无法创建目录：{error}", params: ["error"] },
+  { pattern: /^无法读取目录：(.+)$/, key: "无法读取目录：{error}", params: ["error"] },
+  {
+    pattern: /^无法复制文件 (.+?)：(.+)$/,
+    key: "无法复制文件 {path}：{error}",
+    params: ["path", "error"],
+  },
+  {
+    pattern: /^无法准备探测配置：(.+)$/,
+    key: "无法准备探测配置：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法写入探测工作区技能：(.+)$/,
+    key: "无法写入探测工作区技能：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法启动探测引擎：(.+)$/,
+    key: "无法启动探测引擎：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法启动探测代理：(.+)$/,
+    key: "无法启动探测代理：{error}",
+    params: ["error"],
+  },
+  { pattern: /^资产路径不合法：(.+)$/, key: "资产路径不合法：{path}", params: ["path"] },
+  {
+    pattern: /^资产路径包含不允许的部分：(.+)$/,
+    key: "资产路径包含不允许的部分：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产路径必须位于 \.siduo 内：(.+)$/,
+    key: "资产路径必须位于 .siduo 内：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产路径不在受支持范围：(.+)$/,
+    key: "资产路径不在受支持范围：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产文件数量超过上限 (\d+)$/,
+    key: "资产文件数量超过上限 {max}",
+    params: ["max"],
+  },
+  {
+    pattern: /^资产文件必须是普通文件：(.+)$/,
+    key: "资产文件必须是普通文件：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产文件超过 2 MiB：(.+)$/,
+    key: "资产文件超过 2 MiB：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产文件逃出 \.siduo 目录：(.+)$/,
+    key: "资产文件逃出 .siduo 目录：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产目录不能是符号链接：(.+)$/,
+    key: "资产目录不能是符号链接：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产目录逃出 \.siduo 目录：(.+)$/,
+    key: "资产目录逃出 .siduo 目录：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^资产目录内不允许符号链接：(.+)$/,
+    key: "资产目录内不允许符号链接：{path}",
+    params: ["path"],
+  },
+  { pattern: /^资产路径重复：(.+)$/, key: "资产路径重复：{path}", params: ["path"] },
+  {
+    pattern: /^团队资产包不是合法 JSON：(.+)$/,
+    key: "团队资产包不是合法 JSON：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^不支持的团队资产包版本：(.+)$/,
+    key: "不支持的团队资产包版本：{version}",
+    params: ["version"],
+  },
+  {
+    pattern: /^资产校验和不匹配：(.+)$/,
+    key: "资产校验和不匹配：{path}",
+    params: ["path"],
+  },
+  {
+    pattern: /^MCP 条目字段不合法：(.+)$/,
+    key: "MCP 条目字段不合法：{id}",
+    params: ["id"],
+  },
+  {
+    pattern: /^资产路径包含符号链接或 junction：(.+)$/,
+    key: "资产路径包含符号链接或 junction：{path}",
+    params: ["path"],
+  },
+  { pattern: /^无法备份资产：(.+)$/, key: "无法备份资产：{error}", params: ["error"] },
+  { pattern: /^无效的地址：(.+)$/, key: "无效的地址：{error}", params: ["error"] },
+  {
+    pattern: /^无法解析主机名：(.+)$/,
+    key: "无法解析主机名：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^无法创建请求：(.+)$/,
+    key: "无法创建请求：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^重定向地址无效：(.+)$/,
+    key: "重定向地址无效：{error}",
+    params: ["error"],
+  },
+  {
+    pattern: /^下载失败：HTTP (\d+)$/,
+    key: "下载失败：HTTP {status}",
+    params: ["status"],
+  },
+  { pattern: /^下载失败：(.+)$/, key: "下载失败：{error}", params: ["error"] },
+  { pattern: /^读取失败：(.+)$/, key: "读取失败：{error}", params: ["error"] },
+];
+
+const SKILL_ERROR_KEYS = new Set([
+  "工作区不是文件夹",
+  "无法定位用户目录",
+  "当前后端没有原生技能目录",
+  "技能内容不能为空",
+  "技能内容超过 1 MB",
+  "技能名称无法生成目录名",
+  "技能名称生成的目录名过长",
+  "技能名称是 Windows 保留名",
+  "技能文件超过 1 MB",
+  "写入后无法读取技能",
+  "技能目录是符号链接或 junction",
+  "同名技能已存在",
+  "技能附属文件路径不能为空",
+  "技能附属文件路径不能包含控制字符",
+  "技能附属文件路径过长",
+  "技能附属文件路径不能覆盖 SKILL.md",
+  "技能附属文件逃出了技能目录",
+  "技能附属文件总大小超过上限",
+  "技能路径不在允许的技能目录内",
+  "技能路径不是文件夹",
+  "技能目录缺少 SKILL.md",
+  "技能目录不存在",
+  "技能名称包含不允许的字符或连续空格",
+  "不支持的技能导出格式版本",
+  "只支持导入技能类型的 JSON",
+  "技能名称不能为空",
+  "技能描述不能为空",
+  "技能名称不能包含控制字符",
+  "技能描述不能包含控制字符",
+  "技能名称过长",
+  "技能描述过长",
+  "技能名称不能包含换行",
+  "技能描述不能包含换行",
+  "投影绑定的 hostId 或 backendId 不合法",
+  "投影绑定的 workspaceId 不能为空",
+  "投影绑定的 workspaceId 过长或包含控制字符",
+  "投影方式只能是 copy 或 junction",
+  "投影绑定状态只能是 on 或 off",
+  "远端 host 只能使用复制投影，不能使用链接",
+  "技能名称不合法",
+  "技能内容包含秘密或秘密引用，不能复制到远端",
+  "技能投影 manifest 过大",
+  "规范技能不存在",
+  "规范技能目录包含链接或 junction，拒绝投影",
+  "规范技能路径包含链接，拒绝投影",
+  "规范技能目录逃出了工作区",
+  "规范技能目录包含非 UTF-8 文件名",
+  "规范技能目录包含不合法的文件名",
+  "技能目录总大小超过上限",
+  "工作区未受信任，不能投影技能",
+  "投影绑定已关闭该目标",
+  "目标路径位于符号链接或 junction 内",
+  "无法读取目标目录",
+  "目标链接指向已变化或不是司舵管理的链接",
+  "目标位置已有同名文件夹，保持原样",
+  "目标路径是符号链接",
+  "目标文件超过 512 KiB 上限",
+  "用户修改过该副本或该文件不是司舵写入的",
+  "无法读取目标文件",
+  "技能投影目标位于符号链接或 junction 内，拒绝写入",
+  "技能投影目标逃出了工作区，拒绝写入",
+  "尚未确定活动工作区，拒绝访问技能目录",
+  "技能目录不在当前活动工作区内",
+  "技能目录不是文件夹",
+  "目录缺少 SKILL.md",
+  "技能附属文件过大",
+  "探测技能名称不能为空",
+  "探测技能名称过长或包含控制字符",
+  "探测技能描述过长或包含控制字符",
+  "探测技能内容不能为空",
+  "探测技能内容超过 1 MB",
+  "探测状态不可用",
+  "同时最多运行两个技能探测",
+  "探测引擎启动超时",
+  "资产路径为空或过长",
+  "资产路径不是 UTF-8",
+  "资产文件不是 UTF-8",
+  "无法计算资产相对路径",
+  "资产目录层级过深",
+  "团队资产包超过 16 MiB 上限",
+  ".siduo 目录不能是符号链接或 junction",
+  ".siduo 不是目录",
+  ".siduo 目录逃出工作区",
+  "资产路径必须位于 .siduo 内",
+  "资产路径逃出工作区",
+  "只支持 http/https 地址",
+  "地址缺少主机名",
+  "地址不能包含用户名或密码",
+  "不允许从本机或内网地址导入",
+  "无法解析主机名",
+  "重定向缺少地址",
+  "远程文件超过 1 MB",
+  "远程文件不是 UTF-8 文本",
+  "重定向次数过多",
+]);
+
+function localizeSkillError(message: string): string {
+  for (const template of SKILL_ERROR_TEMPLATES) {
+    const match = template.pattern.exec(message);
+    if (match) {
+      const params: Record<string, string> = {};
+      for (const [index, name] of (template.params ?? []).entries()) {
+        params[name] = match[index + 1];
+      }
+      return translate(template.key, params);
+    }
+  }
+  if (SKILL_ERROR_KEYS.has(message)) return translate(message);
+  return message;
 }
 
 const MCP_ERROR_TEMPLATES: Array<{
@@ -162,6 +688,7 @@ function localizeMcpError(message: string): string {
 export function errorMessage(error: unknown): string {
   const message = withCloseReason(
     error instanceof Error ? error.message : String(error),
+    error,
   );
   const localized = localizeMcpError(message);
   const data = errorData(error);

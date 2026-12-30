@@ -57,6 +57,7 @@ function makeController(initial: Partial<AppState> = {}) {
     connectEpoch: () => epoch,
     bootstrapProvider: vi.fn(async () => boot()),
     ensureConnection: vi.fn(async () => fakeConnection().conn),
+    ensureInitialized: vi.fn(async (conn: AcpConnection) => conn.initialize()),
     evictScope: vi.fn(() => null),
     flushConnection: vi.fn(),
     loadSessions: vi.fn(async () => undefined),
@@ -113,6 +114,29 @@ describe("ReconnectController", () => {
     expect(loadSession).toHaveBeenCalledWith("s1", "C:/ws", [], "t-s1");
     expect(state().status).toBe("ready");
     expect(host.drainQueue).toHaveBeenCalledWith("s1");
+  });
+
+  it("applies modes and config options returned by the reconnect reload", async () => {
+    const { controller, host, state } = makeController({
+      status: "streaming",
+      currentId: "s1",
+    });
+    const modes = {
+      currentModeId: "approve",
+      availableModes: [{ id: "approve", name: "Approve" }],
+    };
+    const configOptions = [{ id: "model", currentValue: "b" }];
+    const { conn } = fakeConnection({
+      loadSession: vi.fn(async () => ({ modes, configOptions })),
+    });
+    host.ensureConnection.mockResolvedValueOnce(conn);
+
+    controller.schedule();
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(state().modes).toEqual(modes);
+    expect(state().configOptions).toEqual(configOptions);
   });
 
   it("restores via resume when the backend has no load replay", async () => {

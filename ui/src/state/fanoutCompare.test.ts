@@ -17,8 +17,10 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { createAppStore } from "./store";
 
 class PoolConnection implements AcpConnection {
+  static hang = new Set<string>();
   prompts: Array<{ sessionId: string; text: string }> = [];
   newSessionCalls = 0;
+  cancelled = 0;
 
   constructor(readonly backendId: string) {}
 
@@ -42,9 +44,14 @@ class PoolConnection implements AcpConnection {
           .join("")
       : String(content);
     this.prompts.push({ sessionId, text });
+    if (PoolConnection.hang.has(this.backendId)) {
+      await new Promise<void>(() => {});
+    }
     return { stopReason: "end_turn" } as PromptResponse;
   }
-  async cancel() {}
+  async cancel() {
+    this.cancelled += 1;
+  }
   async setMode() {
     return {};
   }
@@ -206,5 +213,29 @@ describe("fan-out comparison store slice", () => {
     expect(result.error).toContain("找不到");
     // No backend was dialed, so nothing could be sent.
     expect(forBackend("beta")).toBeUndefined();
+  });
+
+  it("applies the inactivity watchdog to summary prompts on another backend", async () => {
+    vi.useFakeTimers();
+    PoolConnection.hang.add("beta");
+    try {
+      const { store, forBackend } = harness();
+      await store.getState().init();
+      store.setState({ workspace: "C:\\work", workspaceScope: "local" });
+      saveFanoutRun(fanoutRun());
+      const pending = store.getState().runFanoutSummary("fanout-1", "beta");
+      await vi.advanceTimersByTimeAsync(0);
+      const beta = forBackend("beta");
+      expect(beta?.prompts).toHaveLength(1);
+
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 30 * 1000);
+      const result = await pending;
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("10 分钟");
+      expect(beta?.cancelled).toBe(1);
+    } finally {
+      PoolConnection.hang.delete("beta");
+      vi.useRealTimers();
+    }
   });
 });

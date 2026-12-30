@@ -95,15 +95,97 @@ describe("applyUpdate", () => {
       }),
     );
 
-    expect(items).toHaveLength(3);
+    expect(items).toHaveLength(4);
     expect(items[0]).toMatchObject({ kind: "user", text: "读取文件" });
     expect(items[1]).toMatchObject({ kind: "assistant" });
-    expect(transcriptText(items[1])).toBe("你好世界");
+    expect(transcriptText(items[1])).toBe("你好");
     expect(items[2]).toMatchObject({
       kind: "tool",
       toolCallId: "tool-1",
       status: "completed",
       output: "done",
+    });
+    expect(items[3]).toMatchObject({ kind: "assistant" });
+    expect(transcriptText(items[3])).toBe("世界");
+  });
+
+  it("keeps assistant text after a tool call as a later item with its own message id", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "before" },
+        _meta: { goose: { messageId: "m1" } },
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "tool_call",
+        toolCallId: "tool-1",
+        title: "shell",
+        status: "completed",
+      }),
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "after" },
+        _meta: { goose: { messageId: "m2" } },
+      }),
+    );
+
+    expect(items.map((item) => item.kind)).toEqual([
+      "assistant",
+      "tool",
+      "assistant",
+    ]);
+    expect(items[0]).toMatchObject({ text: "before", messageId: "m1" });
+    expect(items[2]).toMatchObject({ text: "after", messageId: "m2" });
+  });
+
+  it("keeps adjacent no-id user messages separate when replaying history", () => {
+    let items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "第一句" },
+      }),
+      { replay: true },
+    );
+    items = applyUpdate(
+      items,
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: { type: "text", text: "第二句" },
+      }),
+      { replay: true },
+    );
+
+    expect(items).toHaveLength(2);
+    expect(items.map((item) => (item.kind === "user" ? item.text : ""))).toEqual([
+      "第一句",
+      "第二句",
+    ]);
+  });
+
+  it("does not duplicate an optimistic user item when the echo confirms it", () => {
+    const items = applyUpdate(
+      [{ kind: "user", id: "local", text: "你好", pendingEcho: true }],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        messageId: "m1",
+        content: { type: "text", text: "你好" },
+      }),
+    );
+
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "user",
+      id: "local",
+      text: "你好",
+      messageId: "m1",
     });
   });
 
@@ -242,6 +324,25 @@ describe("applyUpdate", () => {
         },
         { name: "notes.md", kind: "text", text: "# hi" },
       ],
+    });
+  });
+
+  it("restores a CRLF resource header attachment", () => {
+    const items = applyUpdate(
+      [],
+      notification({
+        sessionUpdate: "user_message_chunk",
+        content: {
+          type: "text",
+          text: "--- Resource: siduo://attachment/notes.md ---\r\n# hi\r\n---\r\n",
+        },
+      }),
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({
+      kind: "user",
+      text: "",
+      attachments: [{ name: "notes.md", kind: "text", text: "# hi" }],
     });
   });
 

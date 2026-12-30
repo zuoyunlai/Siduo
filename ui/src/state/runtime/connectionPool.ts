@@ -15,6 +15,8 @@ export interface ConnectionPoolHost {
   get: GetState;
   set: SetState;
   backendScope: () => string;
+  /** Current reconnect/session action epoch; stale handshakes must not publish. */
+  currentActionEpoch?: () => number;
   bootstrapProvider: () => Promise<Bootstrap>;
   connectionFactory: (boot?: Bootstrap) => Promise<AcpConnection>;
   rememberBackendScope: (boot: Bootstrap) => void;
@@ -55,6 +57,10 @@ export class ConnectionPool {
   private epochValue = 0;
   private readonly discarded = new WeakSet<AcpConnection>();
   private readonly flushers = new WeakMap<AcpConnection, () => void>();
+  private readonly initPromises = new WeakMap<
+    AcpConnection,
+    Promise<InitializeResponse>
+  >();
   private initRetryActive = false;
 
   constructor(private readonly host: ConnectionPoolHost) {}
@@ -105,6 +111,41 @@ export class ConnectionPool {
 
   flush(conn: AcpConnection): void {
     this.flushers.get(conn)?.();
+  }
+
+  /**
+   * Runs the ACP handshake once per connection and publishes its result as
+   * `backendInfo`. Every connection that reaches the UI — initial connect,
+   * on-demand dial after a disconnect, or a pooled backend — must go through
+   * here: goose gates elicitation, custom notifications and tool-label
+   * enrichment on `initialize`, and `promptTransport()` reads the handshake.
+   */
+  ensureInitialized(conn: AcpConnection): Promise<InitializeResponse> {
+    const existing = this.initPromises.get(conn);
+    if (existing) return existing;
+    const actionEpoch = this.host.currentActionEpoch?.();
+    const pending = conn
+      .initialize()
+      .then((info) => {
+        // A session switch / send / cancel while the handshake was in flight
+        // supersedes this attempt: its backendInfo must not overwrite the newer
+        // connection's state.
+        if (
+          actionEpoch === undefined ||
+          this.host.currentActionEpoch?.() === actionEpoch
+        ) {
+          this.host.set({ backendInfo: info });
+        }
+        return info;
+      })
+      .catch((error) => {
+        if (this.initPromises.get(conn) === pending) {
+          this.initPromises.delete(conn);
+        }
+        throw error;
+      });
+    this.initPromises.set(conn, pending);
+    return pending;
   }
 
   activeConnection(): AcpConnection | null {
@@ -215,6 +256,30 @@ export class ConnectionPool {
           });
         });
         this.connections.set(scope, conn);
+        try {
+          await this.ensureInitialized(conn);
+        } catch (error) {
+          // A handshake failure owns this connection: make sure the close
+          // handler ignores it and the pool does not keep an uninitialized one.
+          this.markDiscarded(conn);
+          this.connections.delete(scope);
+          try {
+            conn.close();
+          } catch {
+            // The socket may already be closed.
+          }
+          throw error;
+        }
+        if (epoch !== this.epochValue) {
+          this.markDiscarded(conn);
+          this.connections.delete(scope);
+          try {
+            conn.close();
+          } catch {
+            // The socket may already be closed.
+          }
+          throw new Error(translate("后端已切换，连接已取消"));
+        }
         void host.cleanupStaleSideSession(conn, scope);
         return conn;
       })().catch((error) => {
@@ -316,7 +381,7 @@ export class ConnectionPool {
         let conn: AcpConnection | null = null;
         try {
           conn = await this.ensureActive();
-          const info = await conn.initialize();
+          const info = await this.ensureInitialized(conn);
           return { conn, info };
         } catch (error) {
           lastError = error;

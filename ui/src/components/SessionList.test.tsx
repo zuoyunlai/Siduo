@@ -153,6 +153,11 @@ describe("SessionList", () => {
     expect(groupPlus).not.toHaveAttribute("aria-keyshortcuts");
   });
 
+  it("shows the spinner for the streaming session even before it enters runningIds", () => {
+    renderList({ streamingId: "s1" });
+    expect(screen.getByLabelText("生成中")).toBeInTheDocument();
+  });
+
   it("shows a spinner for a background running session", () => {
     renderList({ runningIds: ["s1"] });
 

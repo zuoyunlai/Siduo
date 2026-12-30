@@ -32,6 +32,7 @@ import { ExtensionChip } from "./components/ExtensionChip";
 import { WorkspaceChip } from "./components/WorkspaceChip";
 import { ConnectionBanner } from "./components/ConnectionBanner";
 import { BackendStatusBanner } from "./components/BackendStatusBanner";
+import { SessionDbNoticeBanner } from "./components/SessionDbNoticeBanner";
 import { WorkspaceTrustBannerGate } from "./components/WorkspaceTrustBannerGate";
 import { WorkspaceTrustDialog } from "./components/WorkspaceTrustDialog";
 import { AttentionCenter } from "./components/AttentionCenter";
@@ -1031,7 +1032,12 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
     }
     if (!workspace || !currentId) return;
     try {
-      const plan = await planUndo(workspace, currentId);
+      const plan = await planUndo(
+        workspace,
+        currentId,
+        undefined,
+        activeBackendId,
+      );
       if (plan.files.length === 0) {
         showToast(t("这一轮没有可恢复的文件改动"));
         return;
@@ -1050,7 +1056,13 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
         });
         if (!force) return;
       }
-      const result = await undoSnapshot(workspace, currentId, force);
+      const result = await undoSnapshot(
+        workspace,
+        currentId,
+        force,
+        undefined,
+        activeBackendId,
+      );
       setFileEpoch((value) => value + 1);
       showToast(
         t("已恢复 {restored} 个文件，保留 {kept} 个用户改动", {
@@ -2360,6 +2372,8 @@ useHostScheduleListener();
               }
             />
 
+            <SessionDbNoticeBanner />
+
             <ConnectionBanner
               status={status}
               error={error}
@@ -2697,6 +2711,10 @@ useHostScheduleListener();
         ) : null}
         {permission ? (
           <PermissionDialog
+            key={
+              permission.requestId ??
+              `${permission.sessionId ?? ""}:${permission.title}:${permission.options[0]?.optionId ?? ""}`
+            }
             permission={permission}
             onAllow={answerPermission}
             onReject={rejectPermission}

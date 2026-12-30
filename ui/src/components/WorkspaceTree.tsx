@@ -273,9 +273,9 @@ export function WorkspaceTree({
 
   useEffect(() => {
     // `workspace-changed` and `watch_workspace` describe the local filesystem
-    // watcher; the backend refuses it in remote scope (`watch_workspace` and
-    // `unwatch_workspace` both open with `require_local_scope`), so subscribing here would
-    // only produce a refusal on every mount.
+    // watcher; `watch_workspace` refuses remote scope via `require_local_scope`,
+    // so subscribing/starting here would only produce a refusal on every mount.
+    // (`unwatch_workspace` is intentionally unguarded release-only teardown.)
     setWatcherUnavailable(false);
     if (isRemote) return;
     if (browserHost() || !getPlatformCapabilities().workspaceFiles) {

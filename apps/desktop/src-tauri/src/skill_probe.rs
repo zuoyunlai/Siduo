@@ -41,10 +41,48 @@ pub fn safe_skill_dir(name: &str) -> String {
             out.push('-');
         }
     }
-    if !out.chars().any(|ch| ch.is_ascii_alphanumeric()) {
+    let out = out.trim_end_matches(['.', ' ']);
+    if out.is_empty() || !out.chars().any(|ch| ch.is_ascii_alphanumeric()) {
         return "skill".to_string();
     }
-    out
+    let stem = out.split('.').next().unwrap_or("").to_ascii_uppercase();
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return "skill".to_string();
+    }
+    out.to_string()
+}
+
+const MAX_PROBE_NAME_CHARS: usize = 128;
+const MAX_PROBE_DESCRIPTION_CHARS: usize = 2048;
+const MAX_PROBE_CONTENT_BYTES: usize = 1024 * 1024;
+
+fn validate_probe_request(request: &SkillProbeRequest) -> Result<(), String> {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return Err("探测技能名称不能为空".to_string());
+    }
+    if request.name.chars().count() > MAX_PROBE_NAME_CHARS
+        || request.name.chars().any(char::is_control)
+    {
+        return Err("探测技能名称过长或包含控制字符".to_string());
+    }
+    let description = request.description.trim();
+    if description.chars().count() > MAX_PROBE_DESCRIPTION_CHARS
+        || request.description.chars().any(char::is_control)
+    {
+        return Err("探测技能描述过长或包含控制字符".to_string());
+    }
+    if request.content.trim().is_empty() {
+        return Err("探测技能内容不能为空".to_string());
+    }
+    if request.content.len() > MAX_PROBE_CONTENT_BYTES {
+        return Err("探测技能内容超过 1 MB".to_string());
+    }
+    Ok(())
 }
 
 fn frontmatter_value(label: &str, value: &str) -> Result<String, String> {
@@ -256,6 +294,8 @@ pub fn start_skill_probe(
     state: State<'_, BackendState>,
     request: SkillProbeRequest,
 ) -> Result<SkillProbeSession, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    validate_probe_request(&request)?;
     let probe_id = generate_token();
     let reservation = ProbeReservation::new(probe_id.clone())?;
 
@@ -496,11 +536,37 @@ mod tests {
         stop_all();
     }
 
+    fn request(name: &str, description: &str, content: &str) -> SkillProbeRequest {
+        SkillProbeRequest {
+            name: name.to_string(),
+            description: description.to_string(),
+            content: content.to_string(),
+            provider: None,
+            model: None,
+        }
+    }
+
+    #[test]
+    fn rejects_oversized_or_control_probe_requests_before_spawning() {
+        assert!(validate_probe_request(&request("demo", "desc", "body")).is_ok());
+        assert!(validate_probe_request(&request("", "desc", "body")).is_err());
+        assert!(validate_probe_request(&request("a\nb", "desc", "body")).is_err());
+        assert!(validate_probe_request(&request("demo", "d\n", "body")).is_err());
+        assert!(validate_probe_request(&request("demo", "desc", " ")).is_err());
+        assert!(validate_probe_request(&request(&"n".repeat(129), "desc", "body")).is_err());
+        assert!(validate_probe_request(&request("demo", &"d".repeat(2049), "body")).is_err());
+        assert!(
+            validate_probe_request(&request("demo", "desc", &"x".repeat(1024 * 1024 + 1))).is_err()
+        );
+    }
+
     #[test]
     fn keeps_hostile_skill_names_inside_the_workspace() {
         assert_eq!(safe_skill_dir("../a b"), "..-a-b");
         assert_eq!(safe_skill_dir("技能"), "skill");
         assert_eq!(safe_skill_dir(""), "skill");
+        assert_eq!(safe_skill_dir("CON"), "skill");
+        assert_eq!(safe_skill_dir("plan."), "plan");
     }
 
     #[test]

@@ -2,6 +2,19 @@ import type { TranscriptItem } from "./acp/transcript";
 
 const SKILL_TOOL_NAMES = new Set(["load_skill", "skill"]);
 
+function isSkillToolName(toolName: string): boolean {
+  return SKILL_TOOL_NAMES.has(toolName) || toolName.endsWith("__load_skill");
+}
+
+function skillNameFromInput(rawInput: Record<string, unknown> | undefined): string | null {
+  if (!rawInput) return null;
+  for (const key of ["name", "skill", "skill_name"]) {
+    const value = rawInput[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
 export function skillNameFromTitle(title: string): string | null {
   const separator = title.indexOf("·");
   if (separator === -1) return null;
@@ -22,9 +35,10 @@ export function skillHits(items: TranscriptItem[] | null | undefined): SkillHit[
     const tool = (item.toolName ?? "").toLowerCase();
     const title = item.title ?? "";
     const isSkillTool =
-      SKILL_TOOL_NAMES.has(tool) || /^load\s+skill\b/i.test(title);
+      isSkillToolName(tool) || /^load\s+skill\b/i.test(title);
     if (!isSkillTool) continue;
-    const name = skillNameFromTitle(title);
+    const name =
+      skillNameFromTitle(title) ?? skillNameFromInput(item.rawInput);
     if (!name) continue;
     hits.push({ id: item.id || item.toolCallId, name });
   }

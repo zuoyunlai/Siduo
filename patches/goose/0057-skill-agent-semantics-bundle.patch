@@ -1388,10 +1388,10 @@ index 9dde040..490f162 100644
      // harvests the in-band summary before tool execution, steering, or turn-end
 diff --git a/crates/goose/src/agents/subagent_worktree.rs b/crates/goose/src/agents/subagent_worktree.rs
 new file mode 100644
-index 0000000..5d30290
+index 0000000..c7efddc
 --- /dev/null
 +++ b/crates/goose/src/agents/subagent_worktree.rs
-@@ -0,0 +1,165 @@
+@@ -0,0 +1,163 @@
 +//! Temporary git worktrees for subagents declared with `isolation: worktree`.
 +
 +use std::collections::HashMap;
@@ -1415,9 +1415,7 @@ index 0000000..5d30290
 +/// inherit this environment.
 +fn git_command() -> Command {
 +    let mut command = Command::new("git");
-+    crate::agents::platform_extensions::developer::shell::scrub_secret_environment_std(
-+        &mut command,
-+    );
++    crate::subprocess::apply_siduo_tool_environment_std(&mut command);
 +    command
 +}
 +

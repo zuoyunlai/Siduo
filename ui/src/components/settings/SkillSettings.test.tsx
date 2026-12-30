@@ -140,7 +140,13 @@ describe("SkillSettings", () => {
     storeState.updateSkill.mockResolvedValue(undefined);
     storeState.deleteSkill.mockResolvedValue(undefined);
     storeState.exportSkill.mockResolvedValue({
-      json: "{}",
+      json: JSON.stringify({
+        version: 1,
+        type: "skill",
+        name: "代码审查",
+        description: "审查最近改动",
+        content: "按清单审查",
+      }),
       filename: "review.json",
     });
     storeState.importSkill.mockResolvedValue([
@@ -148,6 +154,7 @@ describe("SkillSettings", () => {
       { ...projectSkill, name: "导入二" },
     ]);
     storeState.currentId = undefined;
+    storeState.workspace = "G:\\work";
     storeState.listTools.mockResolvedValue([]);
     lockMocks.load.mockResolvedValue(null);
     lockMocks.save.mockResolvedValue(undefined);
@@ -206,6 +213,11 @@ describe("SkillSettings", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("技能锁")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "技能 frontmatter 字段由当前后端按各自规则解析；未识别字段会保留在文件中。",
+      ),
+    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /新建技能/ }));
     expect(await screen.findByText("保存技能")).toBeInTheDocument();
     expect(screen.queryByText("测试触发")).not.toBeInTheDocument();
@@ -294,6 +306,8 @@ describe("SkillSettings", () => {
     expect(
       await screen.findByText("尚未锁定项目技能。"),
     ).toBeInTheDocument();
+    // The lock button stays disabled until the project skill list has loaded.
+    await screen.findByText("项目约定");
     fireEvent.click(screen.getByRole("button", { name: "更新技能锁" }));
 
     await waitFor(() => expect(lockMocks.save).toHaveBeenCalledTimes(1));
@@ -333,6 +347,112 @@ describe("SkillSettings", () => {
       "同名技能已存在于全局",
     );
     expect(storeState.createSkill).not.toHaveBeenCalled();
+  });
+
+  it("marks skills that are projected from the shared library", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([writable]);
+    storeState.listSkillLayers.mockResolvedValue([writable]);
+    invokeMock.mockImplementation(async (command: string) => {
+      if (command === "library_list") return ["本地约定"];
+      if (command === "library_bindings_list") return [];
+      if (command === "library_plan") {
+        return {
+          skill: "本地约定",
+          canonicalHash: "h",
+          digest: "d",
+          entries: [],
+        };
+      }
+      return undefined;
+    });
+    render(<SkillSettings />);
+    expect(
+      (await screen.findAllByText("本地约定")).length,
+    ).toBeGreaterThan(0);
+    expect(await screen.findByText("共享库投影")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 本地约定" }));
+    expect(
+      screen.getByText(
+        "该技能是共享技能库的投影副本；在这里直接修改会让副本与规范源分叉（之后投影计划将保持原样）。",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("restores bundled skills through the host command", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+    fireEvent.click(screen.getByRole("button", { name: "恢复随包技能" }));
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith("restore_bundled_skills"),
+    );
+    expect(await screen.findByText("已恢复随包技能")).toBeInTheDocument();
+  });
+
+  it("reloads skills when the workspace changes", async () => {
+    const { rerender } = render(<SkillSettings />);
+    await screen.findByText("代码审查");
+    expect(storeState.listSkills).toHaveBeenCalledTimes(1);
+
+    storeState.workspace = "G:\\other";
+    rerender(<SkillSettings />);
+    await waitFor(() => expect(storeState.listSkills).toHaveBeenCalledTimes(2));
+  });
+
+  it("refreshes the shadowed layer list after saving", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    storeState.listSkillLayers.mockResolvedValue([reviewSkill, writable]);
+    render(<SkillSettings />);
+    await screen.findByText("本地约定");
+    const before = storeState.listSkillLayers.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑 本地约定" }));
+    fireEvent.change(screen.getByLabelText("技能内容"), {
+      target: { value: "新内容" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    await waitFor(() =>
+      expect(storeState.listSkillLayers.mock.calls.length).toBeGreaterThan(
+        before,
+      ),
+    );
+  });
+
+  it("rejects renaming a skill onto the name used in the other scope", async () => {
+    const writable = {
+      ...projectSkill,
+      name: "本地约定",
+      path: "G:\\work\\.agents\\skills\\local",
+      writable: true,
+    };
+    storeState.listSkills.mockResolvedValue([reviewSkill, writable]);
+    storeState.listSkillLayers.mockResolvedValue([reviewSkill, writable]);
+    render(<SkillSettings />);
+    fireEvent.click(
+      await screen.findByRole("button", { name: "编辑 本地约定" }),
+    );
+    fireEvent.change(screen.getByLabelText("技能名称"), {
+      target: { value: "代码审查" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存技能" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "同名技能已存在于全局",
+    );
+    expect(storeState.updateSkill).not.toHaveBeenCalled();
   });
 
   it("shows skill lint warnings before saving", async () => {
@@ -409,14 +529,69 @@ describe("SkillSettings", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
     await waitFor(() =>
-      expect(storeState.createSkill).toHaveBeenCalledWith({
-        name: "代码审查 2",
+      expect(storeState.importSkill).toHaveBeenCalledWith(
+        expect.any(String),
+        true,
+      ),
+    );
+    const payload = JSON.parse(
+      storeState.importSkill.mock.calls[0][0] as string,
+    );
+    expect(payload).toMatchObject({
+      version: 1,
+      type: "skill",
+      name: "代码审查 2",
+      description: "审查最近改动",
+      content: "按清单审查",
+    });
+    expect(await screen.findByText("技能已保存")).toBeInTheDocument();
+  });
+
+  it("duplicates frontmatter properties and supporting files", async () => {
+    const richSkill = {
+      ...reviewSkill,
+      properties: { model: "haiku" },
+      supportingFiles: ["references/a.md"],
+    };
+    storeState.listSkills.mockResolvedValue([richSkill]);
+    storeState.listSkillLayers.mockResolvedValue([richSkill]);
+    storeState.exportSkill.mockResolvedValue({
+      json: JSON.stringify({
+        version: 1,
+        type: "skill",
+        name: "代码审查",
         description: "审查最近改动",
         content: "按清单审查",
-        global: true,
+        properties: { model: "haiku" },
+        supportingFiles: [{ path: "references/a.md", content: "guide" }],
       }),
+      filename: "代码审查.skill.json",
+    });
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    fireEvent.click(screen.getByRole("button", { name: "复制技能" }));
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "代码审查 2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(storeState.importSkill).toHaveBeenCalledWith(
+        expect.any(String),
+        true,
+        { allowRiskyProperties: true },
+      ),
     );
-    expect(await screen.findByText("技能已保存")).toBeInTheDocument();
+    const payload = JSON.parse(
+      storeState.importSkill.mock.calls[0][0] as string,
+    );
+    expect(payload).toMatchObject({
+      name: "代码审查 2",
+      properties: { model: "haiku" },
+      supportingFiles: [{ path: "references/a.md", content: "guide" }],
+    });
+    expect(storeState.createSkill).not.toHaveBeenCalled();
   });
 
   it("edits an existing skill", async () => {
@@ -457,6 +632,42 @@ describe("SkillSettings", () => {
       ),
     );
     expect(await screen.findByText("已导入 2 个技能")).toBeInTheDocument();
+  });
+
+  it("asks before importing executable frontmatter fields", async () => {
+    render(<SkillSettings />);
+    await screen.findByText("代码审查");
+
+    const risky = JSON.stringify({
+      version: 1,
+      type: "skill",
+      name: "risky",
+      description: "d",
+      content: "body",
+      properties: { hooks: { PreToolUse: [] } },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入技能" }));
+    fireEvent.change(screen.getByLabelText("技能 JSON"), {
+      target: { value: risky },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: /hooks/,
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(storeState.importSkill).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "导入" }));
+    const second = await screen.findByRole("dialog", { name: /hooks/ });
+    fireEvent.click(within(second).getByRole("button", { name: "确认" }));
+    await waitFor(() =>
+      expect(storeState.importSkill).toHaveBeenCalledWith(
+        risky,
+        false,
+        { allowRiskyProperties: true },
+      ),
+    );
   });
 
   it("loads the built-in offline skill example", async () => {

@@ -182,4 +182,18 @@ describe("ContextInspector", () => {
 
     expect(onClose).toHaveBeenCalledTimes(2);
   });
+
+  it("moves focus into the dialog on open so Tab stays trapped", () => {
+    renderInspector(<ContextInspector report={report} onClose={() => {}} />);
+    const dialog = screen.getByRole("dialog");
+
+    expect(dialog).toHaveFocus();
+    const focusables = Array.from(
+      dialog.querySelectorAll<HTMLElement>("button:not([disabled])"),
+    );
+    const last = focusables[focusables.length - 1]!;
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
 });

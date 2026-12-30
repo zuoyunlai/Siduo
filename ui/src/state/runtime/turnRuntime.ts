@@ -34,6 +34,7 @@ export class TurnRuntime {
 
   /** Starts a new prompt generation for the key (superseding older turns). */
   beginTurn(key: string): TurnToken {
+    this.failedSessions.delete(key);
     const value = this.generation(key) + 1;
     this.promptGenerations.set(key, value);
     return { key, value };
@@ -77,6 +78,14 @@ export class TurnRuntime {
     this.runningSessions.delete(key);
   }
 
+  /** Drops every per-session entry once the session itself is gone. */
+  forgetSession(key: string): void {
+    this.activeRunBySession.delete(key);
+    this.promptGenerations.delete(key);
+    this.runningSessions.delete(key);
+    this.failedSessions.delete(key);
+  }
+
   runningSessionIds(scope: string = this.host.backendScope()): string[] {
     const prefix = `${scope}:`;
     return [...this.runningSessions]
@@ -99,6 +108,9 @@ export class TurnRuntime {
       const key = this.host.scopedKey(sessionId, scope);
       this.activeRunBySession.delete(key);
       this.runningSessions.delete(key);
+    }
+    for (const key of [...this.failedSessions]) {
+      if (key.startsWith(prefix)) this.failedSessions.delete(key);
     }
     return sessionIds;
   }

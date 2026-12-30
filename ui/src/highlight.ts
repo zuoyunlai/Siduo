@@ -132,6 +132,7 @@ const LANGUAGE_LOADERS: Record<string, () => Promise<unknown>> = {
 
 const highlighters = new Map<string, Promise<import("shiki").Highlighter>>();
 const cache = new Map<string, ThemedToken[][]>();
+const inflight = new Map<string, Promise<ThemedToken[][]>>();
 const MAX_CACHE = 40;
 
 function getHighlighter(language: string) {
@@ -184,19 +185,35 @@ export async function highlightTokens(
 ): Promise<ThemedToken[][]> {
   const key = `${language}\u0000${code}`;
   const cached = cache.get(key);
-  if (cached) return cached;
-  const instance = await getHighlighter(language);
-  const result = instance.codeToTokens(code, {
-    lang: language as import("shiki").BundledLanguage,
-    themes: { light: "github-light", dark: "github-dark" },
-    defaultColor: false,
-  });
-  if (cache.size >= MAX_CACHE) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
+  if (cached) {
+    // Refresh recency so frequently viewed blocks are not evicted as old.
+    cache.delete(key);
+    cache.set(key, cached);
+    return cached;
   }
-  cache.set(key, result.tokens);
-  return result.tokens;
+  const pending = inflight.get(key);
+  if (pending) return pending;
+  let job: Promise<ThemedToken[][]>;
+  job = (async () => {
+    const instance = await getHighlighter(language);
+    const result = instance.codeToTokens(code, {
+      lang: language as import("shiki").BundledLanguage,
+      themes: { light: "github-light", dark: "github-dark" },
+      defaultColor: false,
+    });
+    if (cache.size >= MAX_CACHE) {
+      const oldest = cache.keys().next().value;
+      if (oldest) cache.delete(oldest);
+    }
+    cache.set(key, result.tokens);
+    return result.tokens;
+  })();
+  inflight.set(key, job);
+  try {
+    return await job;
+  } finally {
+    if (inflight.get(key) === job) inflight.delete(key);
+  }
 }
 
 export function useHighlightedTokens(

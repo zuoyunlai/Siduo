@@ -614,8 +614,11 @@ pub struct DependencyProbe {
     pub resolved: Vec<String>,
 }
 
-/// How long one lookup may take before the child is killed.
-const WHERE_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long one lookup may take before the child is killed. Ten seconds (the
+/// probe still runs all tokens in parallel) keeps a loaded test machine or a
+/// slow antivirus scan from turning a healthy `where.exe` answer into a
+/// spurious "dependency not installed"; the UI remains async throughout.
+const WHERE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How often the bounded wait polls the child.
 const WHERE_POLL: Duration = Duration::from_millis(10);
 /// A hit is a short path line; anything past this is a runaway answer and is
@@ -2010,6 +2013,26 @@ mod tests {
                     .iter()
                     .any(|problem| problem.contains(value) && !value.is_empty()),
                 "the rejection echoed the submitted path"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_remote_workspace_that_resolves_to_the_filesystem_root() {
+        for value in ["/", "///", "/.", "/./", "/srv/.."] {
+            let mut transport = ssh_transport();
+            if let BackendTransport::Ssh {
+                remote_workspace, ..
+            } = &mut transport
+            {
+                *remote_workspace = value.to_string();
+            }
+            let problems = validate_profile(&profile("ssh", transport));
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem == "SSH 后端的远程工作目录不能是文件系统根目录"),
+                "{value:?} was accepted: {problems:?}"
             );
         }
     }

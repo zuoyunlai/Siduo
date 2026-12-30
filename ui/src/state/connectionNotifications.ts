@@ -100,6 +100,10 @@ export interface ConnectionNotificationDeps {
     response: RequestPermissionResponse,
     backendId?: string,
   ) => void;
+  cancelPendingElicitations?: (
+    sessionId?: string,
+    backendId?: string,
+  ) => void;
   patchActiveSession: (
     sessionId: string | null,
     patch: ActiveSessionPatch,
@@ -118,6 +122,8 @@ export interface ConnectionNotificationDeps {
   /** False once this connection was discarded or replaced in the pool. */
   isCurrentConnection?: () => boolean;
 }
+
+const CONTEXT_COMPACTED_TEXT = "上下文已压缩";
 
 export function registerConnectionNotifications(
   conn: AcpConnection,
@@ -141,6 +147,7 @@ export function registerConnectionNotifications(
     syncRunning,
     notifyIdle,
     resolvePermissionsForSession,
+    cancelPendingElicitations,
     patchActiveSession,
     sessionLabel,
     addAttention,
@@ -185,7 +192,11 @@ export function registerConnectionNotifications(
           ? notification.update.description.trim()
           : "";
       if (!title && !description) return;
-      set({ notice: description ? `${title}：${description}` : title });
+      set({
+        notice: description
+          ? translate("{title}：{description}", { title, description })
+          : title,
+      });
       return;
     }
     if (notification.update.sessionUpdate === "available_commands_update") {
@@ -224,6 +235,7 @@ export function registerConnectionNotifications(
         notificationKey,
         applyUpdate(openReplay, notification, {
           forceNewUserMessage: false,
+          replay: true,
         }),
       );
       return;
@@ -234,6 +246,7 @@ export function registerConnectionNotifications(
         notificationKey,
         applyUpdate(capture, notification, {
           forceNewUserMessage: false,
+          replay: true,
         }),
       );
       return;
@@ -402,6 +415,7 @@ export function registerConnectionNotifications(
             { outcome: { outcome: "cancelled" } },
             connectionBackendId,
           );
+          cancelPendingElicitations?.(sessionId, connectionBackendId);
           if (
             hadActiveRun &&
             !failed &&
@@ -699,7 +713,7 @@ export function registerConnectionNotifications(
               {
                 kind: "notice",
                 id: uniqueId("notice"),
-                text: translate("上下文已压缩"),
+                text: CONTEXT_COMPACTED_TEXT,
               },
             ],
           }),
@@ -731,13 +745,33 @@ export function registerConnectionNotifications(
             });
           }
         }
-        patchActiveSession(
-          custom.sessionId,
-          (state) => ({
-            items: applyNativeSubagent(state.items, toolCallId, event),
-          }),
-          connectionBackendId,
-        );
+        if (isActiveBackend() && custom.sessionId === get().currentId) {
+          patchActiveSession(
+            custom.sessionId,
+            (state) => ({
+              items: applyNativeSubagent(state.items, toolCallId, event),
+            }),
+            connectionBackendId,
+          );
+        } else {
+          // A background session keeps streaming into its snapshot so the
+          // subagent progress is still there when the user switches back.
+          const threadId = resolveThreadId(custom.sessionId);
+          const snapshot = takeSnapshot(sessionSnapshots, threadId);
+          const items = applyNativeSubagent(
+            snapshot?.items ?? [],
+            toolCallId,
+            event,
+          );
+          saveSnapshot(sessionSnapshots, threadId, {
+            items,
+            status: snapshot?.status ?? "ready",
+            usage: snapshot?.usage ?? null,
+            notice: snapshot?.notice ?? null,
+            suggestion: snapshot?.suggestion ?? null,
+            permission: snapshot?.permission ?? null,
+          });
+        }
       }
       return;
     }

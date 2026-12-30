@@ -38,7 +38,9 @@ pub fn remote_scope_declared(state: &BackendState) -> bool {
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         == RemoteConnectionState::Connected;
-    ssh_backend || connected
+    // `remote_active` is latched across liveness failures: a session that died
+    // into `Error` still belongs to the remote workspace until disconnected.
+    ssh_backend || connected || state.is_remote_active()
 }
 
 /// FR-005: Rejects the calling command when the workspace is a remote one — an
@@ -108,10 +110,12 @@ pub(crate) fn test_backend_state() -> BackendState {
         remote_state: std::sync::RwLock::new(RemoteConnectionState::Idle),
         remote_reason: std::sync::RwLock::new(None),
         remote_profile_id: std::sync::RwLock::new(None),
+        remote_active: std::sync::atomic::AtomicBool::new(false),
         remote_error_type: std::sync::RwLock::new(None),
         remote_error_details: std::sync::RwLock::new(None),
         diagnostics: std::sync::Mutex::new(std::collections::VecDeque::new()),
         active_workspace: std::sync::RwLock::new(None),
+        session_db_notice: None,
     }
 }
 
@@ -223,6 +227,27 @@ mod tests {
 
         let neither = test_state();
         assert!(!remote_scope_declared(&neither));
+    }
+
+    #[test]
+    fn a_failed_remote_session_stays_remote_until_disconnected() {
+        let state = test_state();
+        state.set_remote_active(true);
+        *state.remote_profile_id.write().unwrap() = Some("ssh-dev".to_string());
+        *state.remote_state.write().unwrap() = RemoteConnectionState::Error;
+
+        assert!(
+            remote_scope_declared(&state),
+            "a dead remote session must not reopen local commands"
+        );
+        assert!(require_local_scope(&state).is_err());
+        assert!(require_remote_scope(&state).is_err());
+
+        state.set_remote_active(false);
+        *state.remote_profile_id.write().unwrap() = None;
+        *state.remote_state.write().unwrap() = RemoteConnectionState::Idle;
+        assert!(!remote_scope_declared(&state));
+        assert!(require_local_scope(&state).is_ok());
     }
 
     #[test]
@@ -414,7 +439,7 @@ mod tests {
                 "skill_files.rs",
                 include_str!("skill_files.rs"),
                 "pub fn skill_supporting_digests(",
-                "supporting_digests_at(",
+                "supporting_digests_in_workspace(",
             ),
         ];
 

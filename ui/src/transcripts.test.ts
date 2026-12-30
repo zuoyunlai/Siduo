@@ -125,6 +125,23 @@ describe("transcripts", () => {
     expect(parsed.retainedItems).toBeLessThan(1_000);
   });
 
+  it("keeps the most recent items when the archive is trimmed", () => {
+    const items = Array.from({ length: 2_500 }, (_, index) =>
+      userItem(`item-${index}`),
+    );
+    const parsed = JSON.parse(transcriptArchiveContent("session-1", items));
+    expect(parsed.items.at(-1).text).toBe("item-2499");
+    expect(parsed.items.some((item: { text?: string }) => item.text === "item-0")).toBe(false);
+  });
+
+  it("does not split a surrogate pair when truncating a long string", () => {
+    const text = `${"a".repeat(15_999)}😀tail`;
+    const parsed = JSON.parse(
+      transcriptArchiveContent("session-1", [userItem(text)]),
+    );
+    expect(parsed.items[0].text).toBe(`${"a".repeat(15_999)}…`);
+  });
+
   it("writes, lists and reads through the desktop commands", async () => {
     const meta = { id: "1-abc", createdAt: 1, bytes: 2 };
     invokeMock.mockResolvedValueOnce(meta);

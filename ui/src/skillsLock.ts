@@ -204,18 +204,26 @@ export function parseSkillsLock(text: string): SkillsLock | null {
       return null;
     }
     const skills: Record<string, SkillLockEntry> = {};
+    let hadInvalid = false;
     for (const [name, value] of Object.entries(
       rawSkills as Record<string, unknown>,
     )) {
-      if (!value || typeof value !== "object") return null;
+      if (!value || typeof value !== "object") {
+        hadInvalid = true;
+        continue;
+      }
       const entry = value as Record<string, unknown>;
-      if (typeof entry.hash !== "string" || !entry.hash) return null;
+      if (typeof entry.hash !== "string" || !entry.hash) {
+        hadInvalid = true;
+        continue;
+      }
       skills[name] = {
         hash: entry.hash,
         version: typeof entry.version === "string" ? entry.version : undefined,
         source: typeof entry.source === "string" ? entry.source : undefined,
       };
     }
+    if (hadInvalid && Object.keys(skills).length === 0) return null;
     return { version: SKILLS_LOCK_VERSION, skills };
   } catch {
     return null;

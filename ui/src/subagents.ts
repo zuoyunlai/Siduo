@@ -16,19 +16,19 @@ export interface SubagentTotals {
 }
 
 export function subagentRuns(items: TranscriptItem[]): SubagentRun[] {
-  return items.flatMap((item) =>
-    item.kind === "tool" && item.subagent
-      ? [
-          {
-            itemId: item.id,
-            toolCallId: item.toolCallId,
-            title: item.title,
-            status: item.status,
-            progress: item.subagent,
-          },
-        ]
-      : [],
-  );
+  const runs: SubagentRun[] = [];
+  for (const item of items) {
+    if (item.kind === "tool" && item.subagent) {
+      runs.push({
+        itemId: item.id,
+        toolCallId: item.toolCallId,
+        title: item.title,
+        status: item.status,
+        progress: item.subagent,
+      });
+    }
+  }
+  return runs;
 }
 
 export function subagentTotals(runs: SubagentRun[]): SubagentTotals {

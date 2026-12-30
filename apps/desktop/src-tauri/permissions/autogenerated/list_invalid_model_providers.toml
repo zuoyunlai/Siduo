@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-invalid-model-providers"
+description = "Enables the list_invalid_model_providers command without any pre-configured scope."
+commands.allow = ["list_invalid_model_providers"]
+
+[[permission]]
+identifier = "deny-list-invalid-model-providers"
+description = "Denies the list_invalid_model_providers command without any pre-configured scope."
+commands.deny = ["list_invalid_model_providers"]

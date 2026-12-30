@@ -260,4 +260,53 @@ describe("ElicitationDialog", () => {
       screen.getByText("该表单需要在浏览器中完成，当前版本暂不支持"),
     ).toBeInTheDocument();
   });
+
+  it("keeps intermediate number text and submits a number", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("名称"), {
+      target: { value: "发布" },
+    });
+    const input = screen.getByLabelText("时间");
+
+    fireEvent.change(input, { target: { value: "1." } });
+    expect(input).toHaveValue("1.");
+    fireEvent.change(input, { target: { value: "-5" } });
+    expect(input).toHaveValue("-5");
+    fireEvent.change(input, { target: { value: "1.5" } });
+    fireEvent.click(screen.getByRole("button", { name: "提交" }));
+
+    expect(onSubmit).toHaveBeenCalledWith({
+      name: "发布",
+      urgent: false,
+      tags: [],
+      when: 1.5,
+    });
+  });
+
+  it("declares a modal dialog and traps Tab inside it", () => {
+    render(
+      <ElicitationDialog
+        request={request}
+        onSubmit={onSubmit}
+        onDecline={onDecline}
+        onCancel={onCancel}
+      />,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    const submit = screen.getByRole("button", { name: "提交" });
+    const decline = screen.getByRole("button", { name: "拒绝" });
+    expect(submit).toBeDisabled();
+    decline.focus();
+    expect(fireEvent.keyDown(decline, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).not.toBe(decline);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+  });
 });

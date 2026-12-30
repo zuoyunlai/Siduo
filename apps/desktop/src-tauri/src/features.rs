@@ -156,6 +156,10 @@ pub fn require_backend_transport(
         crate::backend::BackendTransport::Terminal { .. } => {
             require_enabled(root, TERMINAL_BACKEND)
         }
+        crate::backend::BackendTransport::Ssh { .. } => {
+            require_enabled(root, EXTERNAL_BACKEND)?;
+            require_enabled(root, REMOTE_WORKSPACE)
+        }
         _ => require_enabled(root, EXTERNAL_BACKEND),
     }
 }
@@ -247,12 +251,19 @@ fn stop_services_for_turned_off_flags(
         }
     }
     if turned_off(REMOTE_WORKSPACE) {
-        if crate::bootstrap::retire_remote_session(state.inner()) {
+        let sftp = app.try_state::<crate::remote_fs::SftpState>();
+        let retired = crate::bootstrap::retire_remote_workspace_services(
+            state.inner(),
+            sftp.as_deref(),
+            true,
+        );
+        if let Some(terminal) = app.try_state::<crate::terminal::TerminalState>() {
+            let _ = crate::terminal::stop_ssh_terminals(&terminal);
+        }
+        if retired {
             crate::bootstrap::bump_reconnect_epoch(state.inner());
         }
-        if let Some(sftp) = app.try_state::<crate::remote_fs::SftpState>() {
-            sftp.close_all();
-        }
+        crate::bootstrap::emit_remote_changed(app, state.inner());
     }
     if turned_off(PREVIEW) {
         if let Some(preview) = app.try_state::<crate::preview_proxy::PreviewState>() {
@@ -459,6 +470,58 @@ mod tests {
         .unwrap();
         assert!(require_backend_transport(&root, &stdio).is_ok());
         assert!(require_backend_transport(&root, &terminal).is_ok());
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn ssh_transport_requires_both_external_backend_and_remote_workspace() {
+        let root = temp_root("ssh-transport");
+        use crate::backend::BackendTransport;
+        let ssh = BackendTransport::Ssh {
+            host: "example.test".to_string(),
+            user: "deploy".to_string(),
+            port: 22,
+            identity_file: None,
+            remote_command: "goose acp".to_string(),
+            remote_workspace: "/srv/app".to_string(),
+            connect_timeout_ms: 10_000,
+        };
+
+        set_flags(
+            &root,
+            BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), true),
+                (REMOTE_WORKSPACE.to_string(), false),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            require_backend_transport(&root, &ssh).is_err(),
+            "SSH must not start while RemoteWorkspace is off"
+        );
+
+        set_flags(
+            &root,
+            BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), false),
+                (REMOTE_WORKSPACE.to_string(), true),
+            ]),
+        )
+        .unwrap();
+        assert!(
+            require_backend_transport(&root, &ssh).is_err(),
+            "SSH still belongs to the external-backend transport family"
+        );
+
+        set_flags(
+            &root,
+            BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), true),
+                (REMOTE_WORKSPACE.to_string(), true),
+            ]),
+        )
+        .unwrap();
+        assert!(require_backend_transport(&root, &ssh).is_ok());
         fs::remove_dir_all(root).ok();
     }
 }

@@ -16,15 +16,20 @@ export interface UndoResult {
   kept: number;
 }
 
+function scopedSession(backendId: string | undefined, sessionId: string): string {
+  return backendId ? `${backendId}|${sessionId}` : sessionId;
+}
+
 export async function checkpointTurn(
   workspace: string,
   sessionId: string,
+  backendId?: string,
 ): Promise<string | null> {
   if (!isTauri() || !workspace || !sessionId) return null;
   try {
     return await invoke<string | null>("snapshot_checkpoint", {
       workspace,
-      sessionId,
+      sessionId: scopedSession(backendId, sessionId),
     });
   } catch {
     return null;
@@ -35,10 +40,15 @@ export async function finishTurn(
   workspace: string,
   sessionId: string,
   checkpointId: string,
+  backendId?: string,
 ): Promise<void> {
   if (!isTauri() || !workspace || !sessionId) return;
   try {
-    await invoke("snapshot_finish", { workspace, sessionId, checkpointId });
+    await invoke("snapshot_finish", {
+      workspace,
+      sessionId: scopedSession(backendId, sessionId),
+      checkpointId,
+    });
   } catch {
     // Snapshot failures must never break the turn.
   }
@@ -48,12 +58,13 @@ export async function markSnapshotRaced(
   workspace: string,
   sessionId: string,
   checkpointId: string,
+  backendId?: string,
 ): Promise<void> {
   if (!isTauri() || !workspace || !sessionId) return;
   try {
     await invoke("snapshot_mark_raced", {
       workspace,
-      sessionId,
+      sessionId: scopedSession(backendId, sessionId),
       checkpointId,
     });
   } catch {
@@ -74,10 +85,11 @@ export async function planUndo(
   workspace: string,
   sessionId: string,
   checkpointId?: string,
+  backendId?: string,
 ): Promise<SnapshotPlan> {
   return invoke<SnapshotPlan>("snapshot_plan_undo", {
     workspace,
-    sessionId,
+    sessionId: scopedSession(backendId, sessionId),
     ...(checkpointId ? { checkpointId } : {}),
   });
 }
@@ -87,10 +99,11 @@ export async function undoSnapshot(
   sessionId: string,
   force: boolean,
   checkpointId?: string,
+  backendId?: string,
 ): Promise<UndoResult> {
   return invoke<UndoResult>("snapshot_undo", {
     workspace,
-    sessionId,
+    sessionId: scopedSession(backendId, sessionId),
     force,
     ...(checkpointId ? { checkpointId } : {}),
   });

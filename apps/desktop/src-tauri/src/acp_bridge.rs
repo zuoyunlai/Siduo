@@ -47,8 +47,10 @@ const SIDECAR_LINGER_TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_STDIO_MESSAGE: usize = 8 * 1024 * 1024;
 /// How far a client may run ahead of a child that stopped reading its stdin.
 const MAX_STDIO_QUEUE: usize = 4 * 1024 * 1024;
-/// Bound on handing the stdin pipe back when a tunnel ends.
-const STDIN_HAND_BACK: Duration = Duration::from_secs(2);
+/// Bound on handing the stdin pipe back when a tunnel ends. Generous enough
+/// that a loaded machine cannot deschedule the tunnel thread past it (the
+/// writer thread only uses it as a lose-the-handles safety valve).
+const STDIN_HAND_BACK: Duration = Duration::from_secs(10);
 /// Readiness poll for the child's stdout: an OS pipe has no read timeout, and
 /// the pump must stay interruptible while the child is quiet.
 const PIPE_POLL: Duration = Duration::from_millis(10);
@@ -324,7 +326,7 @@ impl AcpBridge {
                             let _ = respond_empty(&mut stream, 429, "Too Many Requests");
                             continue;
                         }
-                        let slot = ActiveSlot(Arc::clone(&active));
+                        let slot = ActiveSlot::new(Arc::clone(&active));
                         let ticket = Arc::clone(&accept_ticket);
                         let one_time = Arc::clone(&accept_one_time);
                         let upstream = upstream.clone();
@@ -333,7 +335,6 @@ impl AcpBridge {
                         // is already established and not only the listener.
                         let conn_stop = Arc::clone(&accept_stop);
                         thread::spawn(move || {
-                            let _slot = slot;
                             if let Err(error) = handle_client(
                                 stream,
                                 &upstream,
@@ -342,6 +343,7 @@ impl AcpBridge {
                                 heartbeat_interval,
                                 heartbeat_timeout,
                                 conn_stop,
+                                &slot,
                             ) {
                                 crate::log_error!(
                                     "acp-proxy",
@@ -378,11 +380,31 @@ impl AcpBridge {
     }
 }
 
-struct ActiveSlot(Arc<AtomicUsize>);
+pub(crate) struct ActiveSlot {
+    active: Arc<AtomicUsize>,
+    released: AtomicBool,
+}
+
+impl ActiveSlot {
+    fn new(active: Arc<AtomicUsize>) -> Self {
+        Self {
+            active,
+            released: AtomicBool::new(false),
+        }
+    }
+
+    /// Gives the connection slot back early (a lingering sidecar tunnel is
+    /// waiting for a reconnect and must not occupy one of the 32 slots).
+    fn release(&self) {
+        if !self.released.swap(true, Ordering::SeqCst) {
+            self.active.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
 
 impl Drop for ActiveSlot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.release();
     }
 }
 
@@ -428,6 +450,7 @@ fn origin_headers_allowed(head: &str) -> bool {
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 fn handle_client(
     mut client: TcpStream,
     upstream: &Upstream,
@@ -436,6 +459,7 @@ fn handle_client(
     heartbeat_interval: Duration,
     heartbeat_timeout: Duration,
     bridge_stop: Arc<AtomicBool>,
+    slot: &ActiveSlot,
 ) -> io::Result<()> {
     client.set_nonblocking(false)?;
     client.set_read_timeout(Some(Duration::from_secs(10)))?;
@@ -504,6 +528,7 @@ fn handle_client(
             heartbeat_interval,
             heartbeat_timeout,
             bridge_stop,
+            slot,
         ),
         Upstream::ChildStdio {
             pipes,
@@ -934,6 +959,17 @@ mod tests {
             "stopping the bridge must end the lingering tunnel"
         );
         server.join().unwrap();
+    }
+
+    #[test]
+    fn active_slot_can_be_released_before_the_thread_exits() {
+        let active = Arc::new(AtomicUsize::new(1));
+        let slot = ActiveSlot::new(Arc::clone(&active));
+        slot.release();
+        assert_eq!(active.load(Ordering::SeqCst), 0);
+        slot.release();
+        drop(slot);
+        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
 
     /// Without a pending permission the established behaviour is unchanged:
@@ -1665,6 +1701,19 @@ mod tests {
     }
 
     #[test]
+    fn non_utf8_child_stdout_is_sent_as_valid_utf8_text() {
+        let (result, written) = run_child_pump(&[0xff, 0xfe, b'a', b'\n']);
+
+        result.unwrap();
+        assert_eq!(written[0], 0x81, "expected a text frame");
+        let payload_len = written[1] as usize;
+        assert_eq!(written.len(), 2 + payload_len);
+        let text = std::str::from_utf8(&written[2..]).expect("valid UTF-8 text frame");
+        assert!(text.contains('a'), "{text:?}");
+        assert!(text.contains('\u{FFFD}'), "{text:?}");
+    }
+
+    #[test]
     fn drops_a_half_line_at_eof() {
         let (result, written) = run_child_pump(b"done\n{\"partial\"");
 
@@ -1985,6 +2034,94 @@ mod tests {
             accepted("wss://example.com:8443/x?y=1").host_header(),
             "example.com:8443"
         );
+    }
+
+    #[test]
+    fn tls_tunnel_flushes_queued_client_frames_on_exit() {
+        let queue = ByteQueue::default();
+        queue.push(b"client-frame").unwrap();
+        let mut out = Vec::new();
+        let written = flush_client_queue(&mut out, &queue).unwrap();
+        assert_eq!(written, 12);
+        assert_eq!(out, b"client-frame");
+        assert!(queue.take().is_empty());
+    }
+
+    #[test]
+    fn remote_probe_uses_the_configured_path_and_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let mut head = String::new();
+            loop {
+                let read = stream.read(&mut buf).unwrap();
+                if read == 0 {
+                    break;
+                }
+                head.push_str(&String::from_utf8_lossy(&buf[..read]));
+                if head.contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            stream
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+                )
+                .unwrap();
+            stream.flush().unwrap();
+            head
+        });
+        let url = format!("ws://127.0.0.1:{}/agents/acp?tenant=one", addr.port());
+        probe_remote_ws(&url, None).unwrap();
+        let head = handle.join().unwrap();
+        let request_line = head.lines().next().unwrap_or("");
+        assert_eq!(request_line, "GET /agents/acp?tenant=one HTTP/1.1");
+    }
+
+    #[test]
+    fn remote_probe_reports_the_http_rejection_status() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let mut head = String::new();
+            loop {
+                let read = stream.read(&mut buf).unwrap();
+                if read == 0 {
+                    break;
+                }
+                head.push_str(&String::from_utf8_lossy(&buf[..read]));
+                if head.contains("\r\n\r\n") {
+                    break;
+                }
+            }
+            stream
+                .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            stream.flush().unwrap();
+        });
+        let url = format!("ws://127.0.0.1:{}/acp", addr.port());
+        let error = probe_remote_ws(&url, Some("bad-token")).unwrap_err();
+        assert_eq!(
+            error,
+            "remote upstream rejected the WebSocket handshake (HTTP 401)"
+        );
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn websocket_handshake_rejections_keep_status_and_kind() {
+        let unauthorized = remote_handshake_rejected(Some(401));
+        assert_eq!(unauthorized.kind(), io::ErrorKind::PermissionDenied);
+        assert!(unauthorized.to_string().contains("HTTP 401"));
+        let failed = remote_handshake_rejected(Some(502));
+        assert_eq!(failed.kind(), io::ErrorKind::ConnectionAborted);
+        assert!(failed.to_string().contains("HTTP 502"));
+        let malformed = remote_handshake_rejected(None);
+        assert!(malformed.to_string().contains("non-HTTP response"));
     }
 
     #[test]
@@ -2538,6 +2675,12 @@ mod tests {
             started.elapsed() < Duration::from_secs(20),
             "the reaped tunnel did not end"
         );
+        // Recovery happens on the writer thread after the tunnel returns, so
+        // poll for the hand-back instead of racing its thread scheduling.
+        let hand_back_deadline = Instant::now() + Duration::from_secs(5);
+        while slot.lock().unwrap().is_none() && Instant::now() < hand_back_deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
         assert!(
             slot.lock().unwrap().is_some(),
             "the child's pipes were not handed back"
@@ -2642,13 +2785,16 @@ mod tests {
 
     #[test]
     fn rewrite_head_drops_webview_origin_and_rewrites_host_and_token() {
-        let head = "GET /acp?token=ticket HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nOrigin: http://tauri.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: acp, siduo-ticket.abc\r\n\r\n";
+        let head = "GET /acp?token=ticket HTTP/1.1\r\nHost: 127.0.0.1:4000\r\nOrigin: http://tauri.localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: acp, siduo-ticket.abc\r\nSec-WebSocket-Extensions: permessage-deflate\r\n\r\n";
         let rewritten = rewrite_head(head, 7000, "secret-token", Some("siduo-ticket.abc"));
         assert!(rewritten.starts_with("GET /acp?token=secret-token HTTP/1.1\r\n"));
         assert!(rewritten.contains("Host: 127.0.0.1:7000\r\n"));
         assert!(!rewritten.to_ascii_lowercase().contains("origin:"));
         assert!(rewritten.contains("Upgrade: websocket\r\n"));
         assert!(rewritten.contains("Sec-WebSocket-Protocol: acp\r\n"));
+        assert!(!rewritten
+            .to_ascii_lowercase()
+            .contains("sec-websocket-extensions"));
     }
 
     /// The module body without its test section, so the scans below cannot match the

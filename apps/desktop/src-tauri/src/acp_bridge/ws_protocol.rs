@@ -442,9 +442,16 @@ pub(crate) fn build_remote_head(
     request
 }
 
-/// Sends the downstream upgrade and reads the answer. `Ok(true)` means the
-/// remote switched protocols and the caller owns the tunnel; `Ok(false)` means a
-/// non-101 answer was relayed to the client and the connection is over.
+/// Outcome of one downstream WebSocket upgrade attempt.
+pub(crate) enum RemoteUpgrade {
+    /// The remote switched protocols and the caller owns the tunnel.
+    Switched,
+    /// A non-101 answer was relayed to the client; carries its HTTP status
+    /// when the answer was an HTTP response.
+    Rejected(Option<u16>),
+}
+
+/// Sends the downstream upgrade and reads the answer.
 pub(crate) fn remote_upgrade<S: Read + Write>(
     client: &mut TcpStream,
     stream: &mut S,
@@ -452,12 +459,13 @@ pub(crate) fn remote_upgrade<S: Read + Write>(
     token: Option<&str>,
     head: &str,
     strip_protocol: Option<&str>,
-) -> io::Result<bool> {
+) -> io::Result<RemoteUpgrade> {
     let request = build_remote_head(head, target, token);
     stream.write_all(request.as_bytes())?;
     stream.flush()?;
     let response = read_head_stream(stream)?;
-    if head_status(&response) == Some(101) {
+    let status = head_status(&response);
+    if status == Some(101) {
         // The WebView requested `siduo-ticket.<...>` as its only subprotocol.
         // That item is stripped from the request the remote sees, so the remote
         // cannot echo it back; without a matching protocol in the 101 the
@@ -470,13 +478,13 @@ pub(crate) fn remote_upgrade<S: Read + Write>(
         };
         client.write_all(rewritten.as_bytes())?;
         client.flush()?;
-        return Ok(true);
+        return Ok(RemoteUpgrade::Switched);
     }
     client.write_all(&response)?;
     let mut body = (&mut *stream).take(MAX_REMOTE_BODY as u64);
     let _ = io::copy(&mut body, client);
     let _ = client.flush();
-    Ok(false)
+    Ok(RemoteUpgrade::Rejected(status))
 }
 
 /// Reads one HTTP head from a stream that cannot be peeked — a `rustls` stream
@@ -1059,8 +1067,16 @@ pub(crate) fn pump_child_lines<R: Read, W: Write>(
         }
         pending.drain(..start);
         for line in lines {
-            let redacted = transform_server_payload(&line);
-            let effective = redacted.as_deref().unwrap_or(&line);
+            // A child that writes non-UTF-8 bytes to stdout (Windows code pages,
+            // accidental binary output) must not become an invalid WebSocket
+            // text frame: the browser would close with 1007. Lossy-decode to
+            // valid UTF-8 first, then run the normal redaction path.
+            let lossy = std::str::from_utf8(&line)
+                .is_err()
+                .then(|| String::from_utf8_lossy(&line).into_owned().into_bytes());
+            let line_bytes: &[u8] = lossy.as_deref().unwrap_or(&line);
+            let redacted = transform_server_payload(line_bytes);
+            let effective = redacted.as_deref().unwrap_or(line_bytes);
             let mut guard = writer
                 .lock()
                 .map_err(|_| io::Error::other("client writer poisoned"))?;
@@ -1145,6 +1161,9 @@ pub(crate) fn rewrite_head(
             // A WebView origin (tauri.localhost, dev server) belongs to the
             // bridge hop only and must not reach goose's origin policy, so
             // neither hop needs goose's Tauri-origin allowlist patch.
+        } else if lower.starts_with("sec-websocket-extensions:") {
+            // Compressed frames would bypass the bridge text transforms; drop
+            // the offer on the bundled path just like the remote path does.
         } else if lower.starts_with("sec-websocket-protocol:") {
             let (_, value) = line.split_once(':').unwrap_or_default();
             let kept: Vec<&str> = value

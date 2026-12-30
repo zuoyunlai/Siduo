@@ -228,6 +228,27 @@ describe("native skill IPC", () => {
     expect(exported.filename).toBe("review.skill.json");
   });
 
+  it("keeps frontmatter properties in the version 1 export", () => {
+    const exported = exportNativeSkill({
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+      path: "C:\\work\\.claude\\skills\\review",
+      global: false,
+      writable: true,
+      properties: { model: "haiku", "allowed-tools": "Read" },
+    });
+    expect(JSON.parse(exported.json)).toEqual({
+      version: 1,
+      type: "skill",
+      name: "review",
+      description: "review changes",
+      content: "body",
+      properties: { model: "haiku", "allowed-tools": "Read" },
+    });
+  });
+
   it("includes supporting files in the export only when they exist", () => {
     const entry = {
       type: "skill",

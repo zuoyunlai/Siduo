@@ -78,12 +78,45 @@ export function useDrafts() {
     let cancelled = false;
     void hydrateDrafts().then((merged) => {
       if (cancelled) return;
-      setDrafts(merged.drafts);
-      setAttachmentsBySession(merged.attachments);
+      // Merge into the live state so edits made while hydration was in flight
+      // are not replaced by the snapshot captured when hydration started.
+      setDrafts((previous) => ({ ...merged.drafts, ...previous }));
+      setAttachmentsBySession((previous) => ({
+        ...merged.attachments,
+        ...previous,
+      }));
     });
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  useEffect(() => {
+    const onDeleted = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        sessionId?: string;
+        backendId?: string;
+      }>).detail;
+      if (!detail?.sessionId) return;
+      const key = scopedSessionKey(
+        detail.sessionId,
+        detail.backendId ?? BUNDLED_BACKEND_ID,
+      );
+      setDrafts((previous) => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+      setAttachmentsBySession((previous) => {
+        if (!(key in previous)) return previous;
+        const next = { ...previous };
+        delete next[key];
+        return next;
+      });
+    };
+    window.addEventListener("siduo:draft-deleted", onDeleted);
+    return () => window.removeEventListener("siduo:draft-deleted", onDeleted);
   }, []);
 
   return { drafts, setDrafts, attachmentsBySession, updateSessionAttachments };

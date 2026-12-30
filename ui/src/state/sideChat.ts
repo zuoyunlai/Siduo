@@ -28,6 +28,10 @@ interface SideChatDeps {
     response: RequestPermissionResponse,
     backendId?: string,
   ) => void;
+  cancelPendingElicitations: (
+    sessionId?: string,
+    backendId?: string,
+  ) => void;
   backendScope: () => string;
   promptWithWatchdog: (
     conn: AcpConnection,
@@ -54,9 +58,11 @@ export function createSideChatActions({
   setSideChatEpoch,
   scopedKey,
   resolvePermissionsForSession,
+  cancelPendingElicitations,
   backendScope,
   promptWithWatchdog,
 }: SideChatDeps): SideChatActions {
+  let sideSendSeq = 0;
   return {
     async openSideChat() {
       if (get().readOnly) return;
@@ -176,6 +182,7 @@ export function createSideChatActions({
         { outcome: { outcome: "cancelled" } },
         backendScope(),
       );
+      cancelPendingElicitations(id, backendScope());
       try {
         const conn = await ensureConnection();
         try {
@@ -220,6 +227,7 @@ export function createSideChatActions({
         return;
       }
       const sessionId = side.sessionId;
+      const sendId = ++sideSendSeq;
       const userId = uniqueId("user");
       set((state) =>
         state.sideChat && state.sideChat.sessionId === sessionId
@@ -243,7 +251,9 @@ export function createSideChatActions({
         ]);
       } catch (error) {
         set((state) =>
-          state.sideChat && state.sideChat.sessionId === sessionId
+          state.sideChat &&
+          state.sideChat.sessionId === sessionId &&
+          sendId === sideSendSeq
             ? {
                 sideChat: {
                   ...state.sideChat,
@@ -257,6 +267,7 @@ export function createSideChatActions({
         set((state) =>
           state.sideChat &&
           state.sideChat.sessionId === sessionId &&
+          sendId === sideSendSeq &&
           state.sideChat.status === "streaming"
             ? { sideChat: { ...state.sideChat, status: "ready" } }
             : {},
@@ -267,6 +278,7 @@ export function createSideChatActions({
     async cancelSideChat() {
       const side = get().sideChat;
       if (!side || !side.sessionId) return;
+      sideSendSeq += 1;
       try {
         const conn = await ensureConnection();
         await conn.cancel(side.sessionId);

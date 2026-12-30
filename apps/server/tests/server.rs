@@ -675,6 +675,58 @@ fn workspace_routes_are_authenticated_and_confined_to_the_root() {
 }
 
 #[test]
+fn read_only_mode_rejects_file_workspace_and_checkout_writes() {
+    let dir = TempDir::new("readonly");
+    write_index(&dir.path.join("dist"), "readonly");
+    let server = Server::start(&dir, "readonly", &["--read-only"]);
+    let token = server.client_token();
+    let auth = format!("Bearer {token}");
+    let post_json = |path: &str, body: &str| {
+        server.raw_request(
+            "POST",
+            path,
+            &[
+                ("Content-Type", "application/json"),
+                ("Authorization", &auth),
+            ],
+            body.as_bytes(),
+        )
+    };
+
+    std::fs::write(server.workspace.join("note.txt"), "original").unwrap();
+    let write = post_json(
+        "/api/files/write",
+        r#"{"relative":"note.txt","content":"changed"}"#,
+    );
+    assert_eq!(write.status, 403, "resp={}", write.text());
+    assert_eq!(
+        std::fs::read_to_string(server.workspace.join("note.txt")).unwrap(),
+        "original"
+    );
+
+    let create = post_json("/api/files/create", r#"{"relative":"new.txt"}"#);
+    assert_eq!(create.status, 403, "resp={}", create.text());
+    assert!(!server.workspace.join("new.txt").exists());
+
+    let create_workspace = post_json(
+        "/api/workspace",
+        &serde_json::json!({"path": dir.path.join("readonly-new").to_string_lossy()})
+            .to_string()
+            .to_string(),
+    );
+    assert_eq!(
+        create_workspace.status,
+        403,
+        "resp={}",
+        create_workspace.text()
+    );
+    assert!(!dir.path.join("readonly-new").exists());
+
+    let checkout = post_json("/api/git/checkout", r#"{"branch":"main"}"#);
+    assert_eq!(checkout.status, 403, "resp={}", checkout.text());
+}
+
+#[test]
 fn backend_registry_routes_are_authenticated_and_keep_secrets_write_only() {
     let dir = TempDir::new("backends");
     write_index(&dir.path.join("dist"), "backends");

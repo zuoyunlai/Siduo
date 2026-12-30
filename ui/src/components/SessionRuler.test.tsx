@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Profiler } from "react";
 import { SessionRuler } from "./SessionRuler";
 
@@ -187,6 +187,14 @@ describe("SessionRuler", () => {
     expect(tick.style.width).toBe("12px");
   });
 
+  it("announces message ordinals rather than tick ordinals", () => {
+    const harness = buildHarness({ count: 20 });
+    renderRuler(harness, "20:m-0");
+    const ruler = screen.getByRole("group", { name: "会话位置" });
+    expect(ruler.querySelectorAll("button[aria-hidden]").length).toBeLessThan(20);
+    expect(ruler.textContent).toContain("第 1 / 20 条");
+  });
+
   it("does not put ticks on thinking blocks or tool calls", () => {
     const harness = buildHarness({ count: 6 });
     Array.from(harness.content.children).forEach((child, index) => {
@@ -260,5 +268,33 @@ describe("SessionRuler", () => {
     expect(
       harness.content.children[1].scrollIntoView as ReturnType<typeof vi.fn>,
     ).toHaveBeenCalled();
+  });
+
+  it("re-measures when the streaming content grows without adding items", async () => {
+    let scrollHeight = 100;
+    const harness = buildHarness({ count: 3, itemHeight: 40, viewport: 200 });
+    Object.defineProperty(harness.list, "scrollHeight", {
+      configurable: true,
+      get: () => scrollHeight,
+    });
+    let observerCallback: ResizeObserverCallback | null = null;
+    class FakeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        observerCallback = callback;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+
+    renderRuler(harness, "3:m-0");
+    expect(screen.queryByTestId("session-ruler")).toBeNull();
+
+    scrollHeight = 1000;
+    observerCallback!([], {} as ResizeObserver);
+    await waitFor(() =>
+      expect(screen.getByTestId("session-ruler")).toBeInTheDocument(),
+    );
   });
 });

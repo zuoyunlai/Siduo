@@ -14,6 +14,17 @@ export interface TranscriptArchiveMeta {
   bytes: number;
 }
 
+function safeSlice(value: string, maxChars: number): string {
+  let end = maxChars;
+  if (end > 0) {
+    const code = value.charCodeAt(end - 1);
+    // Do not leave the high half of a surrogate pair alone: JSON.stringify
+    // would emit an invalid lone escape that serde rejects on the Rust side.
+    if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  }
+  return value.slice(0, end);
+}
+
 function cleanValue(
   value: unknown,
   depth: number,
@@ -22,7 +33,7 @@ function cleanValue(
   if (typeof value === "string") {
     if (value.length > MAX_STRING_CHARS) {
       markTruncated();
-      return redactText(`${value.slice(0, MAX_STRING_CHARS)}…`);
+      return redactText(`${safeSlice(value, MAX_STRING_CHARS)}…`);
     }
     return redactText(value);
   }
@@ -67,7 +78,7 @@ export function transcriptArchiveContent(
   let kept = items;
   if (items.length > MAX_ITEMS) {
     truncated = true;
-    kept = items.slice(0, MAX_ITEMS);
+    kept = items.slice(items.length - MAX_ITEMS);
   }
   let content = "";
   while (true) {
@@ -83,7 +94,8 @@ export function transcriptArchiveContent(
     });
     if (content.length <= MAX_CONTENT_CHARS || kept.length <= 1) break;
     truncated = true;
-    kept = kept.slice(0, Math.max(1, Math.floor(kept.length / 2)));
+    const keepCount = Math.max(1, Math.floor(kept.length / 2));
+    kept = kept.slice(kept.length - keepCount);
   }
   return content;
 }
@@ -138,5 +150,20 @@ export async function readTranscriptArchive(
   } catch (error) {
     logWarn("transcripts", error);
     return null;
+  }
+}
+
+export async function deleteTranscriptArchives(
+  sessionId: string,
+  backendId?: string,
+): Promise<void> {
+  if (!isTauri()) return;
+  try {
+    await invoke("archive_transcript_delete", {
+      sessionId,
+      backendId: backendId ?? null,
+    });
+  } catch {
+    // Archives are auxiliary; a failed cleanup must not block deletion.
   }
 }

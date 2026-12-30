@@ -63,7 +63,11 @@ fn deep_contract_handshake() -> Option<&'static Value> {
 /// not be parsed.
 fn inject_deep_contract_handshake(payload: &[u8]) -> Option<Vec<u8>> {
     let handshake = deep_contract_handshake()?;
-    let mut value: Value = serde_json::from_slice(payload).ok()?;
+    let text = std::str::from_utf8(payload).ok()?;
+    if !text.contains("\"agentCapabilities\"") {
+        return None;
+    }
+    let mut value: Value = serde_json::from_str(text).ok()?;
     let capabilities = value
         .pointer_mut("/result/agentCapabilities")?
         .as_object_mut()?;
@@ -96,6 +100,12 @@ pub(crate) fn transform_bundled_sidecar_payload(payload: &[u8]) -> Option<Vec<u8
 /// client disconnect must keep the sidecar tunnel open, so goose does not treat
 /// the still-pending permission as cancelled.
 pub(crate) fn note_server_permission_request(payload: &[u8], pending: &Mutex<HashSet<String>>) {
+    if !payload
+        .windows("session/request_permission".len())
+        .any(|window| window == b"session/request_permission")
+    {
+        return;
+    }
     let Ok(value) = serde_json::from_slice::<serde_json::Value>(payload) else {
         return;
     };
@@ -114,6 +124,9 @@ pub(crate) fn note_server_permission_request(payload: &[u8], pending: &Mutex<Has
 /// Removes a pending permission request once the client answers it (either a
 /// result or an error is an answer).
 pub(crate) fn note_client_permission_answer(payload: &str, pending: &Mutex<HashSet<String>>) {
+    if pending.lock().map(|set| set.is_empty()).unwrap_or(true) {
+        return;
+    }
     let Ok(value) = serde_json::from_str::<serde_json::Value>(payload) else {
         return;
     };
@@ -131,6 +144,9 @@ pub(crate) fn note_client_permission_answer(payload: &str, pending: &Mutex<HashS
 /// Move task_execution tool-notification data into a goose session update so
 /// the client receives one native event instead of re-parsing tool metadata.
 pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String>)> {
+    if !payload.contains("toolNotification") || !payload.contains("task_execution") {
+        return None;
+    }
     let mut value: Value = serde_json::from_str(payload).ok()?;
     let session_id = value
         .pointer("/params/sessionId")
@@ -186,24 +202,49 @@ pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String
 /// seen the payload internally.
 pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(payload).ok()?;
-    // Parse-aware path first: JSON escapes (`\u0061` etc.) hide a token from a
+    // Parse-aware path: JSON escapes (`\u0061` etc.) hide a token from a
     // raw-text regex, but after deserializing the string value contains the real
-    // token and `redact_if_secret` can mask it. Only re-serialize when something
-    // actually changed so untouched frames keep their byte-exact fast path.
-    if let Some(json_redacted) = redact_json_payload(text) {
-        if let Some(annotated) = crate::bridge_policy::annotate_permission_request(&json_redacted) {
-            return Some(annotated.into_bytes());
+    // token and `redact_if_secret` can mask it. Running the full JSON parse on
+    // every frame defeated the raw fast path, so only do it when the raw text
+    // has a secret hint or could hide one behind a unicode escape.
+    let raw_redacted = crate::redaction::redact_if_secret(text);
+    if has_json_unicode_escape(text) || matches!(raw_redacted, std::borrow::Cow::Owned(_)) {
+        if let Some(json_redacted) = redact_json_payload(text) {
+            if let Some(annotated) =
+                crate::bridge_policy::annotate_permission_request(&json_redacted)
+            {
+                return Some(annotated.into_bytes());
+            }
+            return Some(json_redacted.into_bytes());
         }
-        return Some(json_redacted.into_bytes());
     }
-    let redacted = crate::redaction::redact_if_secret(text);
-    if let Some(annotated) = crate::bridge_policy::annotate_permission_request(redacted.as_ref()) {
+    if let Some(annotated) =
+        crate::bridge_policy::annotate_permission_request(raw_redacted.as_ref())
+    {
         return Some(annotated.into_bytes());
     }
-    match redacted {
+    match raw_redacted {
         std::borrow::Cow::Borrowed(_) => None,
         std::borrow::Cow::Owned(redacted) => Some(redacted.into_bytes()),
     }
+}
+
+/// True only for an actual JSON `\uXXXX` escape, not for a backslash escaped
+/// before a literal `u` (for example a serialized `C:\\users` path).
+fn has_json_unicode_escape(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        if bytes[index] == b'\\' {
+            if bytes[index + 1] == b'u' {
+                return true;
+            }
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    false
 }
 
 /// Redacts every string value inside a parsed JSON payload. Returns a new
@@ -261,6 +302,21 @@ mod tests {
         })
         .to_string()
         .into_bytes()
+    }
+
+    #[test]
+    fn redacts_a_token_whose_prefix_is_unicode_escaped() {
+        let token = format!("sk-ant-{}", "b".repeat(20));
+        let escaped = token.replace('s', "\\u0073").replace('k', "\\u006b");
+        assert!(!escaped.contains("sk-"));
+        let text = format!(
+            "{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"text\":\"{escaped}\"}}}}"
+        );
+        let transformed = transform_server_payload(text.as_bytes()).expect("changed");
+        let parsed: Value = serde_json::from_slice(&transformed).unwrap();
+        let output = parsed["params"]["text"].as_str().unwrap();
+        assert!(!output.contains("sk-ant-"), "{output}");
+        assert!(output.contains("********"), "{output}");
     }
 
     #[test]

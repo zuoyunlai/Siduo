@@ -65,12 +65,16 @@ class SideChatConnection implements AcpConnection {
               .join("")
           : "";
     this.prompts.push({ sessionId, text });
+    if (this.promptGate) await this.promptGate;
+    if (this.failPrompt) throw new Error("prompt failed");
     this.emit(sessionId, {
       sessionUpdate: "agent_message_chunk",
       content: { type: "text", text: "侧边回答" },
     });
     return { stopReason: "end_turn" } as PromptResponse;
   }
+  promptGate: Promise<void> | null = null;
+  failPrompt = false;
   async cancel() {}
   async setMode(sessionId: string, modeId: string) {
     this.modes.push({ sessionId, modeId });
@@ -372,5 +376,27 @@ describe("side chat", () => {
     expect(store.getState().sideChat).toBeNull();
     expect(connection.deleted).toEqual(["side1"]);
     expect(window.localStorage.getItem("siduo.sideChat.session")).toBeNull();
+  });
+
+  it("keeps a cancelled side prompt from writing an error over the panel", async () => {
+    const connection = new SideChatConnection();
+    const store = await readyStore(connection);
+    await store.getState().openSideChat();
+    let release!: () => void;
+    connection.promptGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    connection.failPrompt = true;
+
+    const sending = store.getState().sendSideMessage("问题");
+    await vi.waitFor(() => expect(connection.prompts).toHaveLength(1));
+    expect(store.getState().sideChat?.status).toBe("streaming");
+
+    await store.getState().cancelSideChat();
+    release();
+    await sending;
+
+    expect(store.getState().sideChat?.status).toBe("ready");
+    expect(store.getState().sideChat?.error).toBeNull();
   });
 });

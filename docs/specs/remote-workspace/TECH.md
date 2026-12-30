@@ -75,7 +75,7 @@ ssh.exe
 - `-T` 关闭本地 TTY 分配，stdin/stdout 留给 ACP；stderr 单独读取。
 - `--` 终止选项解析；host/user 不以 `-` 开头已经过校验，双重防线（NFR-002）。
 - 远程命令作为最后一个 argv 元素传入；OpenSSH 会把它交给远端 shell，因此 `remoteCommand` 属于用户信任边界，UI 必须明确提示。
-- 环境：用共享的 `minimal_child_env()`（与 external-backend 共用）注入 `PATH`、`PATHEXT`、`SystemRoot`、`ComSpec`、`USERPROFILE`、`HOME`、`APPDATA`、`LOCALAPPDATA`、`TEMP`/`TMP` 和可选的 `LANG`/`LC_ALL`。Windows 上不传递 `SSH_AUTH_SOCK`（Win32-OpenSSH 使用命名管道）；非 Windows 才在存在时传递。不注入 `SIDUO_*`、`GOOSE_SERVER__SECRET_KEY` 或任何 provider key。
+- 环境：`remote_ssh.rs` 的 `SSH_ENV_WHITELIST` 与 `apply_env_whitelist()` 在 `env_clear()` 后只回灌 `PATH`、`HOME`、`USERPROFILE`、`TERM`、`PROGRAMDATA`、`SystemRoot`（SSH 会话、探测、SFTP 与远程终端共用同一白名单）。只支持 Windows，不转发 `SSH_AUTH_SOCK`（Win32-OpenSSH 使用命名管道）；不注入 `SIDUO_*`、`GOOSE_SERVER__SECRET_KEY` 或任何 provider key。
   - **`PROGRAMDATA` 必须一并转发**（A8，T020a 真机实测）：`remote_ssh.rs` 的 `apply_env_whitelist` 先 `env_clear()` 再回灌白名单，而 Windows 版 OpenSSH 用 `%PROGRAMDATA%` 定位机器级配置目录（`C:\ProgramData\ssh\ssh_config`、`GlobalKnownHostsFile`）；该名字**缺席**时 `C:\Windows\System32\OpenSSH\ssh.exe`（9.5p2，产品默认那份）直接 `exit 255` 且**一个 stderr 字节都不写**——分类器拿不到任何文本，AC-008 的每个具名类别都不可达，用户看到的是一条没有内容的失败。实测只要求名字存在（空值或指向不存在的路径都能走通），但转发真实值是实现的自然行为，风险面即「子进程可读到机器级配置目录」，与 `-F none` 只屏蔽用户配置、机器级配置仍生效这一既有事实同范围。同一条路径上 `SystemRoot` 也是必需的（本行早已要求，代码此前漏了）：Winsock 要从 `%SystemRoot%\System32` 加载名字空间提供者，缺席时报 `ssh: Could not resolve hostname <任何主机>`，会被误读成 DNS 故障。POSIX 环境下两个名字都不存在，回灌是 no-op。
 - 生命周期：复用/泛化 `platform::keep_sidecar_alive_with_app` 为 `keep_child_alive_with_app`，把 `ssh` 放入 Job Object；断开、切换配置、窗口关闭和应用退出都终止整个子进程树。
 - 重试上限 3 次，退避 300ms/600ms；`connecting` 状态可由用户取消。

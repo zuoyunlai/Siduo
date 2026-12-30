@@ -4,6 +4,7 @@ import { createAppStore } from "./store";
 
 function connection(overrides: Record<string, unknown>) {
   return {
+    initialize: vi.fn(async () => ({ protocolVersion: 1 })),
     onSessionUpdate: vi.fn(),
     onPermissionRequest: vi.fn(),
     onClosed: vi.fn(),

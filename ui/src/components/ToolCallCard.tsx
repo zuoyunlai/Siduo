@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import type {
   DiffFile,
@@ -23,6 +23,7 @@ import {
 const STATUS_LABEL: Record<string, string> = {
   pending: "等待中",
   in_progress: "执行中",
+  running: "执行中",
   completed: "已完成",
   failed: "失败",
 };
@@ -87,6 +88,11 @@ function ToolCallCardComponent({
   const [copied, setCopied] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const autoDenied = output?.includes(AUTO_DENIED_MARKER) ?? false;
+  const autoOpen = autoDenied || defaultOpen;
+  const [open, setOpen] = useState(autoOpen);
+  useEffect(() => {
+    if (autoOpen) setOpen(true);
+  }, [autoOpen]);
   const outputLanguage = output ? languageFromToolTitle(title) : null;
   const shownTitle = toolCallTitles
     ? localizedToolTitle(
@@ -154,7 +160,12 @@ function ToolCallCardComponent({
       data-item-id={itemId}
       data-item-kind="tool"
       className="rounded-xl border border-border/70 bg-card text-sm shadow-[var(--shadow-raised)]"
-      open={autoDenied || defaultOpen ? true : undefined}
+      open={open}
+      onToggle={(event) => {
+        if (event.currentTarget.open !== open) {
+          setOpen(event.currentTarget.open);
+        }
+      }}
     >
       <summary className="flex cursor-pointer items-center gap-2 px-3 py-2">
         <ToolActionIcon action={action} />

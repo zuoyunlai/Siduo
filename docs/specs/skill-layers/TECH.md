@@ -21,7 +21,7 @@
 - 只渲染 `visibleSkills` 中 sidecar 返回的条目，不做同名合并（FR-003）。
 - 说明文字固定写明优先级，避免用户误以为全局技能被删除（FR-002）。
 - 复用现有 `sources/list` 的 `includeShadowed` 分层查询展示被覆盖条目；不新增 Tauri 命令或 sidecar 命令，被覆盖条目只展示名称、来源层与标记，不展示完整正文（见风险）。
-- 随包技能写入逻辑（`skill_pack::sync_bundled_skills`）：目录不存在或文件不存在 → 写入并记 hash；文件存在且其 sha256 等于清单里的上次写入值 → 视为未被用户改动，覆盖为新版本并更新 hash；文件存在但 hash 不符或清单缺失 → 视为用户内容，不覆盖、不记入清单。写入走 `crate::fsutil::atomic_write`。
+- 随包技能写入逻辑（`skill_pack::sync_bundled_skills`）：首次安装（无清单记录且文件不存在）→ 写入并记 hash；文件存在且其 sha256 等于清单里的上次写入值 → 视为未被用户改动，覆盖为新版本并更新 hash；文件存在但 hash 不符或清单缺失 → 视为用户内容，不覆盖、不记入清单；曾被司舵写入但文件已被用户删除 → 记入清单 `removed` 墓碑，不再自动恢复，直到 `restore_bundled_skills` 清除墓碑。写入走 `crate::fsutil::atomic_write`。
 
 ## 宪法检查
 

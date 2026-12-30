@@ -73,7 +73,10 @@ export class SessionLoader {
         caps?.sessionCapabilities &&
         caps.sessionCapabilities.list == null
       ) {
-        if (!stale()) this.host.set({ sessions: [] });
+        if (!stale()) {
+          this.host.set({ sessions: [] });
+          void this.host.syncThreadIndex();
+        }
         return;
       }
       if (conn.listAllSessions) {

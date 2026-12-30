@@ -85,6 +85,9 @@ pub struct TeamMcpPlanItem {
 pub struct TeamAssetsPlan {
     pub assets: Vec<TeamAssetPlanItem>,
     pub mcp: Vec<TeamMcpPlanItem>,
+    /// Executable frontmatter fields found in canonical skill assets.
+    #[serde(default)]
+    pub risky_fields: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -103,6 +106,16 @@ fn now_secs() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .unwrap_or(0)
+}
+
+fn unique_backup_stamp() -> String {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    format!("{nanos}-{sequence}")
 }
 
 fn hash_hex(content: &str) -> String {
@@ -170,7 +183,7 @@ fn collect_file(
         return Err(format!("资产文件数量超过上限 {MAX_FILES}"));
     }
     let metadata = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    if is_reparse_metadata(&metadata) || !metadata.is_file() {
         return Err(format!("资产文件必须是普通文件：{}", path.display()));
     }
     if metadata.len() > MAX_FILE_BYTES as u64 {
@@ -209,7 +222,7 @@ fn collect_dir(
         return Err("资产目录层级过深".to_string());
     }
     let metadata = fs::symlink_metadata(dir).map_err(|error| error.to_string())?;
-    if metadata.file_type().is_symlink() {
+    if is_reparse_metadata(&metadata) {
         return Err(format!("资产目录不能是符号链接：{}", dir.display()));
     }
     if !metadata.is_dir() {
@@ -226,7 +239,7 @@ fn collect_dir(
     entries.sort();
     for entry in entries {
         let metadata = fs::symlink_metadata(&entry).map_err(|error| error.to_string())?;
-        if metadata.file_type().is_symlink() {
+        if is_reparse_metadata(&metadata) {
             return Err(format!("资产目录内不允许符号链接：{}", entry.display()));
         }
         if metadata.is_dir() {
@@ -462,16 +475,79 @@ fn build_plan(workspace: &Path, bundle: &TeamAssetsBundle) -> Result<TeamAssetsP
             },
         });
     }
-    Ok(TeamAssetsPlan { assets, mcp })
+    Ok(TeamAssetsPlan {
+        assets,
+        mcp,
+        risky_fields: risky_skill_fields(bundle),
+    })
 }
 
+fn collect_frontmatter_fields(content: &str, fields: &mut BTreeSet<String>) {
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    if lines.first().is_none_or(|line| line.trim() != "---") {
+        return;
+    }
+    let Some(end_offset) = lines
+        .iter()
+        .skip(1)
+        .position(|line| line.trim() == "---" || line.trim() == "...")
+    else {
+        return;
+    };
+    let yaml = lines[1..end_offset + 1].join("\n");
+    let Ok(serde_yaml::Value::Mapping(map)) = serde_yaml::from_str::<serde_yaml::Value>(&yaml)
+    else {
+        return;
+    };
+    for key in map.keys().filter_map(|key| key.as_str()) {
+        let normalized = key.trim().to_ascii_lowercase();
+        if crate::native_skills::RISKY_FRONTMATTER_FIELDS.contains(&normalized.as_str()) {
+            fields.insert(normalized);
+        }
+    }
+}
+
+fn risky_skill_fields(bundle: &TeamAssetsBundle) -> Vec<String> {
+    let mut fields = BTreeSet::new();
+    for asset in &bundle.assets {
+        let parts: Vec<&str> = asset.path.split('/').collect();
+        if parts.len() == 4
+            && parts[0] == "library"
+            && parts[1] == "skills"
+            && parts[3].eq_ignore_ascii_case("SKILL.md")
+        {
+            collect_frontmatter_fields(&asset.content, &mut fields);
+        }
+    }
+    fields.into_iter().collect()
+}
+
+// Only tests call the no-options helper; production passes allow_risky explicitly.
+#[cfg_attr(not(test), allow(dead_code))]
 fn apply_bundle(
     workspace: &Path,
     bundle: &TeamAssetsBundle,
     overwrite: &[String],
 ) -> Result<TeamAssetsApplyResult, String> {
+    apply_bundle_with_options(workspace, bundle, overwrite, false)
+}
+
+fn apply_bundle_with_options(
+    workspace: &Path,
+    bundle: &TeamAssetsBundle,
+    overwrite: &[String],
+    allow_risky: bool,
+) -> Result<TeamAssetsApplyResult, String> {
+    let risky_fields = risky_skill_fields(bundle);
+    if !risky_fields.is_empty() && !allow_risky {
+        return Err(format!(
+            "导入团队资产包含需要确认的可执行 frontmatter 字段：{}",
+            risky_fields.join(", ")
+        ));
+    }
     let overwrite_set: BTreeSet<&str> = overwrite.iter().map(String::as_str).collect();
-    let backup_stamp = now_secs();
+    let backup_stamp = unique_backup_stamp();
     let mut result = TeamAssetsApplyResult {
         written: 0,
         replaced: 0,
@@ -496,7 +572,7 @@ fn apply_bundle(
                     continue;
                 }
                 let backup_relative = Path::new(".team-assets-backup")
-                    .join(backup_stamp.to_string())
+                    .join(&backup_stamp)
                     .join(&relative);
                 let backup = ensure_within_siduo(workspace, &backup_relative)?;
                 if let Some(parent) = backup.parent() {
@@ -599,13 +675,15 @@ pub fn team_assets_import_apply(
     workspace: String,
     bundle: String,
     overwrite: Option<Vec<String>>,
+    allow_risky_properties: Option<bool>,
 ) -> Result<TeamAssetsApplyResult, String> {
     require_workspace_access(&state, &workspace)?;
     let parsed = parse_bundle(&bundle)?;
-    apply_bundle(
+    apply_bundle_with_options(
         Path::new(&workspace),
         &parsed,
         &overwrite.unwrap_or_default(),
+        allow_risky_properties.unwrap_or(false),
     )
 }
 
@@ -704,6 +782,41 @@ mod tests {
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(data).ok();
         fs::remove_dir_all(target).ok();
+    }
+
+    #[test]
+    fn risky_skill_frontmatter_requires_explicit_opt_in() {
+        let workspace = temp_root("risky-skill");
+        fs::create_dir_all(&workspace).unwrap();
+        let mut bundle = sample_bundle();
+        let skill = bundle
+            .assets
+            .iter_mut()
+            .find(|asset| asset.path == "library/skills/demo/SKILL.md")
+            .unwrap();
+        skill.content = "---\nname: demo\ndescription: d\nhooks:\n  PreToolUse: []\nallowed-tools: Read\n---\nbody\n".into();
+        skill.sha256 = hash_hex(&skill.content);
+
+        let plan = build_plan(&workspace, &bundle).unwrap();
+        assert_eq!(plan.risky_fields, vec!["allowed-tools", "hooks"]);
+
+        let error = apply_bundle(&workspace, &bundle, &[]).unwrap_err();
+        assert!(error.contains("hooks"), "unexpected error: {error}");
+        assert!(!workspace
+            .join(".siduo/library/skills/demo/SKILL.md")
+            .exists());
+
+        let applied = apply_bundle_with_options(&workspace, &bundle, &[], true).unwrap();
+        assert_eq!(applied.written, 2);
+        assert!(workspace
+            .join(".siduo/library/skills/demo/SKILL.md")
+            .exists());
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn backup_stamps_are_unique_within_the_same_second() {
+        assert_ne!(unique_backup_stamp(), unique_backup_stamp());
     }
 
     #[test]
@@ -845,6 +958,28 @@ mod tests {
         remove_junction(&junction);
         fs::remove_dir_all(&workspace).ok();
         fs::remove_dir_all(&outside).ok();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn export_rejects_junction_in_supported_asset_dirs() {
+        let workspace = temp_root("export-junction");
+        let outside = temp_root("export-junction-outside");
+        let skins = workspace.join(".siduo").join("library").join("skills");
+        fs::create_dir_all(&skins).unwrap();
+        let junction = skins.join("linked");
+        create_junction(&junction, &outside);
+        let data = temp_root("export-junction-data");
+
+        let error = export_bundle(&workspace, &data).unwrap_err();
+        assert!(
+            error.contains("符号链接") || error.contains("junction"),
+            "unexpected error: {error}"
+        );
+        remove_junction(&junction);
+        fs::remove_dir_all(&workspace).ok();
+        fs::remove_dir_all(&outside).ok();
+        fs::remove_dir_all(&data).ok();
     }
 
     #[cfg(windows)]

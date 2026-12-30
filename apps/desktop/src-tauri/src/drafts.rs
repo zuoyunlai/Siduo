@@ -15,6 +15,10 @@ const MAX_ATTACHMENT_DATA_URL_BYTES: usize = 7_000_000;
 const MAX_ATTACHMENT_TOTAL_BYTES: usize = 12_000_000;
 const MAX_ATTACHMENT_NAME_CHARS: usize = 256;
 const MAX_DRAFT_FILE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_DRAFTS: usize = 200;
+/// Serialized budget for all stored drafts including attachment payloads; the
+/// oldest drafts are evicted before the file can approach MAX_DRAFT_FILE_BYTES.
+const MAX_TOTAL_STORED_BYTES: usize = 16 * 1024 * 1024;
 const DRAFT_FILE: &str = "drafts.json";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,10 +299,16 @@ pub(crate) fn set_scoped(
     let mut file = load_file(&path)?;
     if let Some(existing) = file.drafts.get(&key) {
         if existing.seq >= seq {
-            return Ok(DraftSaveResult {
-                accepted: false,
-                entry: entry(&key, existing),
-            });
+            // A smaller seq is a genuine stale save unless the local clock
+            // moved backwards, detectable because the stored updated_at lies
+            // in the future relative to the current clock.
+            let now = now_ms();
+            if existing.updated_at <= now {
+                return Ok(DraftSaveResult {
+                    accepted: false,
+                    entry: entry(&key, existing),
+                });
+            }
         }
     }
     if text.trim().is_empty() && attachments.is_empty() {
@@ -336,11 +346,43 @@ pub(crate) fn set_scoped(
         attachments,
     };
     file.drafts.insert(key.clone(), stored.clone());
+    prune_stored_drafts(&mut file, &key);
     write_file(&path, &file)?;
     Ok(DraftSaveResult {
         accepted: true,
         entry: entry(&key, &stored),
     })
+}
+
+fn draft_weight(draft: &StoredDraft) -> usize {
+    draft.text.len()
+        + draft
+            .attachments
+            .iter()
+            .map(|attachment| {
+                attachment.data_url.as_deref().map_or(0, str::len)
+                    + attachment.text.as_deref().map_or(0, str::len)
+            })
+            .sum::<usize>()
+}
+
+/// Keeps the persisted draft file bounded without ever dropping the draft the
+/// caller is saving: evict the least recently updated drafts first.
+fn prune_stored_drafts(file: &mut DraftFile, current: &str) {
+    let mut weight: usize = file.drafts.values().map(draft_weight).sum();
+    while file.drafts.len() > MAX_DRAFTS || weight > MAX_TOTAL_STORED_BYTES {
+        let victim = file
+            .drafts
+            .iter()
+            .filter(|(key, _)| key.as_str() != current)
+            .min_by_key(|(_, draft)| draft.updated_at)
+            .map(|(key, draft)| (key.clone(), draft_weight(draft)));
+        let Some((victim_key, victim_weight)) = victim else {
+            break;
+        };
+        file.drafts.remove(&victim_key);
+        weight = weight.saturating_sub(victim_weight);
+    }
 }
 
 pub(crate) fn delete_scoped(
@@ -652,6 +694,61 @@ mod tests {
         assert!(cleared.accepted);
         assert!(get(&state, &root, "s1").unwrap().is_none());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn accepts_saves_after_the_local_clock_moves_backwards() {
+        let root = temp_root();
+        let state = DraftsState::default();
+        let future = DraftFile {
+            version: 1,
+            drafts: BTreeMap::from([(
+                "s1".to_string(),
+                StoredDraft {
+                    text: "future draft".to_string(),
+                    seq: 9_000_000,
+                    updated_at: now_ms() + 60_000,
+                    attachments: Vec::new(),
+                },
+            )]),
+        };
+        write_file(&drafts_path(&root), &future).unwrap();
+
+        let saved = set(&state, &root, "s1", "after rollback", 5, Vec::new()).unwrap();
+
+        assert!(saved.accepted);
+        assert_eq!(
+            get(&state, &root, "s1").unwrap().unwrap().text,
+            "after rollback"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn evicts_the_oldest_draft_to_keep_attachment_heavy_saves_writable() {
+        let root = temp_root();
+        let state = DraftsState::default();
+        for index in 1..=3 {
+            let mut attachment = sample_attachments()[1].clone();
+            attachment.id = format!("a{index}");
+            attachment.data_url = Some(format!("data:image/png;base64,{}", "A".repeat(6_000_000)));
+            let saved = set(
+                &state,
+                &root,
+                &format!("s{index}"),
+                "x",
+                index as u64,
+                vec![attachment],
+            )
+            .unwrap();
+            assert!(saved.accepted);
+        }
+
+        let remaining = list(&state, &root).unwrap();
+        assert!(remaining.len() < 3);
+        assert!(get(&state, &root, "s1").unwrap().is_none());
+        assert!(get(&state, &root, "s3").unwrap().is_some());
         let _ = fs::remove_dir_all(&root);
     }
 
