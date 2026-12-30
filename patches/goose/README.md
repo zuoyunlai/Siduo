@@ -56,7 +56,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0037 | 工具结果的机器可读 outcome：拒绝/解析/不可用/执行失败写入 `_meta.goose.outcome` |
 | 0038 | 插件安装/移动写入遇到跨盘 rename 失败时回退为复制 |
 | 0039 | outcome 覆盖补全：权限取消、hook 拒绝、过期审批、过期工具的解析错误 |
-| 0041 | `0041-secret-env-scrub.patch`：shell 与 MCP stdio 子进程启动前移除 `SIDUO_SECRET_ENV_NAMES` 密钥（合并 0041–0042） |
+| 0041 | `0041-secret-env-scrub.patch`：shell、MCP stdio、hook、worktree git、provider CLI/ACP 等子进程启动前移除 `SIDUO_SECRET_ENV_NAMES` 等私有密钥并还原真实 `APPDATA`（合并 0041–0042） |
 | 0043 | Windows 图片路径检测：支持盘符、反斜杠与 shell 转义 |
 | 0044 | rustfmt：两处长测试断言换行 |
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
@@ -235,6 +235,7 @@ patterns:
 - shell 工具创建子进程前移除这些环境变量，避免模型通过 `env`/`printenv` 或子进程读到 API Key；sidecar 自身仍保留它们用于 provider 调用。
 - 共享清理实现 `shell.rs::secret_env_names_to_scrub` 同时覆盖 hook 子进程与 subagent worktree 的 git 子进程，并额外移除 `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN`，防止项目/插件 hook 经密钥代理取走 provider Key（2026-12-30 审计修复）。
 - 同一子进程环境入口把 sidecar 为隔离配置而覆盖的 `APPDATA` 还原为宿主传入的 `SIDUO_ORIGINAL_APPDATA`（未显式声明 `APPDATA` 的 MCP stdio 子进程同样还原），避免 shell/hook/MCP 中的 `git`/`gh`/`npm` 读写 goose-home 误目录（2026-12-30 审计 P2 修复）。
+- `oi-kit-agent::subprocess` 的 `configure_subprocess`（provider CLI、ACP provider、MCP stdio 共用入口）与 `git_command` 同样还原 `APPDATA` 并移除 `SIDUO_SECRET_ENV_NAMES` / `SIDUO_SECRET_BROKER_URL` / `SIDUO_SECRET_BROKER_TOKEN` / `GOOSE_SERVER__SECRET_KEY`，显式设置的值优先（MCP/Provider 配置 env 不被覆盖）；provider API Key 环境变量保留给 CLI 自行认证；`retry.rs`、`posthog.rs`、`azureauth.rs`、`cursor_agent` 认证状态探测走同一策略（2026-12-30 补充修复）。
 
 ## 0039 outcome 覆盖补全
 

@@ -310,3 +310,5 @@
 - **脱敏规则热更新**：goose 内自定义 `redaction.yaml` 规则由 `OnceLock` 改为按 (len, mtime) 刷新的缓存，与 Host 侧保持一致。
 - **broker 密钥纳入脱敏集**：`broker_secret` 成功取回密钥值时登记到运行时脱敏集合（`register_secret_value`），工具输出脱敏覆盖不在环境变量中的 provider Key。
 - **测试门禁**：`scripts/test-goose-patches.ps1` 删除已失效的 `test_agent_capabilities_advertise_siduo_deep_contract` 与 `acp::transport::tests` 步骤，`#[cfg(unix)]` 的 exit-zero hook 测试仅在非 Windows 运行；每个过滤套件必须至少运行 1 条测试（0 条匹配即失败）。
+
+- **2026-12-30 补充：provider 与其余子进程环境收口**：`crates/oi-kit-agent/src/subprocess.rs::configure_subprocess` 统一还原 `APPDATA` 并移除 `SIDUO_SECRET_*` / `GOOSE_SERVER__SECRET_KEY`（显式 env 优先；provider API Key 环境变量保留给 provider CLI 认证）；`azureauth`、`cursor_agent` 认证探测、`retry.rs` 成功检查 shell、`posthog.rs` Windows 探测与 `git_command` 全部接入同一策略。补丁仍为 42 个；重量基线刷新为 42 / +16,389 / −1,146（私有进程内 27 / +15,877 / −1,025）。
