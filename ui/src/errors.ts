@@ -555,6 +555,7 @@ const SKILL_ERROR_KEYS = new Set([
   "无法计算资产相对路径",
   "资产目录层级过深",
   "团队资产包超过 16 MiB 上限",
+  "团队资产包在预览后已变化，请重新预览",
   ".siduo 目录不能是符号链接或 junction",
   ".siduo 不是目录",
   ".siduo 目录逃出工作区",

@@ -92,6 +92,8 @@ export function TeamAssetsSettings() {
               (field): field is string => typeof field === "string",
             )
           : [],
+        bundleDigest:
+          typeof next?.bundleDigest === "string" ? next.bundleDigest : "",
       };
       setPlan(safePlan);
     } catch (cause) {
@@ -121,10 +123,22 @@ export function TeamAssetsSettings() {
     setStatus(null);
     setBusy(true);
     try {
+      const expectedDigest = plan.bundleDigest ?? "";
       const applied =
         riskyFields.length > 0
-          ? await applyTeamAssets(workspace, bundleText, [...overwrite], true)
-          : await applyTeamAssets(workspace, bundleText, [...overwrite]);
+          ? await applyTeamAssets(
+              workspace,
+              bundleText,
+              [...overwrite],
+              expectedDigest,
+              true,
+            )
+          : await applyTeamAssets(
+              workspace,
+              bundleText,
+              [...overwrite],
+              expectedDigest,
+            );
       setResult(applied);
       setPlan(null);
       setOverwrite(new Set());

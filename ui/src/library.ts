@@ -120,3 +120,36 @@ export function deleteLibrarySkill(
 ): Promise<void> {
   return invoke("library_skill_delete", { workspace, skill });
 }
+
+export async function listGlobalLibrarySkills(): Promise<string[]> {
+  const listed = await invoke<unknown>("library_global_skill_list");
+  return Array.isArray(listed)
+    ? listed.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+export function getGlobalLibrarySkill(
+  skill: string,
+): Promise<LibrarySkillDetail> {
+  return invoke<LibrarySkillDetail>("library_global_skill_get", { skill });
+}
+
+export function saveGlobalLibrarySkill(
+  input: LibrarySkillInput,
+): Promise<LibrarySkillDetail> {
+  return invoke<LibrarySkillDetail>("library_global_skill_save", { input });
+}
+
+export function deleteGlobalLibrarySkill(skill: string): Promise<void> {
+  return invoke("library_global_skill_delete", { skill });
+}
+
+export function copyGlobalLibrarySkillToWorkspace(
+  workspace: string,
+  skill: string,
+): Promise<void> {
+  return invoke("library_global_skill_copy_to_workspace", {
+    workspace,
+    skill,
+  });
+}

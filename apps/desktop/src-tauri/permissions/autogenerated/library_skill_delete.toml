@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-skill-delete"
+description = "Enables the library_skill_delete command without any pre-configured scope."
+commands.allow = ["library_skill_delete"]
+
+[[permission]]
+identifier = "deny-library-skill-delete"
+description = "Denies the library_skill_delete command without any pre-configured scope."
+commands.deny = ["library_skill_delete"]

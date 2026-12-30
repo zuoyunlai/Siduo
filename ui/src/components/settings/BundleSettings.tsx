@@ -25,6 +25,33 @@ import { riskySkillProperties, type SkillEntry } from "../../skills";
 import { confirmDialog } from "../ConfirmDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 
+interface BundlePreviewItem {
+  kind: "skill" | "recipe";
+  name: string;
+  description: string;
+  riskyFields: string[];
+}
+
+interface BundlePreview {
+  text: string;
+  name: string;
+  title: string;
+  items: BundlePreviewItem[];
+}
+
+function skillPreviewDescription(data: string): string {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const description = (parsed as { description?: unknown }).description;
+      if (typeof description === "string") return description.trim();
+    }
+  } catch {
+    // Malformed payload is reported by verify/import.
+  }
+  return "";
+}
+
 export function BundleSettings() {
   const t = useT();
   const listSkills = useAppStore((state) => state.listSkills);
@@ -47,6 +74,7 @@ export function BundleSettings() {
   const [catalog, setCatalog] = useState<CatalogManifest | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<BundlePreview | null>(null);
 
   async function exportBundle() {
     setBusy(true);
@@ -106,7 +134,62 @@ export function BundleSettings() {
     }
   }
 
-  async function importBundleText(text: string): Promise<void> {
+  async function buildPreview(text: string): Promise<BundlePreview> {
+    const bundle = parseBundle(text);
+    await verifyBundle(bundle);
+    return {
+      text,
+      name: bundle.name,
+      title: bundle.title,
+      items: bundle.items.map((item) =>
+        item.kind === "skill"
+          ? {
+              kind: "skill",
+              name: item.name,
+              description: skillPreviewDescription(item.data),
+              riskyFields: riskySkillProperties(item.data),
+            }
+          : {
+              kind: "recipe",
+              name: item.name,
+              description: item.recipe.description ?? "",
+              riskyFields: [],
+            },
+      ),
+    };
+  }
+
+  async function previewBundle() {
+    if (!importText.trim()) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      setPreview(await buildPreview(importText));
+    } catch (previewError) {
+      setPreview(null);
+      setError(errorMessage(previewError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmPreview() {
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const applied = await importBundleText(preview.text);
+      if (applied) setPreview(null);
+    } catch (importError) {
+      setError(errorMessage(importError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function importBundleText(text: string): Promise<boolean> {
     const bundle = parseBundle(text);
     await verifyBundle(bundle);
     const riskyFields = bundle.items.flatMap((item) =>
@@ -127,7 +210,7 @@ export function BundleSettings() {
         confirmLabel: t("确认"),
         destructive: true,
       });
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
     let skills = 0;
     let recipes = 0;
@@ -183,20 +266,11 @@ export function BundleSettings() {
     if (failures.length > 0) {
       setError(t("部分条目导入失败：{failures}", { failures: failures.join("；") }));
     }
+    return true;
   }
 
   async function importBundle() {
-    if (!importText.trim()) return;
-    setBusy(true);
-    setError(null);
-    setMessage(null);
-    try {
-      await importBundleText(importText);
-    } catch (importError) {
-      setError(errorMessage(importError));
-    } finally {
-      setBusy(false);
-    }
+    await previewBundle();
   }
 
   async function loadCatalog() {
@@ -224,8 +298,10 @@ export function BundleSettings() {
       const text = await invoke<string>("fetch_remote_text", {
         url: entry.url,
       });
-      await importBundleText(text);
+      setImportText(text);
+      setPreview(await buildPreview(text));
     } catch (importError) {
+      setPreview(null);
       setError(errorMessage(importError));
     } finally {
       setBusy(false);
@@ -314,10 +390,72 @@ export function BundleSettings() {
         <textarea
           aria-label={t("导入集合包 JSON")}
           value={importText}
-          onChange={(event) => setImportText(event.target.value)}
+          onChange={(event) => {
+            setImportText(event.target.value);
+            setPreview(null);
+          }}
           rows={7}
           className="w-full resize-y rounded-md border border-input bg-background p-2 font-mono text-xs"
         />
+        {preview ? (
+          <div className="space-y-2 rounded border border-border p-2 text-xs">
+            <p className="font-medium">{t("导入预览")}</p>
+            <p className="text-muted-foreground">
+              {t("共 {skills} 个技能、{recipes} 个配方；目标：{scope}", {
+                skills: preview.items.filter((item) => item.kind === "skill")
+                  .length,
+                recipes: preview.items.filter((item) => item.kind === "recipe")
+                  .length,
+                scope: globalSkills ? t("全局") : t("当前工作区"),
+              })}
+            </p>
+            <ul className="space-y-1">
+              {preview.items.map((item, index) => (
+                <li
+                  key={`${item.kind}:${item.name}:${index}`}
+                  className="rounded border border-border px-2 py-1"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t(item.kind === "skill" ? "技能" : "配方")}
+                    </span>
+                    <span className="font-mono">{item.name}</span>
+                  </div>
+                  {item.description ? (
+                    <p className="mt-0.5 text-muted-foreground">
+                      {item.description}
+                    </p>
+                  ) : null}
+                  {item.riskyFields.length > 0 ? (
+                    <p className="mt-0.5 text-warning">
+                      {t("可执行 frontmatter：{fields}", {
+                        fields: item.riskyFields.join(", "),
+                      })}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setPreview(null)}
+                className="rounded border border-border px-2 py-1 text-xs disabled:opacity-50"
+              >
+                {t("取消")}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void confirmPreview()}
+                className="rounded bg-primary px-2 py-1 text-xs text-primary-foreground disabled:opacity-50"
+              >
+                {t("确认导入")}
+              </button>
+            </div>
+          </div>
+        ) : null}
         <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"

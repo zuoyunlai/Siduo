@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-global-skill-save"
+description = "Enables the library_global_skill_save command without any pre-configured scope."
+commands.allow = ["library_global_skill_save"]
+
+[[permission]]
+identifier = "deny-library-global-skill-save"
+description = "Denies the library_global_skill_save command without any pre-configured scope."
+commands.deny = ["library_global_skill_save"]

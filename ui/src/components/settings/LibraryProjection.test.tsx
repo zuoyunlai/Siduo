@@ -19,6 +19,7 @@ afterEach(() => {
   cleanup();
   mockedInvoke.mockReset();
   setNativeSkillTargetsForTest(null);
+  localStorage.clear();
 });
 
 describe("LibraryProjection", () => {
@@ -86,7 +87,9 @@ describe("LibraryProjection", () => {
     expect(await screen.findByText("将链接")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "应用此计划" }));
     await screen.findByText("已更新 0 个目标，链接 1 个，回退复制 0 个，跳过 1 个");
-    const planCall = mockedInvoke.mock.calls.find(([cmd]) => cmd === "library_plan");
+    const planCall = mockedInvoke.mock.calls
+      .filter(([cmd]) => cmd === "library_plan")
+      .at(-1);
     expect(planCall?.[1]).toEqual({ workspace: "G:/demo", skill: "demo", junction: true });
     const applyCall = mockedInvoke.mock.calls.find(([cmd]) => cmd === "library_apply");
     expect(applyCall?.[1]).toEqual({
@@ -256,6 +259,89 @@ describe("LibraryProjection", () => {
         skill: "review",
       }),
     );
+  });
+
+  it("shows pending projection updates and applies them all", async () => {
+    let applied = false;
+    const applyCalls: Array<Record<string, unknown>> = [];
+    route((cmd, args) => {
+      if (cmd === "library_list") return ["demo"];
+      if (cmd === "library_bindings_list") return [];
+      if (cmd === "library_plan") {
+        return {
+          skill: "demo",
+          canonicalHash: "abc",
+          digest: "digest-pending",
+          entries: [
+            {
+              target: ".claude/skills",
+              relativeFile: "demo/SKILL.md",
+              action: applied ? "no-change" : "will-update",
+            },
+          ],
+        };
+      }
+      if (cmd === "library_apply") {
+        applyCalls.push(args);
+        applied = true;
+        return { updated: 1, linked: 0, fallbackCopied: 0, skipped: 0 };
+      }
+      return [];
+    });
+    render(<LibraryProjection workspace="G:/demo" />);
+    expect(
+      await screen.findByText("有 1 个技能有待投影更新"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("待投影 1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "投影全部待更新" }));
+    await waitFor(() => expect(applyCalls).toHaveLength(1));
+    expect(applyCalls[0]).toEqual({
+      workspace: "G:/demo",
+      skill: "demo",
+      digest: "digest-pending",
+      junction: false,
+    });
+    expect(
+      await screen.findByText("已更新 1 个待投影技能"),
+    ).toBeInTheDocument();
+  });
+
+  it("auto-projects pending updates when enabled", async () => {
+    localStorage.setItem("siduo.libraryAutoProject", "1");
+    let applied = false;
+    route((cmd) => {
+      if (cmd === "library_list") return ["demo"];
+      if (cmd === "library_bindings_list") return [];
+      if (cmd === "library_plan") {
+        return {
+          skill: "demo",
+          canonicalHash: "abc",
+          digest: "digest-auto",
+          entries: [
+            {
+              target: ".claude/skills",
+              relativeFile: "demo/SKILL.md",
+              action: applied ? "no-change" : "will-update",
+            },
+          ],
+        };
+      }
+      if (cmd === "library_apply") {
+        applied = true;
+        return { updated: 1, linked: 0, fallbackCopied: 0, skipped: 0 };
+      }
+      return [];
+    });
+    render(<LibraryProjection workspace="G:/demo" />);
+    await waitFor(() =>
+      expect(mockedInvoke).toHaveBeenCalledWith("library_apply", {
+        workspace: "G:/demo",
+        skill: "demo",
+        digest: "digest-auto",
+        junction: false,
+      }),
+    );
+    expect(await screen.findByText("已自动投影 1 个技能")).toBeInTheDocument();
   });
 
   it("derives projection binding rows from the exported targets table", async () => {

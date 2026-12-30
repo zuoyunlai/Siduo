@@ -59,6 +59,7 @@ import { SessionRenameDialog } from "../SessionRenameDialog";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { useFeature } from "../../features";
 import { LibrarySettings } from "./LibrarySettings";
+import { GlobalSkillLibrary } from "./GlobalSkillLibrary";
 import { listLibrarySkills } from "../../library";
 import { runSkillProbe, type SkillProbeVerdict } from "../../skillProbe";
 import {
@@ -1030,7 +1031,13 @@ export function SkillSettings() {
   return (
     <div className="space-y-4">
         {sharedLibrary && getPlatformCapabilities().desktop ? (
-          <LibrarySettings workspace={workspace ?? ""} />
+          <>
+            <LibrarySettings workspace={workspace ?? ""} />
+            <GlobalSkillLibrary
+              workspace={workspace ?? ""}
+              onCopied={() => void refresh()}
+            />
+          </>
         ) : null}
       <div className="flex items-start justify-between gap-2">
         <div>

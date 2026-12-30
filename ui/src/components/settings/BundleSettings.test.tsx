@@ -136,6 +136,11 @@ describe("BundleSettings", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
 
+    expect(await screen.findByText("导入预览")).toBeInTheDocument();
+    expect(screen.getAllByText(/review|代码审查/).length).toBeGreaterThan(0);
+    expect(storeState.importSkill).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
+
     await waitFor(
       () =>
         expect(storeState.importSkill).toHaveBeenCalledWith(
@@ -146,6 +151,28 @@ describe("BundleSettings", () => {
     );
     expect(storeState.saveRecipe).toHaveBeenCalledWith(recipe.recipe);
     expect(await screen.findByText(/已导入集合包/)).toBeInTheDocument();
+  });
+
+  it("clears a reviewed bundle preview when the pasted text changes", async () => {
+    const bundle = bundleManifest(
+      { name: "team", title: "团队包" },
+      [
+        await skillBundleItem(
+          "review",
+          '{"version":1,"type":"skill","name":"review"}',
+        ),
+      ],
+    );
+    render(<BundleSettings />);
+    fireEvent.change(screen.getByLabelText("导入集合包 JSON"), {
+      target: { value: JSON.stringify(bundle) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
+    expect(await screen.findByText("导入预览")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("导入集合包 JSON"), {
+      target: { value: "{}" },
+    });
+    expect(screen.queryByText("导入预览")).not.toBeInTheDocument();
   });
 
   it("confirms executable frontmatter fields before importing a bundle skill", async () => {
@@ -166,17 +193,18 @@ describe("BundleSettings", () => {
       target: { value: JSON.stringify(bundle) },
     });
     fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
+    expect(await screen.findByText("导入预览")).toBeInTheDocument();
+    expect(screen.getByText("可执行 frontmatter：hooks")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
     const dialog = await screen.findByRole("dialog", { name: /hooks/ });
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     expect(storeState.importSkill).not.toHaveBeenCalled();
     await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "校验并导入" }),
-      ).not.toBeDisabled(),
+      expect(screen.getByRole("button", { name: "确认导入" })).not.toBeDisabled(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "校验并导入" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认导入" }));
     const second = await screen.findByRole("dialog", { name: /hooks/ });
     fireEvent.click(within(second).getByRole("button", { name: "确认" }));
     await waitFor(() =>

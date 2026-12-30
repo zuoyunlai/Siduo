@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-global-skill-copy-to-workspace"
+description = "Enables the library_global_skill_copy_to_workspace command without any pre-configured scope."
+commands.allow = ["library_global_skill_copy_to_workspace"]
+
+[[permission]]
+identifier = "deny-library-global-skill-copy-to-workspace"
+description = "Denies the library_global_skill_copy_to_workspace command without any pre-configured scope."
+commands.deny = ["library_global_skill_copy_to_workspace"]

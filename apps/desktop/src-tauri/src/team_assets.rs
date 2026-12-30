@@ -88,6 +88,9 @@ pub struct TeamAssetsPlan {
     /// Executable frontmatter fields found in canonical skill assets.
     #[serde(default)]
     pub risky_fields: Vec<String>,
+    /// SHA-256 of the bundle text this plan was built from; apply must echo it.
+    #[serde(default)]
+    pub bundle_digest: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -479,6 +482,7 @@ fn build_plan(workspace: &Path, bundle: &TeamAssetsBundle) -> Result<TeamAssetsP
         assets,
         mcp,
         risky_fields: risky_skill_fields(bundle),
+        bundle_digest: String::new(),
     })
 }
 
@@ -658,6 +662,27 @@ pub fn team_assets_export(
     export_bundle(Path::new(&workspace), &crate::data_root()?)
 }
 
+fn plan_team_bundle(workspace: &Path, bundle: &str) -> Result<TeamAssetsPlan, String> {
+    let parsed = parse_bundle(bundle)?;
+    let mut plan = build_plan(workspace, &parsed)?;
+    plan.bundle_digest = hash_hex(bundle);
+    Ok(plan)
+}
+
+fn apply_team_bundle(
+    workspace: &Path,
+    bundle: &str,
+    overwrite: &[String],
+    allow_risky: bool,
+    expected_digest: &str,
+) -> Result<TeamAssetsApplyResult, String> {
+    if hash_hex(bundle) != expected_digest {
+        return Err("团队资产包在预览后已变化，请重新预览".to_string());
+    }
+    let parsed = parse_bundle(bundle)?;
+    apply_bundle_with_options(workspace, &parsed, overwrite, allow_risky)
+}
+
 #[tauri::command]
 pub fn team_assets_import_plan(
     state: tauri::State<'_, crate::goose::BackendState>,
@@ -665,8 +690,7 @@ pub fn team_assets_import_plan(
     bundle: String,
 ) -> Result<TeamAssetsPlan, String> {
     require_workspace_access(&state, &workspace)?;
-    let parsed = parse_bundle(&bundle)?;
-    build_plan(Path::new(&workspace), &parsed)
+    plan_team_bundle(Path::new(&workspace), &bundle)
 }
 
 #[tauri::command]
@@ -676,14 +700,15 @@ pub fn team_assets_import_apply(
     bundle: String,
     overwrite: Option<Vec<String>>,
     allow_risky_properties: Option<bool>,
+    expected_digest: String,
 ) -> Result<TeamAssetsApplyResult, String> {
     require_workspace_access(&state, &workspace)?;
-    let parsed = parse_bundle(&bundle)?;
-    apply_bundle_with_options(
+    apply_team_bundle(
         Path::new(&workspace),
-        &parsed,
+        &bundle,
         &overwrite.unwrap_or_default(),
         allow_risky_properties.unwrap_or(false),
+        &expected_digest,
     )
 }
 
@@ -782,6 +807,29 @@ mod tests {
         fs::remove_dir_all(workspace).ok();
         fs::remove_dir_all(data).ok();
         fs::remove_dir_all(target).ok();
+    }
+
+    #[test]
+    fn preview_digest_binds_apply_to_the_reviewed_bundle() {
+        let workspace = temp_root("digest");
+        fs::create_dir_all(&workspace).unwrap();
+        let bundle = sample_bundle();
+        let text = write_bundle(&bundle);
+        let plan = plan_team_bundle(&workspace, &text).unwrap();
+        assert_eq!(plan.bundle_digest, hash_hex(&text));
+
+        let changed = format!("{text}\n");
+        let error =
+            apply_team_bundle(&workspace, &changed, &[], false, &plan.bundle_digest).unwrap_err();
+        assert!(error.contains("重新预览"), "unexpected error: {error}");
+        assert!(!workspace
+            .join(".siduo/library/skills/demo/SKILL.md")
+            .exists());
+
+        let applied =
+            apply_team_bundle(&workspace, &text, &[], false, &plan.bundle_digest).unwrap();
+        assert_eq!(applied.written, 2);
+        fs::remove_dir_all(workspace).ok();
     }
 
     #[test]

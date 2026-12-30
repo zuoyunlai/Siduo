@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
 import { errorText as errorMessage } from "../../errors";
@@ -91,6 +91,19 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
     description: string;
     content: string;
   } | null>(null);
+  const [pending, setPending] = useState<Record<string, number>>({});
+  const [autoProject, setAutoProject] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem("siduo.libraryAutoProject") === "1";
+    } catch {
+      return false;
+    }
+  });
+  const junctionRef = useRef(junction);
+  junctionRef.current = junction;
+  const autoProjectRef = useRef(autoProject);
+  autoProjectRef.current = autoProject;
+  const autoRunningRef = useRef(false);
 
   useEffect(() => {
     setPath(workspace);
@@ -98,11 +111,97 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
     setEditor(null);
   }, [workspace]);
 
+  const actionableCount = (entries: Array<{ action: string }>) =>
+    entries.filter(
+      (entry) => entry.action === "will-update" || entry.action === "will-link",
+    ).length;
+
+  async function computePending(nextSkills: string[], target: string) {
+    const next: Record<string, number> = {};
+    await Promise.all(
+      nextSkills.map(async (skill) => {
+        try {
+          const plan = await planLibrarySkill(target, skill, junctionRef.current);
+          const count = actionableCount(plan.entries);
+          if (count > 0) next[skill] = count;
+        } catch {
+          // Unplannable skills are reported by the manual plan action.
+        }
+      }),
+    );
+    return next;
+  }
+
+  async function refreshPending(nextSkills: string[], target: string) {
+    const next = await computePending(nextSkills, target);
+    setPending(next);
+    const pendingNames = Object.keys(next);
+    if (
+      !autoProjectRef.current ||
+      pendingNames.length === 0 ||
+      autoRunningRef.current
+    ) {
+      return;
+    }
+    autoRunningRef.current = true;
+    try {
+      let applied = 0;
+      for (const skill of pendingNames) {
+        try {
+          const plan = await planLibrarySkill(
+            target,
+            skill,
+            junctionRef.current,
+          );
+          if (actionableCount(plan.entries) === 0) continue;
+          await applyLibraryPlan(target, skill, plan.digest, junctionRef.current);
+          applied += 1;
+        } catch (autoError) {
+          logError("library-auto-project", autoError);
+          setError(errorMessage(autoError));
+        }
+      }
+      if (applied > 0) {
+        setNotice(t("已自动投影 {count} 个技能", { count: applied }));
+        setPending(await computePending(pendingNames, target));
+      }
+    } finally {
+      autoRunningRef.current = false;
+    }
+  }
+
+  async function applyAllPending() {
+    const target = path.trim();
+    if (!target) return;
+    const pendingNames = Object.keys(pending);
+    if (pendingNames.length === 0) return;
+    setBusy("project-pending");
+    setError(null);
+    setNotice(null);
+    try {
+      let applied = 0;
+      for (const skill of pendingNames) {
+        const plan = await planLibrarySkill(target, skill, junction);
+        if (actionableCount(plan.entries) === 0) continue;
+        await applyLibraryPlan(target, skill, plan.digest, junction);
+        applied += 1;
+      }
+      setNotice(t("已更新 {count} 个待投影技能", { count: applied }));
+      await load();
+    } catch (projectError) {
+      logError("library-project-pending", projectError);
+      setError(errorMessage(projectError));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const load = useCallback(async () => {
     const target = path.trim();
     if (!target) {
       setSkills([]);
       setBindings([]);
+      setPending({});
       return;
     }
     try {
@@ -113,6 +212,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       setSkills(nextSkills);
       setBindings(nextBindings);
       setError(null);
+      await refreshPending(nextSkills, target);
     } catch (loadError) {
       logError("library-load", loadError);
       setError(errorMessage(loadError));
@@ -122,6 +222,11 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!path.trim() || skills.length === 0) return;
+    void refreshPending(skills, path.trim());
+  }, [junction]);
 
   async function run(key: string, action: () => Promise<void>) {
     setBusy(key);
@@ -326,6 +431,52 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
           </span>
         </span>
       </label>
+      <label className="flex items-start gap-1 text-xs">
+        <input
+          type="checkbox"
+          aria-label={t("自动投影可安全更新的副本")}
+          checked={autoProject}
+          disabled={busy !== null}
+          onChange={(event) => {
+            const next = event.target.checked;
+            setAutoProject(next);
+            try {
+              window.localStorage.setItem(
+                "siduo.libraryAutoProject",
+                next ? "1" : "0",
+              );
+            } catch {
+              // Best-effort preference storage.
+            }
+            if (next && Object.keys(pending).length > 0) {
+              void applyAllPending();
+            }
+          }}
+        />
+        <span>
+          {t("自动投影可安全更新的副本")}
+          <span className="block text-[11px] text-muted-foreground">
+            {t("自动投影只应用可安全更新的计划，不覆盖用户修改或冲突副本。")}
+          </span>
+        </span>
+      </label>
+      {Object.keys(pending).length > 0 ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-warning/30 bg-warning/10 p-2 text-xs">
+          <span role="status">
+            {t("有 {count} 个技能有待投影更新", {
+              count: Object.keys(pending).length,
+            })}
+          </span>
+          <button
+            type="button"
+            disabled={busy !== null}
+            onClick={() => void applyAllPending()}
+            className="rounded border border-border px-2 py-1 disabled:opacity-50"
+          >
+            {t("投影全部待更新")}
+          </button>
+        </div>
+      ) : null}
       <div className="space-y-2 rounded border border-border p-2">
         <h4 className="text-xs font-medium">{t("投影绑定")}</h4>
         <p className="text-[11px] text-muted-foreground">
@@ -409,7 +560,14 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
           {skills.map((skill) => (
             <li key={skill} className="rounded border border-border p-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-mono text-xs">{skill}</span>
+                <span className="flex items-center gap-2">
+                  <span className="font-mono text-xs">{skill}</span>
+                  {pending[skill] > 0 ? (
+                    <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                      {t("待投影 {count}", { count: pending[skill] })}
+                    </span>
+                  ) : null}
+                </span>
                 <div className="flex gap-2">
                   <button
                     type="button"

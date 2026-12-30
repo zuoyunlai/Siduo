@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-library-global-skill-list"
+description = "Enables the library_global_skill_list command without any pre-configured scope."
+commands.allow = ["library_global_skill_list"]
+
+[[permission]]
+identifier = "deny-library-global-skill-list"
+description = "Denies the library_global_skill_list command without any pre-configured scope."
+commands.deny = ["library_global_skill_list"]

@@ -30,15 +30,14 @@
 - **P2 已修复**：P2-3（导出保留 `properties`；复制改走导出→导入保留属性与附属文件；goose 非 Host 层导出走原 RPC）、P2-5（探测随包技能按 Windows 大小写/尾点规范化跳过）、P2-6（技能页依赖 workspace/scope 刷新，保存/复制刷新 layers，改名检查跨作用域冲突）、P2-7（计划显示 `relativeFile`、按 target 分组、key 稳定；绑定/矩阵消费导出 targets；切换工作区同步路径）、P2-8（团队资产编辑内容清空预览/勾选；备份时间戳加纳秒与序列）、P2-9（`skill_supporting_digests` 增加活动工作区守卫与 containment，守卫清单同步）。
 - **P2 完成**：P2-10（技能/共享库/团队资产/探测/远程下载的 Rust 中文错误已补全前端英文模板与字典映射）；P2-4（导出跳过只读并收集失败；导入风险字段确认已加，仍无逐项通用预览/摘要绑定）。
 - **P3 已修复**：P3-11（读取/渲染/导入剥离 `shadowed`）、P3-12（Library 名称拒绝 `.`/尾点/Windows 保留名；原生技能名称拒绝 `<`/`>`/零宽/双向/私用区字符与连续空格）、P3-13（随包技能删除写墓碑不再复活，技能设置页“恢复随包技能”清除墓碑；规格同步）、P3-14（探测请求限长/控制字符/本地作用域/保留名与尾点目录归一）、P3-15（用量已计数 ID 改哈希存储、窗口扩至 100k，识别 `__load_skill` 与 rawInput 名称；修 `loadSkillUsage` 兼容）、P3-16（团队资产导出统一 `is_reparse_metadata` 识别 junction；备份名纳秒+序列）、P3-18（路径规范化、技能锁条目级容错、外部原生后端字段支持提示改为按后端规则解析）。
-- **P3-17 已修复（工作区规范库）**：新增 `library_skill_get/save/delete` 后端命令与安全校验（名称/描述/大小、链接拒绝、保留未知 frontmatter、删除前按投影规则清理未改动副本）；`LibraryProjection` 提供“新建共享技能 / 编辑 / 删除”界面与确认框；技能列表为投影副本显示“共享库投影”徽标并在编辑时提示分叉风险。TECH 已明确当前仅支持工作区规范库，`~/.siduo/library/skills` 全局库尚未实现。
-- **仍待处理**：P3-17 的全局库（`~/.siduo/library/skills`）与自动投影/待投影提示；P2-4 的集合包逐项导入预览与摘要绑定。
+- **P3-17 已修复**：工作区规范库新增 `library_skill_get/save/delete` 与界面 CRUD；用户级全局库 `~/.siduo/library/skills` 新增 `library_global_skill_list/get/save/delete/copy_to_workspace` 与 `GlobalSkillLibrary` 组件（可新建/编辑/删除/复制到工作区）；Library 面板显示待投影数量与“待投影”标记，支持“投影全部待更新”与持久化“自动投影可安全更新的副本”开关（仍走 plan+digest，不覆盖用户修改/冲突副本）；技能列表为投影副本显示“共享库投影”徽标并在编辑时提示分叉风险。
+- **P2-4 已补齐**：集合包/目录导入先展示逐项预览（类型、名称、描述、可执行 frontmatter 字段、导入目标），文本修改即清空预览；团队资产计划返回 `bundleDigest`，apply 必须回传并校验，摘要不符拒绝写盘。
 
-**验证结果（2026-12-30，第二轮修复后）**：
-- `npm --prefix ui test -- --run`：301 个测试文件通过、2625 项通过（3 项跳过）
+**验证结果（2026-12-30，最终）**：
+- `npm --prefix ui test -- --run`：303 个测试文件通过、2634 项通过（3 项跳过）
 - `npm --prefix ui run build`：通过
 - 本次修改的 Rust 文件 `rustfmt --check`：通过；`cargo clippy --all-targets -- -D warnings`：通过
-- 技能相关 Rust 模块（library/native_skills/skill_pack/skill_probe/team_assets/skill_files）测试均通过
-- 全仓 `cargo test` 与 `cargo fmt --check` 最后一次执行时，工作区同时存在其他会话未完成的 `acp_bridge/remote_transport.rs`、`remote_fs.rs` 改动导致编译/格式失败（与技能改动无关）；技能模块此前各自独立跑绿，待并行改动收口后需重跑全量
+- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml`：1278 项通过、10 项忽略（0 失败）
 - `node scripts/check-workspace-guards.mjs`：技能/Library/团队资产相关守卫无报错
 
 ## 问题清单

@@ -19,6 +19,7 @@ vi.mock("../../state/store", () => ({
 import { TeamAssetsSettings } from "./TeamAssetsSettings";
 
 const plan = {
+  bundleDigest: "digest-1",
   assets: [
     { path: "command_rules.yaml", status: "conflict", reason: "file differs" },
     { path: "library/skills/demo/SKILL.md", status: "added", reason: null },
@@ -92,6 +93,7 @@ describe("TeamAssetsSettings (R4-2)", () => {
         workspace: "C:\\work",
         bundle: '{"version":1}',
         overwrite: [],
+        expectedDigest: "digest-1",
         allowRiskyProperties: true,
       }),
     );
@@ -131,6 +133,7 @@ describe("TeamAssetsSettings (R4-2)", () => {
         workspace: "C:\\work",
         bundle: '{"version":1}',
         overwrite: ["command_rules.yaml"],
+        expectedDigest: "digest-1",
       }),
     );
     expect(await screen.findByRole("status")).toHaveTextContent(
