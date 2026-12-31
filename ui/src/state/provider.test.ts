@@ -4,7 +4,12 @@ import type {
   SessionNotification,
 } from "@agentclientprotocol/sdk/unstable";
 import type { AcpConnection } from "../acp/connection";
-import { saveLastModel, saveLastProvider } from "../providers";
+import {
+  loadLastModel,
+  loadLastProvider,
+  saveLastModel,
+  saveLastProvider,
+} from "../providers";
 import { loadBackendModels } from "../backendModels";
 import { createAppStore } from "./store";
 
@@ -96,12 +101,74 @@ class ProviderConnection implements AcpConnection {
   }
 }
 
-function makeStore(connection: ProviderConnection) {
+function makeStore(connection: AcpConnection) {
   return createAppStore(async () => connection, {
     acpUrl: "ws://127.0.0.1:1/acp",
     token: "token",
     cwd: "C:\\",
   });
+}
+
+// An external stdio agent: it registers `openai` itself and appends the context
+// hint `[1M]` to its model's display name. Neither `siduo-deepseek` nor the
+// suffixed id may ever reach it.
+function externalConfigOptions(currentModel: string) {
+  return [
+    {
+      id: "provider",
+      name: "Provider",
+      type: "select",
+      currentValue: "openai",
+      options: [{ value: "openai", name: "OpenAI" }],
+    },
+    {
+      id: "model",
+      name: "Model",
+      type: "select",
+      currentValue: currentModel,
+      options: [{ value: "deepseek-flash", name: "deepseek-flash[1M]" }],
+    },
+  ];
+}
+
+class ExternalBackendConnection implements AcpConnection {
+  calls: Array<[string, string, string]> = [];
+  private currentModel: string;
+
+  constructor(currentModel = "deepseek-flash") {
+    this.currentModel = currentModel;
+  }
+
+  async initialize() {
+    return { protocolVersion: 1 };
+  }
+  async listSessions() {
+    return { sessions: [] } as never;
+  }
+  async newSession() {
+    return {
+      sessionId: "e1",
+      configOptions: externalConfigOptions(this.currentModel),
+    } as never;
+  }
+  async loadSession() {
+    return {} as never;
+  }
+  async prompt(): Promise<PromptResponse> {
+    return { stopReason: "end_turn" } as never;
+  }
+  async cancel() {}
+  async setMode() {
+    return {};
+  }
+  async setConfigOption(sessionId: string, configId: string, value: string) {
+    this.calls.push([sessionId, configId, value]);
+    return { configOptions: externalConfigOptions(value) } as never;
+  }
+  onSessionUpdate() {}
+  onPermissionRequest() {}
+  onClosed() {}
+  close() {}
 }
 
 describe("provider switching", () => {
@@ -260,5 +327,56 @@ describe("provider switching", () => {
     expect(options.find((option) => option.id === "model")?.currentValue).toBe(
       "glm-4-plus",
     );
+  });
+});
+
+describe("external backend provider defaults", () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it("does not hand a saved siduo provider or a suffixed model to an external backend", async () => {
+    const connection = new ExternalBackendConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    saveLastProvider("siduo-deepseek");
+    saveLastModel("siduo-deepseek", "deepseek-flash[1M]");
+
+    await store.getState().newSession();
+
+    expect(connection.calls).toEqual([]);
+    expect(store.getState().status).not.toBe("error");
+    const options = store.getState().configOptions as Array<{
+      id: string;
+      currentValue?: string;
+    }>;
+    expect(
+      options.find((option) => option.id === "provider")?.currentValue,
+    ).toBe("openai");
+  });
+
+  it("sends the backend's own model value when the saved model carries a display suffix", async () => {
+    const connection = new ExternalBackendConnection("deepseek-flash[1M]");
+    const store = makeStore(connection);
+    await store.getState().init();
+    saveLastProvider("openai");
+    saveLastModel("openai", "deepseek-flash[1M]");
+
+    await store.getState().newSession();
+
+    expect(connection.calls).toEqual([["e1", "model", "deepseek-flash"]]);
+  });
+
+  it("ignores a provider switch the backend does not list", async () => {
+    const connection = new ExternalBackendConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+
+    await store.getState().setProvider("siduo-glm");
+
+    expect(connection.calls).toEqual([]);
+    expect(loadLastProvider()).toBe("");
+    expect(loadLastModel("siduo-glm")).toBeNull();
   });
 });

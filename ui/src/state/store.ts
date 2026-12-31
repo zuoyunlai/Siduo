@@ -22,7 +22,8 @@ import {
   configOptionsFrom,
   configValue,
   formatDetails,
-  modelAvailable,
+  providerAdvertised,
+  resolveModelId,
   textFromToolCallContent,
   uniqueId,
   withConfigValue,
@@ -3358,7 +3359,14 @@ function createState(
         const currentProvider = configOptions?.find(
           (option) => option.id === "provider",
         )?.currentValue;
-        if (savedProvider && savedProvider !== currentProvider) {
+        // The saved provider belongs to whichever backend wrote it. Only replay
+        // it when this backend lists it: an external agent registers its own
+        // providers and answers "Unknown provider" for `siduo-*` ids.
+        if (
+          savedProvider &&
+          providerAdvertised(created.configOptions, savedProvider) &&
+          savedProvider !== currentProvider
+        ) {
           await get().setProvider(savedProvider);
           if (
             sessionEpoch !== pool.epoch ||
@@ -3371,12 +3379,14 @@ function createState(
 
         const providerId = configValue(get().configOptions, "provider");
         const savedModel = providerId ? loadLastModel(providerId) : null;
+        const modelId = savedModel
+          ? resolveModelId(get().configOptions, savedModel)
+          : "";
         if (
-          savedModel &&
-          modelAvailable(get().configOptions, savedModel) &&
-          configValue(get().configOptions, "model") !== savedModel
+          modelId &&
+          configValue(get().configOptions, "model") !== modelId
         ) {
-          await get().setModel(savedModel);
+          await get().setModel(modelId);
           if (
             sessionEpoch !== pool.epoch ||
             get().workspace !== requestWorkspace ||
@@ -4771,7 +4781,13 @@ function createState(
             | { _meta?: { providerId?: string; modelId?: string } }
             | undefined;
           const meta = session?._meta;
-          const providerId = meta?.providerId ?? loadLastProvider();
+          // Only the bundled sidecar may fall back to the app-wide default
+          // provider: it is the backend that wrote it. Other backends keep
+          // whatever they report, so their own provider is never replaced by a
+          // `siduo-*` id they do not register.
+          const bundled = backendScope() === BUNDLED_BACKEND_ID;
+          const providerId =
+            meta?.providerId ?? (bundled ? loadLastProvider() : "");
           if (providerId) {
             const response = await conn.setConfigOption(
               id,
@@ -4779,11 +4795,12 @@ function createState(
               providerId,
             );
             configOptions = configOptionsFrom(response) ?? configOptions;
-            if (meta?.modelId) {
+            const modelId = resolveModelId(configOptions, meta?.modelId ?? "");
+            if (modelId) {
               const modelResponse = await conn.setConfigOption(
                 id,
                 "model",
-                meta.modelId,
+                modelId,
               );
               configOptions =
                 configOptionsFrom(modelResponse) ?? configOptions;
@@ -5335,6 +5352,10 @@ function createState(
       const sessionId = get().currentId;
       const conn = activeConnection();
       if (!sessionId || !conn) return;
+      // Never push a provider this backend does not list: `siduo-*` ids only
+      // exist in the bundled sidecar's custom providers, and an external agent
+      // fails the switch with "Unknown provider".
+      if (!providerAdvertised(get().configOptions, providerId)) return;
       const sessionEpoch = pool.epoch;
       const backendId = backendScope();
       const stillCurrent = () =>
@@ -5361,22 +5382,24 @@ function createState(
         void persistDefaultModel(providerId, loadLastModel(providerId));
 
         const savedModel = loadLastModel(providerId);
+        const modelId = savedModel
+          ? resolveModelId(nextOptions, savedModel)
+          : "";
         if (
-          savedModel &&
-          modelAvailable(nextOptions, savedModel) &&
-          configValue(nextOptions, "model") !== savedModel
+          modelId &&
+          configValue(nextOptions, "model") !== modelId
         ) {
           try {
             const modelResponse = await conn.setConfigOption(
               sessionId,
               "model",
-              savedModel,
+              modelId,
             );
             if (!stillCurrent()) return;
             set({
               configOptions:
                 configOptionsFrom(modelResponse) ??
-                withConfigValue(get().configOptions, "model", savedModel),
+                withConfigValue(get().configOptions, "model", modelId),
             });
           } catch {
             // Ignore a stale saved model; the provider switch stands.
@@ -5392,6 +5415,10 @@ function createState(
       const sessionId = get().currentId;
       const conn = activeConnection();
       if (!sessionId || !conn) return;
+      // Send the backend's own model value, without display suffixes such as
+      // `[1M]` that a provider API rejects.
+      const resolved = resolveModelId(get().configOptions, modelId);
+      if (!resolved) return;
       const sessionEpoch = pool.epoch;
       const backendId = backendScope();
       const stillCurrent = () =>
@@ -5402,20 +5429,20 @@ function createState(
         const response = await conn.setConfigOption(
           sessionId,
           "model",
-          modelId,
+          resolved,
         );
         if (!stillCurrent()) return;
         const options = configOptionsFrom(response);
         set({
           configOptions:
-            options ?? withConfigValue(get().configOptions, "model", modelId),
+            options ?? withConfigValue(get().configOptions, "model", resolved),
           usage: null,
           contextReport: null,
         });
         const providerId = configValue(get().configOptions, "provider");
         if (providerId) {
-          saveLastModel(providerId, modelId);
-          void persistDefaultModel(providerId, modelId);
+          saveLastModel(providerId, resolved);
+          void persistDefaultModel(providerId, resolved);
         }
       } catch (error) {
         if (!stillCurrent()) return;
