@@ -54,12 +54,6 @@ impl Transport {
             Self::RemoteWs => "remote",
         }
     }
-
-    /// Only the transports whose upstream writer the bridge owns can be
-    /// answered directly. The remote WebSocket tunnel is a raw byte pump.
-    fn can_answer(self) -> bool {
-        !matches!(self, Self::RemoteWs)
-    }
 }
 
 /// What the relay should do with one upstream text line.
@@ -164,7 +158,7 @@ pub(crate) fn screen(
     if forbidden {
         audit::record_sample(&decision.rule_id, &intent_hash, &decision.matched);
     }
-    let enforce = forbidden && mode == SemanticMode::Enforce && transport.can_answer();
+    let enforce = forbidden && mode == SemanticMode::Enforce;
 
     if let Some(answer) = release {
         return Screening::Answer {
@@ -199,7 +193,11 @@ fn record_decision(
     // An `allow` on an external/remote transport looks identical to the
     // sidecar's in `outcome`, but it is forwarded and the human decides, so it
     // must not be counted as a host release.
-    let enforced_reject = transport.can_answer() && mode == SemanticMode::Enforce;
+    // Every transport the host relays now owns a writer to its upstream — the
+    // remote WebSocket tunnel answers through a masked client frame on the same
+    // socket (plaintext) or the client queue (TLS) — so an enforced reject is
+    // always written by the bridge.
+    let enforced_reject = mode == SemanticMode::Enforce;
     let (kind, outcome, actor) = match decision.decision {
         DecisionKind::Allow if released => (Kind::Decision, "allowed", "host"),
         DecisionKind::Allow => (Kind::Decision, "allowed", "human"),
@@ -638,17 +636,17 @@ mod tests {
     }
 
     #[test]
-    fn remote_tunnels_are_advisory_because_the_bridge_cannot_answer() {
+    fn remote_tunnels_receive_the_reject_answer_on_their_own_writer() {
         let line = request("rm -rf ~/", all_options());
         match screen(&line, Transport::RemoteWs, "remote", None) {
-            Screening::Rewrite(rewritten) => {
-                let value: Value = serde_json::from_str(&rewritten).unwrap();
-                assert_eq!(
-                    value["params"]["_meta"]["siduo"]["governance"]["decision"],
-                    "forbidden"
-                );
+            Screening::Answer { answer, forward } => {
+                let value: Value = serde_json::from_str(&answer).unwrap();
+                assert_eq!(value["result"]["outcome"]["outcome"], "selected");
+                assert_eq!(value["result"]["outcome"]["optionId"], "reject_once");
+                let notice = forward.expect("the UI still gets the blocked notice");
+                assert!(notice.contains("_siduo/governance/blocked"));
             }
-            _ => panic!("remote requests cannot be auto-answered"),
+            _ => panic!("the remote tunnel must be answered, not only annotated"),
         }
     }
 

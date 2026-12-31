@@ -371,7 +371,11 @@ fn relay_remote_plain(
     let (done_tx, done_rx) = mpsc::channel();
 
     let client_reader = client.try_clone()?;
-    let mut remote_writer = remote.try_clone()?;
+    // One shared remote writer: the client pump forwards frames through it and a
+    // governance `forbidden` answer is written on the same socket. Whole frames go
+    // out under one lock, so an answer never lands inside a forwarded frame.
+    let remote_writer = Arc::new(Mutex::new(remote.try_clone()?));
+    let upstream_writer = Arc::clone(&remote_writer);
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
@@ -386,7 +390,10 @@ fn relay_remote_plain(
             &mut client_reader,
             &mut |opcode, payload| {
                 let frame = encode_client_masked_frame(opcode, payload)?;
-                remote_writer.write_all(&frame)
+                upstream_writer
+                    .lock()
+                    .map_err(|_| io::Error::other("remote writer poisoned"))?
+                    .write_all(&frame)
             },
             &upstream_client_writer,
             &upstream_activity,
@@ -394,7 +401,9 @@ fn relay_remote_plain(
             Some(&transform),
             None,
         );
-        let _ = remote_writer.shutdown(Shutdown::Write);
+        if let Ok(writer) = upstream_writer.lock() {
+            let _ = writer.shutdown(Shutdown::Write);
+        }
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(false);
     });
@@ -410,6 +419,15 @@ fn relay_remote_plain(
         &audit.backend_id,
         audit.root.as_deref(),
     );
+    let answer_writer = Arc::clone(&remote_writer);
+    let answer = move |line: &str| -> io::Result<()> {
+        let frame = encode_client_masked_frame(0x1, line.as_bytes())?;
+        let mut guard = answer_writer
+            .lock()
+            .map_err(|_| io::Error::other("remote writer poisoned"))?;
+        guard.write_all(&frame)?;
+        guard.flush()
+    };
     let to_client = thread::spawn(move || {
         // A broken remote ends the tunnel. Record whether the remote side
         // ended first (not already torn down by a stop/watchdog/client close).
@@ -420,6 +438,7 @@ fn relay_remote_plain(
             &relay_activity,
             &client_done_flag,
             &governance,
+            Some(&answer),
         );
         let upstream_ended = !client_done_flag.swap(true, Ordering::SeqCst);
         let _ = client_done.send(upstream_ended);
@@ -551,6 +570,12 @@ fn relay_remote_tls(
         &audit.backend_id,
         audit.root.as_deref(),
     );
+    // The TLS stream belongs to the downstream pump, so the answer joins the
+    // client queue and leaves through the same single writer.
+    let answer_queue = Arc::clone(&queue);
+    let answer = move |line: &str| -> io::Result<()> {
+        answer_queue.push(&encode_client_masked_frame(0x1, line.as_bytes())?)
+    };
     let outcome = pump_tls_downstream(
         &mut stream,
         &client_writer,
@@ -560,6 +585,7 @@ fn relay_remote_tls(
         &done,
         &stop_rx,
         &governance,
+        Some(&answer),
     );
     // However the tunnel ends, the client pump's read has to come back: closing
     // the client socket is what wakes it.
@@ -649,6 +675,7 @@ fn pump_tls_downstream(
     stop: &AtomicBool,
     client_stop: &mpsc::Receiver<io::Result<()>>,
     governance: &crate::governance::bridge::GovernanceContext,
+    answer: Option<ws_protocol::UpstreamAnswer<'_>>,
 ) -> io::Result<()> {
     let mut buffer = [0u8; 8192];
     let mut redactor = ws_protocol::ServerFrameRedactor::new().with_governance(governance.clone());
@@ -689,6 +716,19 @@ fn pump_tls_downstream(
             }
             Ok(read) => {
                 let frames = redactor.feed(&buffer[..read])?;
+                // A `forbidden` decision is answered upstream through the same
+                // queue the client frames use, so the remote never waits for a
+                // permission the host already rejected.
+                for line in redactor.take_answers() {
+                    if let Some(write) = answer {
+                        if let Err(error) = write(&line) {
+                            crate::log_warn!(
+                                "acp-proxy",
+                                "governance answer could not be queued upstream: {error}"
+                            );
+                        }
+                    }
+                }
                 if !frames.is_empty() {
                     let mut guard = client_writer
                         .lock()

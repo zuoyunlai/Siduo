@@ -146,9 +146,24 @@ pub(crate) struct ServerFrameRedactor {
     fragmented: Option<FragmentedKind>,
     /// Payload accumulated for a fragmented text message in progress.
     text: Vec<u8>,
-    /// Adjudication scope for `session/request_permission` (remote tunnels can
-    /// only annotate, not answer).
+    /// Adjudication scope for `session/request_permission`. Only a tunnel that
+    /// passed an upstream answer channel gets `Screening::Answer`; every other
+    /// remote/stdio tunnel is annotated instead.
     governance: Option<crate::governance::bridge::GovernanceContext>,
+    /// Answers the bridge produced while reassembling frames. The pump drains
+    /// them after each `feed` and writes them upstream, because only it holds the
+    /// remote writer.
+    answers: Vec<String>,
+}
+
+/// What a complete server text message becomes after adjudication.
+enum TextAction {
+    /// Forward the bytes as received.
+    Keep,
+    /// Forward this replacement (redacted or annotated) payload.
+    Replace(Vec<u8>),
+    /// The bridge answered upstream itself; nothing goes to the client.
+    Swallow,
 }
 
 impl ServerFrameRedactor {
@@ -157,7 +172,7 @@ impl ServerFrameRedactor {
     }
 
     /// Attaches the governance scope; complete permission requests are then
-    /// screened (annotated) before they reach the client.
+    /// screened (annotated or answered) before they reach the client.
     pub(crate) fn with_governance(
         mut self,
         governance: crate::governance::bridge::GovernanceContext,
@@ -166,32 +181,59 @@ impl ServerFrameRedactor {
         self
     }
 
-    /// Display redaction plus a governance rewrite, when one applies.
-    fn transform_text(&self, payload: &[u8]) -> Option<Vec<u8>> {
+    /// Answers produced by the last `feed` calls, newest last. Writing them
+    /// upstream is the pump's job.
+    pub(crate) fn take_answers(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.answers)
+    }
+
+    /// Display redaction plus a governance rewrite/answer, when one applies.
+    fn adjudicate(&mut self, payload: &[u8]) -> TextAction {
         let redacted = transform_server_payload(payload);
         let Some(governance) = self.governance.as_ref() else {
-            return redacted;
+            return match redacted {
+                Some(bytes) => TextAction::Replace(bytes),
+                None => TextAction::Keep,
+            };
         };
         let effective = redacted.as_deref().unwrap_or(payload);
         let Ok(text) = std::str::from_utf8(effective) else {
-            return redacted;
+            return match redacted {
+                Some(bytes) => TextAction::Replace(bytes),
+                None => TextAction::Keep,
+            };
         };
         match governance.screen(text) {
             crate::governance::bridge::Screening::Rewrite(rewritten) => {
-                Some(rewritten.into_bytes())
+                TextAction::Replace(rewritten.into_bytes())
             }
-            _ => redacted,
+            crate::governance::bridge::Screening::Answer { answer, forward } => {
+                self.answers.push(answer);
+                match forward {
+                    Some(line) => TextAction::Replace(line.into_bytes()),
+                    None => TextAction::Swallow,
+                }
+            }
+            crate::governance::bridge::Screening::None => match redacted {
+                Some(bytes) => TextAction::Replace(bytes),
+                None => TextAction::Keep,
+            },
         }
     }
 
     /// Re-encodes one complete text message as a single FIN text frame after
-    /// display redaction, whether or not the payload changed.
-    fn encode_text(&self, payload: &[u8]) -> io::Result<Vec<u8>> {
-        let transformed = self.transform_text(payload);
-        let effective = transformed.as_deref().unwrap_or(payload);
+    /// display redaction, whether or not the payload changed. `None` means the
+    /// bridge answered the request itself.
+    fn encode_text(&mut self, payload: &[u8]) -> io::Result<Option<Vec<u8>>> {
+        let replacement = match self.adjudicate(payload) {
+            TextAction::Keep => None,
+            TextAction::Replace(bytes) => Some(bytes),
+            TextAction::Swallow => return Ok(None),
+        };
+        let effective = replacement.as_deref().unwrap_or(payload);
         let mut encoded = Vec::with_capacity(effective.len() + 10);
         write_server_text_frame(&mut encoded, effective)?;
-        Ok(encoded)
+        Ok(Some(encoded))
     }
 
     /// Drops buffered bytes and reassembly state when a connection fails or a
@@ -281,7 +323,9 @@ impl ServerFrameRedactor {
                         if fin {
                             self.fragmented = None;
                             let complete = std::mem::take(&mut self.text);
-                            out.push(self.encode_text(&complete)?);
+                            if let Some(encoded) = self.encode_text(&complete)? {
+                                out.push(encoded);
+                            }
                         }
                     }
                     Some(FragmentedKind::Binary) => {
@@ -305,12 +349,14 @@ impl ServerFrameRedactor {
                     if fin {
                         // External upstreams (remote/stdio) never get the
                         // bundled-sidecar deep-contract injection.
-                        if let Some(redacted) = self.transform_text(payload) {
-                            let mut encoded = Vec::with_capacity(redacted.len() + 10);
-                            write_server_text_frame(&mut encoded, &redacted)?;
-                            out.push(encoded);
-                        } else {
-                            out.push(frame);
+                        match self.adjudicate(payload) {
+                            TextAction::Keep => out.push(frame),
+                            TextAction::Replace(bytes) => {
+                                let mut encoded = Vec::with_capacity(bytes.len() + 10);
+                                write_server_text_frame(&mut encoded, &bytes)?;
+                                out.push(encoded);
+                            }
+                            TextAction::Swallow => {}
                         }
                     } else {
                         check_message_size(0, payload.len())?;
@@ -350,6 +396,7 @@ pub(crate) fn pump_server_frames_redacted<R: Read, W: Write>(
     activity: &Mutex<Instant>,
     stop: &AtomicBool,
     governance: &crate::governance::bridge::GovernanceContext,
+    answer: Option<UpstreamAnswer<'_>>,
 ) -> io::Result<()> {
     let mut buffer = [0u8; 8192];
     let mut redactor = ServerFrameRedactor::new().with_governance(governance.clone());
@@ -375,6 +422,14 @@ pub(crate) fn pump_server_frames_redacted<R: Read, W: Write>(
             Err(error) => return Err(error),
         };
         let frames = redactor.feed(&buffer[..read])?;
+        // The bridge answers a `forbidden` decision itself when the tunnel owns a
+        // writer to the remote; the request never reaches the client.
+        if let Err(error) = write_governance_answers(&mut redactor, answer) {
+            crate::log_warn!(
+                "acp-proxy",
+                "governance answer could not be written upstream: {error}"
+            );
+        }
         // Any bytes from the remote count as activity, even before a frame is
         // complete; otherwise a slow large frame could trip the idle watchdog.
         if let Ok(mut last) = activity.lock() {
@@ -600,6 +655,28 @@ pub(crate) fn write_server_control_frame(
 }
 
 pub(crate) type UpstreamAnswer<'a> = &'a (dyn Fn(&str) -> io::Result<()> + Send + Sync);
+
+/// Writes every answer the redactor produced while reassembling frames. A
+/// tunnel without an upstream channel is a programming error: the bridge only
+/// answers for transports whose writer it owns.
+fn write_governance_answers(
+    redactor: &mut ServerFrameRedactor,
+    answer: Option<UpstreamAnswer<'_>>,
+) -> io::Result<()> {
+    let pending = redactor.take_answers();
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let Some(write) = answer else {
+        return Err(io::Error::other(
+            "governance answer produced without an upstream channel",
+        ));
+    };
+    for line in pending {
+        write(&line)?;
+    }
+    Ok(())
+}
 
 #[allow(clippy::too_many_arguments)] // the tunnel's whole vocabulary; see relay_* callers
 pub(crate) fn relay_server_frames(
@@ -1388,6 +1465,54 @@ mod tests {
 
     fn sensitive_message() -> String {
         format!(r#"{{"jsonrpc":"2.0","method":"session/update","params":{{"text":"{TOKEN}"}}}}"#)
+    }
+
+    #[test]
+    fn the_remote_pump_answers_a_forbidden_request_instead_of_forwarding_it() {
+        let request = r#"{"jsonrpc":"2.0","id":7,"method":"session/request_permission","params":{"sessionId":"s1","toolCall":{"toolCallId":"t1","kind":"execute","rawInput":{"command":"rm -rf ~/"}},"options":[{"optionId":"allow_once","name":"Allow","kind":"allow_once"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}]}}"#;
+        let mut bytes = server_frame(0x1, true, request.as_bytes());
+        bytes.extend_from_slice(&server_frame(0x1, true, b"{\"jsonrpc\":\"2.0\"}"));
+        let mut reader = Cursor::new(bytes);
+        let writer = Mutex::new(Vec::new());
+        let boundary = Mutex::new(FrameBoundary::default());
+        let activity = Mutex::new(Instant::now());
+        let stop = AtomicBool::new(false);
+        let answers: Mutex<Vec<String>> = Mutex::new(Vec::new());
+        let answer = |line: &str| -> io::Result<()> {
+            answers
+                .lock()
+                .map_err(|_| io::Error::other("answers poisoned"))?
+                .push(line.to_string());
+            Ok(())
+        };
+        let governance = crate::governance::bridge::GovernanceContext::new(
+            crate::governance::bridge::Transport::RemoteWs,
+            "remote",
+            None,
+        );
+        pump_server_frames_redacted(
+            &mut reader,
+            &writer,
+            &boundary,
+            &activity,
+            &stop,
+            &governance,
+            Some(&answer),
+        )
+        .expect("pump");
+
+        // The reject answer goes upstream, so the remote stops waiting.
+        let answers = answers.lock().unwrap().clone();
+        assert_eq!(answers.len(), 1, "one answer for one forbidden request");
+        let answer: serde_json::Value = serde_json::from_str(&answers[0]).unwrap();
+        assert_eq!(answer["id"], 7);
+        assert_eq!(answer["result"]["outcome"]["optionId"], "reject_once");
+
+        // The client sees a blocked notice, never the request itself.
+        let written = String::from_utf8_lossy(&writer.lock().unwrap()).to_string();
+        assert!(!written.contains("session/request_permission"));
+        assert!(written.contains("_siduo/governance/blocked"));
+        assert!(written.contains("{\"jsonrpc\":\"2.0\"}"));
     }
 
     fn decode_server_frames(bytes: &[u8]) -> Vec<(u8, bool, Vec<u8>)> {
