@@ -1,4 +1,4 @@
-//! Host-side `PreToolUse` hook callback (tool-governance-gateway FR-009).
+﻿//! Host-side `PreToolUse` hook callback (tool-governance-gateway FR-009).
 //!
 //! A backend that reads Claude-format hooks (the bundled goose through the
 //! patches, or an external ACP CLI) gets one host-owned `PreToolUse` entry
@@ -149,17 +149,18 @@ pub(crate) fn action(ticket: &Ticket) -> Value {
     })
 }
 
-/// A denial in the Claude hook response shape. `reason` is `<ruleId>:<reasonKey>`
-/// — no command text, no path, no file content (NFR-003).
+/// A denial in the Claude hook response shape. Only the documented
+/// `hookSpecificOutput` block is written: an out-of-schema top-level
+/// `decision` value would make a strict hook runtime drop the answer, and some
+/// backends then treat a missing decision as "no opinion" (fail-open). The
+/// reason is `<ruleId>:<reasonKey>` — no command text, no path, no file
+/// content (NFR-003).
 fn denial(rule_id: &str, reason_key: &str) -> Value {
-    let reason = format!("{rule_id}:{reason_key}");
     json!({
-        "decision": "deny",
-        "reason": reason,
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": reason,
+            "permissionDecisionReason": format!("{rule_id}:{reason_key}"),
         }
     })
 }
@@ -406,12 +407,12 @@ mod tests {
         // Two calls in the same turn: both are evaluated, neither is refused.
         for _ in 0..2 {
             let answer = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
-            assert!(answer.get("decision").is_none(), "{answer}");
+            assert!(answer.get("hookSpecificOutput").is_none(), "{answer}");
         }
 
         end_turn(&dir);
         let after = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
-        assert_eq!(after["decision"], "deny");
+        assert_eq!(after["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(
             after["hookSpecificOutput"]["permissionDecisionReason"],
             format!("{RULE_TICKET_INVALID}:{REASON_TICKET_INVALID}")
@@ -428,9 +429,9 @@ mod tests {
         assert_eq!(second.turn, first.turn + 1);
 
         let old = decide_in(None, &first.token, &shell_payload("s1", "git status"));
-        assert_eq!(old["decision"], "deny");
+        assert_eq!(old["hookSpecificOutput"]["permissionDecision"], "deny");
         let current = decide_in(None, &second.token, &shell_payload("s1", "git status"));
-        assert!(current.get("decision").is_none(), "{current}");
+        assert!(current.get("hookSpecificOutput").is_none(), "{current}");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -441,7 +442,7 @@ mod tests {
 
         let answer = decide_in(None, &ticket.token, &shell_payload("s2", "git status"));
 
-        assert_eq!(answer["decision"], "deny");
+        assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -469,7 +470,6 @@ mod tests {
 
         let answer = decide_in(None, &forged, &shell_payload("s1", "git status"));
 
-        assert_eq!(answer["decision"], "deny");
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         fs::remove_dir_all(dir).ok();
     }
