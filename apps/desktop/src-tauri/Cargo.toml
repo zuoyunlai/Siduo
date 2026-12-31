@@ -26,7 +26,7 @@ sha1 = "0.11"
 url = "2"
 zeroize = "1"
 rand = "0.9"
-dirs = "5"
+dirs = "7"
 keyring = { version = "3", features = ["windows-native", "linux-native"] }
 ignore = "0.4"
 tauri-plugin-window-state = "2"
