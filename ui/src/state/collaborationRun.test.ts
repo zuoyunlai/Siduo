@@ -21,6 +21,13 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { loadCollaborationRuns } from "../collaboration";
 import { createAppStore } from "./store";
 
+/**
+ * Every stage goes through session creation plus orchestration invokes, and a
+ * full-suite run on a busy machine can take well over vitest's default 1s
+ * budget. The assertions stay exact; only the wait budget is explicit.
+ */
+const WAIT = { timeout: 5000 };
+
 interface PendingPrompt {
   sessionId: string;
   text: string;
@@ -289,7 +296,7 @@ describe("collaboration run engine integration (batch 8)", () => {
     });
     const outputs = ["plan-output", "exec-output", "review-output"];
     for (let index = 0; index < outputs.length; index += 1) {
-      await vi.waitFor(() => expect(alpha.prompts.length).toBe(index + 1));
+      await vi.waitFor(() => expect(alpha.prompts.length).toBe(index + 1), WAIT);
       alpha.answer(outputs[index], index);
     }
     const result = await runPromise;
@@ -379,9 +386,9 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha", "alpha", "alpha"],
       isolation: "shared",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
     alpha.answer("plan-ok", 0);
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2), WAIT);
     alpha.fail("stage exploded", 1);
     const result = await runPromise;
     expect(result.error).toContain("stage exploded");
@@ -467,7 +474,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha"],
       isolation: "worktree",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
     const create = invokeCalls("workspace_git_worktree_create")[0];
     expect(create).toBeTruthy();
     const stagePath = `C:\\work\\.worktrees\\${String(create.name)}`;
@@ -504,7 +511,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha"],
       isolation: "worktree",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
     alpha.fail("worktree stage failed", 0);
     const failed = await failedRun;
     expect(failed.error).toContain("worktree stage failed");
@@ -524,7 +531,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha"],
       isolation: "worktree",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2), WAIT);
     alpha.answer("still completed", 1);
     const succeeded = await successRun;
     expect(succeeded.error).toBeUndefined();
@@ -549,7 +556,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha"],
       isolation: "shared",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
     alpha.answer("shared done", 0);
     const result = await runPromise;
     expect(result.run.stages[0].status).toBe("completed");
@@ -577,7 +584,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha", "alpha", "alpha"],
       isolation: "worktree",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
     const runId = loadCollaborationRuns()[0].id;
     let resolved = false;
     void runPromise.then(() => {
@@ -600,7 +607,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       expect(invokeCalls("orchestration_collaboration_cancel")).toEqual([
         { taskId: `${runId}-0` },
       ]);
-    });
+    }, WAIT);
     expect(resolved).toBe(false);
 
     alpha.answer("too late", 0);
@@ -636,7 +643,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["alpha"],
       isolation: "shared",
     });
-    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2));
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2), WAIT);
     alpha.answer("restarted", 1);
     const next = await nextRun;
     expect(next.error).toBeUndefined();
@@ -663,7 +670,7 @@ describe("collaboration run engine integration (batch 8)", () => {
       backendIds: ["beta"],
       isolation: "shared",
     });
-    await vi.waitFor(() => expect(beta.prompts.length).toBe(1));
+    await vi.waitFor(() => expect(beta.prompts.length).toBe(1), WAIT);
     expect(harness.activeId).toBe("beta");
     beta.answer("beta done", 0);
     const result = await runPromise;
