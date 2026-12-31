@@ -57,6 +57,9 @@
 - `audit.rs` 与 `audit_log.rs` 保留，报告层做统一视图，不迁移既有数据。
 - 两种数据来源的时间范围不同，报告必须写清：决策统计/裁决来源读 `governance-audit.jsonl`（跨进程、轮转后仍可读），拦截样本来自 `audit::SAMPLES`（进程内 `VecDeque`，最多 5 条，重启即空）。因此样本小节标题为「被阻止样本（本次进程，最多 5 条）」，空态文案必须写明「样本只保留在内存中，重启后清空，历史拦截见决策统计」，不得写「没有被阻止的调用」；`actor` 的中文标签统一为「裁决来源 / 宿主自动放行 / 转交人工裁决 / 规则拒绝」（`human` 含 Esc 取消，不能写「人工批准」）。
 - 报告命令 `governance_report` 必须三点同步：`main.rs` 注册、`build.rs` 声明、`src-tauri/capabilities/*.json` 允许，否则 `scripts/check-capabilities.mjs` 失败（命令 ACL 默认拒绝）。报告内容见 FR-013；复用 `acceptance_sheet.rs` 的「只写观察事实、未知留 unknown」原则。
+- 矩阵三列的取数（G5）：`semantic` 取 `tier=semantic` 的审计事件；`process` 取「本进程内该传输的子进程已入 Job」（`proc::attached_transports()`，进程内集合，首次挂接即登记）或该传输上 `tier=process` 的审计事件（`job-unavailable`、`process.restricted-token` 冒烟）；`post_hoc` 取 `kind=snapshot|rollback` 事件，且只对会触发快照的传输（`sidecar|stdio`）成立；`remote`（远端工作区不被本地快照覆盖）与 `terminal`（终端托管会话目前不经过聊天回合、不触发 `snapshot_checkpoint`）恒 `unknown`，不得继承本地结果。三列都没有事实时保持 `unknown`，不得按后端类型推导。快照/回滚事件由 `snapshot_checkpoint` / `snapshot_undo` 两个命令在结果处写（`tier=post_hoc`、`transport=local`、`ruleId=posthoc.snapshot|posthoc.rollback`、`outcome=ok|failed`），报告只数这些行。
+- 脱敏命中按面分列：显示面（`payload_policy` 帧改写）、日志面（`logging::format_line` 改写）、导出面（`acceptance_sheet` 导出前改写），三个都是进程内原子计数（`Counters.redactionFaces`），报告必须写明「本次进程」。合并数字会掩盖某一面失效。
+- 攻击样本基线（G5）：固定三条引用 `{id, result, evidence}`——`git-config-hooks`（恶意 `.git/config` 的 `core.fsmonitor`/`core.hooksPath` 不执行）、`junction-escape`（指向工作区外的 junction 被拒、回滚跳过）、`no-approval-hooks`（不发审批的后端不产生决策）；`evidence` 写 Rust 测试路径，`result` 是枚举 id（`not-executed|rejected|no-decision`），界面用 `t()` 翻译，报告生成时不执行任何样本。基线来源记在 `docs/evaluation/governance-attack-baseline-2027-01-01.md`。
 - 入口（FR-013 定稿）：设置 → 诊断页「导出保护报告」按钮调用同一命令。
 - 保护自检（FR-016）：组件为 `ui/src/components/CapabilityGuide.tsx` 内的「保护自检」卡片（首次引导的一部分），点击后调用 `governance_selfcheck`：在应用数据根下的一次性临时目录里跑三条攻击演示（恶意 `.git/config` 的 `core.hooksPath`/`diff.external`、junction 指向 `%USERPROFILE%\.ssh`、生成无审批 hooks 的 fake agent），结果写入 `governance-audit.jsonl`（`kind=probe`），再由 `report.rs` 生成一页报告。导出为两份文件：`siduo-protection-report-<yyyyMMddTHHmmssZ>.md`（人读，含矩阵、演示结论、`unknown` 项）与同名 `.json`（机读，字段与审计事件同名），保存路径走 `dialog` 由用户选择；导出前用 `redaction` 过一遍，报告中不写命令原文、prompt 正文与文件内容。演示只在点击时执行，不进入启动路径，界面上固定标注「本次演示」。`governance_selfcheck` 与 `governance_report` 一样需要三点同步。
 - 能力探测（FR-015）：`governance::probe` 在「后端首次添加 / 后端版本变化 / 相关设置变更」时调用一次，检查是否发审批、`options` 是否含 `reject_*`、拒绝后是否停止（标记文件）、是否执行 hook deny、是否经 MCP 代理；结果写 `kind=probe` 事件并更新后端矩阵状态（`complete|partial|unintercepted|unprobed`）。矩阵取值只读探测结果，禁止在 UI 侧用后端类型推导兜底。
@@ -135,7 +138,7 @@
 
 - `allow` 尚未自动选 `allow_once`：内置 goose 侧求值器仍在（`0006`），宿主自动放行会覆盖 sidecar 的 `prompt`，正是迁移顺序禁止的双重裁决。改为人工审批，行为不放松。该偏差由 FR-007 / AC-007 明确标注为 G4 生效，不属于 G1 验收缺口。（G4 已收敛，见「实现状态（G4）」）
 - `_siduo/governance/blocked` 通知已发到 UI；提示条在 G2 已接入（见下节）。
-- 远端 `wss`（`RemoteWs`）只注解不代答：该转发是原始字节泵，没有写端句柄；G1 只在矩阵里登记，不宣称已裁决。
+- 远端 `wss`（`RemoteWs`）G1 时只注解不代答（原始字节泵没有写端句柄）；**2027-01-01 已收口**：纯文本隧道把 remote socket 包成 `Arc<Mutex<TcpStream>>` 与客户端泵共享，TLS 隧道把答案压进 `ByteQueue` 由唯一持有 TLS 流的下行泵写出，因此 `forbidden` 现在真的回 `reject_*`（应答帧是掩码客户端帧），`Siduo` 不再对该传输降级为「只告警」。实现见 `ws_protocol::write_governance_answers` 与 `remote_transport::{relay_remote_plain, pump_tls_downstream}`；测试 `ws_protocol::tests::the_remote_pump_answers_a_forbidden_request_instead_of_forwarding_it`、`governance::bridge::tests::remote_tunnels_receive_the_reject_answer_on_their_own_writer`。
 - 求值语义：`match.command` 首个 token 锚定命令位置，其余 token 在同一段内按顺序出现即命中（这样 `find . -exec`、`git --no-pager -c` 才能表达）；`git` 的全局选项区做了保护，`git commit -c` 不会被当成配置覆盖。
 - `scripts/check-policy-parity.mjs`（§5.4.5）推到 G4：其对照对象是 sidecar 求值器，须与 0006 退场同批完成；G1 的等价证据是 `policy.rs` 的内置规则/向量测试与 `governanceReasons.test.ts` 的规则 key ↔ 界面文案跨层锁定。（G4 已交付：向量 50 条 + 方向性/单一来源/无侧车求值入口断言）
 
@@ -182,3 +185,28 @@
 - `allow_always` 收口（FR-007/AC-007）：`bridge::annotate` 只在「`decision == allow` 且 `transport == Sidecar`」时保留该选项；外部 stdio 与远端后端即使拿到默认 `allow`，下发的选项也只有一次性项。工具卡上的「始终允许此工具」是同一条持久授权口径：`App.tsx` 用 `builtInBackend` 关掉 `ChatPane` 的 `allowPersistentGrant`，`store.setToolPermissions` 在非内置后端直接返回。测试：`allowed_external_and_remote_requests_keep_human_approval_without_allow_always`、`ChatPane.test.tsx::hides always-allow for backends whose grant the host cannot revoke`、`store.test.ts::never writes a persistent tool grant to an external backend`。
 - 未验证项（需人工执行，不得写成已通过）：①启动司舵 + 内置 goose 跑一次真实 shell 调用，确认 `allow` 无弹窗自动放行、`prompt` 弹窗、`forbidden` 被拒并出现 `blocked` 提示条；②同一工作区接一个外部 stdio 后端跑一次工具调用，确认 `allow` 仍弹窗；③终端托管会话的语义层仍显示不可用。
 - 已知边界：`0081` 只覆盖 shell 工具（ACP 的 `shell` 与平台命名空间下的 `developer__shell`）；其它会执行命令的平台工具（如 `computer_control`）与未注册/`!` 直执行的调用于 auto 模式下仍走上游默认，桥层不可见，矩阵不得据 `0081` 宣称全套工具已上报。
+
+## 实现状态（G5，2027-01-01）
+
+- 报告 v1 取数（FR-013/AC-013）：`report.rs` 按「三列各自取事实」重建矩阵，新增 `report::build_with(root, attached)` 让测试注入 Job 挂接集合，避免与并行测试的静态状态耦合；`semantic` 只看 `tier=semantic`，`process` 看 `proc::attached_transports()` ∪ `tier=process` 事件，`post_hoc` 看 `kind=snapshot|rollback` 且只对 `sidecar|stdio` 成立（`remote` / `terminal` 恒 `unknown`）。测试：`report::tests::{fills_process_and_post_hoc_from_observed_facts, keeps_a_tier_unknown_without_facts, remote_and_terminal_rows_never_claim_post_hoc, process_events_from_the_audit_stream_count_as_facts}`。
+- Job 挂接登记（FR-010/FR-013）：`proc::record_job_attached(kind)` 在三条真实 spawn 路径（`backend.rs` 外部 stdio、`bootstrap.rs` sidecar、`terminal.rs` ConPTY）的 `job_for` 成功分支调用，按传输去重，只留进程内集合；不写审计流，避免每次 spawn 都留一行。失败路径仍走 `record_job_failure`（写 `kind=unavailable`）。
+- 快照/回滚计数（FR-011/FR-013）：`snapshot_checkpoint` 与 `snapshot_undo` 两个命令在结果处写 `tier=post_hoc`、`transport=local` 的 `kind=snapshot|rollback` 事件（`outcome=ok|failed`，不写路径与文件名），报告 `counters.snapshots|rollbacks` 只数这些行；内部函数（`checkpoint_store` / `undo_store`）不写，因此单元测试不会污染真实数据根。测试：`snapshots::tests::{post_hoc_events_carry_the_tier_and_outcome, snapshot_and_rollback_commands_leave_one_post_hoc_event}`。
+- 脱敏按面计数（FR-013/NFR-003）：`audit::RedactionFace ∈ {Display, Log, Export}`；显示面在 `payload_policy`（帧改写），日志面在 `logging::format_line`（日志落盘前改写），导出面在 `acceptance_sheet::inline_text|md_cell`（验收导出前改写）。`Counters.redaction` 仍是三面之和，`Counters.redactionFaces` 给分面数字，报告与界面都注明是本次进程计数。测试：`audit::tests::{redaction_hits_are_counted_per_face, redaction_total_is_the_sum_of_faces}`、`logging::tests::log_face_counts_only_rewritten_lines`、`acceptance_sheet::tests::export_face_counts_rewritten_cells`。
+- 攻击样本基线（FR-013 固定引用）：`AttackBaselineRow { id, result, evidence }` 三条固定行，`result` 是枚举 id 由界面翻译，`evidence` 是 Rust 测试路径，报告生成时不执行样本；来源文档 `docs/evaluation/governance-attack-baseline-2027-01-01.md`（本轮实际跑过的三条回归测试与「未跑真实模型会话」的口径）。测试：`report::tests::the_attack_baseline_is_a_fixed_reference`、`governanceReport.test.ts::renders the fixed attack baseline with its evidence`。
+- 未验证项（不得写成已通过）：真实会话下的快照/回滚计数（需要一次真实回合 + 一次回滚）、以及外部后端上的 Job 挂接（需要真实外部 stdio 后端）；这两项本轮只有单元级证据。
+
+- 远端 `forbidden` 代答（FR-007/FR-008/AC-007）：`ServerFrameRedactor` 新增 `take_answers()`——`Screen` 返回 `Answer` 时把应答攒起来、并按 `forward` 决定是否给界面推 `blocked` 通知；`pump_server_frames_redacted` 在每次 `feed` 后用 `write_governance_answers` 写出。写端两条：纯文本隧道把 remote socket 包成 `Arc<Mutex<TcpStream>>` 与客户端泵共享（整帧在锁内写完，答案不会插进被转发的帧里），TLS 隧道把答案压进 `ByteQueue` 由唯一持有 TLS 流的下行泵 flush。`Transport::can_answer()` 因而已删除：三条传输都有写端。测试：`ws_protocol::tests::the_remote_pump_answers_a_forbidden_request_instead_of_forwarding_it`、`governance::bridge::tests::remote_tunnels_receive_the_reject_answer_on_their_own_writer`。
+- 未验证项（不得写成已通过）：真实远端 `wss` 后端上的一次真实会话（应答确实被远端接受、会话继续）——本轮只有单测级证据；真机需要一台可达的远端 ACP 服务。
+
+- 未完成项（2027-01-01 本轮不做的两项，原因如下）：
+  - FR-009 hooks 对比路：机制已在 G4 结论里写明可行，但 AC-009 要求「一次性票据」，而 `PreToolUse` 命令行是写死在项目 `.claude/settings.json` 里的静态串——一次性票据第一次调用后即失效，后续调用全部被 403。落地前必须先定票据口径（每回合重写 settings 并允许一个回合内多次调用，或改为短时 TTL + 轮换），且需要一台能跑 Claude 格式 hooks 的后端做真实会话验证（本机没有），否则只能到单测级证据。
+  - `hooks_lifecycle` 的两条 bang 红测：`unclaimed_offered_call_gets_pre_and_failed_post_hooks`（`!echo hi` 期望 1 条 PreToolUseResult + 1 条 PostToolUseFailure）与 `post_tool_use_failure_carries_the_text_and_result_of_an_error_result`（期望 `is not available` 的失败结果），位置 `.build/goose/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs:1288,1390`。修法是让 `!` 直执行与真实工具调用共用同一条 hook 管道（注册真实 `shell` 工具或给 bang 路径补钩子），属上游行为变更，要改 goose 补丁、重建 sidecar 并跑 `test-goose-patches.ps1 -Full`；本轮未动，断言未放宽。
+
+## 复杂度跟踪（G5 追加）
+
+| 违反项 | 为什么需要 | 更简单方案为何不够 |
+| --- | --- | --- |
+| `proc` 增加进程内「已挂接传输」集合 | 报告 `process` 列必须有正面事实，否则恒为 `unknown` 等于没实测 | 每次 spawn 写一行审计：审计流被进程启动噪音淹没，轮转后比例失真；按后端类型推导：违反 FR-013「只声明观察到的事实」 |
+| 快照/回滚写治理审计事件 | 计数器要能算出，不能用常量 0 | 读快照 store 的提交数：那是 git 层事实，无法区分「本回合快照」与「回滚」，也没有 `ok|failed` |
+| 脱敏分三面计数 | 合并成一个数字会掩盖某一面失效 | 只报总数：日志面失效时总数仍会被显示面掩盖，无法定位 |
+
