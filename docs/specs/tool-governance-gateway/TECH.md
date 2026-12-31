@@ -15,7 +15,7 @@
 - 事后层：`snapshots.rs:17`（100 上限与 `SNAPSHOT_LOCK`）、`ui/src/snapshots.ts:23`（回合触发，本身后端无关）、`snapshot_plan_undo` / `snapshot_undo`。
 - 审计：`apps/desktop/src-tauri/src/audit.rs`（方法计数）、`audit_log.rs`（宿主事件，JSONL，见 `patches/goose/LEDGER.md` 2026-12-30 第 5 条）。
 - 保护矩阵与审批显示：`ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE`）、`ui/src/components/PermissionDialog.tsx`（优先 `_meta.siduo.governance.reasonKey`，回退旧 `bridgePolicy`）、`ui/src/bridgePolicyNotice.ts`、`ui/src/governanceReport.ts`（报告 Markdown 渲染）、`ui/src/backendContract.json`。
-- hooks：`hooks_info.rs`（读项目/用户 `.claude/settings.json`，`native_hook_add` / `native_hook_delete` 做项目级写回，`main.rs:554-556`）；`siduo_mcp.rs:47`（14 个工具、一次性 caller token、`CALLER_TOKEN_TTL_SECS` 10 分钟、`CallerScope`；目前没有 hook 回调路由）。
+- hooks：`hooks_info.rs`（读项目/用户 `.claude/settings.json`，`native_hook_add` / `native_hook_delete` 做项目级写回，另有 `upsert_host_hook` / `remove_host_hook` 只维护宿主自己的 `PreToolUse` HTTP 动作，`main.rs:554-556`）；`siduo_mcp.rs:47`（14 个工具、一次性 caller token、`CALLER_TOKEN_TTL_SECS` 10 分钟、`CallerScope`）；`governance/hooks.rs` 在 `siduo_mcp/http.rs` 的既有监听上处理 `POST /governance/hooks/pretooluse`（按回合票据授权，先于 `/mcp` 的票证校验）。
 - 终端托管：`terminal_backend.rs`（结构化能力全 false）、`terminal.rs`。
 
 ## 方案要点
@@ -39,7 +39,7 @@
 ### 2. 三层落地（FR-002 至 FR-011）
 
 - 语义层：桥在转发 `session/request_permission` 后调用 `policy::evaluate`。`forbidden` → 回复 `reject_*` 选项并在 `_meta.siduo.governance` 写 `{ruleId, reasonKey}`；`prompt` → 透传界面并移除 `allow_always`（沿用 `bridge_policy.rs:176` 的做法）；`allow` → 仅 `Upstream::Sidecar` 自动选 `allow_once`，`ChildStdio` / `RemoteWs` 降级为 `prompt`。`bridge::annotate` 只在「`decision == allow` 且 `transport == sidebar`」时保留 `allow_always`，其余一律移除：外部后端会缓存持久授权，此后不再上报审批，等于绕过宿主裁决。**`allow` 自动选择从 G4 生效**：`0006` 的 sidecar 求值器仍在时，桥代答会覆盖 sidecar 的 `prompt`（双重裁决），G1–G3 阶段桥对 `allow` 只透传不代答。上游 `options` 无 `reject_*` 时（FR-008）由桥回 JSON-RPC error 并推 `blocked` 通知。
-- CLI hooks：宿主为支持 hooks 的后端写 `PreToolUse`；回调地址复用 `siduo_mcp` 既有回环监听的独立秘密路径，票据一次性 + 短期，scope 校验沿用 `CallerScope`。hook 不可用即语义层不可用，矩阵不升格。
+- CLI hooks：宿主为支持 hooks 的后端写 `PreToolUse`；回调地址复用 `siduo_mcp` 既有回环监听的独立秘密路径（`POST /governance/hooks/pretooluse`），scope 校验沿用 `CallerScope` 的秘密票据体系。**票据作用域＝会话 + 回合**（FR-009 定稿）：`governance/hooks.rs` 维护 `(backendId, sessionId, turn)` → 票据映射，同一回合内重复调用直接放行到求值器（不消费票据），回合切换时整表轮换并作废旧票据；**校验失败一律返回 `deny`**（`outcome=denied`，附 `reasonKey=governance.hook.ticket-invalid`），不做「校验不过就放行」。回合开始处的重写点：回合首帧（`session/prompt` 上行）前调用 `hooks::rotate_turn` 并重写项目 `.claude/settings.json` 的 hook 命令行；求值复用 `policy::evaluate`，hook JSON → `ToolIntent` 走 `intent::from_hook_payload`，写 `tier=semantic`、`actor=rule`、`transport` 为该 backend 传输的审计事件。hook 不可用即语义层不可用，矩阵不升格。
 - 进程层：先合并 `platform.rs:699` 与 `terminal.rs:839` 为 `platform::job_for(child)`，再加 `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` / `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_UILIMIT_*`，不设 `BREAKAWAY_OK`；sidecar 默认不设内存上限。受限令牌（`DISABLE_MAX_PRIVILEGE | LUA_TOKEN`、去 Administrators）走「高级」开关、默认关（定稿）。目录 ACL 不进本版本（定稿），不建实验位、不留开关。
 - 事后层：快照触发点保持「回合」；为终端托管补一条回合外触发点（G3a）。越界检测在快照 diff 中识别 reparse point 且目标在信任根之外时标记并提示回滚。
 
@@ -107,7 +107,7 @@
 
 - Rust 单测/集成测试：求值器向量（18 条 DIRECT、git 8 类结构检查、`find -exec`、robocopy `/MIR`）与 `docs/goose/backport-candidates/vectors-11399/*.yaml` 五向量（FR-004）；fail-closed 与超时（FR-005、FR-006、AC-005、AC-006）；审批映射与无 `reject_*` 回退（FR-007、FR-008、AC-007、AC-008）；Job 合并与限额（FR-010、AC-010）；审计字段与损坏恢复（FR-012、AC-012）。
 - 跨后端一致性：`ui/e2e/fake-agent.mjs` 增加「发审批 / 不发审批 / 只发工具通知」三种模式，断言同一意图在内置、stdio、终端托管上决策一致（AC-001、SC-001）。
-- hooks 回调：复用 `siduo_mcp` 监听路径的票据一次性、scope 与拒绝路径（FR-009、AC-009）。
+- hooks 回调：复用 `siduo_mcp` 监听路径的票据体系与拒绝路径（FR-009、AC-009）；票据按「会话 + 回合」轮换、同回合可重复调用、失效即 `deny`，测试见 `governance::hooks` 与 `siduo_mcp::http` 的路由用例。
 - 报告与矩阵：`governance_report` 内容扫描无密钥/正文（FR-013、AC-013、AC-018）；`BackendProtectionNotice.test.tsx` 逐格断言四类后端 × 三层（FR-003、AC-003、SC-002）。
 - 能力探测与自检（FR-015、FR-016、AC-015、AC-022）：接入三类后端各产生一条 `kind=probe` 事件并更新矩阵状态；fake agent 的「不发审批 / 发审批无 `reject_*` / 收到拒绝即停止」三种模式分别得到「未拦截 / 部分 / 完整」；点击自检后导出 `.md` 与 `.json` 两份文件且扫描无密钥；不点击时启动路径不产生自检请求。
 - 门禁：`node scripts/check-policy-parity.mjs`、`node scripts/check-capabilities.mjs`、`node scripts/check-backend-contract.mjs`、`node scripts/check-i18n-visible.mjs`、`powershell -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy`。
@@ -198,9 +198,9 @@
 - 远端 `forbidden` 代答（FR-007/FR-008/AC-007）：`ServerFrameRedactor` 新增 `take_answers()`——`Screen` 返回 `Answer` 时把应答攒起来、并按 `forward` 决定是否给界面推 `blocked` 通知；`pump_server_frames_redacted` 在每次 `feed` 后用 `write_governance_answers` 写出。写端两条：纯文本隧道把 remote socket 包成 `Arc<Mutex<TcpStream>>` 与客户端泵共享（整帧在锁内写完，答案不会插进被转发的帧里），TLS 隧道把答案压进 `ByteQueue` 由唯一持有 TLS 流的下行泵 flush。`Transport::can_answer()` 因而已删除：三条传输都有写端。测试：`ws_protocol::tests::the_remote_pump_answers_a_forbidden_request_instead_of_forwarding_it`、`governance::bridge::tests::remote_tunnels_receive_the_reject_answer_on_their_own_writer`。
 - 未验证项（不得写成已通过）：真实远端 `wss` 后端上的一次真实会话（应答确实被远端接受、会话继续）——本轮只有单测级证据；真机需要一台可达的远端 ACP 服务。
 
-- 未完成项（2027-01-01 本轮不做的两项，原因如下）：
-  - FR-009 hooks 对比路：机制已在 G4 结论里写明可行，但 AC-009 要求「一次性票据」，而 `PreToolUse` 命令行是写死在项目 `.claude/settings.json` 里的静态串——一次性票据第一次调用后即失效，后续调用全部被 403。落地前必须先定票据口径（每回合重写 settings 并允许一个回合内多次调用，或改为短时 TTL + 轮换），且需要一台能跑 Claude 格式 hooks 的后端做真实会话验证（本机没有），否则只能到单测级证据。
-  - `hooks_lifecycle` 的两条 bang 红测：`unclaimed_offered_call_gets_pre_and_failed_post_hooks`（`!echo hi` 期望 1 条 PreToolUseResult + 1 条 PostToolUseFailure）与 `post_tool_use_failure_carries_the_text_and_result_of_an_error_result`（期望 `is not available` 的失败结果），位置 `.build/goose/crates/goose/src/agents/state_machine/tests/hooks_lifecycle.rs:1288,1390`。修法是让 `!` 直执行与真实工具调用共用同一条 hook 管道（注册真实 `shell` 工具或给 bang 路径补钩子），属上游行为变更，要改 goose 补丁、重建 sidecar 并跑 `test-goose-patches.ps1 -Full`；本轮未动，断言未放宽。
+- 收口项（原「未完成项」两条，2027-01-01 当日解决）：
+  - FR-009 hooks 对比路：**已落地**，票据口径按定稿改为「会话 + 回合」（见本节 G6 与 PRODUCT FR-009）。原先阻塞的两个前提都不再成立：静态串冲突由「每回合重写 + 同回合可重复」解决；验证阻塞由「用 `http` 型 hook 动作而非 shell 命令」解决——goose 的 `settings.json` 支持 `{"type":"http","url":…,"headers":{…}}`，宿主直接收到 payload，无需 `sh`/PowerShell 中转，因此本机就能跑通端到端回调。
+  - `hooks_lifecycle` 的两条「bang 红测」：**判定有误，不是红测**。加 `D:\Program Files\Git\usr\bin` 到 `PATH`（`scripts/test-goose-patches.ps1` 本来就要求 `sh`）后，`cargo test -p goose --lib -- hooks_lifecycle` 全量 **45 passed / 0 failed**，包含 `unclaimed_offered_call_gets_pre_and_failed_post_hooks` 与 `post_tool_use_failure_carries_the_text_and_result_of_an_error_result`：`!` 直执行本来就与真实工具调用走同一条 hook 管道（`fire_pre_tool_hooks` 只看未应答、非外部执行的 tool request），无 `sh` 时 hook 进程起不来才表现为「红」。因此**不新增 bang 补丁**，上游断言一字未改。
 
 ## 复杂度跟踪（G5 追加）
 
@@ -209,4 +209,13 @@
 | `proc` 增加进程内「已挂接传输」集合 | 报告 `process` 列必须有正面事实，否则恒为 `unknown` 等于没实测 | 每次 spawn 写一行审计：审计流被进程启动噪音淹没，轮转后比例失真；按后端类型推导：违反 FR-013「只声明观察到的事实」 |
 | 快照/回滚写治理审计事件 | 计数器要能算出，不能用常量 0 | 读快照 store 的提交数：那是 git 层事实，无法区分「本回合快照」与「回滚」，也没有 `ok|failed` |
 | 脱敏分三面计数 | 合并成一个数字会掩盖某一面失效 | 只报总数：日志面失效时总数仍会被显示面掩盖，无法定位 |
+
+## 实现状态（G6，2027-01-01）
+
+- 票据口径（FR-009 定稿）：`governance/hooks.rs` 维护 `(backendId, sessionId)` → 回合号与 token → holder 两张表。`begin_turn` 先淘汰**同一工作区**的旧票据（项目 `.claude/settings.json` 只有一份，两个会话共享工作区时后写者必须替换而不是并列，否则先写者会带着死票据被拒），再自增回合号并签发新 token；`end_turn` 清掉该工作区全部票据。校验两件事：token 在表内、payload 的 `session_id` 与票据绑定的一致；任一不满足即 `deny`，方向永远是「拒绝」而不是「放行」。
+- 回调与求值（FR-001/FR-009）：`POST /governance/hooks/pretooluse` 在 `siduo_mcp` 既有监听上，**在票证校验之前**处理（否则死票据会落进通用 401，后端把非 2xx 当「无意见」即等价放行）。handler 用 `intent::from_hook_payload`（`tool_name` + `tool_input` → `ToolIntent`）把 Claude payload 归一化，再走唯一求值器 `policy::evaluate`；`forbidden` + `enforce` 回 `permissionDecision: deny`（理由只有 `<ruleId>:<reasonKey>`，不含命令原文），`prompt`/`allow` 回空对象，把决定权留给后端自己的审批流程（hook 没有弹窗能力，回 `allow` 会比策略更松）。审计写 `tier=semantic`、`transport` 取票据绑定的标签，`actor`: `forbidden` → `rule`，其余 → `human`（宿主既没代答也没裁决），无意图 → `unavailable/no-intent`，票据无效 → `blocked/denied/rule` 且 `transport=hook`、`backendId=unknown`（不污染真实后端的统计）。
+- 写入与回收（FR-009）：`hooks_info::upsert_host_hook` / `remove_host_hook` 走既有的加锁读改写（`update_settings_with`：外部写入检测 + 原子替换），身份判据是回调路由而不是 token，所以重写是替换而不是叠加；用户自己的 hook 动作一行不动。入口 `governance_turn_hooks`（`main.rs` 注册、`build.rs` 声明、`capabilities/default.json` 的 `allow-governance-turn-hooks`、自动生成的 `permissions/autogenerated/governance_turn_hooks.toml` 四点同步），`store.ts` 在回合开始/结束各调用一次（不 await，慢盘不拖回合），非本地工作区直接跳过。
+- 为什么用 `http` 型 hook 而不写命令：`RawHttpAction` 由 goose 原生执行（`run_http_hook`，本地回环自动 `no_proxy`，1 MB 上限），不需要 `sh`/PowerShell 中转，也不需要把命令拼进 settings.json；代价是上游对 http 动作不认 `on_failure`，连接失败按上游语义 `FailedOpen`，因此「回调不可达」只体现为矩阵不升格与 `blocked` 事件缺失，不会谎报已拦截（FR-003）。
+- 测试：`governance::hooks::tests::{a_turn_ticket_is_reusable_inside_the_turn_and_dies_with_it, the_next_turn_rotates_the_ticket_and_retires_the_old_one, a_ticket_does_not_authorize_another_session, an_unknown_ticket_is_denied_instead_of_ignored, a_forbidden_command_is_denied_without_the_command_text, the_hook_entry_is_one_http_action_on_the_existing_listener}`、`governance::intent::tests::builds_an_intent_from_a_pretooluse_hook_payload`、`siduo_mcp::tests::a_governance_hook_callback_is_answered_before_the_mcp_ticket_check`（回调不因缺 MCP 票证落到 401）、`ui/src/governanceHooks.test.ts`（传输标签、回合边界两次调用、原始会话 id、失败不影响回合）。
+- 未验证项（不得写成已通过）：真实模型会话里「模型执行被 deny 的命令 → 命令确实未跑 → 标记文件不存在」的端到端证据。单测已证明回调返回 `deny`、票据失效即拒，但「后端遵守该 deny」仍需一次真实回合；本机可用手段（`http` 动作 + 内置 goose 读项目 `.claude/settings.json`）已具备，留给一次手工会话回归。
 
