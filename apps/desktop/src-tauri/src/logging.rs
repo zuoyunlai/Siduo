@@ -57,7 +57,15 @@ fn enabled(level: Level) -> bool {
 }
 
 pub fn format_line(scope: &str, message: &str) -> String {
-    format!("[siduo:{scope}] {}", redact(message))
+    let redacted = redact(message);
+    if redacted != message {
+        // FR-013: the report lists redaction hits per surface, so the log face
+        // counts only lines the redactor actually rewrote.
+        crate::governance::audit::record_redaction_hit(
+            crate::governance::audit::RedactionFace::Log,
+        );
+    }
+    format!("[siduo:{scope}] {redacted}")
 }
 
 pub fn format_entry(level: Level, scope: &str, message: &str) -> String {
@@ -331,6 +339,31 @@ mod tests {
         );
         assert!(!output.contains("ghp_1234567890abcdefghijklmnopqrstuvwxyz"));
         assert!(output.contains(&"*".repeat(40)));
+    }
+
+    #[test]
+    fn log_face_counts_only_rewritten_lines() {
+        // Other tests log in parallel and bump the same counter, so look for a
+        // window in which a clean line moves nothing: a bug that counted every
+        // line would show a +1 delta on all of them.
+        let mut clean_windows = 0;
+        for _ in 0..50 {
+            let before = crate::governance::audit::redaction_hits_by_face()[1];
+            format_line("goose", "connection failed");
+            if crate::governance::audit::redaction_hits_by_face()[1] == before {
+                clean_windows += 1;
+            }
+        }
+        assert!(
+            clean_windows > 0,
+            "a clean line must not be counted as a redaction hit"
+        );
+        let before = crate::governance::audit::redaction_hits_by_face()[1];
+        format_line("goose", "token ghp_1234567890abcdefghijklmnopqrstuvwxyz");
+        assert!(
+            crate::governance::audit::redaction_hits_by_face()[1] > before,
+            "a rewritten line must be counted"
+        );
     }
 
     #[test]

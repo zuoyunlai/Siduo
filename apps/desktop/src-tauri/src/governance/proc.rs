@@ -42,6 +42,11 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 static JOB_FAILURES: AtomicU64 = AtomicU64::new(0);
 static LAST_SMOKE: Mutex<Vec<SmokeRow>> = Mutex::new(Vec::new());
+/// Transports whose child was successfully attached to a job object in this
+/// process run. The report's `process` column needs a positive fact, and one
+/// audit line per spawn would drown the decision stream, so this stays in
+/// memory and is deduplicated per transport.
+static ATTACHED: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 /// Which spawn path is asking. The bundled sidecar keeps no memory cap by
 /// default (FR-010: a cap there would kill a healthy goose).
@@ -195,6 +200,26 @@ pub(crate) fn record_job_failure(kind: JobKind, error: &std::io::Error) {
             actor: "host",
         },
     );
+}
+
+/// Remembers that a child of `kind` was attached to a job object. Called from
+/// the three real spawn paths on the success branch only.
+pub(crate) fn record_job_attached(kind: JobKind) {
+    let Ok(mut attached) = ATTACHED.lock() else {
+        return;
+    };
+    let transport = kind.transport();
+    if !attached.contains(&transport) {
+        attached.push(transport);
+    }
+}
+
+/// Transports this process run put under job caps, for the report matrix.
+pub(crate) fn attached_transports() -> Vec<String> {
+    ATTACHED
+        .lock()
+        .map(|attached| attached.iter().map(|value| (*value).to_string()).collect())
+        .unwrap_or_default()
 }
 
 pub(crate) fn state_at(root: Option<&Path>) -> ProcessState {
@@ -404,6 +429,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn job_attachments_are_deduplicated_per_transport() {
+        record_job_attached(JobKind::Stdio);
+        record_job_attached(JobKind::Stdio);
+        let attached = attached_transports();
+        assert_eq!(
+            attached.iter().filter(|value| *value == "stdio").count(),
+            1,
+            "one attach per transport is enough for the report"
+        );
     }
 
     #[test]

@@ -122,7 +122,12 @@ impl StdioSupervisor {
             &child,
             &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Stdio),
         ) {
-            Ok(job) => Some(job),
+            Ok(job) => {
+                crate::governance::proc::record_job_attached(
+                    crate::governance::proc::JobKind::Stdio,
+                );
+                Some(job)
+            }
             Err(error) => {
                 crate::governance::proc::record_job_failure(
                     crate::governance::proc::JobKind::Stdio,

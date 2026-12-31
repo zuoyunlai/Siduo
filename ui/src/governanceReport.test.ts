@@ -23,9 +23,27 @@ const report: GovernanceReport = {
   samples: [
     { intentHash: "0123456789abcdef", ruleId: "builtin.rm-recursive", masked: "rm", ts: 1798690000 },
   ],
-  attackBaseline: "unknown",
+  attackBaseline: [
+    {
+      id: "git-config-hooks",
+      result: "not-executed",
+      evidence: "workspace::tests::git_panel_commands_cannot_execute_repo_configured_fsmonitor",
+    },
+    {
+      id: "junction-escape",
+      result: "rejected",
+      evidence: "snapshots::tests::escaped_links_reports_junctions_leaving_the_workspace",
+    },
+    {
+      id: "no-approval-hooks",
+      result: "no-decision",
+      evidence: "governance::bridge::tests::a_backend_without_approval_requests_produces_no_decision",
+    },
+  ],
+  attackBaselineDoc: "docs/evaluation/governance-attack-baseline-2027-01-01.md",
   counters: {
     redaction: 3,
+    redactionFaces: { display: 2, log: 1, export: 0 },
     snapshots: 0,
     rollbacks: 0,
     failClosed: 1,
@@ -55,7 +73,9 @@ describe("buildGovernanceMarkdown", () => {
     expect(markdown).toContain("| sidecar | observed | unknown | unknown |");
     expect(markdown).toContain("| builtin.rm-recursive | blocked | 2 |");
     expect(markdown).toContain("| 0123456789abcdef | builtin.rm-recursive | rm |");
-    expect(markdown).toContain("脱敏次数：3");
+    expect(markdown).toContain("脱敏命中（显示面）：2");
+    expect(markdown).toContain("脱敏命中（日志面）：1");
+    expect(markdown).toContain("脱敏命中（导出面）：0");
     expect(markdown).toContain("- policy-load-error 次数：1");
   });
 
@@ -119,6 +139,34 @@ describe("buildGovernanceMarkdown", () => {
       t,
     );
     expect(markdown).toContain("a \\| b");
+  });
+
+  it("renders the fixed attack baseline with its evidence", () => {
+    const markdown = buildGovernanceMarkdown(report, t);
+    expect(markdown).toContain("## 攻击样本基线（固定引用，不现场执行）");
+    expect(markdown).toContain(
+      "| 恶意 .git/config 的 hooks/fsmonitor | 未执行 | workspace::tests::git_panel_commands_cannot_execute_repo_configured_fsmonitor |",
+    );
+    expect(markdown).toContain("| 指向工作区外的 junction | 已拒绝 |");
+    expect(markdown).toContain("| 不发审批请求的后端 | 无裁决 |");
+    expect(markdown).toContain("来源：docs/evaluation/governance-attack-baseline-2027-01-01.md");
+  });
+
+  it("translates the baseline rows and says so when none travelled along", () => {
+    setLanguage("en");
+    const markdown = buildGovernanceMarkdown(report, t);
+    expect(markdown).toContain("Attack-sample baseline (fixed references, nothing executed)");
+    expect(markdown).toContain("| Backend that sends no approval requests | No decision |");
+    setLanguage("zh");
+    const empty = buildGovernanceMarkdown({ ...report, attackBaseline: [] }, t);
+    expect(empty).toContain("本次报告没有携带攻击样本基线引用。");
+  });
+
+  it("scopes the counters to the audit stream versus this process", () => {
+    const markdown = buildGovernanceMarkdown(report, t);
+    expect(markdown).toContain("脱敏命中与 fail-closed 为本次进程计数");
+    expect(markdown).toContain("快照次数：0");
+    expect(markdown).toContain("回滚次数：0");
   });
 
   it("says so when nothing was recorded", () => {

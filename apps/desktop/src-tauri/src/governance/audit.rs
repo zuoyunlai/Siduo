@@ -82,18 +82,53 @@ pub(crate) struct Sample {
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 static SAMPLES: Mutex<VecDeque<Sample>> = Mutex::new(VecDeque::new());
-/// Bridge-face redaction hits since process start. The display face changes
-/// text before it reaches the UI, so a counter is enough for the report; the
-/// per-hit event stream is reserved for decisions.
-static REDACTION_HITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Called by the frame redactor when a payload actually changed.
-pub(crate) fn record_redaction_hit() {
-    REDACTION_HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+/// Which surface a redaction hit happened on. The report lists the three
+/// separately: one of them silently failing would be invisible in a single
+/// combined number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum RedactionFace {
+    /// Frame rewrite before the payload reaches the UI (`payload_policy`).
+    Display,
+    /// Log line rewritten before it is appended (`logging::format_line`).
+    Log,
+    /// Export text rewritten before it leaves the host (`acceptance_sheet`).
+    Export,
+}
+
+/// Redaction hits per face since process start. A per-hit event stream is
+/// reserved for decisions; these are aggregate counters only.
+static REDACTION_HITS: [std::sync::atomic::AtomicU64; 3] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+fn face_index(face: RedactionFace) -> usize {
+    match face {
+        RedactionFace::Display => 0,
+        RedactionFace::Log => 1,
+        RedactionFace::Export => 2,
+    }
+}
+
+/// Called by a redaction surface when text actually changed.
+pub(crate) fn record_redaction_hit(face: RedactionFace) {
+    REDACTION_HITS[face_index(face)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Totals per face, in the order the report renders them.
+pub(crate) fn redaction_hits_by_face() -> [u64; 3] {
+    [
+        REDACTION_HITS[0].load(std::sync::atomic::Ordering::Relaxed),
+        REDACTION_HITS[1].load(std::sync::atomic::Ordering::Relaxed),
+        REDACTION_HITS[2].load(std::sync::atomic::Ordering::Relaxed),
+    ]
 }
 
 pub(crate) fn redaction_hits() -> u64 {
-    REDACTION_HITS.load(std::sync::atomic::Ordering::Relaxed)
+    redaction_hits_by_face().iter().sum()
 }
 
 fn now_secs() -> u64 {
@@ -264,18 +299,6 @@ pub(crate) fn count_by_kind(events: &[Value], kind: Kind) -> u64 {
         .count() as u64
 }
 
-/// Transports (backend kinds) that produced at least one event.
-pub(crate) fn observed_transports(events: &[Value]) -> Vec<String> {
-    let mut transports: Vec<String> = events
-        .iter()
-        .filter_map(|event| event.get("transport").and_then(Value::as_str))
-        .map(str::to_string)
-        .collect();
-    transports.sort();
-    transports.dedup();
-    transports
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,15 +376,24 @@ mod tests {
         assert_eq!(rows[1], ("a".to_string(), "decision".to_string(), 1));
         assert_eq!(rows[2], ("b".to_string(), "blocked".to_string(), 1));
         assert_eq!(count_by_kind(&events, Kind::Blocked), 2);
-        assert_eq!(observed_transports(&events), vec!["sidecar".to_string()]);
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
-    fn redaction_hits_are_counted_for_the_report() {
-        let before = redaction_hits();
-        record_redaction_hit();
-        assert!(redaction_hits() > before);
+    fn redaction_hits_are_counted_per_face() {
+        // Other tests redact in parallel, so only growth is asserted.
+        let before = redaction_hits_by_face();
+        record_redaction_hit(RedactionFace::Display);
+        record_redaction_hit(RedactionFace::Log);
+        record_redaction_hit(RedactionFace::Log);
+        record_redaction_hit(RedactionFace::Export);
+        let after = redaction_hits_by_face();
+        assert!(after[0] > before[0]);
+        assert!(after[1] > before[1] + 1);
+        assert!(after[2] > before[2]);
+        // The summary number is the sum of the faces, read from the same
+        // counters: it can only be at least what the per-face snapshot saw.
+        assert!(redaction_hits() >= after[0] + after[1] + after[2]);
     }
 
     #[test]

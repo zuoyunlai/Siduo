@@ -638,6 +638,35 @@ pub fn snapshot_status(
     })
 }
 
+fn record_post_hoc_at(
+    root: Option<&Path>,
+    kind: crate::governance::audit::Kind,
+    rule_id: &'static str,
+    ok: bool,
+) {
+    crate::governance::audit::record(
+        root,
+        &crate::governance::audit::Event {
+            backend_id: "posthoc",
+            transport: "local",
+            tier: "post_hoc",
+            kind,
+            rule_id,
+            intent_hash: "",
+            outcome: if ok { "ok" } else { "failed" },
+            actor: "host",
+        },
+    );
+}
+
+/// FR-013: the report counts snapshots and rollbacks from the governance audit
+/// stream, so each command leaves one post-hoc event for the work it just did
+/// (outcome only — never the workspace path or a file name).
+fn record_post_hoc(kind: crate::governance::audit::Kind, rule_id: &'static str, ok: bool) {
+    let root = crate::data_root().ok();
+    record_post_hoc_at(root.as_deref(), kind, rule_id, ok);
+}
+
 #[tauri::command]
 pub async fn snapshot_checkpoint(
     state: State<'_, BackendState>,
@@ -647,7 +676,7 @@ pub async fn snapshot_checkpoint(
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let checkpoint = tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
         let _lock = SNAPSHOT_LOCK
             .lock()
@@ -656,7 +685,13 @@ pub async fn snapshot_checkpoint(
         checkpoint_store(&store, &session_id).map(Some)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    record_post_hoc(
+        crate::governance::audit::Kind::Snapshot,
+        "posthoc.snapshot",
+        checkpoint.is_ok(),
+    );
+    checkpoint
 }
 
 #[tauri::command]
@@ -1437,7 +1472,7 @@ pub async fn snapshot_undo(
     crate::workspace_scope::require_local_scope(&state)?;
     crate::workspace::require_active_workspace(&state, &workspace)?;
     let home = state.home.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let undo = tauri::async_runtime::spawn_blocking(move || {
         ensure_available()?;
         let _lock = SNAPSHOT_LOCK
             .lock()
@@ -1446,7 +1481,13 @@ pub async fn snapshot_undo(
         undo_store(&store, &session_id, checkpoint_id.as_deref(), force)
     })
     .await
-    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    record_post_hoc(
+        crate::governance::audit::Kind::Rollback,
+        "posthoc.rollback",
+        undo.is_ok(),
+    );
+    undo
 }
 
 fn restore_overwritten_store(store: &Store, checkpoint_id: &str) -> Result<u32, String> {
@@ -1525,6 +1566,59 @@ pub async fn snapshot_restore_overwritten(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn post_hoc_events_carry_the_tier_and_outcome() {
+        let root =
+            std::env::temp_dir().join(format!("siduo-snapshot-posthoc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        record_post_hoc_at(
+            Some(&root),
+            crate::governance::audit::Kind::Snapshot,
+            "posthoc.snapshot",
+            true,
+        );
+        record_post_hoc_at(
+            Some(&root),
+            crate::governance::audit::Kind::Rollback,
+            "posthoc.rollback",
+            false,
+        );
+        let events = crate::governance::audit::read_events(&root);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0]["tier"], "post_hoc");
+        assert_eq!(events[0]["kind"], "snapshot");
+        assert_eq!(events[0]["outcome"], "ok");
+        assert_eq!(events[1]["kind"], "rollback");
+        assert_eq!(events[1]["outcome"], "failed");
+        // Outcome only: no workspace path and no file name reaches the audit.
+        let text = std::fs::read_to_string(crate::governance::audit::audit_path(&root)).unwrap();
+        assert!(!text.contains("workspace"));
+        assert!(!text.contains("path"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshot_and_rollback_commands_leave_one_post_hoc_event() {
+        let source = include_str!("snapshots.rs").replace("\r\n", "\n");
+        for (command, rule_id) in [
+            ("snapshot_checkpoint", "posthoc.snapshot"),
+            ("snapshot_undo", "posthoc.rollback"),
+        ] {
+            let start = source
+                .find(&format!("fn {command}("))
+                .unwrap_or_else(|| panic!("missing command {command}"));
+            let next_command = source[start..]
+                .find("#[tauri::command]")
+                .map(|offset| start + offset)
+                .unwrap_or(source.len());
+            assert!(
+                source[start..next_command].contains(rule_id),
+                "{command} must leave its post-hoc audit event so the report can count it"
+            );
+        }
+    }
 
     #[test]
     fn snapshot_commands_require_the_active_workspace() {

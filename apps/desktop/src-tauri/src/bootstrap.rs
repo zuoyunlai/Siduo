@@ -276,7 +276,12 @@ impl RestartHost for RealRestartHost<'_> {
             child,
             &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Sidecar),
         ) {
-            Ok(job) => Some(job),
+            Ok(job) => {
+                crate::governance::proc::record_job_attached(
+                    crate::governance::proc::JobKind::Sidecar,
+                );
+                Some(job)
+            }
             Err(error) => {
                 crate::governance::proc::record_job_failure(
                     crate::governance::proc::JobKind::Sidecar,

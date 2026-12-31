@@ -211,14 +211,18 @@ pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let raw_redacted = crate::redaction::redact_if_secret(text);
     if has_json_unicode_escape(text) || matches!(raw_redacted, std::borrow::Cow::Owned(_)) {
         if let Some(json_redacted) = redact_json_payload(text) {
-            crate::governance::audit::record_redaction_hit();
+            crate::governance::audit::record_redaction_hit(
+                crate::governance::audit::RedactionFace::Display,
+            );
             return Some(json_redacted.into_bytes());
         }
     }
     match raw_redacted {
         std::borrow::Cow::Borrowed(_) => None,
         std::borrow::Cow::Owned(redacted) => {
-            crate::governance::audit::record_redaction_hit();
+            crate::governance::audit::record_redaction_hit(
+                crate::governance::audit::RedactionFace::Display,
+            );
             Some(redacted.into_bytes())
         }
     }

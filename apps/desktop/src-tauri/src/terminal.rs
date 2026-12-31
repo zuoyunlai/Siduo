@@ -879,7 +879,12 @@ where
         let limits =
             crate::governance::proc::job_limits(crate::governance::proc::JobKind::Terminal);
         let job = match crate::platform::job_for_handle(process_info.hProcess, &limits) {
-            Ok(job) => Some(SendHandle::new(job as HANDLE)),
+            Ok(job) => {
+                crate::governance::proc::record_job_attached(
+                    crate::governance::proc::JobKind::Terminal,
+                );
+                Some(SendHandle::new(job as HANDLE))
+            }
             Err(error) => {
                 crate::governance::proc::record_job_failure(
                     crate::governance::proc::JobKind::Terminal,

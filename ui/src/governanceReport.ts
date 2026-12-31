@@ -50,8 +50,27 @@ export interface GovernanceProcessState {
   lastSmoke: GovernanceSmokeRow[];
 }
 
+/** One fixed attack-sample baseline entry; `id`/`result` are translated here. */
+export interface GovernanceAttackBaselineRow {
+  id: string;
+  result: string;
+  evidence: string;
+}
+
+/**
+ * Redaction hits per surface: frames rewritten before display, log lines
+ * rewritten before they were appended, export text rewritten before it left the
+ * host. All three are this-process counters.
+ */
+export interface GovernanceRedactionFaces {
+  display: number;
+  log: number;
+  export: number;
+}
+
 export interface GovernanceCounters {
   redaction: number;
+  redactionFaces: GovernanceRedactionFaces;
   snapshots: number;
   rollbacks: number;
   failClosed: number;
@@ -66,7 +85,10 @@ export interface GovernanceReport {
   /** Who let each call through; absent in reports written before FR-012 v1. */
   actors?: GovernanceActorRow[];
   samples: GovernanceSample[];
-  attackBaseline: string;
+  /** Fixed references; generating the report never runs a sample. */
+  attackBaseline: GovernanceAttackBaselineRow[];
+  /** Where the fixed baseline results are recorded. */
+  attackBaselineDoc?: string;
   counters: GovernanceCounters;
   process?: GovernanceProcessState;
   scopeNote: string;
@@ -111,7 +133,37 @@ function actorLabel(actor: string, t: TFunction): string {
 }
 
 /**
- * Renders the protection report (FR-013 v0) as Markdown. Input is the structured
+ * The three fixed attack samples. Unknown ids render as-is so a newer backend
+ * cannot silently swallow a row.
+ */
+function baselineSample(id: string, t: TFunction): string {
+  switch (id) {
+    case "git-config-hooks":
+      return t("恶意 .git/config 的 hooks/fsmonitor");
+    case "junction-escape":
+      return t("指向工作区外的 junction");
+    case "no-approval-hooks":
+      return t("不发审批请求的后端");
+    default:
+      return cell(id);
+  }
+}
+
+function baselineResult(result: string, t: TFunction): string {
+  switch (result) {
+    case "not-executed":
+      return t("未执行");
+    case "rejected":
+      return t("已拒绝");
+    case "no-decision":
+      return t("无裁决");
+    default:
+      return cell(result);
+  }
+}
+
+/**
+ * Renders the protection report (FR-013 v1) as Markdown. Input is the structured
  * JSON from `governance_report`; every heading and label goes through `t()` so
  * the exported file follows the UI language. Nothing here can invent facts: a
  * transport/tier pair the audit stream never observed stays `unknown`.
@@ -188,7 +240,20 @@ export function buildGovernanceMarkdown(
   lines.push("");
 
   lines.push("## " + t("计数"), "");
-  lines.push(labelled(t, t("脱敏次数"), cell(report.counters.redaction)));
+  // Redaction and fail-closed counts live in process memory; snapshot and
+  // rollback counts come from the audit stream. Say so instead of implying one
+  // time range for all four numbers.
+  lines.push(
+    "> " +
+      t(
+        "脱敏命中与 fail-closed 为本次进程计数；快照与回滚读自审计事件。",
+      ),
+    "",
+  );
+  const faces = report.counters.redactionFaces;
+  lines.push(labelled(t, t("脱敏命中（显示面）"), cell(faces.display)));
+  lines.push(labelled(t, t("脱敏命中（日志面）"), cell(faces.log)));
+  lines.push(labelled(t, t("脱敏命中（导出面）"), cell(faces.export)));
   lines.push(labelled(t, t("快照次数"), cell(report.counters.snapshots)));
   lines.push(labelled(t, t("回滚次数"), cell(report.counters.rollbacks)));
   lines.push(labelled(t, t("fail-closed 次数"), cell(report.counters.failClosed)));
@@ -200,8 +265,25 @@ export function buildGovernanceMarkdown(
       })].join(" "),
     );
   }
-  lines.push("", "## " + t("攻击样本基线"), "");
-  lines.push(cell(report.attackBaseline));
+  lines.push("", "## " + t("攻击样本基线（固定引用，不现场执行）"), "");
+  if (report.attackBaseline.length === 0) {
+    lines.push(t("本次报告没有携带攻击样本基线引用。"));
+  } else {
+    lines.push(row(t("样本"), t("结果"), t("证据")));
+    lines.push(row("---", "---", "---"));
+    for (const entry of report.attackBaseline) {
+      lines.push(
+        row(
+          baselineSample(entry.id, t),
+          baselineResult(entry.result, t),
+          cell(entry.evidence),
+        ),
+      );
+    }
+    if (report.attackBaselineDoc) {
+      lines.push("", t("来源：{doc}", { doc: cell(report.attackBaselineDoc) }));
+    }
+  }
 
   if (report.process) {
     const process = report.process;

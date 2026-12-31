@@ -133,6 +133,7 @@ fn collapse_whitespace(text: &str) -> String {
 
 fn inline_text(value: Option<&str>, max_chars: usize) -> Option<String> {
     let redacted = crate::redaction::redact_if_secret(value.unwrap_or_default());
+    note_export_redaction(matches!(redacted, std::borrow::Cow::Owned(_)));
     let collapsed = collapse_whitespace(redacted.as_ref());
     if collapsed.is_empty() {
         None
@@ -141,8 +142,19 @@ fn inline_text(value: Option<&str>, max_chars: usize) -> Option<String> {
     }
 }
 
+/// FR-013: the report lists redaction hits per surface; the export face counts
+/// only values the redactor actually rewrote before they left the host.
+fn note_export_redaction(rewritten: bool) {
+    if rewritten {
+        crate::governance::audit::record_redaction_hit(
+            crate::governance::audit::RedactionFace::Export,
+        );
+    }
+}
+
 fn md_cell(text: &str, max_chars: usize) -> String {
     let redacted = crate::redaction::redact_if_secret(text);
+    note_export_redaction(matches!(redacted, std::borrow::Cow::Owned(_)));
     let collapsed = collapse_whitespace(redacted.as_ref());
     let (cut, _) = truncate_chars(&collapsed, max_chars);
     cut.replace('|', "\\|").replace('`', "'")
@@ -751,6 +763,33 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
+
+    #[test]
+    fn export_face_counts_rewritten_cells() {
+        // Other tests redact in parallel and bump the same counter, so look for
+        // a window in which clean text moves nothing.
+        let mut clean_windows = 0;
+        for _ in 0..50 {
+            let before = crate::governance::audit::redaction_hits_by_face()[2];
+            assert_eq!(
+                inline_text(Some("plain value"), 80).as_deref(),
+                Some("plain value")
+            );
+            if crate::governance::audit::redaction_hits_by_face()[2] == before {
+                clean_windows += 1;
+            }
+        }
+        assert!(
+            clean_windows > 0,
+            "clean text must not count as an export-face hit"
+        );
+        let before = crate::governance::audit::redaction_hits_by_face()[2];
+        md_cell("token ghp_1234567890abcdefghijklmnopqrstuvwxyz", 80);
+        assert!(
+            crate::governance::audit::redaction_hits_by_face()[2] > before,
+            "a rewritten cell must be counted"
+        );
+    }
 
     fn unique_root() -> PathBuf {
         // Windows `SystemTime::now()` can return the same tick for tests that

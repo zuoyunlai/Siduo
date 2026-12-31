@@ -2954,10 +2954,27 @@ const EN: Record<string, string> = {
   "掩码": "Masked",
   "计数": "Counters",
   "脱敏次数": "Redactions",
+  "脱敏命中（显示面）": "Redactions (display)",
+  "脱敏命中（日志面）": "Redactions (log)",
+  "脱敏命中（导出面）": "Redactions (export)",
+  "脱敏命中与 fail-closed 为本次进程计数；快照与回滚读自审计事件。":
+    "Redaction and fail-closed counts cover this process run; snapshot and rollback counts are read from the audit stream.",
   "快照次数": "Snapshots",
   "回滚次数": "Rollbacks",
   "fail-closed 次数": "Fail-closed decisions",
   "攻击样本基线": "Attack-sample baseline",
+  "攻击样本基线（固定引用，不现场执行）":
+    "Attack-sample baseline (fixed references, nothing executed)",
+  "本次报告没有携带攻击样本基线引用。":
+    "This report carries no attack-sample baseline references.",
+  "样本": "Sample",
+  "证据": "Evidence",
+  "恶意 .git/config 的 hooks/fsmonitor":
+    "Malicious .git/config hooks/fsmonitor",
+  "指向工作区外的 junction": "Junction pointing outside the workspace",
+  "不发审批请求的后端": "Backend that sends no approval requests",
+  "无裁决": "No decision",
+  "来源：{doc}": "Source: {doc}",
   "导出保护报告": "Export protection report",
   "导出保护报告（机器可读）": "Export protection report (machine-readable)",
   "Markdown 文件": "Markdown file",
