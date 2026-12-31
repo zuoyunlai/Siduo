@@ -47,6 +47,18 @@ const transcriptMocks = vi.hoisted(() => ({
   ),
 }));
 
+const governanceHookMocks = vi.hoisted(() => ({
+  beginGovernanceTurn: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+  endGovernanceTurn: vi.fn(async (..._args: unknown[]): Promise<void> => {}),
+}));
+
+vi.mock("../governanceHooks", () => ({
+  beginGovernanceTurn: (...args: unknown[]) =>
+    governanceHookMocks.beginGovernanceTurn(...args),
+  endGovernanceTurn: (...args: unknown[]) =>
+    governanceHookMocks.endGovernanceTurn(...args),
+}));
+
 vi.mock("../snapshots", () => ({
   checkpointTurn: (...args: unknown[]) => snapshotMocks.checkpointTurn(...args),
   finishTurn: (...args: unknown[]) => snapshotMocks.finishTurn(...args),
@@ -71,6 +83,10 @@ beforeEach(() => {
   snapshotMocks.markSnapshotRaced.mockResolvedValue(undefined);
   snapshotMocks.warmSnapshots.mockReset();
   snapshotMocks.warmSnapshots.mockResolvedValue(undefined);
+  governanceHookMocks.beginGovernanceTurn.mockReset();
+  governanceHookMocks.beginGovernanceTurn.mockResolvedValue(undefined);
+  governanceHookMocks.endGovernanceTurn.mockReset();
+  governanceHookMocks.endGovernanceTurn.mockResolvedValue(undefined);
   transcriptMocks.transcriptArchiveContent.mockReset();
   transcriptMocks.transcriptArchiveContent.mockReturnValue("{}");
   transcriptMocks.writeTranscriptArchive.mockReset();

@@ -198,6 +198,7 @@ import {
   markSnapshotRaced,
   warmSnapshots,
 } from "../snapshots";
+import { beginGovernanceTurn, endGovernanceTurn } from "../governanceHooks";
 import {
   saveSnapshot,
   takeSnapshot,
@@ -2190,6 +2191,15 @@ function createState(
       });
       turnInFlight.set(activeKey, settledPromise);
       checkpoint = checkpointTurn(startWorkspace, sessionId, turnBackendId);
+      // The turn boundary is also the hook boundary (FR-009): the entry in the
+      // project's `.claude/settings.json` carries a ticket that only this turn
+      // may present. Fired without awaiting so a slow disk never delays a turn.
+      void beginGovernanceTurn(
+        startWorkspace,
+        sessionId,
+        turnBackendId,
+        get().backendStatus?.kind,
+      );
       pendingCheckpoints.add(activeKey);
       const checkpointPromise = checkpoint;
       pendingCheckpointPromises.set(activeKey, checkpointPromise);
@@ -2373,6 +2383,11 @@ function createState(
           pendingCheckpointPromises.delete(key);
           racedCheckpoints.delete(key);
         }
+      }
+      if (sessionId) {
+        // The ticket dies with the turn; a hook entry left behind by a crashed
+        // turn presents a retired ticket and is denied.
+        void endGovernanceTurn(startWorkspace, sessionId, turnBackendId);
       }
       if (turnGeneration && !stale) turns.finishGeneration(turnGeneration);
       if (sessionId && turnSettled.fn) {
