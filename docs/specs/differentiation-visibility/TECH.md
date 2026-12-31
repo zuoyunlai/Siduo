@@ -7,7 +7,7 @@
 - 功能开关默认值：`apps/desktop/src-tauri/src/features.rs:42` 的 `DEFAULTS` 与 `ui/src/features.ts` 的 `FEATURE_DEFINITIONS`；Rust 侧 `features.json` 是界面开关的服务端镜像，缺失或损坏时回退已文档化的默认值（风险与新开关关闭）。
 - 功能设置页：`ui/src/components/settings/FeatureSettings.tsx`（单项开关列表，无分组与影响说明）。
 - 发现向导：`ui/src/components/onboarding/BackendDiscoveryWizard.tsx`（已有版本化「已展示」状态；只检测候选、不启动进程）。
-- 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx`（内置、外部、终端三类文案，含桥保障行 `BRIDGE_LINE`）。
+- 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板，当前按「内置 / 外部 / 终端」三类文案渲染，含桥保障行 `BRIDGE_LINE`）。
 - Provider 保存：`ui/src/components/settings/ModelSettings.tsx:416` 保存后提示「已保存，重启应用后生效」；Rust 侧为 `provider_models.rs`、`engine_settings.rs` 与凭据管理器写入。
 - 启动与重连：`apps/desktop/src-tauri/src/bootstrap.rs` 的 sidecar 重启路径；`goose.rs` 启动时注入 provider 环境变量。
 - 设置与引导存储：`ui/src/settings/schema.ts` 的版本化设置模式；`ui/src/onboarding.ts` 已扩展 `guideShownVersion`、`setupShownVersion` 版本化记录。
@@ -19,7 +19,9 @@
 - **开关默认值与迁移（FR-002）**：仅当用户没有显式值时采用新默认值；`ui/src/features.ts` 的读取逻辑区分「未设置」与「显式 false」，`features.rs` 同步默认值并让 `is_enabled` 读取显式值。同步修订 `multi-backend` 的开关默认值需求与验收、`external-backend` 的开关断言及界面与 Rust 测试；关闭路径回归旧行为。
 - **功能开关分组（FR-003）**：在 `ui/src/features.ts` 的开关定义增加分组元数据（推荐 / 高级 / 实验）与说明键，在 `FeatureSettings.tsx` 渲染；文案进入 `ui/src/i18n.ts`；不新增存储格式。
 - **能力发现引导（FR-001）**：复用 `ui/src/settings/schema.ts` 的版本化存储新增一个「已展示版本」键；组件放在 `ui/src/components/onboarding/`；不调用启动或配置类命令；只在窗口可交互后渲染（NFR-002）；引导页内嵌保护矩阵摘要与前往配置动作。
-- **保护矩阵分类（FR-004）**：把 `BackendProtectionNotice.tsx` 的文案结构化为「桥基线 / 仅内置 goose 补丁 / 不保障」三组，供引导、设置页与线程页复用；与 `docs/compatibility/acp-backends.md` 事实基线同步。
+- **保护矩阵分类（FR-004，2026-12-31 修订）**：`BackendProtectionNotice.tsx` 的 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板按层重写为「语义 / 进程 / 事后」三组，数据源改为 `tool-governance-gateway` 的「后端 × 三层」矩阵；`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类。只改文案不算完成——模板结构必须能表达「同一后端在不同层深浅不同」。与 `docs/compatibility/acp-backends.md` 事实基线同步。
+- **治理网关不引入开关（FR-010）**：首次体验中的「保护在哪」说明放在 `CapabilityGuide` 内，指向矩阵而非给结论；`features.ts` / `features.rs` 的默认值与分组不变（治理网关不提供用户级关闭开关，见 `tool-governance-gateway` 的非目标与不变量）。
+- **保护自检入口（FR-011）**：在 `ui/src/components/CapabilityGuide.tsx` 增加「保护自检」卡片，按钮调用 Tauri 命令 `governance_selfcheck`（实现见 `tool-governance-gateway/TECH.md`），结果就地渲染三条演示结论 + 矩阵快照 + 报告摘要；「导出」按钮调用 `governance_report` 并把导出路径写到同一卡片。导出格式固定为同名的 `.md` 与 `.json`（`siduo-protection-report-<UTC 时间戳>`），与设置 → 诊断页导出同一实现，不复制第二套报告逻辑。卡片文案固定含「本次演示」，且组件挂载时不自动请求自检。
 - **Provider 热生效（FR-005）**：保存成功后，若无活动生成回合，自动调用现有侧车重启或重连路径并显示重连状态；若存在活动回合，先提示并等待用户确认或回合结束；重连失败时恢复保存前的配置备份并显示错误。不新增常驻服务；依赖现有会话恢复（`session/load`）保留界面状态，草稿与待审批沿用现有持久化。
 - **首次配置引导（FR-006）**：只在本机检查是否存在可用模型来源（内置配置或凭据存在性）；无则展示分步对话框，复用现有 provider 保存命令；每步可跳过；不自动创建会话。
 - **示例（FR-007）**：随应用打包只读示例目录（Tauri resources），首次「打开示例」时复制到应用数据目录的版本化路径并按现有工作区打开流程加载；包含一个小文件、可触发工具调用的任务提示与预期 diff 说明；不网络加载。

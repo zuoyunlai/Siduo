@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat
 ```
 
-完整 `scripts/presubmit.ps1` 当前实测为 **22 步**：20 步无条件，再加 `ui e2e` 与 `patch compatibility`（`-SkipE2e` / `-SkipPatchCompat` 打开时省略对应步骤）。以后合并主干可能增步，判断是否跑完以脚本实际打印的 `== …` 步骤标题数为准，不要按固定 20 步判。
+完整 `scripts/presubmit.ps1` 当前实测为 **24 步**：22 步无条件（含 2026-12-31 新增的 `policy parity` 与其测试），再加 `ui e2e` 与 `patch compatibility`（`-SkipE2e` / `-SkipPatchCompat` 打开时省略对应步骤）。以后合并主干可能增步，判断是否跑完以脚本实际打印的 `== …` 步骤标题数为准，不要按固定步数判。
 
 验证结论只写实际跑过的命令和输出；没跑就不说“已验证”。
 

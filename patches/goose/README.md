@@ -32,6 +32,10 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 
 2026-12-28 归属修订（ADR 0010 / `backend-skills`）：`claude-code` 与 `codex` 预设的技能设置页改由司舵 Host 直接管理各自原生目录；随后内置 goose 后端的 `.agents/skills` CRUD/导入导出也迁到 Host-first，但只读插件/内置/配置目录来源层仍由 goose `_goose/unstable/sources/*` 补齐。**本轮不改 `patches/goose/*.patch`、不改 `capability-map.json`、不重建 sidecar**：技能/代理执行语义（0053、0057、0065、0067、0069、0070、0071）、工作区信任（0052）与 Claude hooks 兼容（0009、0013、0026、0030 等）仍服务内置 goose 后端，继续保留；ACP 外部后端连接本身是上游能力，不属于本目录补丁。清理前置条件与候选清单见 LEDGER「2026-12-28 跨后端资产归属修订」。
 
+2026-12-31 治理网关接管（ADR 0011）G4：命令策略求值、信任判定、凭据取用迁到宿主 `governance/` 模块。
+本批**已删除** `0006`/`0076`/`0035`，新增只上报不裁决的 `0081`（补丁数 42 → 40、私有进程内 27 → 25）；
+`0052`/`0048` 改判为「迁移（分阶段）」，本轮不动。口径与验收见 [`LEDGER.md`](LEDGER.md)「2026-12-31 治理网关接管后的补丁处置口径」。
+
 ## 补丁一览
 
 | 编号 | 内容 |
@@ -40,7 +44,6 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0002 | write/edit 工具向 ACP 回传结构化 diff |
 | 0003 | 工具参数 JSON 修复（尾逗号、弯引号、外层引号） |
 | 0004 | 按模型能力画像注入可靠性提示，连续解析失败升级为纯文本 （批次 15 合并：0004 + 0007 声明式 provider 超时/重试/退避） |
-| 0006 | 命令级审批策略（allow / prompt / forbidden）与审批学习 |
 | 0009 | 加载 Claude Code `settings.json` 的 command hooks |
 | 0010 | 配置保存遇到跨设备 rename 失败时回退为复制 |
 | 0011 | 放宽定时任务名称校验，支持中文等文件名合法字符 |
@@ -51,7 +54,6 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0029 | 重生成支持：删除最后一条用户消息及其回复后再重新发送 |
 | 0033 | `permission.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0034 | 工具输出密钥脱敏：敏感环境变量的值在工具文本中替换为 `[redacted]` |
-| 0035 | 用户级 `command_rules.yaml` 保存遇到跨盘 rename 失败时回退为复制 |
 | 0036 | sources 目录与 provider registry 缓存写入的 EFS rename 回退 |
 | 0037 | 工具结果的机器可读 outcome：拒绝/解析/不可用/执行失败写入 `_meta.goose.outcome` |
 | 0038 | 插件安装/移动写入遇到跨盘 rename 失败时回退为复制 |
@@ -62,9 +64,9 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0045 | 测试统一 `env_lock`，修复 `GOOSE_PATH_ROOT` 并行竞争 |
 | 0046 | logging 测试使用临时根 + `env_lock` |
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
-| 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 （批次 15 合并：0048 + 0051 按需密钥代理 `SIDUO_SECRET_BROKER_URL`） |
+| 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 （批次 15 合并：0048 + 0051 按需密钥代理 `SIDUO_SECRET_BROKER_URL`） （2026-12-31 处置：G4 拆回两个主体——正则块属桥基线、broker 客户端属缝隙；拆 bundle 会把补丁数抬回 25，必须同批重算预算） |
 | 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 （批次 15 合并：0049 + 0050 未声明 thinking-effort 的 provider 自动思考强度返回全部档位） |
-| 0052 | 工作区信任门：会话创建时快照信任；加载/激活时复核撤销并降级，切换工作目录经 `working_dir_with_trust` 同步刷新快照；按快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks |
+| 0052 | 工作区信任门：会话创建时快照信任；加载/激活时复核撤销并降级，切换工作目录经 `working_dir_with_trust` 同步刷新快照；按快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks （2026-12-31 处置：信任**判定**迁到宿主，进程内快照过滤必须保留，只删重复判定与双读目录） |
 | 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
 | 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
 | 0057 | `0057-skill-agent-semantics-bundle.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |
@@ -75,9 +77,9 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0071 | 技能分层查询：`sources/list` 支持 `includeShadowed` 返回全部来源层与 `shadowed` 标记 |
 | 0072 | Claude hook 退出码 0 但 stdout 非 UTF-8 视为允许；UserPromptSubmit/SessionStart 纯文本 stdout 注入上下文 （批次 15 合并：0072 + 0074 hook 上下文与工具调用配对保护） |
 | 0073 | `_goose/unstable/session/suggest`：每轮结束后生成下一个建议问题 （批次 15 合并：0073 建议问题 + 0075 工具标题语言 + 0080 重连待审批路由） |
-| 0076 | 命令策略加固：包装命令全位置匹配、结构化 `git -c`/`find -exec`、内置规则补齐、项目规则主目录 `.siduo/`、规则加载 fail-closed、会话固定快照、学习规则独立文件 `command_rules_learned.yaml` |
 | 0077 | MCP stdio 清理保留条目显式声明的环境变量（用户配置优先于脱敏清理） |
 | 0079 | v1.64.0 构建修复：`DeclarativeProviderConfig` 初始化字段与 `tool_response` 错误表示 |
+| 0081 | shell 工具在 auto 模式下也一律上报审批（`RequireApproval`），由宿主治理网关裁决；按 `tool_name_parts()` + `goose_extension: developer` 结构识别（`shell` / `developer__shell` 都覆盖），且只在宿主设置 `SIDUO_GOVERNANCE_SEAM=1` 时生效（进程内测试保持上游路径）；补丁只上报，不匹配规则、不做决策 |
 
 ### 历史原子编号 → 当前补丁文件
 
@@ -166,7 +168,6 @@ Windows 在 EFS 加密或重定向目录下，`rename` / `NamedTempFile::persist
 |---|---|
 | 0010 | `config/base.rs` 配置保存 |
 | 0033 | `config/permission.rs` → `permission.yaml` |
-| 0035 | `permission/command_policy_manager.rs` → `command_rules.yaml` |
 | 0036 | `sources.rs` 源目录；provider registry 缓存 |
 | 0038 | `plugins/*` 安装/移动目录 |
 
@@ -549,24 +550,18 @@ UI 的 `session/load` 触发上游既有的待审批重发。若无人重连，�
 1s→30s，并在启动时为旧预设补齐缺失字段（不覆盖用户已设置的值）。设置界面展示可靠性
 参数与降级阶梯；会话中检测到工具参数解析失败时显示降级提示。
 
-## 0006 命令级审批
+## 0006 命令级审批（2026-12-31 G4 已删除）
 
-`0006-command-policy.patch` 在 `PermissionInspector` 之前执行命令前缀策略。
+`0006-command-policy.patch` 已删除：命令求值（规则文件、内置规则、最严决策、学习）迁到宿主
+`apps/desktop/src-tauri/src/governance/policy.rs`，规则数据在 `governance/builtin_rules.json`，
+逐条等价性由 `docs/goose/backport-candidates/vectors-host.json` + Rust 测试
+`governance::policy::tests::host_vectors_match_the_evaluator` 与 `scripts/check-policy-parity.mjs` 保证。
+sidecar 侧只剩 `0081-always-report-tool-approval.patch`：shell 工具一律上报审批，由宿主裁决。
 
-工具权限与命令规则的优先级（`permission_inspector.rs` 实测）：命令规则的
-`forbidden` 始终拒绝，即使该工具被设为 `always_allow`；工具权限的 `never_allow`
-高于命令规则的 `allow`/`prompt`；没有匹配命令规则时按工具权限
-`always_allow`/`ask_before`/`never_allow` 决定，未配置则回落到模式的默认行为。
-
-规则文件：
-- 用户级：`%APPDATA%\Block\goose\config\command_rules.yaml`
-- 项目级：`<workspace>\.siduo\command_rules.yaml`
-
-项目级规则只能收紧（`prompt`/`forbidden`），不能放行；`allow` 请写在用户级规则。
-
-决策：`allow` / `prompt` / `forbidden`；最严格者优先。内置规则覆盖破坏性命令、shell/解释器，以及会直接执行任意代码的入口（`iex`、`Start-Process`、`git -c`、`npx` 等），是用户 `allow` 不能覆盖的硬底线。`auto` 模式下 `prompt` 规则转为拒绝（该模式没有审批界面）。
-
-“始终允许”不学习 shell/解释器前缀；对受内置 `prompt` 覆盖的命令也不学习 `allow` 前缀。显式 `prompt`/`forbidden` 规则优先于学习到的 `allow`。“始终拒绝”会记住命令的前 3 个 token（含参数）。`2>&1`/`1>&2` 等流合并不会让 `allow` 降级；写入文件的重定向仍会要求审批。
+历史语义（迁出前）保留在此供追溯：命令规则 `forbidden` 始终拒绝，即使工具权限为
+`always_allow`；工具权限 `never_allow` 高于命令规则 `allow`/`prompt`；无匹配规则时按模式默认；
+用户级规则 `%APPDATA%\Block\goose\config\command_rules.yaml`、项目级
+`<workspace>\.siduo\command_rules.yaml`，项目级只能收紧；`auto` 模式下 `prompt` 规则转拒绝。
 
 ## 0049 TypeSafe 决策端点可配置（属 `0049-model-reliability-bundle.patch`）
 
@@ -711,20 +706,12 @@ sidecar 环境，而是在 provider 真正需要时按名称取用。
 - OpenAI 兼容格式化将夹在 assistant `tool_calls` 与其 `tool` 结果之间的用户消息移到工具结果之后；
 - 已配对历史与正常 hook 触发路径保持不变。
 
-## 0076 命令策略加固
+## 0076 命令策略加固（2026-12-31 G4 已删除）
 
-`0076-command-policy-hardening.patch`：
-
-- prompt 与 forbidden 规则在命令位置（行首、shell 分隔符之后、`find -exec`/`xargs`/`env` 等包装器之后）匹配，allow 规则只锚定首 token（`find . -exec rm {} +` 不再漏判，`echo rm` 不再误报，学习到的 allow 不会因包装命令放行）；
-- `evaluate` 增加结构化检查：按 shell 段遍历命令，`git` 后任意位置的 `-c`/`--config-env` 配置覆盖（含 `-c<键>=<值>` 连写）与 `find` 的 `-exec`/`-execdir` 一律 prompt；`git reset --hard`、`git clean -f*`、`git push --force`/`+refspec`、`git branch --delete`、`git restore`、`git checkout --`/`-f`、`git stash drop/clear`、`git config alias.*` 按子命令与选项集合结构化识别；
-- 字节切片安全：不再对参数 token 做 `[..2]` 切片（含中文等非 ASCII 参数的 `git` 命令此前会 panic 并 abort sidecar）；选项 token 大小写敏感（Windows 上 `git -C` 不再误判为 `-c`，`-D`/`-d` 区分）；
-- `shell_words` 解析失败（未闭合引号等）时 fail-closed 返回 `Prompt`（`unparsed-command`），不再当作无规则命令放行；
-- 内置规则补齐：`ri`、`clc`、`cipher`、`cscript`、`wscript`、`msiexec`、`installutil`、`csc`、`robocopy`、`git restore`、`git checkout --`、`git stash drop/clear`、`git push -f/--force/--force-with-lease`、`git branch -d/-D`；
-- 项目规则优先读取工作区 `.siduo/command_rules.yaml`，缺失时兼容读取 `.rustcode/command_rules.yaml`（README 历史上写 `.siduo` 而引擎读 `.rustcode`）。
-- 人类规则（用户级与各工作区项目规则）首次求值后按会话固定快照缓存，会话内修改不生效；新建会话/重连后重新加载；
-- 规则文件存在却无法读取、超过 64 KiB 或 YAML 解析失败时 fail-closed 返回 `Forbidden`（`policy-load-error`）阻断 shell；单条坏规则仍逐条跳过；
-- “始终允许/拒绝”学习结果写入独立运行时文件 `<配置目录>/command_rules_learned.yaml`（加锁、原子替换、EFS copy 回退），每次求值实时读取、立即生效，不再改写人类规则文件；旧版 `command_rules.yaml` 内嵌的 `learned` 列表仍兼容读取。
-- 每次 `Prompt` / `Forbidden` 决策向宿主结构化审计日志写入 `command_policy_decision` 事件（`sessionId`、`decision`、`enforced`、`rule`、`justification`），不记录原始命令文本，便于排查“为什么被拦”（2026-12-30 可观测性修复）。
+`0076-command-policy-hardening.patch` 已删除，加固项随求值一起迁到宿主：
+包装器/命令位置匹配、`git -c`/`--config-env`、`find -exec/-execdir`、结构化 `git reset/clean/push/branch/restore/checkout/stash`、
+规则加载 fail-closed、会话固定快照、学习文件独立、选项大小写敏感都改在
+`governance/policy.rs`（向量与门禁见上一条）。sidecar 侧不再求值。
 
 ## 0077 MCP stdio 清理保留显式声明
 

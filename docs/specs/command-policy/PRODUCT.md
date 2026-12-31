@@ -17,12 +17,13 @@
 - 审批弹窗显示策略原因；拒绝原因回到模型。
 - “始终允许/拒绝”只学习可复用前缀，不把整个 shell 工具永久放行。
 - 人类规则按会话固定快照加载；规则文件加载失败时阻断 shell 执行（fail-closed）；学习结果写入独立运行时文件，不改写人类规则。
+- 求值权威在宿主治理网关：同一规则在内置 goose、外部 ACP 后端与终端托管后端上得到同一决策（2026-12-31 修订，见 `tool-governance-gateway`）。
 
 ## 非目标
 
 - 不做规则编辑器图形界面，也不做按工作区切换规则的图形入口。
 - 不提供真正的执行隔离或沙箱；本功能仍依赖用户审批，不是隔离执行。
-- 只对 developer 的 shell 工具生效；其他工具、MCP 工具与代码执行工具不在本范围。
+- 首版只对 shell 工具生效；2026-12-31 起扩展到写文件（`write`/`edit`）与 MCP 工具名/参数的匹配，但解释器内嵌与编码执行仍不在本范围（与 `tool-governance-gateway` 非目标一致）。
 
 ## 功能需求
 
@@ -44,6 +45,11 @@
 - **NFR-001**：规则文件单文件上限 64 KiB；人类规则（用户级、项目级）按会话固定快照加载；学习规则文件每次求值读取，修改后立即生效。
 - **NFR-002**：不新增第三方依赖，使用已有的解析、序列化与文件锁库。
 - **NFR-003**：命令参数含非 ASCII 字符（如中文）时策略求值不得 panic；shell 引号解析失败时按 prompt fail-closed（`unparsed-command`），不得当作无规则命令放行。
+- **FR-016**（2026-12-31 修订）：求值权威必须在宿主治理网关。goose 侧补丁只保留「工具意图一律上报审批」的缝隙，不得在进程内再求值一次；同一命令在内置 goose、外部 stdio/远程后端与终端托管后端上必须得到同一 `decision` 与同一 `ruleId`；在某一层不可达的后端必须如实标注，而不是给出不同决策。
+- **FR-017**（2026-12-31 修订）：规则文件必须升级为 v2 且向后兼容：新增 `version`、`id`（稳定规则 ID）、`match.tool`（`shell`/`mcp`/`write`/`edit`/`terminal`/`any`）、`match.pathPrefix` 与 `reasonKey`；缺省 `version` 视为 v1 按既有语义读取，未知版本按 v1 读取并记一次警告（不阻断）；非 shell 工具（写文件与 MCP 参数）同样受规则约束。
+- **FR-018**（2026-12-31 修订）：`allow` 决策的自动放行只对内置 goose 生效（自动选择 `allow_once`）；外部与远端后端即使求值结果为 `allow` 也必须降级为 `prompt` 并保留人工审批。未命中任何规则的默认 `allow` 只在 shell 命令上自动放行；写文件/编辑在无匹配规则时仍保留人工审批（审批模式下不静默放行）。`forbidden` 与 `prompt` 对所有后端一致执行。**该自动放行自 2026-12-31（G4）起已生效**：`0006` 的 sidecar 求值器已删除，桥的 `allow_once` 不再覆盖 sidecar 的 `prompt`（无双重裁决）。
+- **FR-019**（2026-12-31 修订）：策略原因必须以 `reasonKey` 交给界面：审批弹窗按 `reasonKey` 查 i18n 表渲染（不再只认单一 `reason` 字面量），转发层只透传 `reasonKey`，未知 key 必须落到通用兜底文案；治理原因写入 `_meta.siduo.governance`，旧 `_meta.siduo.bridgePolicy` 兼容保留一个版本。
+- **NFR-004**（2026-12-31 修订）：fail-closed 与 64 KiB 上限沿用网关实现；单条审批求值预算 50 ms（内存求值，不含磁盘 I/O），超时按 `forbidden` 处理并记录 `governance-timeout`，不得降级为 `prompt`。
 
 ## 验收标准
 
@@ -66,6 +72,11 @@
 
 - **AC-016**（FR-014）：同一会话已求值后把项目/用户规则文件改成放行，下一次求值仍按快照判定；新建会话后采用新内容。
 - **AC-017**（FR-015）：规则文件 YAML 写坏（或超限）后，原本可放行的命令（例如 `git status`）也被拒绝，且原因包含策略加载失败。
+- **AC-019**（FR-016）：同一 `rm -rf` 命令经内置 goose、fake stdio agent 与终端托管三条路径求值，返回同一 `decision` 与同一 `ruleId`；侧车补丁侧不再存在独立求值入口（结构断言）；不可达该层的后端在矩阵中标为不可用而非返回不同决策。
+- **AC-020**（FR-017）：v1 格式规则文件（无 `version`）仍按旧语义命中；v2 规则用 `match.pathPrefix` 命中写文件、用 `match.tool: mcp` 命中 MCP 工具；未知 `version` 只记一次警告且不阻断；规则文件仍受 64 KiB 上限约束。
+- **AC-021**（FR-018，自动放行已生效）：内置 goose 上 `allow` 规则命中后自动选择 `allow_once`；同一规则在外部 stdio 后端命中 `allow` 时仍出现人工审批弹窗；无匹配规则的写文件请求在内置 goose 上仍出现人工审批弹窗；`forbidden` 与 `prompt` 在内置与外部后端行为一致。
+- **AC-022**（FR-019）：已知 `reasonKey` 在中英文界面显示对应文案；未知 `reasonKey` 显示通用兜底文案；旧 `_meta.siduo.bridgePolicy` 仍可读且不覆盖 `_meta.siduo.governance`。
+- **AC-023**（NFR-004）：注入阻塞超过 50 ms 的求值桩后该审批被拒绝并记录 `governance-timeout`，不存在超时转 `prompt` 的路径；坏规则文件仍 fail-closed 且原因为 `policy-load-error`。
 
 ## 成功标准
 
@@ -79,6 +90,8 @@
 - 内置 prompt 规则是硬底线，用户 allow 不能覆盖同前缀的内置 prompt；prompt/forbidden 的全位置匹配不因本条被 allow 抵消。
 - “始终允许/拒绝”不把整个 shell 工具写入永久放行。
 - 规则匹配只用于审批，不用于实际执行命令。
+- 求值只由一个求值器完成（宿主治理网关）；补丁、hooks 与界面不得再实现第二套求值。
+- 治理不可用（加载失败或裁决超时）时一律拒绝，且不提供用户级关闭开关。
 
 ## 假设
 
@@ -91,3 +104,8 @@
 ## 修订记录（2026-12-26）
 
 - 对齐上游 #11399 的安全方向：人类规则按会话固定快照加载（FR-014）；规则文件加载失败 fail-closed 阻断 shell（FR-015，取代原「超限整体忽略」）；学习规则迁到独立文件 `command_rules_learned.yaml`，不再改写人类规则文件（FR-008 修订）。
+
+## 修订记录（2026-12-31）
+
+- 求值权威从 goose 进程内移到宿主治理网关（FR-016）；规则文件升级 v2 并覆盖非 shell 工具（FR-017）；`allow` 自动放行只保留给内置 goose（FR-018）；策略原因改用 `reasonKey` 交给界面（FR-019）；超时按 `forbidden` 记 `governance-timeout`（NFR-004）。补丁 `0006`/`0076` 的求值逻辑迁出、`0035` 随 `0006` 删除，处置口径见 `patches/goose/LEDGER.md` 与 `docs/specs/tool-governance-gateway/TECH.md`。实现归入计划 G1。
+- 2026-12-31（G4 执行）：`0006`/`0076`/`0035` 已删除，sidecar 只保留 `0081` 的上报缝隙；FR-018/AC-021 的 `allow` 自动放行随之上线（仅内置 goose），等价性由 `vectors-host.json`（50 条）与 `scripts/check-policy-parity.mjs` 锁定。

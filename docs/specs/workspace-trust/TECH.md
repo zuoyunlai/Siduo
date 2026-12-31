@@ -33,6 +33,9 @@
 - 活动工作区根：界面在 `setWorkspace`、`enterScope`、连接初始化、后端切换与并行扇出切换工作区时调用 `workspace_set_active`（远程 scope 传 `None`）；文件与 git 命令比较规范化后的根，缺失或不一致即拒绝（FR-012）。信任根与活动根是两层：前者决定项目内容是否加载/执行，后者限制渲染层能把文件命令指向哪里。
 - git 面板只读命令与审查包/验收单的 git 读取统一经 `platform::git_command`（禁 fsmonitor、禁 `log.showSignature`、禁系统配置）；`git log` 显式加 `--no-show-signature`，所有 `git diff`（含 `--stat`）加 `--no-ext-diff --no-textconv`，避免仓库配置的 `gpg.program`/diff/textconv 驱动执行命令（FR-015，2026-12-28）。
 - 工作区监听、hooks 与 agents 列举的入参是工作区根，与文件命令同口径比较规范化后的活动根（FR-014）。`open_path` 的入参是任意绝对路径，改为要求目标落在活动工作区根之内：`workspace.rs` 的 `resolve_within` 已提供「相对路径 + 根」的 containment 判定，`open_path` 复用同一套根内解析而不是新写一套包含检查。`reveal_path` 保持只挡 UNC：设置页的「数据目录 / 后端目录 / 日志」按钮定位的是工作区外的本机目录，加活动根约束会破坏该功能。
+- 路径围栏收敛（FR-016，2026-12-31）：新增 `apps/desktop/src-tauri/src/governance/fence.rs`，输入 `(workspace_root, target)`，用 `platform.rs:300`（`open_file_within`）与 `platform.rs:323`（`open_dir_guard`）的句柄规范路径判定；拒绝 `..` 穿越、指向根外的 reparse point 与无法规范化的离线 UNC/映射盘（fail-closed，沿用 `workspace_trust::normalize_key` 的回退）。宿主代理路径全部改走该入口；`scripts/check-workspace-guards.mjs` 的清单按**命令**登记（`governance/fence.rs` 是被调用模块，不单独登记）。
+- git 硬化追加（FR-018，2026-12-31 定稿）：在既有 `platform::git_command`（`platform.rs:139`，已固定 `-c core.fsmonitor=false`、`-c log.showSignature=false`、`GIT_CONFIG_NOSYSTEM=1`）上补 `-c core.hooksPath=%LOCALAPPDATA%\Siduo\git-empty-hooks` 与 `-c protocol.ext.allow=never`。该空目录在应用启动时创建（`setup` 阶段），每次拼参数前校验存在且为空；放在 `%LOCALAPPDATA%` 而不是工作区内，是因为 agent 可以往工作区写文件，`hooksPath` 一旦落在工作区就等于把执行权交给被治理的一方。`core.fsmonitor` 在 2026-12-24 审计 N1 已关闭，不得写成本次新增；同时把审计 2026-12-28 记录的 `review_package` 一类自带参数调用点收回同一封装。
+- 进程层诚实边界（FR-017，2026-12-31）：宿主只对本地子进程施加 Job 限额与（默认关闭的）受限令牌，不约束文件路径；后端进程内写入只能靠 ①`0052` 的按快照过滤 ②CLI hooks 拒绝 ③事后快照标记 reparse point。界面与 `docs/security/` 文档必须写明，不得呈现为隔离。
 - 未选方案：加载时按实时注册表自动升格已存的不信任快照（会改写“授予只对新会话生效”的快照语义）；撤销必须生效，因此加载时复核只允许降级。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
 - 工作区命令守卫门禁按「参数名含路径词元」或「经同文件 helper 可达守卫 token」判定入清单；清单 `requires` 与代码可达集合必须一致，新增未分类命令直接失败。它只验证守卫可达，不判断顺序（顺序由既有结构测试锁定）；接受「新守卫也要登记」的维护成本，换取删除 guard 与新增未登记命令都会在提交前暴露。
 
@@ -72,6 +75,7 @@
 - 移除信任提示与横幅即可回到自动信任；侧车补丁可保留但注册表不再写入。
 - 未设置注册表环境变量时侧车默认全部信任，可作为一键回退开关。
 - 注册表文件可删除重建，不影响工作区文件。
+- 2026-12-31 起：`0052` 只删「重复判定与双读目录」（预估可删 ≤ 10%，需先给函数级清单），进程内过滤保留；回滚按发布为单位恢复补丁与 `bridge_policy` 行为，路径围栏入口可回退到各调用点自带的 `platform.rs` 守卫（不改变判定结果）。
 
 ## 复杂度跟踪
 

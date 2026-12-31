@@ -30,7 +30,7 @@
 - **FR-010**：对内置后端触发「重连」（重启）成功后必须递增该后端的公开 generation 并广播状态；界面收到 `ready` 且此前连接处于失败状态时必须自动重新初始化连接，不得停留在失败横幅等待手动刷新。内置后端冷启动完成（桥就绪）时也必须广播一次状态。
 - **FR-001**：系统必须维护一份版本化的后端能力清单，每项至少包含 `capabilityId`、层级（product / bridge / deep）、三态保障状态、来源说明与降级说明；保护矩阵、能力徽章与设置页说明只从该清单与握手结果渲染，不得在 UI 硬编码“仅内置 goose”的静态列表。
 - **FR-002**：随包内置 goose 必须在启动/握手时声明 `deepContract` 版本与其支持的能力 ID 列表；宿主记录该声明，UI 以“握手声明 + 实际能力探测”判定可用性；功能门控不得按 `agentInfo.name`、版本号或后端种类单独决定（延续 `multi-backend` FR-005）。
-- **FR-003**：每个深度能力必须在界面上呈现为三态之一：完整（内置 goose 进程内）、部分（仅桥基线）、不可用（外部与终端托管后端显示为「不继承（仅内置 goose 进程内提供）」）；外部、远程与终端托管后端最多为「部分」，不得显示「完整」；能力缺失时必须优雅降级且会话仍可使用，不得静默成功或阻断会话启动。
+- **FR-003**：每个深度能力必须在界面上呈现为三态之一：完整（该层在该后端真实可达）、部分（该层只能覆盖可中介的一部分）、不可用（外部与终端托管后端不继承的项显示为「不继承（仅内置 goose 进程内提供）」）；外部、远程与终端托管后端最多为「部分」，不得显示「完整」；能力缺失时必须优雅降级且会话仍可使用，不得静默成功或阻断会话启动。2026-12-31 起三态计算依据改为「后端 × 三层深度」，见 FR-025。
 - **FR-004**：内置 sidecar 必须随安装包分发且与 App 同版本、同签名、哈希锁定、可离线使用；sidecar 缺失、损坏或握手失败时，启动必须报错并给出可操作修复路径，不得静默回退到 PATH 中的 goose 或其他后端。
 - **FR-005**：`deepContract` 版本必须独立于 goose 版本记录，并可在关于/诊断信息中查看；goose 升级但契约版本与能力 ID 不变时，UI 门控与文案不得变化；契约变更必须升版本并在能力清单中说明差异。
 - **FR-006**：每个 `patches/goose/*.patch` 必须在台账中归属到一个能力 ID 或维护类别（测试/格式、上游候选、桥层候选），并记录上游状态（未提/已提/已接受/已合入）；不得存在无归属补丁。
@@ -58,7 +58,10 @@
 - **FR-020**（2026-12-28 修订）：深度契约握手必须由桥层为内置 goose 注入：桥转发内置 sidecar 的 `initialize` 响应时，按单一来源 `ui/src/backendContract.json`（`contractVersion` 与 `deepCapabilities[].id`）向 `result.agentCapabilities._meta.siduo.deepContract` 注入 `{version, capabilities}`，保留既有 `_meta`（如 `goose`）；外部后端（stdio/远程/直连）的响应不注入。内置 goose 不再用补丁声明该握手（删除 `0078-deep-contract-handshake.patch`）；`scripts/check-backend-contract.mjs` 校验桥注入以清单为单一来源。
 - **FR-021**（2026-12-29 修订）：宿主脱敏必须统一走同一引擎：`redact`/`redact_if_secret` 同时应用内置令牌正则、用户在 `redaction.yaml`（由 `get_redaction_rules`/`save_redaction_rules` 管理，最多 50 条、每条 ≤500 字符）配置的自定义正则，以及运行时登记的已解析密钥值（`register_secret`：MCP 凭据的 env/header 值与 OAuth `token`/`refresh`/`client_secret`；少于 8 字符或全为掩码/空白的值不登记）；日志、通知、本地控制事件、桥层出站帧、验收单/审查包与团队资产展示等所有调用脱敏的路径都必须继承这两类扩展；`redact_if_secret` 的快速路径在存在自定义规则或文本含已登记密钥时不得跳过脱敏；`redaction.yaml` 缺失/损坏/超过 256 KiB 时回退为仅内置规则且不阻断宿主；`save_redaction_rules` 后缓存立即失效，自定义规则修改无需重启即生效（同时按文件大小与修改时间刷新缓存）。
 - **FR-022**（2026-12-29 修订）：用户可见文案不得只在直接 sink 处走 `t()`/`translate()`：凡在界面上直接渲染的提示与通知（如回合结束提示、并行线程创建提示、共享工作区警告）、错误兜底、会话/分支默认标题、附件默认名、供应商显示名、后端详情行的能力描述与协作模板名，也必须经 `t()`/`translate()` 并补齐 EN 对照；以中文常量作为 i18n key 供调用点翻译的键表（`t(key)` 后再显示）、仅中文场景的本地化函数（按 `language === "zh"` 选择）与模型种子/提示词常量不在此列，但不得把键表或 zh-only 常量直接渲染到英文界面。
-- **FR-023**（2026-12-29 修订）：桥层对外部/远程后端的 `session/request_permission` 命中高危命令模式时不得只做提示：除写入 `params._meta.siduo.bridgePolicy` 警告外，必须移除请求中的持久允许选项（`kind` 或 `optionId` 为 `allow_always`），使高危命令只能由用户逐次批准（`allow_once`）或被拒绝；普通命令的选项保持不变；不得自动替用户拒绝合法请求或伪造选择。完全自动拒绝（fail-closed deny）因外部后端没有等价策略确认通路、误报会剥夺用户批准权而保留为文档边界；对桥层告警请求的持久批准关闭是本条的可执行约束。
+- **FR-023**（2026-12-29 修订）：桥层对外部/远程后端的 `session/request_permission` 命中高危命令模式时不得只做提示：除写入 `params._meta.siduo.bridgePolicy` 警告外，必须移除请求中的持久允许选项（`kind` 或 `optionId` 为 `allow_always`），使高危命令只能由用户逐次批准（`allow_once`）或被拒绝；普通命令的选项保持不变；不得自动替用户拒绝合法请求或伪造选择。完全自动拒绝（fail-closed deny）因外部后端没有等价策略确认通路、误报会剥夺用户批准权而保留为文档边界；对桥层告警请求的持久批准关闭是本条的可执行约束。2026-12-31 起该条由 `tool-governance-gateway` FR-007/FR-008 取代：桥层升级为一等裁决者（forbidden 拒绝、prompt 转发、allow 仅内置自动放行、无 `reject_*` 时回 JSON-RPC error + `blocked` 通知）。
+- **FR-024**（2026-12-31 修订）：能力清单必须保持显式字面量，并新增 4 个桥层治理能力 ID——`tool-call-governance`（宿主统一裁决工具调用，含审批与 fail-closed）、`unified-governance-audit`（跨后端决策级审计与回放）、`credential-gateway`（后端凭据只驻留网关，子进程仅得短时票据）、`governance-report`（一页保护报告与保护自检导出）——连同 4 个桥基线 + 7 个深度能力共 **15 个能力 ID**。`contractVersion` 升 `1.1.0`，且版本号必须收敛为单一常量 `CONTRACT_VERSION`（真源为 `ui/src/backendContract.json` 的 `contractVersion`）：UI 与 Rust 两侧都引用该常量，`apps/desktop/src-tauri/src/acp_bridge/payload_policy.rs:354-358` 的断言不得再手写版本号或能力个数；`patches/goose/capability-map.json` 按既有规则与清单做版本相等比对（`scripts/check-backend-contract.mjs`）。保护矩阵必须能从该清单推导每个后端的治理覆盖档位（完整 / 部分 / 未拦截 / 未探测）：先由清单中治理桥层能力是否声明得出该后端的静态可达上限，再与该后端最近一次能力探测结果取较保守者；缺探测记录的一律为「未探测」，不得由后端类型推导。
+- **FR-025**（2026-12-31 修订）：三态（完整 / 部分 / 不可用）的计算依据必须改为「后端 × 三层深度」：语义层、进程层、事后层各自独立给出可达深度，矩阵与保护提示由 `tool-governance-gateway` 的矩阵驱动；「完整」只能用于该层在该后端真实可达，「仅事后兜底」必须单独呈现而不得折算为「部分」或「完整」。外部、远程与终端托管后端在同一层上仍不得显示为「完整」（远程无进程层与事后层，终端托管无语义层）。
+- **FR-026**（2026-12-31 修订）：补丁归属与预算必须随治理网关接管更新：`0035` 随 `0006` 删除而失效（删除），`0006`/`0076` 迁移到网关（求值删除、补丁退化为上报缝隙），`0052` 只删重复判定（进程内过滤保留），`0048` 拆回按主体瘦身并在同批重算预算；G4 验收只允许声明「补丁数维度达标（27 → 24）」，新增行维度的约 3,000 行缺口必须如实记录，不得写成两条腿都达标。
 
 ## 验收标准
 
@@ -94,6 +97,9 @@
 - **AC-025**（FR-021）：登记一个不匹配任何内置令牌模式的密钥值后，`redact`、`redact_if_secret`、`logging::format_line` 均把它掩码为等长 `*`，过短值不登记也不误伤普通文本；临时 `redaction.yaml` 写入自定义规则后 `redact` 与日志行立即掩码匹配文本且内置规则继续生效；`save_redaction_rules` 写入新规则后无需重启即生效；损坏的 YAML 回退为仅内置规则且 `redact` 仍正常；`redaction_settings` 现有测试保持通过。
 - **AC-026**（FR-022）：`stopNotice`/`turnNotice` 生成的提示经 `translate()`；`fanout` 的共享工作区警告经 `translate()`；后端详情降级能力描述通过 `valueKey` 经 `t()`；`ModelSettings`/`FirstRunSetup` 的供应商显示名与 `CollaborationDialog`/`CollaborationSettings` 的模板名经 `t()`；`attachments`/`acp/transcript` 的附件默认名经 `translate()`；上述新增 key 在 `ui/src/i18n.ts` 的 EN 表成对存在，`i18n.test.ts` 通过。
 - **AC-027**（FR-023）：含 `allow_once`/`allow_always`/`reject_once` 选项的高危命令请求经 `annotate_permission_request` 后：`bridgePolicy` 元数据写入、`allow_once` 与 `reject_once` 保留、`allow_always` 被移除；安全命令请求的选项不变；幂等与不修改已有 `_meta` 的既有断言保持通过。
+- **AC-028**（FR-024）：`ui/src/backendContract.json` 含 15 个能力 ID 字面量（其中 `tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report` 为新增桥层治理能力）且 `contractVersion == "1.1.0"`；UI 与 Rust 两侧解析到同一 `CONTRACT_VERSION`，`payload_policy.rs` 断言引用常量且源码中搜不到 `"1.0.0"`/`"1.1.0"` 或能力个数的字面量；`patches/goose/capability-map.json` 的 `contractVersion` 与清单相等；只改清单、只改 Rust 或只改 capability-map 任一处时 `check-backend-contract.mjs` 失败；给定该后端探测记录时，矩阵档位等于「清单静态上限与该探测结果中较保守者」，无记录时为「未探测」。
+- **AC-029**（FR-025）：四类后端 × 三层的矩阵逐格渲染；外部 stdio 的语义层为「部分」、进程层为「完整」、事后层为「完整」；远端进程层与事后层为「不可用」；终端托管语义层为「不可用」、事后层为「完整」；任一层出现「完整」但该层实测不可达时计为缺陷。
+- **AC-030**（FR-026）：删除 `0006`/`0076`/`0035` 后 `check-patch-weight.ps1 -EnforceBudget` 输出的私有补丁数为 24（≤27）且 `budgetShortfalls` 仍记录新增行缺口；`capability-map.json` 无悬空条目；验收文案同时出现「补丁数维度达标」与「行数维度缺口」两项。
 
 ## 成功标准
 
@@ -105,7 +111,7 @@
 
 ## 不变量
 
-- 产品层只维护一份资产；桥层只承担 ACP JSON-RPC 可观察、且无需后端进程内状态即可确定性执行的部分；深度能力只存在于随包 goose 进程内。
+- 产品层只维护一份资产；桥层承担 ACP JSON-RPC 可观察且可确定性执行的部分（2026-12-31 起包含策略裁决、凭据投放与治理审计）；「司舵私有」不等于「必须在进程内」——只有模型上下文前置脱敏、子进程 env 清理、hooks/技能/代理语义这类技术上不可替代项留在随包 goose 进程内。
 - 任何外部、远程或终端托管后端都不得被标注为拥有进程内深度保障。
 - 内置 sidecar 与 App 同版本随包；sidecar 不可用时显式失败，不静默替换为其他二进制。
 - 补丁预算不通过删除测试或降低安全边界达成；每个补丁有归属、上游状态与回滚方式。
@@ -117,3 +123,8 @@
 - 外部 CLI 不接受司舵深度契约，最多获得桥基线；goose 上游可能接受通用修复与拦截口，也可能长期不接受，方案在两种情形下都成立（不接受时缝隙补丁长期维护）。
 - 现有 `ui/src/backendCapabilities.ts` 的能力 ID 与探测、`multi-backend` FR-005 的握手判定、`patches/goose/LEDGER.md` 与 `patches/goose/capability-map.json` 的 76 个补丁归属是本契约层的落地基线。
 - 能力清单与三态呈现可在不新增后台服务的前提下由现有桥与 UI 状态实现。
+
+## 修订记录（2026-12-31）
+
+- 能力清单新增 4 个桥层治理能力 ID（契约共 15 个）、`contractVersion` 升 `1.1.0`，并把版本号收敛为单一常量 `CONTRACT_VERSION`、三处引用列为 G1 显式任务（FR-024）；三态口径从「桥基线 / 进程内」改为「后端 × 三层深度」，矩阵档位由清单 + 该后端探测结果推导（FR-003、FR-025）；补丁归属与预算按删除 `0035`、迁移 `0006`/`0076`、瘦身 `0052`、拆 `0048` 更新，且只声明补丁数维度达标（FR-026）。FR-023 的桥层「仅提示 + 移除 `allow_always`」由 `tool-governance-gateway` FR-007/FR-008 取代。
+- 2026-12-31（评审定稿）：保留显式能力清单并新增 4 个桥层治理能力 ID（`tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report`，共 15 个）；版本号收敛为单一常量 `CONTRACT_VERSION`（真源 `backendContract.json`，Rust 侧 `include_str!` 解析），UI 与 Rust 引用同一常量、`capability-map.json` 按既有规则做版本相等比对（FR-024、AC-028 重写）。

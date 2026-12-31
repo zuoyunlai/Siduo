@@ -13,6 +13,7 @@
 - `ui/src/acp/connection.ts:282`：`connectAcp` 只支持 WebSocket；票据模式与 `?token=` 模式二选一；大量方法直接调用 `_goose/unstable/*`，没有能力探测。
 - `ui/src/bootstrap.ts:78`、`ui/src/state/store.ts:973`：连接初始化顺序固定为 bootstrap → `connectionFactory` → 会话列表。
 - `ui/src/runtimeConfig.ts`：从后端 HTTP `/config.json` 读取只读/品牌/特性；外部后端可能不提供，必须保持可选。
+- `ui/src/state/store.ts:3354-3387`（新建会话）与 `:4774`（加载会话）：按全局 `localStorage`（`siduo.provider` / `siduo.lastModels`，由内置后端的使用过程写入，并由 `providers.ts` 从 `siduo_default_model.json` 回填）回放上次 provider / 模型，未校验当前后端是否列出该值——这是 FR-021 的修复点。
 - `ui/src/components/SettingsDialog.tsx:120`：设置 section 列表；目前没有“后端”入口。
 - `ui/src/components/settings/AgentSettings.tsx`：Agent 设置页不再保留“外部后端（ACP）暂不支持”占位开关；后端管理统一放在特性开关开启后的“后端”设置页（FR-013、NFR-007）。
 - `ui/e2e/fake-agent.mjs`：已有 fake agent，可扩展为最小 ACP stdio 服务用于桥接测试。
@@ -193,6 +194,16 @@ function availability(
 - **自动探测并启动本机 `goose`**：静默执行用户未确认的可执行文件，违背信任边界。
 - **把外部后端改成 HTTP OpenAPI 客户端**：偏离 ACP，UI 与 goose 补丁的会话/事件模型都要重写。
 
+## 实现状态（provider 默认值）
+
+- **问题定位的层**：不是「配置注入」（Rust 侧只给内置 sidecar 注入 `GOOSE_PROVIDER` / `GOOSE_MODEL`，见 `goose.rs:900-901`；外部 stdio 子进程走 `env_clear` + 白名单，`GOOSE_*` 不会进子进程），也不是「provider 注册」（外部后端的 provider 由它自己注册，司舵不注册）。缺陷在 **会话配置注入 + 模型 ID 映射**：UI 把内置后端语义的全局「上次 provider / 模型」原样回放到任何后端。
+- 因此修复落在 `ui/src/state/storeHelpers.ts`（匹配与规范化）与 `ui/src/state/store.ts`（三个下发点）：
+  - `providerAdvertised(configOptions, providerId)`：只有当后端 `provider` 选项里列出了该值时才下发；未列出（含后端没有 provider 选项）一律跳过，保留后端自报值。
+  - `normalizeModelId` / `resolveModelId`：把 `deepseek-flash[1M]` 这类带显示后缀的值去掉尾部 `[...]` 组，再映射回该后端列出的模型值；映射不到时用规范化结果，不再原样下发。
+  - `setProvider` / `setModel` / `newSession` / `openSession` 全部经过上述两个守卫；`openSession` 不再对非内置后端用 `loadLastProvider()` 兜底。
+- 安全边界只收紧：少下发、只下发后端承认的值；不新增依赖、不新增后台服务、不改 Rust 与补丁。内置后端行为不变（`siduo-deepseek` 在它自己的 provider 列表里，模型名无后缀）。
+- 未验证：需要真机外部 stdio 后端会话（`goose acp` + 自定义 provider）确认 400 消失；本仓库没有生成 `[1M]` 后缀的代码，该后缀来自外部后端自己的模型显示名，只能由单测覆盖规范化与匹配逻辑。
+
 ## 宪法检查
 
 - [x] I. 规格先行：后端类型、能力降级、切换、密钥和错误行为均已写入 `PRODUCT.md`。
@@ -227,6 +238,8 @@ function availability(
   - `ui/src/acp/connection.test.ts`：`safeRequest` 对 `-32601` 的处理（FR-007）。
   - `ui/src/components/settings/BackendSettings.test.tsx`：新增/编辑/删除、测试连接、确认对话框、恢复内置（FR-001、FR-008、FR-012、FR-013）。
   - `ui/src/state/store.test.ts`：切换后端、流式确认、会话命名空间隔离（FR-009、FR-010）。
+  - `ui/src/state/provider.test.ts`：`newSession` / `setProvider` 不把 `siduo-deepseek` 与 `deepseek-flash[1M]` 下发给只上报自己 provider 的后端（FR-021、AC-022）。
+  - `ui/src/state/storeHelpers.test.ts`：`normalizeModelId` / `resolveModelId` / `providerAdvertised` 的后缀归一与匹配（FR-021、AC-022）。
 - 集成/e2e：
   - 扩展 `ui/e2e/fake-agent.mjs` 为最小 stdio ACP 服务，只实现核心方法与少量能力，验证核心可用、可选功能隐藏（SC-002、SC-003）。
   - 手工验证 `goose acp`（stdio）与 `goose serve`（WebSocket）：初始化、会话、提示、取消、权限、断开与重连（SC-001、SC-002）。

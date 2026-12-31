@@ -26,7 +26,7 @@
 - 自动安装、升级或配置外部/远程智能体。
 - 允许网页、模型输出或会话内容提供可执行命令；外部命令只能来自用户确认的配置。
 - 允许明文非回环 WebSocket，或把后端端口暴露到局域网。
-- 为外部智能体提供沙箱、权限隔离或资源配额。
+- 为外部智能体提供最小进程控制（Job Object 限额、默认关闭的受限令牌）；不提供沙箱、不做文件系统级隔离，也不提供资源配额售卖（2026-12-31 修订，见 `tool-governance-gateway`）。
 
 ## 功能需求
 
@@ -55,6 +55,10 @@
 - **NFR-006**：只支持 Windows x64；外部进程与 WebSocket 实现不得引入跨平台分支。
 - **NFR-007**：特性开关 `ExternalBackend` 在用户未显式设置时默认开启（2026-12-24 修订，见 `differentiation-visibility`）；显式关闭时只显示并启动内置后端，外部配置保留但惰性。
 - **NFR-008**：本机 stdio 后端切换耗时（停止旧上游与子进程 + 启动新进程 + 完成 ACP `initialize` 握手）p95 不超过 5 秒；核心提示往返延迟相对内置后端不增加超过 20%（同模型、同网络条件下）。
+- **FR-018**（2026-12-31 修订）：凭据投放必须按后端支持度选择模式并在设置页与矩阵标注：内置 goose 用短期票据 + 回环 broker；stdio/SSH/终端托管用子进程环境变量，且只注入 profile 声明过的名字并标注「浅代理：子进程可读取」；OAuth MCP 与支持自定义 base URL 的供应商用回环 HTTP 代理。模式不得静默降级（细节见 `backend-credential-broker`）。
+- **FR-019**（2026-12-31 修订）：宿主必须为支持 hooks 的外部后端维护 `PreToolUse`（Claude Code 为 `.claude/settings.json`，已有 `host-hooks` 管理面），hook 回调复用既有 `siduo_mcp` 回环监听的独立秘密路径与一次性短期票据。每接入一个后端（首次添加、版本升级、设置变更）必须跑一次能力探测并按其结果逐项标注：已验证「收到拒绝即停止」的标「完整」（该层内）、只送达而遵守未验证的标「部分」、既不请求审批也不支持 hooks 的标「未拦截」、尚未探测的标「未探测」；不得用统一降级或后端类型推导代替探测结果，也不得把「deny 已送达」表述为「后端一定会遵守」。
+- **FR-020**（2026-12-31 修订）：外部 stdio 与终端托管后端必须纳入进程层与事后层：stdio 子进程使用单一 Job 工厂与限额（受限令牌默认关闭），本地工作区变更按回合快照并可 diff 与回滚；远端后端在本地无进程层与事后层，只能在本地侧裁决审批与记录审计；任何位置不得把上述组合表述为沙箱或等价于内置 goose 的完整治理。
+- **FR-021**（2026-12-31 修订）：会话配置（provider / model）下发必须以当前后端自己上报的 `configOptions` 为准：新建与恢复会话时只下发该后端列出的 provider 与模型值；司舵私有 provider id（`siduo-*`）与带显示后缀的模型 id（如 `deepseek-flash[1M]`）不得下发给任何非内置后端；无法在后端列表里匹配时保留后端自报值，不得下发改写后的猜测值，也不得因此把会话置为 `error`。内置后端沿用既有「回放上次 provider / 模型」行为。
 
 ## 验收标准
 
@@ -76,6 +80,10 @@
 - **AC-016**（NFR-003）：后端启动失败不会阻止窗口创建；应用显示错误状态并可打开设置修正。
 - **AC-017**（FR-016）：选择 Claude Code / Codex / Gemini CLI / Kimi Code CLI / Qwen Code / Qoder CLI / CodeBuddy Code / Antigravity CLI / `goose acp` 预设后，表单预填命令、参数与核实版本；缺少 `npx`、Node、`gemini`、`goose`、`kimi`、`qwen`、`qoder`、`codebuddy` 或 `agy` 时显示安装提示且不启动进程；确认后保存为普通 stdio 配置并能通过测试连接；预设不会自动安装、自动升级或跳过确认对话框。
 - **AC-018**（FR-017）：外部/远程后端执行 `session/new`、`session/load` 或 `session/resume` 时，请求中的 `mcpServers` 只包含用户为该后端显式确认的条目；本地 stdio MCP 的命令、`env`、HTTP headers 与本地路径不会出现在请求中；请求把已授权条目改成其他目标时被拒且不注入凭据；内置后端行为不变。
+- **AC-019**（FR-018）：内置 goose 子进程环境只有 broker URL 与票据；stdio 子进程环境只含 profile 声明名对应的值且界面显示「浅代理」；OAuth MCP 配置里只有回环代理地址；模式变更未经规格与矩阵更新时门禁失败。
+- **AC-020**（FR-019）：支持 `.claude/settings.json` 的后端被写入 `PreToolUse` 后，hook 回调携带一次性票据命中网关并得到 deny（目标文件未产生）；接入 fake agent 的三种模式分别得到「未拦截 / 部分 / 完整」，新加未探测的后端显示「未探测」；后端版本升级后触发重新探测；文案不含「已拦截」这类未经验证的结论。
+- **AC-021**（FR-020）：stdio 子进程与 ConPTY 子进程使用同一 Job 工厂；终端托管与 stdio 后端的本地工作区变更可按回合回滚；远端后端不创建本地快照且矩阵显示进程层与事后层不可用；界面与文档检索不到「沙箱」或「等价完整治理」的表述。
+- **AC-022**（FR-021）：本机保存过默认 provider `siduo-deepseek` 与模型 `deepseek-flash[1M]` 时，新建一个只上报 `openai` 与 `deepseek-flash` 的外部 stdio 会话不产生任何含这两个值的 `session/set_config_option`，且会话不进入 `error`；模型 id 规范化把 `deepseek-flash[1M]`、`deepseek-flash [1M]`、`deepseek-flash[a][b]` 归一为 `deepseek-flash`；内置后端仍按既有规则回放上次 provider 与模型。
 
 ## 成功标准
 
@@ -95,7 +103,7 @@
 - token、provider key 和环境秘密不得进入 `backends.json`、localStorage、日志、会话记录或 WebView。
 - 内置后端路径在特性关闭时保持原样；不得为了外部后端改写 sidecar 启动参数。
 - 外部命令只能来自用户确认的配置；不得从模型输出、网页或会话内容生成命令。
-- 外部后端不继承司舵的 goose 补丁行为；UI 必须明确提示工作区信任、命令策略和脱敏可能不生效。
+- 外部后端不继承司舵的 goose 补丁行为；UI 必须按层明确提示：哪些由桥裁决（审批应答、hooks、MCP 代理）、哪些在本地可达（进程层、事后快照与回滚）、哪些不保障（后端进程内写入、自带 MCP 与直连网络的原始输出）。
 
 ## 假设
 
@@ -115,3 +123,8 @@
 - FR-017 MCP 隔离：由 host 级 MCP 注册表、逐后端/工作区 grant 与 Rust 桥 `${secret}`/OAuth 注入替代 localStorage 配置；跨 host 凭据默认拒绝（multi-backend FR-011 / FR-017）。
 - 新增特性开关 `MultiBackend`、`SharedLibrary`、`SiduoMcp`、`TerminalBackend` 中，`MultiBackend` 与 `SharedLibrary` 未显式设置时默认开启，`SiduoMcp` 与 `TerminalBackend` 默认关闭；关闭时保留已有配置并回到既有单后端路径（multi-backend NFR-006；2026-12-24 修订见 `differentiation-visibility`）。
 - 终端托管适配器（FR-018）与按后端用量/审计（FR-019）属于 multi-backend Phase 4/5，不改变外部 ACP 后端的既有降级约定。
+
+## 修订记录（2026-12-31）
+
+- 非目标从「不提供沙箱」改为「最小进程控制，不提供沙箱」（FR-020）；新增凭据投放模式（FR-018）、hooks 支持清单与语义层可达性（FR-019）；保护提示按层改写：桥裁决 / 本地可达 / 不保障三段，不再用「不继承补丁」单一结论。终端托管适配器的 FR-018 编号属 multi-backend，本规格的 FR-018 为凭据投放模式，二者不冲突。
+- 新增 FR-021 / AC-022：provider 与模型下发只能使用当前后端自报的 `configOptions`，`siduo-*` 私有 provider id 与带显示后缀的模型 id 一律不落到非内置后端（实现状态见 `TECH.md`「实现状态（provider 默认值）」，`multi-backend` 侧同步一处）。

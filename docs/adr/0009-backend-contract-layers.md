@@ -5,14 +5,14 @@
 - 取代关系：[ADR 0011](0011-tool-invocation-governance-gateway.md)（提议中）取代本 ADR 决策 1 的桥层/深度能力层定义、决策 2 的「深度能力只存在于随包 goose 进程内」、决策 3 中第一方扩展的执行位置，以及备选方案「把深度能力全部下沉到桥层：否决」；四层结构的其余部分（产品层唯一资产、上游层回馈、补丁记账与预算口径）继续有效。0011 采纳后本文件状态改为「已取代」，结论正文不改写。
 - 相关 ADR：[0007](0007-acp-backend-transport-modes.md)、[0008](0008-acp-bridge-security-baseline.md)、[0011](0011-tool-invocation-governance-gateway.md)
 - 相关规格：[`backend-contract`](../specs/backend-contract/PRODUCT.md)、[`multi-backend`](../specs/multi-backend/PRODUCT.md)、[`differentiation-visibility`](../specs/differentiation-visibility/PRODUCT.md)
-- 相关代码：`apps/desktop/src-tauri/src/acp_bridge.rs`、`apps/desktop/src-tauri/src/bridge_policy.rs`、`ui/src/backendCapabilities.ts:34`、`ui/src/components/BackendProtectionNotice.tsx:5`、`patches/goose/LEDGER.md`
+- 相关代码：`apps/desktop/src-tauri/src/acp_bridge.rs`、`apps/desktop/src-tauri/src/governance/policy.rs`、`ui/src/backendCapabilities.ts:34`、`ui/src/components/BackendProtectionNotice.tsx:5`、`patches/goose/LEDGER.md`
 
 ## 背景
 
 司舵的定位是“多后端总控台”：外部 ACP 后端是一等公民；内置 goose 是集成度最高的随包 CLI，与 App 同一安装包分发。这决定了两件事：
 
 1. 深度能力不能平摊到所有后端。外部 CLI 不可控，只能在 ACP 消息层提供桥基线；只有随包 goose 能被司舵在进程内改造，提供信任门禁、命令策略、密钥清理、模型上下文脱敏、hooks/技能语义等保证。这是产品差异点，不是历史包袱。
-2. 当前（2026-12-30 审计 P0–P2 与子进程环境/信任入口收口后，见 `scripts/patch-weight-baseline.json` 与 `patches/goose/LEDGER.md`）以 42 个补丁承载这些深度能力（+16,800 / −1,158 行，20/42 触达 oi-kit 或 goose 状态机内部；其中私有进程内补丁 27 个 / +16,288 / −1,037），升级成本已可量化：补丁兼容性由 `scripts/check-patch-compat.ps1 -Pinned` 在固定 tag（当前 v1.64.0）上逐条校验。2026-12-24 初始为 77 个补丁（+15,491 / −1,130 行，32/77 触达内部层），经外移、按子系统合并、深度契约握手下沉桥层（0078 删除）、已提交上游候选重新归类与批次 15 同能力合并后降至当前规模。ADR 0008 只解决了“安全与观测下沉到桥层”，没有回答深度能力如何组成稳定契约、如何避免补丁无限增长、如何在不牺牲深度集成的条件下减负。
+2. 当前（2026-12-31 治理网关 G4 后，见 `scripts/patch-weight-baseline.json` 与 `patches/goose/LEDGER.md`）以 40 个补丁承载这些深度能力（+14,396 / −1,073 行，19/40 触达 oi-kit 或 goose 状态机内部；其中私有进程内补丁 25 个 / +13,884 / −952）。命令策略求值已迁到宿主 `governance/`，sidecar 侧只保留「一律上报审批」的缝隙补丁（0081）。升级成本仍可量化：补丁兼容性由 `scripts/check-patch-compat.ps1 -Pinned` 在固定 tag（当前 v1.64.0）上逐条校验。2026-12-24 初始为 77 个补丁（+15,491 / −1,130 行，32/77 触达内部层），经外移、按子系统合并、深度契约握手下沉桥层（0078 删除）、已提交上游候选重新归类、批次 15 同能力合并与 G4 求值迁移后降至当前规模。ADR 0008 只解决了“安全与观测下沉到桥层”，没有回答深度能力如何组成稳定契约、如何避免补丁无限增长、如何在不牺牲深度集成的条件下减负。
 
 ## 决策
 
@@ -51,6 +51,6 @@
 
 - 能力清单与三态呈现：`backend-contract` AC-001～AC-004 对应测试（清单解析、按能力门控、三态渲染、缺能力降级）。
 - 内置 sidecar 交付与防静默回退：启动路径测试覆盖 sidecar 缺失/握手失败时拒绝静默使用 PATH goose。
-- 补丁↔能力映射与预算：`scripts/check-patch-weight.ps1` 与 `patches/goose/LEDGER.md` 覆盖 42/42 补丁归属，预算只统计私有进程内增量；`scripts/check-doc-facts.mjs` 校验本 ADR 的当前统计数字与 `scripts/patch-weight-baseline.json` 一致。
+- 补丁↔能力映射与预算：`scripts/check-patch-weight.ps1` 与 `patches/goose/LEDGER.md` 覆盖 40/40 补丁归属，预算只统计私有进程内增量；`scripts/check-doc-facts.mjs` 校验本 ADR 的当前统计数字与 `scripts/patch-weight-baseline.json` 一致。
 - 升级兼容：`scripts/check-patch-compat.ps1 -Pinned` 与 `scripts/test-goose-patches.ps1 -Full` 在每次 goose 升级时通过。
 - 保护矩阵一致性：`ui/src/components/BackendProtectionNotice.test.tsx` 与 `differentiation-visibility` AC-004。

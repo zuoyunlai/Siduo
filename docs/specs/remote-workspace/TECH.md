@@ -167,6 +167,7 @@ enum Upstream {
 - **归档集合的命名空间与归一化作用域（E15，已裁决并实现）**：按 §5「归档集合命名空间与归一化」执行——local 用活动 `backendId`、remote 优先用 `remoteProfileId` 否则活动 `backendId`；读写、去重与比较统一按当前 `workspaceScope` 归一化，写入前归一化；本地与远程、不同后端/配置的归档集合互不共享。
 - **remote scope 下归档/删除守卫的语义（E16，已裁决）**：保持逐字节比较，不改行为。`canonicalWorkspaceKey` 在 remote 下原样返回（§5：不转小写、不替换斜杠、不做尾部斜杠折叠），因为客户端无法得知远端文件系统是否大小写敏感；折叠会把 `/srv/Proj` 与 `/srv/proj` 误判为同一目录，而逐字节比较最多在大小写不敏感的远端文件系统上允许通过不同拼写归档/删除当前工作区的等价路径。这是已知取舍，不是缺陷；本地 scope 仍按 Windows 折叠规则比较。
 - **SSH 终端 stderr 脱敏（E17，已修复）**：NFR-005 同样约束 SSH 终端 stderr。`start_ssh_pump` 对 stdout 原样转发；stderr 按行缓冲并逐行调用 `remote_ssh::sanitize_stderr` 后写入 ring 与 `terminal://output`，EOF/退出时冲刷未换行的尾行。`ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream` 覆盖敏感行丢弃与普通行保留。
+- **治理边界（E18，2026-12-31 修订）**：远程 scope 的审批请求同样经 `acp_bridge` 转发并在宿主求值（`tier=semantic`），因此本地策略、`reasonKey` 与治理审计对远端后端一致生效；进程层（Job 限额/受限令牌）与事后层（快照/diff/回滚）在本地无副本，矩阵固定标「不可用」，不因接入网关而宣称可回滚。凭据侧：`secret_broker` 票据、子进程 env 与回环代理都只面向本机后端，远端 host 需要凭据时必须用户显式确认或远端自持（与 `multi-backend` FR-011 的 `hostId` 绑定一致）。
 
 ## 测试
 

@@ -96,7 +96,7 @@ WebView ──(ws://127.0.0.1:port/acp, 一次性票据)──> 回环 ACP 桥
                         │ policy/     规则求值器（单一裁决点，forbidden>prompt>allow）      │
                         │ fence.rs    路径围栏（复用 platform.rs:300/323 的 handle 校验）    │
                         │ credential.rs 凭据网关（取代 secret_broker 的全局 token）          │
-                        │ proc.rs     进程层（Job 限额 / 受限令牌 / ACL 实验位）             │
+                        │ proc.rs     进程层（Job 限额 / 受限令牌，无目录 ACL）           │
                         │ audit.rs    统一审计流（与 audit.rs/audit_log.rs 合并视图）        │
                         │ report.rs   一页保护报告                                            │
                         └───────────────┬───────────────────────────┬─────────────────────┘
@@ -146,14 +146,14 @@ WebView ──(ws://127.0.0.1:port/acp, 一次性票据)──> 回环 ACP 桥
 |---|---|---|---|
 | Job Object 限额 | 先把两个创建点（`platform.rs:699` 与 `terminal.rs:839`）合并为单一 `platform::job_for(child)`，再加 `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` / `JOB_OBJECT_LIMIT_PROCESS_MEMORY` / `JOB_OBJECT_UILIMIT_*`，不设 `BREAKAWAY_OK`；**sidecar 默认不设内存上限**（goose 峰值未知，§11.4 第 2 条） | 宿主为父进程的所有子进程（stdio 后端、终端、sidecar） | 只约束资源与句柄继承，不约束文件路径；现只有 `KILL_ON_JOB_CLOSE`，改一处覆盖不到终端 |
 | 受限令牌 | `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE \| LUA_TOKEN)` + 去除 Administrators，创建子进程时使用。**分两批**（G3a Job 限额 / G3b 受限令牌）：stdio 后端现在走 `std::process::Command::spawn()`（`backend.rs:99`），改用受限令牌要换 `CreateProcessAsUser`/`CreateProcessWithTokenW` 并自己接管管道，还要覆盖 sidecar 与 ConPTY 两个 spawn 点 | 同上 | 不改变文件可访问范围；个别 CLI 需要管理员权限时会失败，需要诊断与灰度；实测未做（§11.4 第 2 条） |
-| 目录 ACL（实验位，默认关） | 受限令牌附加 restricting SID（如 `S-1-5-12`），对敏感目录（`%USERPROFILE%\.ssh`、`%APPDATA%\Siduo`、`%LOCALAPPDATA%\Siduo`）加 **deny-write ACE**；工作区不加 | 同上 | 需要实验验证不会误伤 git/node；AppContainer 与独立账户方案已否决（ADR 0011 备选） |
+| 目录 ACL（**不进本版本**） | 曾考虑受限令牌附加 restricting SID（如 `S-1-5-12`）对敏感目录加 deny-write ACE。定稿不做：不建实验位、不留开关；需要时按新 ADR 重新评估 | — | 本轮不实现，因此矩阵里没有"目录受限"这一格 |
 | 工作区根校验 | 复用 `platform.rs:300`（`open_file_within`）与 `:323`（`open_dir_guard`）的句柄级规范路径校验，收敛到 `governance/fence.rs` 供所有宿主代理路径使用 | 宿主自身的读写、快照、预览、技能投影 | 后端进程内的写入不经过宿主，只能靠语义层或事后层 |
 
 ### 4.3 事后层
 
 | 能力 | 现状 | 目标 |
 |---|---|---|
-| 快照 | 由 UI 回合钩子触发（`ui/src/snapshots.ts:23`），本身与后端无关：stdio 与远程都会进入同一 `snapshot_checkpoint`，远程被 `require_local_scope` 拒绝；上限 100（`snapshots.rs:17`），`raced` 标记写入竞争 | 只缺**终端托管**路径（它不走 ACP 回合），G3 接入；触发点仍是"回合"而非"每个工具调用"，避免长会话成本与 100 上限被击穿 |
+| 快照 | 由 UI 回合钩子触发（`ui/src/snapshots.ts:23`），本身与后端无关：stdio 与远程都会进入同一 `snapshot_checkpoint`，远程被 `require_local_scope` 拒绝；上限 100（`snapshots.rs:17`），`raced` 标记写入竞争 | 只缺**终端托管**路径（它不走 ACP 回合），G3 接入：回合边界用"提交输入 → 输出静默 2–3 秒或提示符重现"近似，**checkpoint 在提交前打**（提交后打会把本次输入算进基线）；该近似可能合并相邻回合，文案必须写明。触发点仍是"回合"而非"每个工具调用"，避免长会话成本与 100 上限被击穿 |
 | diff / 回滚 | `snapshot_plan_undo` / `snapshot_undo` 已存在 | 回滚动作本身写入治理审计（谁在什么时候回滚了哪个 checkpoint） |
 | 审计 | `audit.rs` 方法计数、`audit_log.rs` 宿主事件 | 新增决策级事件：`{ts, backend, transport, tier, intentHash, decision, ruleId, outcome}`，只存哈希与规则 ID，不存命令原文 |
 | 越界事后检测 | 无 | 快照 diff 中出现 reparse point（junction/symlink）且目标在信任根之外时，标记并提示回滚 |
@@ -162,14 +162,16 @@ WebView ──(ws://127.0.0.1:port/acp, 一次性票据)──> 回环 ACP 桥
 
 | 层 | 内置 goose sidecar | 外部 stdio | 远端 wss / SSH | 终端托管 |
 |---|---|---|---|---|
-| 语义·ACP 审批 | 完整（桥裁决 + 补丁上报；`allow` 自动放行） | 取决于是否发审批请求：发则完整，不发则仅观测；**`allow` 仍走人工审批** | 同左（裁决在本地，`allow` 仍人工） | 不可用（无结构化协议） |
+| 语义·ACP 审批 | 完整（桥裁决 + 补丁上报；`allow` 自动放行） | 按探测逐项标注：发审批且收到拒绝即停止=完整，只送达未验证=部分，不发审批=未拦截；**`allow` 仍走人工审批** | 同左（裁决在本地，`allow` 仍人工） | 不可用（无结构化协议） |
 | 语义·CLI hooks | 完整（claude-hooks 兼容补丁） | 仅 Claude Code 等原生支持 hooks 的后端；由宿主写 `.claude/settings.json` | 不可用（远端配置不受控） | 不可用 |
 | 语义·MCP 代理 | 完整（宿主注入 + `siduo` MCP） | 部分（只覆盖宿主注入的条目） | 部分（同上，远端执行） | 不可用 |
-| 进程层 | 完整（同 Job + 受限令牌） | 完整（宿主是父进程） | 不可用（远端进程） | 完整（ConPTY 自建 Job，需先与 platform 合并再统一加限额） |
-| 事后层 | 完整 | 完整（本地工作区） | 不可用（本地无副本）→ 仅审计 | 完整（本地工作区）+ 终端输出脱敏 |
-| 结论文案 | 完整治理 | "部分：取决于后端是否请求审批/支持 hooks" | "部分：仅审批裁决与审计" | "仅事后兜底：无法在调用前拦截" |
+| 进程层 | 完整（同 Job + 受限令牌，默认关） | 完整（宿主是父进程） | 不可用（远端进程） | 完整（ConPTY 与 platform 共用同一 Job 工厂与限额） |
+| 事后层 | 完整 | 完整（本地工作区） | 不可用（本地无副本）→ 仅审计 | 完整（本地工作区）+ 终端输出脱敏 + 提交前 checkpoint |
+| 结论文案 | 完整治理 | 按探测结果："完整 / 部分：取决于后端是否请求审批或支持 hooks / 未拦截" | "部分：仅审批裁决与审计" | "仅事后兜底：无法在调用前拦截" |
 
-> 这张表取代 **`differentiation-visibility` FR-004/AC-004 与 `ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE`）** 的"三类后端（桥基线 / 仅内置 goose 补丁 / 不保障）"口径——该口径在 differentiation-visibility，不在 multi-backend；并成为 `backend-contract` 三态（完整 / 部分 / 不可用）的新计算依据。组件的三个模板必须按层重写，只改文案不算改口径。
+> 本表为**首版事实基线**；正式取值以「清单中治理桥层能力的静态上限」与该后端最近一次能力探测（`complete` / `partial` / `unintercepted` / `unprobed`）的较保守者为准，未探测的后端显示"未探测"，不做类型推导兜底。取消"若外部后端不遵守 deny 就全表统一降级"的规则。
+
+> 这张表取代 **`differentiation-visibility` FR-004/AC-004 与 `ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE`）** 的"三类后端（桥基线 / 仅内置 goose 补丁 / 不保障）"口径——该口径在 differentiation-visibility，不在 multi-backend；并成为 `backend-contract` 三态（完整 / 部分 / 未拦截 / 不可用 / 未探测）的新计算依据。组件的三个模板必须按层重写，只改文案不算改口径。
 
 ---
 
@@ -268,11 +270,11 @@ rules:
 宿主自身执行 `git` 的地方（快照、diff、审查包、验收单）继续走**既有封装** `platform::git_command()`（`platform.rs:139`，已固定 `-c core.fsmonitor=false`、`-c log.showSignature=false`、`GIT_CONFIG_NOSYSTEM=1`），本方案在其上**追加**尚未覆盖的项，并把仍自带参数的调用点收敛回来：
 
 ```
-git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -c protocol.ext.allow=never \
+git -c core.fsmonitor=false -c core.hooksPath=%LOCALAPPDATA%\Siduo\git-empty-hooks -c protocol.ext.allow=never \
     --no-pager --no-optional-locks ...
 ```
 
-（`workspace-trust` FR-015 已禁用 `log.showSignature` 与 ext-diff/textconv；`core.fsmonitor` 在 2026-12-24 审计 N1 修复时**就已经关闭**，不是本方案新增。本方案新增的是 `hooksPath`（`git checkout` 会跑 `post-checkout`）与 `protocol.ext`，以及把审计 2026-12-28 记录的 `review_package` 一类自带参数调用点收回同一封装。`hooksPath` 指向空目录而不是 `NUL`：`NUL` 的真实行为未验证，见 §11.4 第 1 条。）
+（`workspace-trust` FR-015 已禁用 `log.showSignature` 与 ext-diff/textconv；`core.fsmonitor` 在 2026-12-24 审计 N1 修复时**就已经关闭**，不是本方案新增。本方案新增的是 `hooksPath`（`git checkout` 会跑 `post-checkout`）与 `protocol.ext`，以及把审计 2026-12-28 记录的 `review_package` 一类自带参数调用点收回同一封装。`hooksPath` 定为 `%LOCALAPPDATA%\Siduo\git-empty-hooks`：启动时创建、每次使用前校验为空、必须在工作区之外——若落在工作区内，agent 可以自己写 hook 让 git 执行，等于把执行权交给被治理方。见 §13 第 7 条。）
 
 ---
 
@@ -288,6 +290,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 ### 8.2 一页保护报告
 
 - 入口：设置-诊断页"导出保护报告"，Tauri 命令 `governance_report`：必须**同时在** `main.rs` 注册、在 `build.rs` 声明、在 `src-tauri/capabilities` 允许，否则 `scripts/check-capabilities.mjs` 直接失败（命令 ACL 默认拒绝）；按仓库约定补测试。
+- 首次引导入口：`CapabilityGuide` 内的「保护自检」卡片，调用 `governance_selfcheck`（同样三点同步），一次点击内跑三条攻击演示并渲染一页报告；导出走与上面同一个 `governance_report` 实现，产出同名 `.md` + `.json`，保存位置由 `dialog` 选择；卡片与报告都标注「本次演示，不是持续保证」，启动路径不自动执行。
 - 内容（单页 Markdown/HTML，复用 `acceptance_sheet.rs` 的"只写观察事实、未知留 unknown"原则）：
   1. 后端 × 三层深度表（即 §4.4 的实例化）；
   2. 决策统计（forbidden/prompt/allow 次数，按规则 ID 排序）；
@@ -308,7 +311,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 | G1 语义层最小闭环 | 规则 v2 + 求值器 + 桥裁决 + 治理审计 + 报告 v0；`bridge_policy` 旁路比对模式；**`contractVersion` 1.0.0 → 1.1.0 的三处同步**：`payload_policy.rs:354-358` 的 `deepCapabilities`/`version` 断言、`patches/goose/capability-map.json:3`、`backend-contract` 的 AC 与 `ui/src/backendContract.test.ts` | 同一命令在内置 goose / fake stdio agent 上判定一致；旁路比对差异为 0 连续 1 周（§11.4 第 5 条未验证前不得当前提）；攻击样本 A 通过 | L |
 | G2 凭据与脱敏收敛 | 凭据网关（A/B/C 三模式）+ 脱敏单一清单 + 路径围栏收敛 + git 硬化（在既有 `platform::git_command` 上补 `hooksPath`/`protocol.ext`） | 三处在校验阶段与清单一致（不改写 `.patch`）；broker 三模式测试通过；`check-redaction-parity` 改为"清单真源 + 断言"后仍全绿 | L |
 | G3a 进程层（Job） | 先把 `platform.rs:699` 与 `terminal.rs:839` 合并为单一 Job 工厂再加限额；sidecar 默认不设内存上限 | Job 限额生效测试；goose/node/git 冒烟通过；终端的 Job 与 platform 共用同一实现 | M |
-| G3b 进程层（受限令牌） | 受限令牌替换三条 spawn 路径（`backend.rs:99`、goose sidecar、ConPTY），给诊断与灰度；目录 ACL 仍只做实验位 | 受限令牌下 node/git/goose 冒烟通过（§11.4 第 2 条，未验证前不得写进发布说明） | L |
+| G3b 进程层（受限令牌） | 受限令牌替换三条 spawn 路径（`backend.rs:99`、goose sidecar、ConPTY），给诊断与灰度；目录 ACL 不进本版本 | 受限令牌下 node/git/goose 冒烟通过（§11.4 第 2 条，未验证前不得写进发布说明；默认值已是关） | L |
 | G4 补丁收口 | 完成迁移后删除 `0006`/`0076`/`0035`；`0048` 拆回按主体瘦身；`0052` 只删重复判定；更新台账与预算基线 | `check-patch-weight.ps1 -EnforceBudget` 通过；`check-backend-contract.mjs` 通过；42 → 39（拆 0048 会 +1，净 40，需同批重算）；**只声明补丁数维度达标（24 ≤ 27），行数维度缺口如实记录**（§9.2） | L |
 | G5 报告与试用 | 报告 v1 + 5 人试用收口 + 决策日志 | 报告无密钥/正文泄露；试用指标达标（§11.3） | M |
 
@@ -358,7 +361,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 ### 10.3 适配器随上游漂移
 
 - 每类后端进 `ui/e2e/fake-agent.mjs` 的契约测试：审批请求形态、options 种类、`_meta` 保留、分片帧；外部 CLI 预设的 ACP 入口变更只影响矩阵文案，不影响网关。
-- `backendContract.json` 新增桥层能力 ID（`tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report`），`contractVersion` 升 1.1.0。**升版不是零成本**：`payload_policy.rs:354-358` 同时硬编码 `deepCapabilities == 7` 与 `version == "1.0.0"`；`check-backend-contract.mjs:128` 要求 `capability-map.json` 的 `contractVersion` 与清单相等；`ui/src/backendContract.test.ts` 用 `CONTRACT_VERSION` 断言快照。三处同步是 G1 的显式任务（§9.1），不能按"只加桥层能力不受影响"处理。
+- `backendContract.json` 新增 4 个桥层治理能力 ID（`tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report`），连同既有 4 桥基线 + 7 深度共 15 个显式 ID，声明治理覆盖；`contractVersion` 升 1.1.0 并收敛为单一常量 `CONTRACT_VERSION`（真源即清单的 `contractVersion`）。**升版不是零成本**：`payload_policy.rs:354-358` 目前硬编码 `deepCapabilities == 7` 与 `version == "1.0.0"`，改为通过 `include_str!` 解析清单并引用常量；`check-backend-contract.mjs:128` 按既有规则要求 `capability-map.json` 的 `contractVersion` 与清单相等；`ui/src/backendContract.test.ts` 用 `CONTRACT_VERSION` 断言快照。UI 与 Rust 两侧引用同一常量是 G1 的显式任务（§9.1）。
 
 ### 10.4 性能
 
@@ -427,11 +430,19 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 
 | # | 待验证 | 验证方法 | 对方案结论的影响 |
 |---|---|---|---|
-| 1 | `core.hooksPath=NUL` 与 `-c diff.external=`（空值）在 Git for Windows 的真实行为 | 在固定 tag 的 git 上建临时仓库，放 `.evilhooks/post-checkout` 指向标记文件，分别用 `NUL`、空临时目录、空字符串跑 `git checkout`；记录标记文件是否产生与退出码 | 若 `NUL` 不可用，§7.3 改用"应用数据根下的空目录"；样本 A② 的判定随之调整 |
-| 2 | 受限令牌（`DISABLE_MAX_PRIVILEGE \| LUA_TOKEN`、去 Administrators）下 node/npx/git/goose 能否工作，`%APPDATA%` 还原与凭据管理器是否仍可用 | G3b 用一次性测试账户开灰度，逐项跑 `node -v`、`npx --version`、`git status`、sidecar 启动与一次工具调用；记录失败项与错误码 | 决定受限令牌是默认开启还是"高级开关"；失败项要进 §4.4"诚实边界"与诊断文案；未出结果前 §13 按"默认关"写 |
-| 3 | 外部后端收到 `deny`（ACP 拒绝选项或 hook deny）后是否真的停止执行 | 先用 `ui/e2e/fake-agent.mjs` 验证宿主侧送达；再用 1 个真实外部 CLI 跑一次受控写操作，检查目标文件是否产生 | 影响样本 C 的判定强度与"语义层完整"那一格：送达 ≠ 遵守，矩阵可能需降为"部分" |
+| 1 | ~~`core.hooksPath=NUL`~~ **已结案**：`hooksPath` 固定用 `%LOCALAPPDATA%\Siduo\git-empty-hooks` | 仍需验证：空目录在启动时创建、每次使用前为空校验、工作区外判定，以及 `git checkout` 不产生标记文件 | 不再有"若 `NUL` 不可用"分支（§13 第 7 条） |
+| 2 | 受限令牌（`DISABLE_MAX_PRIVILEGE \| LUA_TOKEN`、去 Administrators）下 node/npx/git/goose 能否工作，`%APPDATA%` 还原与凭据管理器是否仍可用 | **2026-12-31 实跑**（本机 Windows 11、非提权 Medium 令牌、内置 sidecar 1.64.0）：`platform::tests::restricted_token_smoke_reports_real_results` 在受限令牌下逐项执行——node `v26.13.1` exit 0、`npx --version` exit 0、`git 2.56.1.windows.2` exit 0、`echo %APPDATA%` exit 0（路径正常）、`cmdkey /list` exit 0（凭据列表 11,917 字节可见）、`cmd /C echo` exit 0、sidecar `--version` exit 0（` 1.64.0`）。`the_restricted_token_drops_privileges` 另行证明令牌确实降权（`whoami /priv` 特权项减少） | **不再决定默认值**（默认关已定稿）。实测无失败项，灰度说明按"可用但不是沙箱、开启后自动重跑冒烟"书写；默认值不变 |
+| 3 | 外部后端收到 `deny`（ACP 拒绝选项或 hook deny）后是否真的停止执行 | 能力探测自动跑：首次添加/版本变化/设置变更时投递 deny 并检查标记文件；结果写 `kind=probe` | 决定该后端在矩阵中逐项标注为"完整 / 部分 / 未拦截"，不再触发全局统一降级（§13 第 4 条） |
 | 4 | 恶意 `.git/config` 的 `filter.*.clean` / `diff.textconv` 在本仓现有路径上能否被触发 | 标记脚本 + 逐条调用 `workspace_git_*`、`snapshot_*`、`write_review_package`、`write_acceptance_sheet`，统计触发次数 | 若 0 次，样本 A 不列该向量（本方案已按 0 次处理）；若某路径能触发，必须补对应 `--no-*` 或 `-c` 项 |
 | 5 | 旁路比对"差异为 0 连续 1 周"与 5 人试用指标是否可达 | G1 起按 ruleId 记录旁路差异计数；试用按 §11.3 指标逐人记录 | 达不到就延长 G1 或推迟 G4 删补丁；**不能先把"差异为 0"当作已成立前提写进验收** |
+
+### 11.5 G4 执行记录（2026-12-31）
+
+- 已执行：删除 `0006`/`0076`/`0035`；新增 `0081-always-report-tool-approval.patch`（shell 工具三种模式都 `RequireApproval`，不含求值）；`allow` 自动放行只在内置 sidecar 生效（`governance/bridge.rs` 的 `allow_answer`），外部/远端保持人工审批。
+- 数字：补丁 42 → 40，私有进程内 27 → 25，新增 14,333 / 删除 1,073，私有新增 13,821（缺口 3,089 行）。**不是**方案 §9.2 预估的 39/24：`0006` 退场后的 auto 模式盲区要求保留只上报的缝隙补丁。
+- 等价性：`docs/goose/backport-candidates/vectors-host.json` 50 条（5 条上游 #11399 基线 + 18 条旧 DIRECT + 结构化 + 安全命令），Rust 测试与 `scripts/check-policy-parity.mjs` 双向锁定；后者在 presubmit。
+- 与计划的偏差（必须记录）：① §9.1 要求"G1 稳定一周"后再删补丁，本批当天执行，**旁路差异 0 未积累一周**；缓解是等价向量 + 缝隙上报 + 发布级回滚，不能把"稳定一周"写成已验证。② 样本 C 的 hooks 对比路未实现：写入侧可行（`native_hook_add` 能写 `PreToolUse`），但静态 deny 会是第二套规则来源，回调求值器需要在 `siduo_mcp` 监听上加秘密路径与一次性票据；外部后端的 deny 生效未验证。步骤见 `docs/specs/tool-governance-gateway/TECH.md`「实现状态（G4）」。③ 真机会话（内置 sidecar 与外部 stdio 各一次工具调用）未执行，列为人工验证步骤。
+- 回滚：恢复三个补丁 + 移除 `0081` + `scripts/build-goose.ps1`；先关闭桥层裁决，避免双重裁决。
 
 ---
 
@@ -441,7 +452,7 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 
 | 目录 | 内容 | 关键 FR 草案 |
 |---|---|---|
-| `docs/specs/tool-governance-gateway/` | 三层拦截、后端深度矩阵、fail-closed、报告、`allow` 语义 | FR：统一裁决点；四类后端矩阵；fail-closed 与无用户开关；报告内容与导出；`governance-audit` 字段与上限；超时按 `forbidden`；矩阵文案三态 |
+| `docs/specs/tool-governance-gateway/` | 三层拦截、后端深度矩阵、fail-closed、报告、`allow` 语义、能力探测 | FR：统一裁决点；四类后端矩阵；fail-closed 与无用户开关；报告内容与导出；保护自检入口与 `.md`/`.json` 导出；每后端能力探测与逐项标注；`governance-audit` 字段与上限；超时按 `forbidden`；矩阵文案三态 |
 | `docs/specs/backend-credential-broker/` | 票据 / env / 回环代理三模式与后端支持矩阵 | FR：模式选择规则；票据绑定与 TTL；env 仅声明名；回环代理 401 刷新；登记脱敏；禁止落点 |
 
 两份规格都必须满足 `scripts/check-specs.mjs` 的硬性结构，否则 `npm run check:specs` 直接红：PRODUCT 必须有 Goals / Non-goals / 功能需求 / 验收标准 / 成功标准 / 不变量 六节，且 `SC-###` 含数字或标注 `[非构建型]`、每条 `AC-###` 至少引用一个 `FR-###`/`NFR-###`、每个 `FR-###`/`NFR-###` 至少被一条 AC 覆盖；TECH 必须有现状 / 方案 / 风险 / 测试 / 回滚 / 宪法检查 / 复杂度跟踪 七节。`STATUS` 先写 `草稿`；`docs/specs/README.md` 索引表同步新增两行（`check-doc-facts` 会校验索引、目录与状态三者一致）。
@@ -452,8 +463,8 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 |---|---|
 | `command-policy` | 求值权威移到宿主；规则 v2 字段；非 shell 工具（`mcp`/`write`/`edit`）纳入；`allow` 自动放行**仅内置 goose**、外部/远端保留人工审批；fail-closed 与 64 KiB 上限沿用；补丁 `0006`/`0076`/`0035` 的去向写进 TECH |
 | `workspace-trust` | 路径围栏下沉到 `fence.rs`；junction 与离线 UNC 的 fail-closed；git 硬化在既有 `platform::git_command` 上**补** `hooksPath`/`protocol.ext`（`fsmonitor` 早在 2026-12-24 审计 N1 就已关闭，不写成新增）；进程层"不是沙箱"的重申 |
-| `backend-contract` | 新增桥层能力 ID 与 `contractVersion 1.1.0`；三态口径从"桥基线/进程内"改为"按层深度"；补丁归属与预算更新；`payload_policy.rs:354-358` 的"7 个深度能力 + 1.0.0"断言必须随升版改写（不是"说明"） |
-| `differentiation-visibility` | **FR-004/AC-004 重写**：三类（桥基线 / 仅内置补丁 / 不保障）改为"后端 × 三层深度"；同步改 `ui/src/components/BackendProtectionNotice.tsx` 的三个模板与其测试，只改文案不算完成；开关默认值不变（网关无用户开关）、首次体验中"保护在哪"的说明 |
+| `backend-contract` | 新增 4 个桥层治理能力 ID（共 15 个）与 `contractVersion 1.1.0`；版本号收敛为单一常量 `CONTRACT_VERSION`（UI/Rust 同源解析）；三态口径从"桥基线/进程内"改为"按层深度"，档位由清单 + 探测结果推导；补丁归属与预算更新；`payload_policy.rs:354-358` 的"7 个深度能力 + 1.0.0"断言必须改为引用常量（不是"说明"） |
+| `differentiation-visibility` | **FR-004/AC-004 重写**：三类（桥基线 / 仅内置补丁 / 不保障）改为"后端 × 三层深度"；同步改 `ui/src/components/BackendProtectionNotice.tsx` 的三个模板与其测试，只改文案不算完成；开关默认值不变（网关无用户开关）、首次体验中"保护在哪"的说明；**新增 FR-011/AC-015**：首次引导可点击的「保护自检」入口与报告导出 |
 | `multi-backend` | 保护矩阵改为 §4.4 的口径；审计与用量扩展（FR-019）；非目标第 28 行"不提供沙箱、不承诺强制拦截第三方后端内部工具调用"按 D-11 改写；外部后端的"保护提示"文案 |
 | `external-backend` | 非目标"不提供沙箱"改为"最小进程控制，不提供沙箱"；凭据投放模式；hooks 支持的后端清单 |
 | `integrated-terminal` | 终端托管后端"仅事后兜底"的事实与文案；快照可用性（终端不走 ACP 回合，需 G3a 单独接入） |
@@ -495,19 +506,18 @@ git -c core.fsmonitor=false -c core.hooksPath=<应用数据根下的空目录> -
 
 ---
 
-## 13. 待确认（评审时定，不阻塞规格起草）
+## 13. 已定稿（2026-12-31 评审，不再有待确认项）
 
-已拍板（本次修订写死，不再是待确认项）：
+上一版四条待定项已全部拍板，写法如下（规格与 ADR 同批同步，临时标记已删除）：
 
-- `allow` 自动放行只对内置 goose；外部/远端后端保留人工审批（宪法 III，试用后再评估）。
-- fail-closed 统一为 `forbidden`，超时也按 `forbidden` 并记 `governance-timeout`，不用 `prompt` 兜底。
-- CLI hooks 回调复用既有 `siduo_mcp` 回环监听，不新开监听端点。
-- `contractVersion` 升 1.1.0，三处同步列为 G1 显式任务（§9.1）。
-- 凭据代理留在 ADR 0011，并在 ADR 内写明捆绑理由（§12.3）。
+1. **受限令牌**：默认关，作为「高级」开关提供；默认路径只做 Job 限额。§11.4 第 2 条的实测结果只影响灰度说明与诊断文案，不改变默认值。
+2. **目录 ACL**：不进本版本，只做 Job 限额 + 受限令牌；不保留隐藏实验位，也不留开关。
+3. **保护报告**：本体入口固定在「设置 → 诊断」；首次引导增加一个可点击的「保护自检」卡片，展示三条攻击演示与一页报告，报告可导出分享（同名 `.md` 人读版 + `.json` 机读版，保存位置由用户选择）。这是新增需求，已写入 `tool-governance-gateway` FR-016 / AC-022 与 `differentiation-visibility` FR-011 / AC-015。
+4. **取消「统一降级」**：每接入一个后端就跑一次能力探测，按后端逐项在矩阵标注——已验证「收到拒绝即停止」= 完整（该层内）、只送达未验证 = 部分、既不请求审批也不支持 hooks = 未拦截、尚未探测 = 未探测。探测结果写 `kind=probe` 审计事件，属可验收要求（`tool-governance-gateway` FR-015 / AC-015，`external-backend` FR-019 / AC-020）。
+5. **`contractVersion` 断言**：保留显式能力清单并新增 4 个桥层治理能力 ID（`tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report`，连同 4 桥基线 + 7 深度共 15 个；声明治理覆盖）；版本号收敛为单一常量 `CONTRACT_VERSION`（真源 `ui/src/backendContract.json`，UI 与 Rust 两侧同源引用），`capability-map.json` 按既有规则做版本相等比对。矩阵档位由「清单静态上限 + 该后端探测结果取较保守者」推导（`backend-contract` FR-024 / AC-028）。
+6. **终端托管回合边界**：「提交输入 → 输出静默 2–3 秒或提示符重现」的启发式近似；快照必须在**提交前**触发；规格与界面写明「这是近似，可能合并相邻回合」（`integrated-terminal` FR-014 / AC-020）。
+7. **`core.hooksPath` 空目录**：`%LOCALAPPDATA%\Siduo\git-empty-hooks`，启动时创建、每次使用前校验为空，且必须位于工作区之外——放进工作区等于把 hook 执行权交给被治理的一方（`workspace-trust` FR-018 / AC-022）。
 
-仍需拍板：
+**对 §11.4 的影响**：第 1 条的 `NUL` 分支作废（直接采用固定空目录，不再做 `NUL`/空字符串对比）；第 2 条实测只决定灰度说明与诊断文案；第 3 条实测改变的是逐项标注值，不再存在「是否统一降级」这个开关。
 
-1. 受限令牌默认开启还是随"高级"开关开启——**依赖 §11.4 第 2 条实测**；未出结果前按"高级开关 + 默认关"写规格，避免默认路径把 node/git 打死。
-2. 目录 ACL 实验位是否进入本版本（建议不进，先只做 Job 限额 + 受限令牌）。
-3. 保护报告是否直接对用户可见入口暴露（建议先在"设置-诊断"内，试用期后再评估）。
-4. 若 §11.4 第 3 条证明外部后端不遵守 deny，矩阵是否统一降为"部分"并要求后端清单逐项标注（涉及 multi-backend / differentiation-visibility 的验收措辞）。
+**既有拍板项（不变）**：`allow` 自动放行只对内置 goose；fail-closed 统一 `forbidden`（超时同）；CLI hooks 复用既有 `siduo_mcp` 回环监听；凭据代理并入 ADR 0011。

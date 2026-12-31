@@ -6,10 +6,10 @@
 ## 现状代码
 
 - 能力判定：`ui/src/backendCapabilities.ts:34` 定义 `CapabilityId`，`:103` 的 `availability()` 计算握手声明与探测结果；`ui/src/state/store.ts:2102` 按 `(backendId, generation)` 记录能力探测。
-- 桥基线：`apps/desktop/src-tauri/src/acp_bridge.rs` 承担审批路由、帧脱敏与方法级审计；`apps/desktop/src-tauri/src/bridge_policy.rs` 对审批请求附加桥策略提示。
+- 桥基线：`apps/desktop/src-tauri/src/acp_bridge.rs` 承担审批路由、帧脱敏与方法级审计；`apps/desktop/src-tauri/src/governance/bridge.rs` 对审批请求写入 `_meta.siduo.governance`（并保留旧 `bridgePolicy` 一个契约版本）。原 `bridge_policy.rs` 已删除。
 - 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx` 的 `protectionLines` 由 `ui/src/backendContract.json` 与当前后端握手生成三类保护态；`PROTECTION_MATRIX_KINDS` 只保留三个后端种类的显示标签。
 - 深度能力载体：`patches/goose/*.patch` 共 42 个（v1.64.0；2026-12-29 批次 15 按子系统合并后，2026-12-28 批次 13 下沉 0078 深度契约握手，2026-12-25 外移与按子系统合并），分类与重量基线在 `patches/goose/LEDGER.md` 与 `scripts/patch-weight-baseline.json`；`scripts/check-patch-weight.ps1` 统计补丁数、私有进程内增量与内部层触达；`scripts/build-goose.ps1` 按 tag 重置、顺序应用补丁并构建 sidecar。
-- 契约清单与映射（2026-12-25 已落地）：`ui/src/backendContract.json`（契约版本 1.0.0、4 个桥基线能力、7 个深度能力）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 42 个补丁；`scripts/check-backend-contract.mjs` 校验清单、桥层 `initialize` 响应的 `deepContract` 注入（来源 `ui/src/backendContract.json`）与归属表一致并接入 presubmit。
+- 契约清单与映射（2026-12-25 已落地，2026-12-31 升 1.1.0）：`ui/src/backendContract.json`（当前契约版本 1.1.0、8 个桥层能力 + 7 个深度能力 = 15 个显式 ID）；`ui/src/backendContract.ts` 提供 `readDeepContract` / `deepProtectionState` / `contractSnapshot`；`apps/desktop/src-tauri/src/goose.rs:547` 的内置 sidecar 解析已不做 PATH 裸名回退；`patches/goose/capability-map.json` 覆盖当前 42 个补丁；`scripts/check-backend-contract.mjs` 校验清单、桥层 `initialize` 响应的 `deepContract` 注入（来源 `ui/src/backendContract.json`）与归属表一致并接入 presubmit。
 - 扩展协商（2026-12-28，FR-011）：清单每项增加 `required` 与 `sinceContract`（默认 `required:false`、`sinceContract:"1.0.0"`，不改变既有三态）；`backendContract.ts` 解析可选 `activated[]`（缺失按 `capabilities` 处理），新增 `negotiateDeepContract(handshake, requested)` 返回 `declared/activated/unsupportedRequired/rejected`，版本主版本不匹配时 `activated` 为空、required 全部列入 `unsupportedRequired`；未声明请求只忽略、绝不回退到其他能力；`deepProtectionState` 对未激活的 required 能力返回 `unavailable`；`contractSnapshot` 增加 `negotiation`；`BackendProtectionNotice` 用 i18n 文案展示缺失 required 的原因。`scripts/check-backend-contract.mjs` 校验布尔 `required` 与合法 `sinceContract`。
 - 外部口径（2026-12-28，FR-012）：Host 已管理 `.claude` 下的 hooks、技能与代理定义后，外部/终端后端的保护矩阵不再把 goose 必需能力缺失显示为「必需能力未激活」，而改用「不继承（仅内置 goose 进程内提供）」并追加外部后端原生执行与 Host 管理范围的说明；清单中 `claude-hooks`、`skill-agent-semantics` 标签与 unavailable 说明改为明确归属 goose 进程内实现，避免被读成 Claude Code 原生能力不可用。`negotiateDeepContract` 与三级状态计算不变。
 - 交付：sidecar 由 `scripts/build-goose.ps1` 生成到 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，由 Tauri 启动；握手未声明深度契约时由 UI 三态降级（不再展示“完整”），内置 sidecar 缺失时启动报错并给出修复路径。
@@ -17,6 +17,12 @@
 
 ## 方案要点
 
+### 2026-12-31（治理网关接管后的契约升级，FR-024 至 FR-026）
+
+- **契约升版**：`ui/src/backendContract.json` 新增 4 个桥层治理能力 ID（`tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report`），连同既有 4 个桥基线 + 7 个深度能力共 15 个显式 ID；`contractVersion` 1.0.0 → 1.1.0，并收敛为单一常量 `CONTRACT_VERSION`（真源即清单的 `contractVersion`）。`ui/src/backendContract.ts` 导出该常量；新增 `apps/desktop/src-tauri/src/acp_bridge/contract.rs` 用 `include_str!("../../../../../ui/src/backendContract.json")` 解析并导出 Rust 侧 `CONTRACT_VERSION`，`payload_policy.rs:354-358` 的断言引用它（不再硬编码 `deepCapabilities == 7` 与 `"1.0.0"`）；`patches/goose/capability-map.json` 的 `contractVersion` 由 `scripts/check-backend-contract.mjs` 按既有规则与清单比对（AC-028）。矩阵档位由清单静态上限（声明了治理桥层能力即上限为完整/部分，未声明即未拦截）与后端探测结果取较保守者推导，两者都不由后端类型硬编码。
+- **三态口径下沉到层**：`BackendProtectionNotice.tsx` 的 `protectionLines` 改为消费 `tool-governance-gateway` 的「后端 × 三层」矩阵（语义 / 进程 / 事后），三态（完整 / 部分 / 不可用）只作为每层的取值；「仅事后兜底」单独呈现。`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类（AC-029）。
+- **补丁归属与预算**：`0035` 删除、`0006`/`0076` 迁移、`0052` 只删重复判定、`0048` 拆回按主体瘦身；`capability-map.json` 与 `docs/adr/0009-backend-contract-layers.md` 的统计随 `scripts/patch-weight-baseline.json` 同批更新。G4 只声明补丁数维度达标（27 → 24），行数缺口约 3,000 行如实记录（AC-030）。
+- **验收口径**：`check-patch-weight.ps1 -EnforceBudget` 的 `budgetShortfalls` 必须同时暴露「补丁数达标」与「行数不足」两件事，验收说明不得合并成「预算达标」。
 ### 2026-12-28 批次 10（FR-017 i18n 可见中文扫描）
 
 - 新增 `scripts/check-i18n-visible.mjs` + 测试：扫描 `.tsx` JSX 文本/可见属性与 `.ts` 可见落点的未翻译中文；历史 `.ts` 命中写入 `scripts/i18n-visible-baseline.json` 指纹白名单（只减不增），新增即失败；`.tsx` 命中直接失败。`presubmit.ps1` 接入该脚本与测试。既有 `ui/src/i18n.test.ts` 保留 t()/translate() 的 EN 表校验。

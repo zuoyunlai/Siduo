@@ -10,7 +10,7 @@
 
 司舵的差异化保护（工作区信任、命令策略、密钥代理、工具输出脱敏、路径围栏、快照与审计）目前有两条互不重叠的实现路径：
 
-- **进程内**：`patches/goose/*.patch` 共 42 个，只作用于随包 goose v1.64.0。命令策略（`0006`、`0076`）、信任过滤（`0052`）、密钥清理（`0034`、`0041`、`0048`、`0077`）都在 goose 进程里，外部 CLI 拿不到。
+- **进程内**：`patches/goose/*.patch` 共 42 个（G4 后 40 个），只作用于随包 goose v1.64.0。命令策略（`0006`、`0076`，G4 已删除，求值迁到 `governance/policy.rs`）、信任过滤（`0052`）、密钥清理（`0034`、`0041`、`0048`、`0077`）都在 goose 进程里，外部 CLI 拿不到。
 - **桥层**：`acp_bridge` 对所有后端生效，但只有三件事——帧脱敏、方法级审计、审批路由；对高危命令只有 18 条硬编码提示并移除 `allow_always`（`bridge_policy.rs:61`、`:176`），既不裁决也不阻断。
 
 [ADR 0008](0008-acp-bridge-security-baseline.md) 把这条边界写成结论：桥"只能看到和修改 ACP JSON-RPC 消息"，因此"不承诺桥层等价于 goose 进程内保护"，外部 backend 的覆盖"只能依赖桥层可观察的部分"，并在备选方案里直接否决"把司舵做成强制网关或沙箱"。[ADR 0009](0009-backend-contract-layers.md) 进一步把深度能力固定在"进程内且司舵私有"的一格，只把可观察、可可靠执行的部分留在桥层，并把"把深度能力全部下沉到桥层"列为否决项。
@@ -30,7 +30,7 @@
 2. **网关是唯一裁决者**：命令/工具/路径意图的策略求值、凭据读取、治理审计写入，都只由网关做一次；任何后端、hooks 或补丁不得各自再实现一份求值。`bridge_policy.rs` 的 18 条硬编码降级为网关内置规则集的数据项，不再有第二套匹配逻辑。裁决本身是纯函数；**执行裁决不是**——`forbidden`/`allow` 需要桥代客户端向 upstream 写一条应答，由桥在审批双向管道内完成（复用既有的 server request id 跟踪与写端），网关不持有管道写端。
 3. **三层拦截，能力按后端如实分档**：
    - 语义层：ACP `session/request_permission` 裁决（forbidden 直接拒绝；prompt 转发人工审批且移除 `allow_always`；**allow 只对内置 goose 自动放行**，外部/远端后端保留人工审批；上游没有 `reject_*` 选项时回 JSON-RPC error 并向 UI 推 `blocked` 通知）、CLI hooks（`PreToolUse` 等回调网关）、宿主代理的 MCP 与工具调用。
-   - 进程层：Windows Job Object 限额与句柄约束、受限令牌（去除管理员组与最大权限）、可选的实验性目录 ACL。
+   - 进程层：Windows Job Object 限额与句柄约束、受限令牌（去除管理员组与最大权限；「高级」开关、默认关）；目录 ACL 不进本版本。
    - 事后层：跨后端统一的回合快照、diff、回滚、治理审计。
    每一类后端在三层的可达深度必须写进保护矩阵（完整 / 部分 / 仅事后兜底 / 不可用），不得把"仅事后兜底"呈现为"已拦截"。
 4. **策略求值语义固定**：`forbidden > prompt > allow`；文件存在但不可读、超 64 KiB 或解析失败时对工具调用 fail-closed；项目级规则只能收紧（项目 `allow` 不得覆盖用户级或内置的 `forbidden`/`prompt`）；人类规则按会话固定快照，学习规则单文件、每次读取。
@@ -57,7 +57,7 @@
 
 - **继续只在 goose 补丁里做治理（现状）**：外部、远程、终端托管后端永久没有策略与凭据代理，且 42 个补丁的预算目标只能靠合并文件达标；与"多后端总控台"定位直接冲突。否决。
 - **给每个后端重复实现补丁（ADR 0008 已否决）**：外部 CLI 闭源或版本漂移，无法维护多份分支；本 ADR 沿用该否决。
-- **做完整沙箱（AppContainer / 独立本地账户 / 轻量虚拟机）**：能在进程层真正围住文件系统，但 Node/npx/git/各家 CLI 在 AppContainer 下普遍失败（需要为每个工具开放能力），独立账户会破坏凭据管理器与用户 profile 语义，虚拟机超出安装包与体验边界。否决为默认路径，只保留"受限令牌 + Job 限额 + 可选 deny-ACE"这一最小进程控制，并在文案里明确"不是沙箱"。
+- **做完整沙箱（AppContainer / 独立本地账户 / 轻量虚拟机）**：能在进程层真正围住文件系统，但 Node/npx/git/各家 CLI 在 AppContainer 下普遍失败（需要为每个工具开放能力），独立账户会破坏凭据管理器与用户 profile 语义，虚拟机超出安装包与体验边界。否决为默认路径，只保留"Job 限额 + 受限令牌（默认关）"这一最小进程控制（目录 ACL 不进本版本），并在文案里明确"不是沙箱"。
 - **把判据放在渲染层（UI）**：WebView 一旦被 XSS 或恶意技能内容攻破即失效，且无法约束终端托管后端的按键流；也违反 NFR-005（不把秘密交给 WebView）。否决。
 - **新建独立常驻守护进程**：与宪法 IV/VII 冲突，且多一套生命周期与升级路径。仅在"网关崩溃不得影响 UI"成为验收硬要求时，按计划 G3a/G3b 评估"随宿主启停、纳入同一 Job Object 的子进程"形态，默认不做。
 
@@ -80,14 +80,17 @@
 - 攻击样本：恶意 `.git/config`（`core.fsmonitor`/`diff.external`/`core.hooksPath`，触发面是宿主 `workspace_git_*` 而不是快照——快照用独立 `--git-dir <store>`，不读工作区配置）、junction 逃逸（`mklink /J` 指向 `~/.ssh`，语义层对相对路径写不可拦，必须如实标注"未拦截/仅事后"）、无审批 hooks 三类样本进 e2e，结果写入 `docs/evaluation/`。
 - 单点与降级：策略文件损坏、凭据管理器不可用、审计写入失败、裁决超时四种故障下，工具请求被拒绝（超时同样 `forbidden`）且会话可读、诊断可导出（fail-closed 用例）。
 - 收敛与门禁：`scripts/check-redaction-parity.ps1`（改为清单真源 + 校验阶段断言，不改写 `.patch`）、`scripts/check-patch-weight.ps1`（补丁删除后预算仍 fail-closed，行数缺口如实记录）、`scripts/check-backend-contract.mjs`（新能力 ID、`contractVersion` 与 `capability-map.json` 同步）、`scripts/check-doc-facts.mjs`（ADR 0009 数字与 `patches/goose/README.md` 补丁一览随现状更新）、`scripts/check-complexity-tracking.mjs`、`scripts/check-capabilities.mjs`（新命令三点注册）全绿。
-- 预算与规格：`contractVersion` 升 1.1.0 时，`payload_policy.rs:354-358` 的 `deepCapabilities == 7` 与 `version == "1.0.0"` 断言、`capability-map.json` 的版本、`backend-contract` AC 与 `ui/src/backendContract.test.ts` 必须同批改；`npm run check:specs` 通过。
-- 待验证前提：`core.hooksPath=NUL` 行为、受限令牌冒烟、外部后端收到 deny 后是否遵守、`filter.*.clean` 可触发性、旁路差异归零——按计划 §11.4 先做实验，未出结果前不得写进验收结论。
+- 预算与规格：`contractVersion` 升 1.1.0 并新增 4 个桥层治理能力 ID（契约共 15 个）；`payload_policy.rs:354-358` 的 `deepCapabilities == 7` 与 `version == "1.0.0"` 断言改为引用单一常量 `CONTRACT_VERSION`（由清单 `include_str!` 解析）；`capability-map.json` 的版本按既有规则与清单比对；`backend-contract` AC 与 `ui/src/backendContract.test.ts` 同批改；`npm run check:specs` 通过。
+- 待验证前提（已结案项见文末）：受限令牌下 node/git/goose 的可用性（只影响灰度说明与诊断文案，不改变"默认关"）、`filter.*.clean` 可触发性、旁路差异归零。外部后端是否遵守 deny 不再是"是否统一降级"的开关，而是逐后端能力探测的输入。
 
-## 待评审确认（不阻塞本 ADR 草稿）
+## 已定稿（2026-12-31 评审，原「待评审确认」小节）
 
-已定（不再作为待确认项）：凭据代理不拆独立 ADR（理由见「为什么把凭据代理并入本 ADR」）；`allow` 自动放行只对内置 goose；fail-closed 含超时统一为 `forbidden`；hooks 回调复用既有 `siduo_mcp` 监听；`contractVersion` 升 1.1.0 并同批改三处断言。
-
-仍需确认：
-
-- 阶段 G3b 的"独立网关子进程"是否进入本版本；默认不进入。
-- 受限令牌默认开启还是走"高级"开关——依赖计划 §11.4 第 2 条实测，未出结果前按"默认关"实现。
+- 凭据代理不拆独立 ADR（理由见「为什么把凭据代理并入本 ADR」）；`allow` 自动放行只对内置 goose；fail-closed 含超时统一为 `forbidden`；hooks 回调复用既有 `siduo_mcp` 监听。
+- **受限令牌**：默认关，作为「高级」开关提供；默认路径只做 Job 限额。
+- **目录 ACL**：不进本版本，不建实验位、不留开关。
+- **保护报告**：本体入口固定在「设置 → 诊断」；首次引导新增可点击的「保护自检」卡片（攻击演示 + 一页报告），报告可导出分享（同名 `.md` + `.json`）。见 `tool-governance-gateway` FR-016 / AC-022、`differentiation-visibility` FR-011 / AC-015。
+- **取消「统一降级」**：每接入一个后端跑一次能力探测，按后端逐项标注（完整 / 部分 / 未拦截 / 未探测），探测写 `kind=probe` 审计事件。见 `tool-governance-gateway` FR-015 / AC-015。
+- **`contractVersion`**：保留显式能力清单并新增 4 个桥层治理能力 ID（`tool-call-governance` / `unified-governance-audit` / `credential-gateway` / `governance-report`，契约共 15 个，声明治理覆盖）；版本号收敛为单一常量 `CONTRACT_VERSION`，UI 与 Rust 两侧同源引用，`capability-map.json` 按既有规则做版本相等比对；矩阵档位由清单静态上限与该后端探测结果取较保守者推导。见 `backend-contract` FR-024 / AC-028。
+- **终端托管回合边界**：「提交输入 → 输出静默 2–3 秒或提示符重现」近似，checkpoint 在提交前触发，文案写明可能合并相邻回合。见 `integrated-terminal` FR-014。
+- **`core.hooksPath`**：`%LOCALAPPDATA%\Siduo\git-empty-hooks`，启动时创建、每次使用前校验为空、必须在工作区之外（防 agent 自行写入 hook）。见 `workspace-trust` FR-018。
+- 阶段 G3b 的"独立网关子进程"不进入本版本（保留为条件性备选，仅在"网关崩溃不得影响 UI"成为验收硬要求时重评）。

@@ -63,6 +63,12 @@
 5. 再次打开 → `terminal_snapshot` 回放最近 256 KB，然后重新监听。
 6. shell 退出 → `terminal://exit` → 面板显示退出码。
 
+### 治理矩阵与事后层接入（FR-013、FR-014，2026-12-31）
+
+- 矩阵：终端托管后端在 `tool-governance-gateway` 的矩阵中固定为「语义层不可用 / 进程层完整（合并 Job 后）/ 事后层完整（接入后）」。当前 `terminal.rs:839` 自建 Job（只设 `KILL_ON_JOB_CLOSE`），G3a 先与 `platform.rs:699` 合并为单一 `platform::job_for(child)` 再加限额，再谈「进程层完整」。
+- 事后层：终端不产生 ACP 回合，`ui/src/snapshots.ts:23` 的回合钩子覆盖不到，需要 G3a 增加一个终端会话的独立触发点。边界判定用启发式：每次回车提交输入时**先**打 checkpoint，再用「输出静默 2–3 秒（定时器重置）或提示符重现（提示符正则）」判定回合结束；这也意味着连续回车或长任务可能把相邻回合合并成一个，文案必须写「近似，可能合并相邻回合」。接入前矩阵与文案必须写「事后层未覆盖」，接入后回滚动作写入 `governance-audit.jsonl`。
+- 不变：终端输出仍不进 transcript、模型请求、上下文报告与磁盘（FR-008 不因接入事后层而放宽）；`terminal.rs` 的 `scrub` 逻辑与 `apply_siduo_child_environment` 保持。
+
 ## 宪法检查
 
 - [x] I. 规格先行：终端模式、生命周期、安全边界与验收标准已写入 PRODUCT。

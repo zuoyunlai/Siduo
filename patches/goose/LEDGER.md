@@ -1,8 +1,8 @@
 # goose 补丁台账（2026-12-24）
 
-> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件。2026-12-28 批次 13（E1）：`0078` 深度契约握手改由司舵 ACP 桥从 `ui/src/backendContract.json` 注入并删除该补丁；`0035`/`0043` 归入私有能力（`command-policy`/`model-reliability`），`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue）；2026-12-29 批次 15 再把 8 组同能力补丁按子系统合并为 bundle（最终树不变），当前共 **42 个**补丁文件，能力归属以 `capability-map.json` 与文末「2026-12-28 批次 13（E1）」为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。
+> 2026-12-25：新增 `0078-deep-contract-handshake.patch`；外移 `0005`、`0008`、`0040` 与内容型内置技能 `0054`、`0056`、`0058`、`0059`、`0064`；并按子系统把 19 个私有补丁合并为 5 个（见文末「按子系统合并治理」）。**当时**共 **51 个**补丁文件。2026-12-28 批次 13（E1）：`0078` 深度契约握手改由司舵 ACP 桥从 `ui/src/backendContract.json` 注入并删除该补丁；`0035`/`0043` 归入私有能力（`command-policy`/`model-reliability`），`0002`/`0003`/`0070` 归维护类 `upstream-candidate`（已提交上游 issue）；2026-12-29 批次 15 再把 8 组同能力补丁按子系统合并为 bundle（最终树不变），当前共 **42 个**补丁文件，能力归属以 `capability-map.json` 与文末「2026-12-28 批次 13（E1）」为准。下文「77/77 分类」表与逐补丁行是 2026-12-24 基线记录，保留旧编号供追溯。2026-12-31：治理网关接管后 `0006`/`0076`/`0052`/`0048` 改判为「迁移」、`0035` 改判为「删除」；**G4 已执行**：删除 `0006`/`0076`/`0035`，新增只上报不裁决的 `0081`，补丁 42 → **40**、私有进程内 27 → **25**，口径见「2026-12-31 治理网关接管后的补丁处置口径」与「2026-12-31 G4 执行结果」。
 
-- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**；2026-12-28 批次 13 下沉 0078 后为 **52 个**；2026-12-29 批次 15 按子系统合并后为 **42 个**（当前值，与 scripts/patch-weight-baseline.json 一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
+- 基线：2026-12-24 基线为 `patches/goose/*.patch` 共 **77 个**（0001–0077）；2026-12-25 三批外移并合并后为 **51 个**；2026-12-26 适配 v1.64.0 并新增 0079、0080 后为 **53 个**；2026-12-28 批次 13 下沉 0078 后为 **52 个**；2026-12-29 批次 15 按子系统合并后为 **42 个**；2026-12-31 G4 删除 0006/0076/0035、新增 0081 后为 **40 个**（当前值，与 `scripts/patch-weight-baseline.json` 一致）。当前全部作用于内置 goose v1.64.0（commit `360f14ee`，2026-12-26 由 v1.63.0 升级）。
 - 依据：[ADR 0008](../../docs/adr/0008-acp-bridge-security-baseline.md)、[`docs/product-strategy.md`](../../docs/product-strategy.md)、2026-12-24 审计 §7.3。
 - 分类口径：
   - **A 桥层可统一**：可在司舵 ACP 桥的消息层为所有后端提供等价或更窄的保护，迁走后补丁可收窄/删除。
@@ -10,6 +10,47 @@
   - **C 测试/格式维护**：只修上游测试环境或格式化，上游更新后删除。
   - **H 只能 goose 内（hooks 兼容）**、**K 技能/代理**、**P ACP/会话/界面适配**、**M 模型/供应商/工具修复**、**S 安全/Windows/持久化/策略（进程内）**。
 - 回滚：任一补丁回滚均删除对应 `.patch` 后执行 `scripts/build-goose.ps1` 重建 sidecar；不涉及数据迁移。每个补丁的详细内容与人工验收见 [`README.md`](README.md)。
+
+## 2026-12-31 治理网关接管后的补丁处置口径（G0 文档先行，G4 才动文件）
+
+依据 [ADR 0011](../../docs/adr/0011-tool-invocation-governance-gateway.md) 与方案 §9.2、§12：治理类求值从 goose 进程内迁到宿主 `governance/` 模块后，下列补丁的**处置口径**改变；**本轮不删除、不改写任何 `.patch` 文件**，补丁数仍为 42、私有进程内仍为 27、预算读数不变。实际删除/拆分在计划 G4 执行，前置条件是 G1 的宿主求值已稳定运行且旁路比对差异为 0。
+
+| 补丁 | 能力 | 处置 | 口径（按 §9.2 三问） |
+|---|---|---|---|
+| `0006-command-policy` | command-policy | **迁移** | 求值（解析、命令位置匹配、结构化检查、最严决策、学习）迁到 `governance/policy/`；补丁只保留「工具意图一律上报审批」的缝隙，由宿主裁决后回填 allow/deny |
+| `0076-command-policy-hardening` | command-policy | **迁移** | fail-closed、会话固定快照、学习文件分离随求值一起迁到网关；补丁侧不再保留求值逻辑 |
+| `0035-command-rule-save-fallback` | command-policy | **删除** | 它只补 `0006` 新增的 `command_policy_manager.rs` 里人类规则保存的 EFS/跨盘回退（改 `self.user_rules_path`，与 `command_rules_learned.yaml` 无关）；`0006` 删除后该文件不存在，补丁自然失效。若宿主接管人类规则保存，仍需保留等效回退 |
+| `0052-workspace-trust` | workspace-trust | **迁移（分阶段，不删过滤）** | 信任**判定**已在宿主（`workspace_trust.rs`）；进程内「按宿主快照过滤 hints/技能/hooks/插件/MCP/recipes」必须保留（见本文「2026-12-28 跨后端资产归属修订」与 §7.2）。可删的只有重复判定与双读目录，按 +2,460/−271 体量预估 ≤ 10%，需先给函数级清单才能计入收益 |
+| `0048-secret-hygiene-bundle` | secret-hygiene | **迁移（部分，需拆 bundle）** | 它是 2026-12-29 合并的 `0048+0051` bundle（成员见 `capability-map.json:163`）：正则块属「桥基线」部分，broker 客户端属「缝隙」。拆回两个补丁会把补丁数从 24 抬回 25，且 `patch-weight-policy.json` 要求新补丁带 `#[test]`，拆 bundle 必须与 G4 同批完成并重算预算 |
+| `0034-redact-tool-secrets` | secret-hygiene | **保留** | 工具结果进入模型上下文前的改写只能在进程内 |
+| `0041-secret-env-scrub` | secret-hygiene | **保留** | 子进程环境清理（shell/MCP/hook/worktree/provider）只能在进程内 |
+| `0077-mcp-env-user-declared` | secret-hygiene | **保留** | MCP 子进程 env 语义在进程内 |
+| `0009` `0013` `0026` `0063` `0072` | claude-hooks | **保留（改造）** | hooks 生命周期只能在进程内；「命令型 hook 是否放行」改为回调宿主网关裁决（复用 `siduo_mcp` 监听的独立秘密路径） |
+
+**G4 的验收口径（不得合并成一句「预算达标」）**：
+
+- 删除 `0006`/`0076`/`0035` 并新增只上报不裁决的 `0081` 后，私有进程内补丁 27 → **25**（≤27 阈值），**只有补丁数维度达标**；两簇求值代码（+2,508 新增行）移出后私有新增行为 **13,884**，距 v0.6 的 ≤10,732 阈值仍差 **3,152** 行，必须如实记录。
+- 为什么不是 24：`Siduo` 对 sidecar 固定 `GOOSE_MODE: auto`，上游 auto 模式对工具调用直接 `Allow`、不发审批请求；只删不补会让内置 goose 的语义层在 auto 模式下完全不可达（比删除前更松，违反「安全边界只收紧」）。`0081` 只做 `RequireApproval` 上报，不含规则匹配或决策，求值仍是宿主单点。
+- `check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy` 通过，并同批更新 `capability-map.json`、`README.md`「补丁一览」、`scripts/patch-weight-baseline.json`、`scripts/patch-weight-policy.json` 与 ADR 0009 的统计数字；`check-doc-facts.mjs` 必须仍绿。
+- 回滚：恢复被删除的补丁、移除 `0081` 并执行 `scripts/build-goose.ps1`；回滚前必须确认桥层裁决已关闭，否则出现双重裁决。
+- 迁移顺序（避免策略真空）：宿主求值 + 旁路比对（只记录不裁决）→ 切宿主裁决 → 删补丁求值 → 删 `bridge_policy` 常量。`scripts/check-policy-parity.mjs` 断言向量覆盖、方向性（宿主不得更松）、规则单一来源与「侧车不再有求值入口」。
+
+
+
+## 2026-12-31 G4 执行结果
+
+- 删除：`0006-command-policy.patch`、`0076-command-policy-hardening.patch`、`0035-command-rule-save-fallback.patch`。
+- 新增：`0081-always-report-tool-approval.patch`（`PermissionInspector` 对已注册的 `developer__shell` 一律 `RequireApproval`，三种模式一致；含 `#[test]`，不匹配规则、不产出决策；未注册或 `!` 直执行的 `shell` 名调用不拦截）。
+- 同批修正：`0013-claude-hooks-core.patch` 删去依赖 0006 拒绝文案的 `tool_lifecycle.rs` 测试改动（该测试恢复上游期望）；`scripts/test-goose-patches.ps1` 移除 `permission::command_policy*` 过滤器，保留 `permission::permission_inspector`（覆盖 0081 的测试）。
+- 统计（`check-patch-weight.ps1` 实测）：补丁 40（42 → 40）、新增 14,396 / 删除 1,073；私有进程内 25（27 → 25）/ +13,884 / −952；`internalUnion` 19；top5 9,612（66.8%）。行数维度未达标（缺口 3,152），只声明补丁数维度达标。
+- 双重裁决：0006/0076 退场后 sidecar 没有求值入口（`scripts/check-policy-parity.mjs` 断言补丁目录不含 `permission/command_policy`、`CommandDecision`、`CommandPolicyManager`、`Command policy requires approval`），`allow` 自动放行只在桥层、且只对内置 sidecar 生效。
+- 残余风险（如实记录）：`0081` 只覆盖 `developer__shell`；其它会执行命令的平台工具（如 `computer_control`）与未注册/`!` 直执行的调用于 auto 模式下仍走上游默认，桥层不可见。真机验证（启动应用 + 内置 goose + 外部 stdio 后端各跑一次真实工具调用）本轮未执行，需人工按 `docs/runbook.md` 补跑。
+- 验证：`build-goose.ps1` 全链路应用 + 编译；`check-patch-compat.ps1 -Pinned` 40/40；`check-policy-parity`（50 条向量 + Rust 真实求值器）与 presubmit 快速模式（`presubmit passed`）。
+- `test-goose-patches.ps1 -Full` 结果（如实记录）：过滤步骤中 `hook lifecycle tests` 在本批把 `0081` 收窄到 `developer__shell` 后全绿（此前匹配 `shell` 会干扰未注册/`!` 直执行的调用）；整轮在 `hook runtime tests` 的 `hooks::tests::session_end_hooks_run_concurrently` 中断——该用例断言两个 900 ms PowerShell hook 并发完成 `< 1600 ms`，本机实测 1.687 s（单独运行 1.57 s，同样贴近上限），属机器性能边界的时序断言，与本批改动无关（本批未触及 hooks/powershell 路径）。另手动跑全量 `cargo test -p goose --lib`（带 Git `sh`，跳过 gcpauth/command_auth/claude_code）：2279 通过、2 失败，失败项是 `compaction_lifecycle` 的两条需要网络/凭据的用例（报 `Network error`），同属环境限制。
+- **匹配回归修正（同日补）**：真机会话里 ACP 的工具名是 `shell`（`_meta.goose_extension = developer`），上面「只收窄到 `developer__shell`」导致真实调用静默绕过。`0081` 改为结构化判定 `request.tool_name_parts().tool_name == "shell"` + `goose_extension == "developer"`，`shell` 与 `developer__shell` 都覆盖；并加宿主注入的 `SIDUO_GOVERNANCE_SEAM=1` 门控（`goose.rs`），避免让 34 条上游 hooks 测试进入审批。`scripts/check-policy-parity.mjs` 增加守卫（结构性判定、补丁读该变量、`goose.rs` 设置该变量、从开发者扩展注册表读工具名）。由此新增 17 行，统计同步为新增 14,396 / 私有 +13,884（缺口 3,152）。
+- **同批（审计与审批选项）**：审计事件新增 `actor ∈ {host, human, rule}`（`governance/audit.rs`），报告新增按 `actor` 聚合的「放行来源」；`governance/bridge.rs` 只在 `allow` + 内置 sidecar 时保留 `allow_always`，外部与远端后端的对话框只剩一次性选项。以上只改宿主代码，不涉及补丁行数。
+
+- 未决项（如实记录）：`hooks_lifecycle::{unclaimed_offered_call_gets_pre_and_failed_post_hooks, post_tool_use_failure_carries_the_text_and_result_of_an_error_result}` 两条上游测试用 `!` 直接执行模拟「未注册调用」；0081 让这类调用也进入审批，而审批放行后上游 bang 路径不再触发 PreToolUse / PostToolUseFailure 钩子（实测 0 条 payload），因此这两条仍红。没有通过删除断言或放宽缝隙来变绿；下一步要么在测试里注册真实 `shell` 工具、要么在 bang 路径补钩子，需要单独一批。
 
 ## 2026-12-28 跨后端资产归属修订（ADR 0010）
 
@@ -36,14 +77,14 @@
 
 | 类别 | 补丁编号 | 去向 / 说明 |
 |---|---|---|
-| A 桥层可统一 | 0006、0076（命令策略/审批强化）、0034、0048（工具输出脱敏） | 0006/0076：桥在 permission 请求处可观察，先做策略提示原型再决定是否收窄补丁（R3-3）；0008 已于 2026-12-25 外移到桥层（见文末）；0034/0048：桥层已对上游帧做显示/转录脱敏（`acp_bridge/ws_protocol.rs::redact_server_payload`），goose 补丁保留模型上下文侧脱敏，补丁不删，标注「双轨」 |
+| A 桥层可统一 | 0006、0076（命令策略/审批强化）、0034、0048（工具输出脱敏） | 0006/0076：**2026-12-31 改判为迁移**——求值迁到宿主治理网关，补丁退化为「一律上报审批」的缝隙，见「2026-12-31 治理网关接管后的补丁处置口径」；0034/0048：桥层已对上游帧做显示/转录脱敏（`acp_bridge/ws_protocol.rs::redact_server_payload`），goose 补丁保留模型上下文侧脱敏，补丁不删，标注「双轨」 |
 | D 可提上游 | 0001（Windows UTF-8 shell）、0011（定时任务中文名）、0047（session/fork 分支）、0072（hook 退出码与纯文本上下文）、0074（hook 上下文与工具配对） | 先提 issue/PR；未合并前保留 |
 | C 测试/格式维护 | 0025、0044、0045、0046、0055、0068 | 上游更新后删除；不投新功能 |
 | H 只能 goose 内 · hooks 兼容 | 0009、0013、0014、0015、0016、0017、0018、0019、0020、0021、0022、0023、0024、0026、0027、0028、0030、0031、0032、0063、0066 | hooks 由 sidecar 加载/执行，桥层不可替代；保留，优先复用上游已有实现 |
 | K 只能 goose 内 · 技能/代理 | 0053、0057、0060、0061、0062、0065、0067、0069、0070、0071 | 技能加载、frontmatter、worktree 隔离与来源分层；内容型内置技能包已外移（2026-12-25） |
 | P 只能 goose 内 · ACP/会话/界面适配 | 0002、0005、0012、0029、0037、0039、0040、0073、0075 | 结构化 diff、Tauri Origin、扩展列表、重生成、outcome meta、`/ready`、suggest、工具标题本地化；依赖 goose 协议扩展，保留 |
 | M 只能 goose 内 · 模型/供应商/工具修复 | 0003、0004、0007、0049、0050 | 参数修复、能力画像、provider 重试、typesafe 判定、auto effort；在 goose 推理路径内，保留 |
-| S 只能 goose 内 · 安全/Windows/持久化/策略（进程内） | 0010、0033、0035、0036、0038、0041、0042、0043、0051、0052、0077 | 跨盘 rename 回退、shell/MCP 环境清理、图片路径、secret broker、工作区信任快照、MCP env 优先级；进程内执行，桥只能审计/提示，保留 |
+| S 只能 goose 内 · 安全/Windows/持久化/策略（进程内） | 0010、0033、0035、0036、0038、0041、0042、0043、0051、0052、0077 | 跨盘 rename 回退、shell/MCP 环境清理、图片路径、secret broker、工作区信任快照、MCP env 优先级；进程内执行，桥只能审计/提示，保留。**2026-12-31 处置**：`0035` 随 `0006` 删除而失效（删除）；`0052` 只删重复判定、进程内过滤保留；`0041`/`0077`/`0034` 保留（见「2026-12-31 治理网关接管后的补丁处置口径」） |
 
 > 覆盖校验：2026-12-24 基线 0001–0077 共 77 个编号全部且仅出现一次（A 5 + D 5 + C 6 + H 21 + K 15 + P 9 + M 5 + S 11 = 77）；2026-12-25 外移 0005、0008、0040 与 0054/0056/0058/0059/0064 并新增 0078 后，当前 51 个（A 4 + D 5 + C 6 + H 6 + K 7 + P 8 + M 5 + S 10 = 51）。
 
