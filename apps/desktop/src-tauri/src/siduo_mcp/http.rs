@@ -18,7 +18,17 @@ fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
         == 0
 }
 
-pub(super) fn read_request(stream: &mut TcpStream) -> Option<(String, String, String)> {
+/// One parsed HTTP request. `ticket` is the caller/MCP ticket, `hook_ticket`
+/// the governance `PreToolUse` ticket; they are read from different headers
+/// because they authorize different routes.
+pub(super) struct HttpRequest {
+    pub(super) line: String,
+    pub(super) ticket: String,
+    pub(super) hook_ticket: String,
+    pub(super) body: String,
+}
+
+pub(super) fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -60,16 +70,26 @@ pub(super) fn read_request(stream: &mut TcpStream) -> Option<(String, String, St
     let head = String::from_utf8_lossy(&buffer[..end - 4]).into_owned();
     let mut lines = head.lines();
     let request_line = lines.next()?.to_string();
-    let ticket = lines
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("x-siduo-ticket")
-                .then(|| value.trim().to_string())
-        })
-        .unwrap_or_default();
+    let mut ticket = String::new();
+    let mut hook_ticket = String::new();
+    for line in lines {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("x-siduo-ticket") {
+            ticket = value.trim().to_string();
+        } else if name.eq_ignore_ascii_case(crate::governance::hooks::TICKET_HEADER) {
+            hook_ticket = value.trim().to_string();
+        }
+    }
     let body = String::from_utf8_lossy(&buffer[end..end + content_length.min(buffer.len() - end)])
         .into_owned();
-    Some((request_line, ticket, body))
+    Some(HttpRequest {
+        line: request_line,
+        ticket,
+        hook_ticket,
+        body,
+    })
 }
 
 fn respond(stream: &mut TcpStream, status: &str, body: &str) {
@@ -121,10 +141,37 @@ fn serve_connection(
     if accept_stop.load(Ordering::SeqCst) {
         return;
     }
-    let Some((request_line, presented, body)) = read_request(&mut stream) else {
+    let Some(request) = read_request(&mut stream) else {
         respond(&mut stream, "400 Bad Request", "{}");
         return;
     };
+    let HttpRequest {
+        line: request_line,
+        ticket: presented,
+        hook_ticket,
+        body,
+    } = request;
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let target = parts.next().unwrap_or_default();
+    // The governance hook callback is authorized by its own turn-scoped ticket
+    // and must be answered even when the caller ticket is absent or stale —
+    // otherwise an expired ticket would fall through to a generic 401 and the
+    // backend would treat a malformed answer as "no opinion" (FR-009, AC-009).
+    if target == crate::governance::hooks::HOOK_PATH {
+        if method != "POST" {
+            respond_with_headers(
+                &mut stream,
+                "405 Method Not Allowed",
+                "{}",
+                &[("Allow", "POST")],
+            );
+            return;
+        }
+        let decision = crate::governance::hooks::decide(fixed_root.as_deref(), &hook_ticket, &body);
+        respond(&mut stream, "200 OK", &decision.to_string());
+        return;
+    }
     let is_master = constant_time_eq(presented.as_bytes(), accept_ticket.as_bytes());
     let (caller, caller_root) = if is_master {
         (
@@ -145,9 +192,6 @@ fn serve_connection(
         };
         (scope, root)
     };
-    let mut parts = request_line.split_whitespace();
-    let method = parts.next().unwrap_or_default();
-    let target = parts.next().unwrap_or_default();
     if target != "/mcp" {
         respond(&mut stream, "404 Not Found", "{}");
         return;

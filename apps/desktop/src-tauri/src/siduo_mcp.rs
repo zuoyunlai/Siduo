@@ -1674,6 +1674,61 @@ mod tests {
         response.split("\r\n\r\n").nth(1).unwrap_or("")
     }
 
+    fn post_hook(port: u16, hook_ticket: &str, body: &str) -> String {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let request = format!(
+            "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Siduo-Hook: {hook_ticket}\r\nContent-Length: {}\r\n\r\n{body}",
+            crate::governance::hooks::HOOK_PATH,
+            body.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+        response
+    }
+
+    /// The hook route is authorized by its own ticket, so it must answer even
+    /// when the MCP caller ticket is absent: a 401 here would be read by the
+    /// backend as "no opinion" and become an allow (FR-009, AC-009).
+    #[test]
+    fn a_governance_hook_callback_is_answered_before_the_mcp_ticket_check() {
+        let root = std::env::temp_dir().join(format!(
+            "siduo-hook-route-{}-{}",
+            std::process::id(),
+            now_secs()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let server = SiduoMcpServer::start_with_root(root.clone()).unwrap();
+        let payload = r#"{"session_id":"s1","tool_name":"developer__shell","tool_input":{"command":"git status"}}"#;
+
+        let forged = post_hook(server.port, "forged", payload);
+        assert!(forged.starts_with("HTTP/1.1 200"), "{forged}");
+        let parsed: Value = serde_json::from_str(body_of(&forged)).unwrap();
+        assert_eq!(parsed["hookSpecificOutput"]["permissionDecision"], "deny");
+
+        let workspace = root.join("ws");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let ticket = crate::governance::hooks::begin_turn(
+            "b1",
+            "s1",
+            Some("stdio"),
+            &workspace,
+            server.port,
+        );
+        let action = crate::governance::hooks::action(&ticket);
+        let token = action["headers"]["X-Siduo-Hook"]
+            .as_str()
+            .expect("hook ticket")
+            .to_string();
+        let allowed = post_hook(server.port, &token, payload);
+        assert!(allowed.starts_with("HTTP/1.1 200"), "{allowed}");
+        let parsed: Value = serde_json::from_str(body_of(&allowed)).unwrap();
+        assert_eq!(parsed, serde_json::json!({}));
+
+        crate::governance::hooks::end_turn(&workspace);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[test]
     fn tools_list_declares_descriptions_and_input_schemas() {
         let response = handle_rpc(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#).unwrap();

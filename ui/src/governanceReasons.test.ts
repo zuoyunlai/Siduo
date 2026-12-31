@@ -25,6 +25,7 @@ const REASONS_FROM_RUST = [
     "governance.reason.complex-command",
     "governance.reason.user-rule",
     "governance.reason.allowed",
+    "governance.reason.hook-ticket-invalid",
   ]),
 ];
 

@@ -538,6 +538,7 @@ fn main() {
             orchestration::orchestration_collaboration_cancel,
             audit::audit_stats,
             governance::report::governance_report,
+            governance::hooks::governance_turn_hooks,
             governance::proc::governance_process_state,
             governance::proc::governance_set_restricted_token,
             siduo_mcp::siduo_mcp_status,

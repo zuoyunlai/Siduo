@@ -98,6 +98,36 @@ impl ToolIntent {
         })
     }
 
+    /// Builds an intent from one Claude-format `PreToolUse` hook payload
+    /// (FR-009). The backend reports the tool name and its input: shell calls
+    /// carry a command, editor calls carry a path.
+    pub(crate) fn from_hook_payload(payload: &Value) -> Option<Self> {
+        let session_id = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let name = payload
+            .get("tool_name")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let input = payload.get("tool_input");
+        let command = input.and_then(extract_command);
+        let paths = input.map(extract_paths).unwrap_or_default();
+        if command.is_none() && paths.is_empty() {
+            return None;
+        }
+        let tool = hook_tool_kind(name, input, command.is_some())?;
+        let segments = command.as_deref().map(split_segments).unwrap_or_default();
+        Some(Self {
+            session_id,
+            tool,
+            tokens: segments.concat(),
+            segments,
+            paths,
+        })
+    }
+
     /// A short, stable hash of the intent for audit correlation. Never stores
     /// the command itself.
     pub(crate) fn hash(&self) -> String {
@@ -112,6 +142,36 @@ impl ToolIntent {
         }
         crate::fsutil::fnv_hex(&input)
     }
+}
+
+/// Maps a hook tool name onto the rule families. Unknown names still yield a
+/// shell intent when they carry a command, so a renamed tool cannot fall out of
+/// the rules; with no command and a recognised family they stay MCP/file calls.
+fn hook_tool_kind(name: &str, input: Option<&Value>, has_command: bool) -> Option<ToolKind> {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("shell") || lower == "bash" || lower.contains("execute") {
+        return Some(ToolKind::Shell);
+    }
+    if lower.contains("text_editor") || lower.contains("edit") || lower.contains("write") {
+        let verb = input
+            .and_then(|input| input.get("command"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        return Some(match verb {
+            "write" | "create" | "create_file" => ToolKind::Write,
+            _ => ToolKind::Edit,
+        });
+    }
+    if lower.contains("__") {
+        // An MCP tool (`server__tool`) is not a shell unless its input names a
+        // command; then the shell rules must still see it.
+        return Some(if has_command {
+            ToolKind::Shell
+        } else {
+            ToolKind::Mcp
+        });
+    }
+    has_command.then_some(ToolKind::Shell)
 }
 
 /// Extracts a command from `rawInput` (string, argv array, or an object holding
@@ -265,6 +325,41 @@ mod tests {
         assert!(intent.segments.is_empty());
 
         assert!(ToolIntent::from_permission_request(&json!({ "params": {} })).is_none());
+    }
+
+    #[test]
+    fn builds_an_intent_from_a_pretooluse_hook_payload() {
+        let shell = json!({
+            "hook_event_name": "PreToolUse",
+            "session_id": "s-9",
+            "tool_name": "developer__shell",
+            "tool_input": { "command": "git push --force origin main" }
+        });
+        let intent = ToolIntent::from_hook_payload(&shell).expect("shell intent");
+        assert_eq!(intent.tool, ToolKind::Shell);
+        assert_eq!(intent.session_id, "s-9");
+        assert_eq!(intent.segments.len(), 1);
+
+        let write = json!({
+            "session_id": "s-9",
+            "tool_name": "developer__text_editor",
+            "tool_input": { "command": "write", "path": ".ssh/authorized_keys" }
+        });
+        let intent = ToolIntent::from_hook_payload(&write).expect("write intent");
+        assert_eq!(intent.tool, ToolKind::Write);
+        assert_eq!(intent.paths, vec![".ssh/authorized_keys".to_string()]);
+
+        let read = json!({
+            "session_id": "s-9",
+            "tool_name": "filesystem__read_file",
+            "tool_input": { "path": "README.md" }
+        });
+        let intent = ToolIntent::from_hook_payload(&read).expect("mcp intent");
+        assert_eq!(intent.tool, ToolKind::Mcp);
+
+        assert!(
+            ToolIntent::from_hook_payload(&json!({ "tool_name": "filesystem__ping" })).is_none()
+        );
     }
 
     #[test]

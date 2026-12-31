@@ -514,6 +514,99 @@ fn project_settings_path(workspace: &str) -> PathBuf {
     Path::new(workspace).join(".claude").join("settings.json")
 }
 
+/// True for the host-owned governance `PreToolUse` action. Identity is the
+/// callback route, not the ticket: a rewrite replaces the previous entry
+/// instead of stacking a second one that would deny with a dead ticket.
+fn is_host_governance_action(action: &Value) -> bool {
+    action.get("type").and_then(Value::as_str) == Some("http")
+        && action
+            .get("url")
+            .and_then(Value::as_str)
+            .is_some_and(|url| url.contains(crate::governance::hooks::HOOK_PATH))
+}
+
+/// Removes every host governance action from `hooks.PreToolUse`, dropping rules
+/// that only carried such an action. Returns whether anything was removed.
+fn strip_host_governance_actions(value: &mut Value) -> bool {
+    let Some(rules) = value
+        .get_mut("hooks")
+        .and_then(Value::as_object_mut)
+        .and_then(|hooks| hooks.get_mut("PreToolUse"))
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let mut removed = false;
+    rules.retain_mut(|rule| {
+        let Some(actions) = rule.get_mut("hooks").and_then(Value::as_array_mut) else {
+            return true;
+        };
+        let before = actions.len();
+        actions.retain(|action| !is_host_governance_action(action));
+        if actions.len() != before {
+            removed = true;
+        }
+        !actions.is_empty()
+    });
+    removed
+}
+
+fn add_host_governance_action(value: &mut Value, action: &Value) -> Result<(), String> {
+    let root = value
+        .as_object_mut()
+        .ok_or_else(|| "settings.json 顶层必须是对象".to_string())?;
+    let hooks = root
+        .entry("hooks".to_string())
+        .or_insert_with(|| Value::Object(serde_json::Map::new()))
+        .as_object_mut()
+        .ok_or_else(|| "settings.json 的 hooks 必须是对象".to_string())?;
+    let rules = hooks
+        .entry("PreToolUse".to_string())
+        .or_insert_with(|| Value::Array(Vec::new()))
+        .as_array_mut()
+        .ok_or_else(|| "hooks.PreToolUse 必须是数组".to_string())?;
+    // No matcher: every tool of the turn is offered to the gateway, which is
+    // what keeps this layer independent of the backend's tool names.
+    rules.push(serde_json::json!({ "hooks": [action] }));
+    Ok(())
+}
+
+/// Installs (or replaces) the host-owned `PreToolUse` entry in the project
+/// `.claude/settings.json` (FR-009). The entry carries a turn-scoped ticket, so
+/// it is rewritten at every turn boundary rather than appended to.
+pub(crate) fn upsert_host_hook(workspace: &str, action: Value) -> Result<(), String> {
+    let path = project_settings_path(workspace);
+    update_settings_with(
+        workspace,
+        &path,
+        |value| {
+            strip_host_governance_actions(value);
+            add_host_governance_action(value, &action)?;
+            Ok(((), true))
+        },
+        |_| {},
+    )
+}
+
+/// Removes the host-owned `PreToolUse` entry and leaves every user hook alone.
+/// A workspace without a settings file is not an error: there is nothing to
+/// remove.
+pub(crate) fn remove_host_hook(workspace: &str) -> Result<(), String> {
+    let path = project_settings_path(workspace);
+    if !path.exists() {
+        return Ok(());
+    }
+    update_settings_with(
+        workspace,
+        &path,
+        |value| {
+            let removed = strip_host_governance_actions(value);
+            Ok(((), removed))
+        },
+        |_| {},
+    )
+}
+
 #[cfg(windows)]
 fn link_is_reparse(path: &Path) -> bool {
     use std::os::windows::fs::MetadataExt;
@@ -764,6 +857,53 @@ mod tests {
                 && hook.detail == "echo start"
         }));
 
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn the_host_governance_hook_replaces_itself_and_spares_user_hooks() {
+        let workspace = temp_workspace();
+        let settings = workspace.join(".claude/settings.json");
+        fs::write(
+            &settings,
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"echo audit"}]}]}}"#,
+        )
+        .unwrap();
+        let workspace_text = workspace.to_string_lossy().into_owned();
+        let first = serde_json::json!({
+            "type": "http",
+            "url": format!("http://127.0.0.1:1{}", crate::governance::hooks::HOOK_PATH),
+            "headers": { "X-Siduo-Hook": "one" }
+        });
+        upsert_host_hook(&workspace_text, first).unwrap();
+        let second = serde_json::json!({
+            "type": "http",
+            "url": format!("http://127.0.0.1:1{}", crate::governance::hooks::HOOK_PATH),
+            "headers": { "X-Siduo-Hook": "two" }
+        });
+        upsert_host_hook(&workspace_text, second).unwrap();
+
+        let text = fs::read_to_string(&settings).unwrap();
+        // Exactly one host action, carrying the newest ticket.
+        assert_eq!(text.matches("X-Siduo-Hook").count(), 1, "{text}");
+        assert!(text.contains("\"two\""), "{text}");
+        assert!(!text.contains("\"one\""), "{text}");
+        // The user's own hook survives.
+        assert!(text.contains("echo audit"), "{text}");
+
+        remove_host_hook(&workspace_text).unwrap();
+        let text = fs::read_to_string(&settings).unwrap();
+        assert!(!text.contains("X-Siduo-Hook"), "{text}");
+        assert!(text.contains("echo audit"), "{text}");
+
+        fs::remove_dir_all(workspace).ok();
+    }
+
+    #[test]
+    fn removing_a_host_hook_without_a_settings_file_is_not_an_error() {
+        let workspace = temp_workspace();
+        remove_host_hook(&workspace.to_string_lossy()).unwrap();
+        assert!(!workspace.join(".claude/settings.json").exists());
         fs::remove_dir_all(workspace).ok();
     }
 

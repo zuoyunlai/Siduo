@@ -2932,6 +2932,8 @@ const EN: Record<string, string> = {
   "该请求命中了自定义命令规则，请核对后再批准。":
     "This request matched a custom command rule. Check it before approving.",
   "该请求未命中风险规则。": "This request matched no risk rule.",
+  "该后端提交的 hooks 票据已失效或被篡改，司舵拒绝了本次调用。":
+    "This backend presented an expired or tampered hooks ticket, so Siduo denied the call.",
   "生成时间": "Generated at",
   "后端 × 三层深度": "Backend × three-tier depth",
   "语义层": "Semantic tier",
@@ -3738,6 +3740,8 @@ export const GOVERNANCE_REASON_TEXT: Record<string, string> = {
   "governance.reason.complex-command":
     "该请求包含多条命令，规则不允许自动放行，请逐条核对后再批准。",
   "governance.reason.user-rule": "该请求命中了自定义命令规则，请核对后再批准。",
+  "governance.reason.hook-ticket-invalid":
+    "该后端提交的 hooks 票据已失效或被篡改，司舵拒绝了本次调用。",
   "governance.reason.allowed": "该请求未命中风险规则。",
 };
 

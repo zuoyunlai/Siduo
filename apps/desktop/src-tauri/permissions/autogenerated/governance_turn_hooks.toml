@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-governance-turn-hooks"
+description = "Enables the governance_turn_hooks command without any pre-configured scope."
+commands.allow = ["governance_turn_hooks"]
+
+[[permission]]
+identifier = "deny-governance-turn-hooks"
+description = "Denies the governance_turn_hooks command without any pre-configured scope."
+commands.deny = ["governance_turn_hooks"]
