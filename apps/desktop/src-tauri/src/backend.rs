@@ -16,19 +16,21 @@
 #![allow(dead_code)]
 
 use serde::Serialize;
+use std::fs::File;
 use std::io;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub use crate::backend_profile::*;
+use crate::platform::ManagedChild;
 
 /// Drains the child's stderr so a chatty backend can never fill the pipe and
 /// block on its own writes.
-fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<crate::process_util::StderrTail>>) {
+fn drain_stderr(mut stderr: File, tail: Arc<Mutex<crate::process_util::StderrTail>>) {
     let mut buffer = [0u8; 8192];
     loop {
         match stderr.read(&mut buffer) {
@@ -49,15 +51,15 @@ fn drain_stderr(mut stderr: ChildStderr, tail: Arc<Mutex<crate::process_util::St
 /// whole tree.
 #[derive(Debug)]
 pub struct StdioSupervisor {
-    child: Option<Child>,
+    child: Option<ManagedChild>,
     job: Option<usize>,
     /// Whether the current child sits in a job object, i.e. whether stop/drop can
     /// reach its whole tree.
     tree_managed: bool,
-    stdout: Option<ChildStdout>,
+    stdout: Option<File>,
     /// Never read here: holding the handle keeps the child's stdin open, which a
     /// stdio backend would otherwise read as an immediate end of input.
-    stdin: Option<ChildStdin>,
+    stdin: Option<File>,
     stderr: Arc<Mutex<crate::process_util::StderrTail>>,
     stderr_reader: Option<std::thread::JoinHandle<()>>,
 }
@@ -89,19 +91,25 @@ impl StdioSupervisor {
         profile: &BackendProfile,
         env: &[(String, String)],
     ) -> Result<(), String> {
-        let mut command = build_stdio_command(profile, env)?;
-        command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        let command = build_stdio_command(profile, env)?;
+        // Every guardrail from `build_stdio_command` travels with the spec:
+        // `inherit_env = false` is its `env_clear()`, so the allowlist is the
+        // whole environment the agent sees either way.
+        let spec = crate::platform::spawn_spec_from_command(
+            &command,
+            false,
+            0x0800_0000,
+            crate::platform::StdioMode::Pipe,
+            crate::platform::StdioMode::Pipe,
+            crate::platform::StdioMode::Pipe,
+        );
         self.terminate();
 
-        let mut child = command
-            .spawn()
+        let restricted = crate::governance::proc::restricted_token_enabled();
+        let mut child = crate::platform::spawn(spec, restricted)
             .map_err(|error| format!("backend {} failed to start: {error}", profile.id))?;
-        let Some(stderr) = child.stderr.take() else {
-            let _ = child.kill();
-            let _ = child.wait();
+        let Some(stderr) = child.take_stderr() else {
+            let _ = child.kill_and_wait();
             return Err(format!(
                 "backend {} did not expose a stderr pipe",
                 profile.id
@@ -110,7 +118,19 @@ impl StdioSupervisor {
         if let Ok(mut tail) = self.stderr.lock() {
             tail.clear();
         }
-        let job = crate::platform::keep_child_alive_with_app(&child);
+        let job = match crate::platform::job_for(
+            &child,
+            &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Stdio),
+        ) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                crate::governance::proc::record_job_failure(
+                    crate::governance::proc::JobKind::Stdio,
+                    &error,
+                );
+                None
+            }
+        };
         if job.is_none() {
             crate::log_warn!(
                 "backend",
@@ -121,8 +141,8 @@ impl StdioSupervisor {
 
         let tail = Arc::clone(&self.stderr);
         self.stderr_reader = Some(std::thread::spawn(move || drain_stderr(stderr, tail)));
-        self.stdout = child.stdout.take();
-        self.stdin = child.stdin.take();
+        self.stdout = child.take_stdout();
+        self.stdin = child.take_stdin();
         self.child = Some(child);
         self.tree_managed = job.is_some();
         self.job = job;
@@ -145,7 +165,7 @@ impl StdioSupervisor {
 
     /// The direct child's pid, for diagnostics and tests.
     pub fn pid(&self) -> Option<u32> {
-        self.child.as_ref().map(Child::id)
+        self.child.as_ref().map(ManagedChild::id)
     }
 
     /// Whether the child was placed in a job object at start. When this is
@@ -159,13 +179,13 @@ impl StdioSupervisor {
 
     /// Hands the stdout pipe to the ACP pump (EB T004); reading it anywhere else
     /// would steal the agent's frames.
-    pub fn take_stdout(&mut self) -> Option<ChildStdout> {
+    pub fn take_stdout(&mut self) -> Option<File> {
         self.stdout.take()
     }
 
     /// Hands the stdin pipe to the ACP pump (EB T004). Holding it elsewhere
     /// would keep the child from ever seeing the end of its input.
-    pub fn take_stdin(&mut self) -> Option<ChildStdin> {
+    pub fn take_stdin(&mut self) -> Option<File> {
         self.stdin.take()
     }
 
@@ -180,11 +200,11 @@ impl StdioSupervisor {
 
     fn terminate(&mut self) {
         if let Some(mut child) = self.child.take() {
-            let _ = crate::process_util::kill_and_wait(&mut child);
+            let _ = child.kill_and_wait();
         }
         // `KILL_ON_JOB_CLOSE` takes the grandchildren with it; killing only the
         // direct child would orphan them.
-        crate::platform::close_child_job(self.job.take());
+        crate::platform::close_job(self.job.take());
         self.tree_managed = false;
         self.stdout = None;
         self.stdin = None;
@@ -2893,7 +2913,7 @@ mod tests {
         /// Reads the pipe on its own thread. The first chunk proves that the
         /// grandchild is really running, and the EOF proves that the whole tree
         /// closed the write end: a survivor would keep it open.
-        fn watch_stdout(mut pipe: ChildStdout) -> (Receiver<()>, Receiver<()>) {
+        fn watch_stdout(mut pipe: std::fs::File) -> (Receiver<()>, Receiver<()>) {
             let (data_sender, data) = std::sync::mpsc::channel();
             let (closed_sender, closed) = std::sync::mpsc::channel();
             std::thread::spawn(move || {

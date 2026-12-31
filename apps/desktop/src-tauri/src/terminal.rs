@@ -18,18 +18,14 @@ use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::Console::{
     ClosePseudoConsole, CreatePseudoConsole, ResizePseudoConsole, COORD, HPCON,
 };
-use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-};
+use windows_sys::Win32::System::JobObjects::TerminateJobObject;
 use windows_sys::Win32::System::Pipes::{CreatePipe, PeekNamedPipe};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    CreateProcessAsUserW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, TerminateProcess,
+    UpdateProcThreadAttribute, WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT,
+    EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, STARTF_USESTDHANDLES, STARTUPINFOEXW,
 };
 
 const RING_CAPACITY: usize = 256 * 1024;
@@ -807,18 +803,60 @@ where
         let cwd_wide = wide(cwd);
         let mut process_info: PROCESS_INFORMATION = std::mem::zeroed();
         let inherit_handles = if sanitize_stderr { 1 } else { 0 };
-        let created = CreateProcessW(
-            std::ptr::null(),
-            command.as_mut_ptr(),
-            std::ptr::null(),
-            std::ptr::null(),
-            inherit_handles,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
-            env_block.as_ptr() as *const core::ffi::c_void,
-            cwd_wide.as_ptr(),
-            &startup.StartupInfo,
-            &mut process_info,
-        );
+        // FR-010: the advanced switch moves the shell to a restricted token. A
+        // token that cannot be built fails the start instead of silently
+        // launching with full privileges.
+        let token = if crate::governance::proc::restricted_token_enabled() {
+            match crate::platform::restricted_token() {
+                Ok(token) => Some(token),
+                Err(error) => {
+                    CloseHandle(input_write);
+                    CloseHandle(output_read);
+                    if !stderr_read.is_null() {
+                        CloseHandle(stderr_read);
+                        CloseHandle(stderr_write);
+                    }
+                    ClosePseudoConsole(hpc);
+                    DeleteProcThreadAttributeList(attributes);
+                    return Err(format!(
+                        "无法创建受限令牌（错误 {}）",
+                        error.raw_os_error().unwrap_or(-1)
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        let created = match token {
+            Some(token) => CreateProcessAsUserW(
+                token,
+                std::ptr::null(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                inherit_handles,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                env_block.as_ptr() as *const core::ffi::c_void,
+                cwd_wide.as_ptr(),
+                &startup.StartupInfo,
+                &mut process_info,
+            ),
+            None => CreateProcessW(
+                std::ptr::null(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                inherit_handles,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                env_block.as_ptr() as *const core::ffi::c_void,
+                cwd_wide.as_ptr(),
+                &startup.StartupInfo,
+                &mut process_info,
+            ),
+        };
+        if let Some(token) = token {
+            CloseHandle(token);
+        }
         DeleteProcThreadAttributeList(attributes);
         if created == 0 {
             let error = GetLastError();
@@ -836,23 +874,18 @@ where
             CloseHandle(stderr_write);
         }
 
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        let job = if job.is_null() {
-            None
-        } else {
-            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let configured = SetInformationJobObject(
-                job,
-                JobObjectExtendedLimitInformation,
-                &limits as *const _ as *const core::ffi::c_void,
-                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            );
-            if configured == 0 || AssignProcessToJobObject(job, process_info.hProcess) == 0 {
-                CloseHandle(job);
+        // FR-010: the ConPTY child goes through the same job factory as stdio
+        // backends and the sidecar; the caps come from the process policy.
+        let limits =
+            crate::governance::proc::job_limits(crate::governance::proc::JobKind::Terminal);
+        let job = match crate::platform::job_for_handle(process_info.hProcess, &limits) {
+            Ok(job) => Some(SendHandle::new(job as HANDLE)),
+            Err(error) => {
+                crate::governance::proc::record_job_failure(
+                    crate::governance::proc::JobKind::Terminal,
+                    &error,
+                );
                 None
-            } else {
-                Some(SendHandle::new(job))
             }
         };
 

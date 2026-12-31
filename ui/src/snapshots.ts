@@ -9,6 +9,11 @@ export interface SnapshotPlanFile {
 export interface SnapshotPlan {
   checkpointId: string;
   files: SnapshotPlanFile[];
+  /**
+   * Workspace-relative reparse points that resolve outside the workspace
+   * (bridge < 1.1.0 omits the field). The undo never writes through them.
+   */
+  escapes?: string[];
 }
 
 export interface UndoResult {

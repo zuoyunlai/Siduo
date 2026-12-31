@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useFocusTrap } from "../useFocusTrap";
 import type { PermissionOption } from "@agentclientprotocol/sdk/unstable";
 import { Check, Copy } from "lucide-react";
-import { useT } from "../i18n";
+import { governanceReasonText, useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
 
 export interface PermissionDialogProps {
@@ -14,7 +14,7 @@ export interface PermissionDialogProps {
     description?: string;
     sessionId?: string;
     childThreadName?: string;
-    bridgeNotice?: { reason: string; matched?: string };
+    bridgeNotice?: { reason?: string; reasonKey?: string; matched?: string };
   };
   onAllow: (optionId: string) => void;
   onReject: () => void;
@@ -52,13 +52,30 @@ function isReject(option: PermissionOption): boolean {
   return option.kind === "reject_once" || option.kind === "reject_always";
 }
 
+/**
+ * Where Enter lands. Never the widest grant: "always allow" must be an active
+ * choice, not the default of a stray keypress. Prefer the one-shot allow, then
+ * the one-shot reject, then the first non-reject option.
+ */
+function preferredFocusIndex(options: PermissionOption[]): number {
+  const allowOnce = options.findIndex((option) => option.kind === "allow_once");
+  if (allowOnce >= 0) return allowOnce;
+  const rejectOnce = options.findIndex(
+    (option) => option.kind === "reject_once",
+  );
+  if (rejectOnce >= 0) return rejectOnce;
+  const firstNonReject = options.findIndex((option) => !isReject(option));
+  if (firstNonReject >= 0) return firstNonReject;
+  return options.length > 0 ? 0 : -1;
+}
+
 export function PermissionDialog({
   permission,
   onAllow,
   onReject,
 }: PermissionDialogProps) {
   const t = useT();
-  const firstAllow = useRef<HTMLButtonElement | null>(null);
+  const initialFocus = useRef<HTMLButtonElement | null>(null);
   const [detailsCopied, setDetailsCopied] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const submittingRef = useRef(false);
@@ -70,9 +87,7 @@ export function PermissionDialog({
     },
   });
   useFocusTrap(dialogRef);
-  const firstAllowIndex = permission.options.findIndex(
-    (option) => !isReject(option),
-  );
+  const initialFocusIndex = preferredFocusIndex(permission.options);
 
   async function copyDetails() {
     if (!permission.details) return;
@@ -106,7 +121,7 @@ export function PermissionDialog({
   useEffect(() => {
     submittingRef.current = false;
     setSubmitting(false);
-    firstAllow.current?.focus();
+    initialFocus.current?.focus();
   }, [focusKey]);
 
   return (
@@ -139,12 +154,22 @@ export function PermissionDialog({
             role="note"
             className="mt-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-xs text-warning"
           >
-            {permission.bridgeNotice.reason === "destructive-command"
-              ? t(
-                  "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承司舵命令策略。",
-                  { matched: permission.bridgeNotice.matched ?? "—" },
-                )
-              : t("桥层提示：请核对工具请求后再批准。")}
+            {(() => {
+              const reasonText = governanceReasonText(
+                permission.bridgeNotice.reasonKey,
+              );
+              if (reasonText) {
+                return t(reasonText, {
+                  matched: permission.bridgeNotice.matched ?? "—",
+                });
+              }
+              return permission.bridgeNotice.reason === "destructive-command"
+                ? t(
+                    "桥层提示：该请求命中高危命令模式（{matched}）。请核对命令后再批准；外部后端不继承司舵命令策略。",
+                    { matched: permission.bridgeNotice.matched ?? "—" },
+                  )
+                : t("桥层提示：请核对工具请求后再批准。");
+            })()}
           </p>
         ) : null}
         <p className="mt-2 break-words text-sm text-muted-foreground">
@@ -182,7 +207,7 @@ export function PermissionDialog({
           {permission.options.map((option, index) => (
             <button
               key={option.optionId}
-              ref={index === firstAllowIndex ? firstAllow : undefined}
+              ref={index === initialFocusIndex ? initialFocus : undefined}
               type="button"
               disabled={submitting}
               onClick={() => {

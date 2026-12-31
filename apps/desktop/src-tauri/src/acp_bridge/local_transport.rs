@@ -75,7 +75,10 @@ pub(crate) fn relay_sidecar(
     let linger = Arc::new(AtomicBool::new(false));
 
     let client_reader = client.try_clone()?;
-    let mut sidecar_writer = sidecar.try_clone()?;
+    // One lock guards every client→sidecar frame: the pump forwards browser
+    // messages and the server relay writes governance answers (reject /
+    // blocked) on the same WebSocket.
+    let sidecar_writer = Arc::new(Mutex::new(sidecar.try_clone()?));
     let upstream_done = done_tx.clone();
     let upstream_activity = Arc::clone(&activity);
     let upstream_done_flag = Arc::clone(&done);
@@ -84,6 +87,7 @@ pub(crate) fn relay_sidecar(
     let upstream_bridge_stop = Arc::clone(&bridge_stop);
     let transform = audited_transform(credentials, audit);
     let upstream_linger = Arc::clone(&linger);
+    let upstream_sidecar_writer = Arc::clone(&sidecar_writer);
     let to_upstream = thread::spawn(move || {
         let mut client_reader = InterruptibleStream {
             inner: client_reader,
@@ -104,7 +108,10 @@ pub(crate) fn relay_sidecar(
             &mut client_reader,
             &mut |opcode, payload| {
                 let frame = encode_client_masked_frame(opcode, payload)?;
-                sidecar_writer.write_all(&frame)
+                let mut guard = upstream_sidecar_writer
+                    .lock()
+                    .map_err(|_| io::Error::other("sidecar writer poisoned"))?;
+                guard.write_all(&frame)
             },
             &upstream_client_writer,
             &upstream_activity,
@@ -125,7 +132,9 @@ pub(crate) fn relay_sidecar(
             let _ = upstream_done.send(());
             return;
         }
-        let _ = sidecar_writer.shutdown(Shutdown::Write);
+        if let Ok(guard) = upstream_sidecar_writer.lock() {
+            let _ = guard.shutdown(Shutdown::Write);
+        }
         upstream_done_flag.store(true, Ordering::SeqCst);
         let _ = upstream_done.send(());
     });
@@ -137,6 +146,20 @@ pub(crate) fn relay_sidecar(
     let relay_activity = Arc::clone(&activity);
     let server_pending = Arc::clone(&pending_permissions);
     let server_linger = Arc::clone(&linger);
+    let governance = crate::governance::bridge::GovernanceContext::new(
+        crate::governance::bridge::Transport::Sidecar,
+        &audit.backend_id,
+        audit.root.as_deref(),
+    );
+    let answer_writer = Arc::clone(&sidecar_writer);
+    let answer = move |line: &str| -> io::Result<()> {
+        let frame = encode_client_masked_frame(0x1, line.as_bytes())?;
+        let mut guard = answer_writer
+            .lock()
+            .map_err(|_| io::Error::other("sidecar writer poisoned"))?;
+        guard.write_all(&frame)?;
+        guard.flush()
+    };
     let to_client = thread::spawn(move || {
         let _ = relay_server_frames(
             upstream_reader,
@@ -145,6 +168,8 @@ pub(crate) fn relay_sidecar(
             Some(server_pending),
             Some(server_linger),
             ServerPayloadMode::BundledSidecar,
+            &governance,
+            Some(&answer),
         );
         client_done_flag.store(true, Ordering::SeqCst);
         let _ = client_done.send(());
@@ -337,7 +362,7 @@ pub(crate) fn relay_child_stdio(
     // The writer owns the stdin pipe until it has drained the queue; the main
     // thread hands the stdout pipe over once its pump returns, so recovery does
     // not depend on a slow child finishing inside a fixed timeout on this thread.
-    let (stdout_tx, stdout_rx) = mpsc::channel::<Option<std::io::BufReader<ChildStdout>>>();
+    let (stdout_tx, stdout_rx) = mpsc::channel::<Option<std::io::BufReader<std::fs::File>>>();
     let writer_slot = Arc::clone(pipes);
     let writer_queued = Arc::clone(&queued);
     let writer_finish = stop_tx.clone();
@@ -369,6 +394,18 @@ pub(crate) fn relay_child_stdio(
 
     // Child stdout pump: `pipe_has_data` keeps the read interruptible, and the
     // pump hands the pipe back as its join value.
+    let queue = WriteQueue {
+        sender: queue_tx.clone(),
+        queued: Arc::clone(&queued),
+    };
+    let governance = crate::governance::bridge::GovernanceContext::new(
+        crate::governance::bridge::Transport::ChildStdio,
+        &audit.backend_id,
+        audit.root.as_deref(),
+    );
+    let answer_queue = queue.clone();
+    let answer =
+        move |line: &str| -> io::Result<()> { answer_queue.push(line.as_bytes().to_vec()) };
     let stdout_writer = Arc::clone(&client_writer);
     let stdout_activity = Arc::clone(&activity);
     let stdout_done = Arc::clone(&done);
@@ -383,6 +420,8 @@ pub(crate) fn relay_child_stdio(
             &stdout_activity,
             pipe_has_data,
             &stdout_pending,
+            &governance,
+            Some(&answer),
         );
         let stop = classify_child_stop(stdout_done.load(Ordering::SeqCst), result);
         let _ = stdout_finish.send(stop);
@@ -393,10 +432,6 @@ pub(crate) fn relay_child_stdio(
     let reader_activity = Arc::clone(&activity);
     let reader_done = Arc::clone(&done);
     let reader_finish = stop_tx.clone();
-    let queue = WriteQueue {
-        sender: queue_tx.clone(),
-        queued: Arc::clone(&queued),
-    };
     let credentials = credentials.cloned();
     let audit = audit.clone();
     let client_reader_thread = thread::spawn(move || {

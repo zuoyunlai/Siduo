@@ -11,7 +11,6 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
-use std::process::{ChildStdin, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -20,6 +19,8 @@ use url::Url;
 
 mod payload_policy;
 pub(crate) use payload_policy::*;
+mod contract;
+pub(crate) use contract::contract_version;
 mod ws_frames;
 pub(crate) use ws_frames::*;
 mod credential_pipeline;
@@ -103,9 +104,11 @@ enum Upstream {
 
 /// The pipe handles of one stdio child. The supervisor keeps owning the child
 /// process, its job object and its stderr; only these two handles move here.
+/// They are plain files because the restricted-token spawner creates the pipes
+/// itself (std's `ChildStdin`/`ChildStdout` cannot be built from a raw handle).
 pub(crate) struct ChildStdioPipes {
-    pub(crate) stdin: ChildStdin,
-    pub(crate) stdout: BufReader<ChildStdout>,
+    pub(crate) stdin: std::fs::File,
+    pub(crate) stdout: BufReader<std::fs::File>,
 }
 
 /// Loopback WebSocket bridge for the desktop WebView. The UI holds a per-run
@@ -1390,6 +1393,12 @@ mod tests {
             &Mutex::new(Instant::now()),
             |_| Ok(true),
             pending,
+            &crate::governance::bridge::GovernanceContext::new(
+                crate::governance::bridge::Transport::ChildStdio,
+                "test",
+                None,
+            ),
+            None,
         );
         (result, writer.into_inner().unwrap())
     }
@@ -1745,8 +1754,10 @@ mod tests {
             .spawn()
             .expect("cmd.exe");
         let pipes = ChildStdioPipes {
-            stdin: child.stdin.take().expect("stdin pipe"),
-            stdout: BufReader::new(child.stdout.take().expect("stdout pipe")),
+            stdin: crate::platform::file_from_handle(child.stdin.take().expect("stdin pipe")),
+            stdout: BufReader::new(crate::platform::file_from_handle(
+                child.stdout.take().expect("stdout pipe"),
+            )),
         };
         (child, pipes)
     }
@@ -3366,8 +3377,8 @@ mod tests {
         let stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
         let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-            stdin,
-            stdout: BufReader::new(stdout),
+            stdin: crate::platform::file_from_handle(stdin),
+            stdout: BufReader::new(crate::platform::file_from_handle(stdout)),
         })
         .unwrap();
         let mut client = TcpStream::connect(("127.0.0.1", bridge.port)).unwrap();
@@ -3489,12 +3500,16 @@ mod tests {
         }
         let mut direct_child = spawn_goose();
         let direct_stdin = direct_child.stdin.take().unwrap();
-        let direct_stdout = BufReader::new(direct_child.stdout.take().unwrap());
+        let direct_stdout = BufReader::new(crate::platform::file_from_handle(
+            direct_child.stdout.take().unwrap(),
+        ));
         let mut bridge_child = spawn_goose();
         let bridge_stdin = bridge_child.stdin.take().unwrap();
-        let bridge_stdout = BufReader::new(bridge_child.stdout.take().unwrap());
+        let bridge_stdout = BufReader::new(crate::platform::file_from_handle(
+            bridge_child.stdout.take().unwrap(),
+        ));
         let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-            stdin: bridge_stdin,
+            stdin: crate::platform::file_from_handle(bridge_stdin),
             stdout: bridge_stdout,
         })
         .unwrap();

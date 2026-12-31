@@ -109,7 +109,7 @@ test('real repo: report-only stays exit 0 and REPORT_ONLY', () => {
   const run = runScript([]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /result=REPORT_ONLY/);
-  assert.match(run.stdout, /private in-process: patches=27 added=16288 removed=1037/);
+  assert.match(run.stdout, /private in-process: patches=25 added=13884 removed=952/);
   assert.match(run.stdout, /budget \(v06, target 30%, enforced=False\)/);
 });
 
@@ -125,14 +125,14 @@ test('real repo: -Json -EnforceBudget passes via the patch-count dimension', () 
   assert.equal(status, 0);
   assert.equal(json.failed, false);
   assert.equal(json.targetPercent, 30);
-  assert.equal(json.privatePatches, 27);
-  assert.equal(json.privateAdded, 16288);
-  assert.equal(json.patchesReducedPercent, 30.77);
-  assert.equal(json.addedReducedPercent, -6.24);
+  assert.equal(json.privatePatches, 25);
+  assert.equal(json.privateAdded, 13884);
+  assert.equal(json.patchesReducedPercent, 35.9);
+  assert.equal(json.addedReducedPercent, 9.44);
   assert.equal(json.budgetPassed, true);
   assert.equal(json.budgetFailures.length, 0);
   assert.equal(json.budgetShortfalls.length, 1);
-  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 16288 > threshold 10732/);
+  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 13884 > threshold 10732/);
   assert.equal(json.privatePatchesThreshold, 27);
   assert.equal(json.privateAddedThreshold, 10732);
   assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 0);
@@ -336,7 +336,7 @@ test('policy gate: real repo passes hard limits and new-patch behavior-test poli
   assert.equal(run.json.policyEnforced, true);
   assert.equal(run.json.policyErrors.length, 0);
   assert.equal(run.json.newPatches.length, 0);
-  assert.equal(run.json.policy.maxPatches, 42);
+  assert.equal(run.json.policy.maxPatches, 40);
 });
 
 test('policy gate: per-batch hard limits reject too many patches or added lines', () => {

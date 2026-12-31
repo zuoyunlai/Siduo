@@ -8,6 +8,7 @@ import {
   type TranscriptItem,
 } from "../acp/transcript";
 import { localizeEngineNotice } from "../engineNotices";
+import { governanceBlockedNotice } from "../governanceBlocked";
 import { translate } from "../i18n";
 import { publishLocalEvent } from "../localEvents";
 import { parseOAuthUrl } from "../mcpAuth";
@@ -628,6 +629,10 @@ export function registerConnectionNotifications(
     }
     flushSession(notificationKey);
     processNotificationNow(notification);
+  });
+  conn.onGovernanceBlocked?.((params) => {
+    if (!isCurrentConnection()) return;
+    set({ notice: governanceBlockedNotice(params) });
   });
   conn.onCustomNotification?.((params) => {
     if (!isCurrentConnection()) return;

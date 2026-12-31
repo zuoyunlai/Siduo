@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-governance-process-state"
+description = "Enables the governance_process_state command without any pre-configured scope."
+commands.allow = ["governance_process_state"]
+
+[[permission]]
+identifier = "deny-governance-process-state"
+description = "Denies the governance_process_state command without any pre-configured scope."
+commands.deny = ["governance_process_state"]

@@ -2888,6 +2888,29 @@ describe("app store tool permissions", () => {
     ]);
     expect(store.getState().notice).toBe("工具权限已更新");
   });
+  it("never writes a persistent tool grant to an external backend", async () => {
+    const connection = new FakeConnection();
+    const store = makeStore(connection);
+    await store.getState().init();
+    await store.getState().newSession();
+    // A stdio `goose acp` also understands the goose extension method, so the
+    // request itself would succeed — the guard is backend identity, not
+    // capability.
+    store.setState({
+      backendStatus: {
+        activeId: "ext-1",
+        kind: "stdio",
+        state: "ready",
+        generation: 1,
+      },
+    });
+
+    await store.getState().setToolPermissions([
+      { toolName: "shell", permission: "always_allow" },
+    ]);
+
+    expect(connection.permissionUpdates).toEqual([]);
+  });
   it("lists agent mentions through the connection", async () => {
     const connection = new FakeConnection();
     const store = makeStore(connection);

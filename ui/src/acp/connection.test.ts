@@ -414,6 +414,34 @@ describe("connectAcp", () => {
   });
 });
 
+it("routes governance blocked notifications", async () => {
+  const { connection, socket } = await connect();
+  const received: unknown[] = [];
+  connection.onGovernanceBlocked?.((params) => received.push(params));
+
+  socket.emit("message", {
+    data: JSON.stringify({
+      jsonrpc: "2.0",
+      method: "_siduo/governance/blocked",
+      params: {
+        sessionId: "s1",
+        toolCallId: "t1",
+        ruleId: "builtin.rm-recursive",
+        reasonKey: "governance.reason.rm-recursive",
+        matched: "rm -rf",
+        intentHash: "abc",
+      },
+    }),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(received).toHaveLength(1);
+  expect(received[0]).toMatchObject({
+    ruleId: "builtin.rm-recursive",
+    reasonKey: "governance.reason.rm-recursive",
+  });
+});
+
 it("records ACP available_commands_update for the session", async () => {
   const { connection, socket } = await connect();
   const received: unknown[] = [];

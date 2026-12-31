@@ -15,7 +15,6 @@ mod backend_presets;
 mod backend_profile;
 mod backend_runtime;
 mod bootstrap;
-mod bridge_policy;
 mod claude_agents;
 mod drafts;
 mod engine_settings;
@@ -23,6 +22,7 @@ mod example_workspace;
 mod features;
 mod fsutil;
 mod goose;
+mod governance;
 mod hooks_info;
 mod html_preview;
 mod image_cache;
@@ -349,6 +349,99 @@ fn start_preview_proxy(app: &tauri::App) -> Result<(), String> {
     Ok(())
 }
 
+/// How long the exit watchdog waits for `RunEvent::Exit` before it takes over
+/// (FR-010). A healthy teardown finishes in milliseconds; the grace keeps the
+/// watchdog from racing it while staying inside the 2 s budget
+/// `integrated-terminal-tabs` FR-008 gives the child processes.
+const EXIT_WATCHDOG_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
+
+/// Ceiling for the sidecar reap after its kill. The job object close below
+/// terminates the tree anyway, so waiting longer buys nothing and would delay
+/// the exit.
+const SIDECAR_REAP_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Stops every child, listener and handle Siduo owns. Shared by `RunEvent::Exit`
+/// and the exit watchdog, and safe to call more than once: every step goes
+/// through a `take_*`/idempotent entry point, so a second pass only finds empty
+/// slots (FR-010).
+fn run_exit_cleanup(app: &tauri::AppHandle) {
+    // Probe children are sidecar-like `goose` processes outside the sidecar job.
+    crate::skill_probe::stop_all();
+    // A cached SFTP channel is a live ssh.exe child; leaving it running
+    // would strand the process (and its -I identity key) after exit.
+    if let Some(sftp) = app.try_state::<remote_fs::SftpState>() {
+        sftp.close_all();
+    }
+    let Some(state) = app.try_state::<BackendState>() else {
+        if let Ok(root) = data_root() {
+            platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
+        }
+        return;
+    };
+    state
+        .exiting
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(mut child) = state.runtimes.take_sidecar_child() {
+        let _ = child.kill();
+        // Bounded reap: a sidecar that ignores the kill must not hold the exit.
+        if crate::process_util::reap_within(SIDECAR_REAP_BUDGET, || child.try_wait())
+            != crate::process_util::Reap::Exited
+        {
+            crate::log_warn!(
+                "app",
+                "bundled sidecar did not exit within {} ms after kill; closing its job object instead",
+                SIDECAR_REAP_BUDGET.as_millis()
+            );
+        }
+    }
+    // A restart may have spawned a replacement that is not in
+    // `child` yet; its pid file is the only handle to it.
+    if let Err(error) = platform::kill_stale_sidecar(&state.pid_file) {
+        crate::log_warn!("app", "failed to kill a stale sidecar on exit: {error}");
+    }
+    platform::clear_sidecar_pid(&state.pid_file);
+    // Active and pooled runtimes own their process trees; stopping
+    // their supervisors and dropping every bridge leaves nothing behind.
+    drop(state.take_proxy());
+    state.shutdown_all_runtimes();
+    // Last handle on the sidecar tree: `KILL_ON_JOB_CLOSE` takes every process
+    // still in the job, including children that outlive their parent.
+    platform::close_job(state.runtimes.take_sidecar_job());
+}
+
+/// Starts the exit watchdog once. `RunEvent::Exit` is not guaranteed: wry
+/// destroys the `WebView2` host on the main thread and a hang there means the
+/// exit loop never runs, leaving a windowless process with a live sidecar.
+/// Nothing else on that thread can take over (the event loop is blocked), so the
+/// recovery lives on its own thread.
+fn start_exit_watchdog(app: tauri::AppHandle) {
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(EXIT_WATCHDOG_GRACE);
+        // No window-set probe here on purpose: `Manager::webview_windows` takes
+        // the app manager's window lock, and a hung main thread holding that lock
+        // would block the watchdog on the very thing it exists for. The label
+        // gate in the caller already scoped this to the single main window.
+        let exit_delivered = app
+            .try_state::<BackendState>()
+            .is_some_and(|state| state.exiting.load(std::sync::atomic::Ordering::SeqCst));
+        crate::log_warn!(
+            "app",
+            "main window is gone but the process is still running (RunEvent::Exit delivered: {exit_delivered}); running the exit cleanup from the watchdog thread"
+        );
+        run_exit_cleanup(&app);
+        crate::log_warn!(
+            "app",
+            "exit cleanup finished on the watchdog path; ending the process"
+        );
+        // `AppHandle::exit` would only post to the blocked event loop.
+        std::process::exit(0);
+    });
+}
+
 fn main() {
     if !platform::ensure_single_instance() {
         return;
@@ -444,6 +537,9 @@ fn main() {
             orchestration::orchestration_collaboration_finish,
             orchestration::orchestration_collaboration_cancel,
             audit::audit_stats,
+            governance::report::governance_report,
+            governance::proc::governance_process_state,
+            governance::proc::governance_set_restricted_token,
             siduo_mcp::siduo_mcp_status,
             library::library_list,
             library::library_plan,
@@ -661,33 +757,22 @@ fn main() {
             return;
         }
     };
-    app.run(|app, event| {
-        if let tauri::RunEvent::Exit = event {
-            crate::skill_probe::stop_all();
-            // A cached SFTP channel is a live ssh.exe child; leaving it running
-            // would strand the process (and its -I identity key) after exit.
-            if let Some(sftp) = app.try_state::<remote_fs::SftpState>() {
-                sftp.close_all();
-            }
-            if let Some(state) = app.try_state::<BackendState>() {
-                state
-                    .exiting
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Some(mut child) = state.runtimes.take_sidecar_child() {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
-                // A restart may have spawned a replacement that is not in
-                // `child` yet; its pid file is the only handle to it.
-                let _ = platform::kill_stale_sidecar(&state.pid_file);
-                platform::clear_sidecar_pid(&state.pid_file);
-                // Active and pooled runtimes own their process trees; stopping
-                // their supervisors and dropping every bridge leaves nothing behind.
-                drop(state.take_proxy());
-                state.shutdown_all_runtimes();
-            } else if let Ok(root) = data_root() {
-                platform::clear_sidecar_pid(&root.join("goose-sidecar.pid"));
+    app.run(|app, event| match event {
+        tauri::RunEvent::Exit => run_exit_cleanup(app),
+        // This callback runs before wry removes the destroyed window (and with
+        // it the `WebView2` host) on the main thread, so it is the last reliable
+        // anchor before a hang there swallows `RunEvent::Exit` (FR-010).
+        tauri::RunEvent::WindowEvent {
+            label,
+            event: tauri::WindowEvent::Destroyed,
+            ..
+        } => {
+            // Only the main window means the app is on its way out; a future
+            // second window closing must not take the process down.
+            if label == "main" {
+                start_exit_watchdog(app.clone());
             }
         }
+        _ => {}
     });
 }

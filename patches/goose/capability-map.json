@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.1.0",
   "patches": {
     "0001-windows-utf8-shell.patch": {
       "capabilityId": null,
@@ -27,13 +27,6 @@
       "maintenance": null,
       "upstreamStatus": "not-submitted",
       "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0004-capability-fallback.patch + 0007-provider-reliability.patch（成员注记：0004-capability-fallback.patch: ；0007-provider-reliability.patch: ）"
-    },
-    "0006-command-policy.patch": {
-      "capabilityId": "command-policy",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamIssue": "aaif-goose/goose#11399",
-      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。仅贡献测试向量，未提实现 PR；上游已定方向与我方实现有四处冲突。 2026-12-26：0076 已对齐上游安全方向——规则加载 fail-closed、人类规则每会话固定快照、学习规则写入独立 command_rules_learned.yaml（不改人类规则）；仍为 token 前缀匹配、无分段求值，暂不提 PR。"
     },
     "0009-claude-settings-hooks.patch": {
       "capabilityId": "claude-hooks",
@@ -91,12 +84,6 @@
       "capabilityId": "secret-hygiene",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
-    },
-    "0035-command-rule-save-fallback.patch": {
-      "capabilityId": "command-policy",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamNote": "依赖 0006 新增的 command_policy_manager.rs（上游无该文件），无法单独提交上游；归命令策略能力。"
     },
     "0036-efs-source-and-cache-fallbacks.patch": {
       "capabilityId": null,
@@ -230,13 +217,6 @@
       "upstreamIssue": "aaif-goose/goose#11684",
       "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0073-session-suggest.patch + 0075-tool-call-label-language.patch + 0080-pending-approval-reconnect-routing.patch（成员注记：0073-session-suggest.patch: ；0075-tool-call-label-language.patch: ；0080-pending-approval-reconnect-routing.patch: 2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接；上游 #11684 未 Ready，暂不提 PR。）"
     },
-    "0076-command-policy-hardening.patch": {
-      "capabilityId": "command-policy",
-      "maintenance": null,
-      "upstreamStatus": "not-submitted",
-      "upstreamIssue": "aaif-goose/goose#11399",
-      "upstreamNote": "已在上游 #11399 发表评论（2026-12-25）：https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472。与 0006 同簇，贡献整串全位置匹配与 git -c / find -exec 结构化检查的测试向量。 2026-12-26：0076 已对齐上游安全方向——规则加载 fail-closed、人类规则每会话固定快照、学习规则写入独立 command_rules_learned.yaml（不改人类规则）；仍为 token 前缀匹配、无分段求值，暂不提 PR。"
-    },
     "0077-mcp-env-user-declared.patch": {
       "capabilityId": "secret-hygiene",
       "maintenance": null,
@@ -246,6 +226,14 @@
       "capabilityId": "model-reliability",
       "maintenance": null,
       "upstreamStatus": "not-submitted"
+    },
+    "0081-always-report-tool-approval.patch": {
+      "capabilityId": "command-policy",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
+      "upstreamIssue": "aaif-goose/goose#11399",
+      "upstreamNote": "治理网关接管求值后的缝隙补丁：已注册的 `developer__shell` 在 auto 模式下也一律上报审批（RequireApproval），由宿主求值器裁决 allow_once / 拒绝 / 人工审批。补丁内不含任何规则匹配或决策逻辑，只保留上报；未注册或 `!` 直执行的调用不拦截。上游 #11399 讨论的是求值语义，本方不再贡献实现。",
+      "behaviorTests": ["crates/goose/src/permission/permission_inspector.rs tests::siduo_seam_tests::shell_calls_require_approval_in_every_mode"]
     }
   }
 }

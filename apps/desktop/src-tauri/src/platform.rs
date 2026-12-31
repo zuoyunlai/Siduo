@@ -128,22 +128,97 @@ fn wait_for_child(
     }
 }
 
+/// Directory handed to git as `core.hooksPath` so repo-local hooks never run.
+///
+/// `git checkout` runs `post-checkout`, and `.git/config` can point
+/// `core.hooksPath` at a directory the backend is able to fill with hooks (plan
+/// §7.3). The `-c core.hooksPath=…` override beats repo config, but it only
+/// helps while the directory is ours: empty, not a reparse point and outside any
+/// work tree (a `.git` on an ancestor means the governed side can write there).
+/// Returning `None` makes `git_command` pass a path that does not exist, which
+/// makes git run no hooks at all — never a fallback to repo config.
+pub(crate) fn git_empty_hooks_dir(data_root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = data_root.join("git-empty-hooks");
+    std::fs::create_dir_all(&dir).ok()?;
+    let metadata = std::fs::symlink_metadata(&dir).ok()?;
+    if !metadata.is_dir() {
+        return None;
+    }
+    if is_reparse_point(&metadata) {
+        return None;
+    }
+    if dir
+        .ancestors()
+        .any(|ancestor| ancestor.join(".git").exists())
+    {
+        return None;
+    }
+    if std::fs::read_dir(&dir).ok()?.next().is_some() {
+        return None;
+    }
+    Some(dir)
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    metadata.is_symlink()
+}
+
+/// Resolves the `core.hooksPath` value used by every hardened git call.
+fn git_hooks_path() -> std::path::PathBuf {
+    let root = match crate::data_root() {
+        Ok(root) => root,
+        Err(error) => {
+            crate::log_warn!("git", "no app data root for the empty hooks dir: {error}");
+            std::env::temp_dir()
+        }
+    };
+    match git_empty_hooks_dir(&root) {
+        Some(dir) => dir,
+        None => {
+            crate::log_warn!(
+                "git",
+                "empty hooks dir under {} is not usable; git will run no hooks",
+                root.display()
+            );
+            root.join("git-empty-hooks").join("unusable")
+        }
+    }
+}
+
 /// Hardened `git` base command for every caller that points git at a
 /// user-owned workspace. Repo-local config cannot inject executable helpers:
-/// `core.fsmonitor=<command>` runs on plain `status`/`diff` (audit N1) and
+/// `core.fsmonitor=<command>` runs on plain `status`/`diff` (audit N1),
 /// `log.showSignature=true` runs `gpg.program` on signed commits (audit
-/// 2026-12-28); system/global config is excluded. Callers add subcommand args
-/// (including `--no-show-signature`, `--no-ext-diff` and `--no-textconv` for
-/// diff callers) and their own deadline; per-call `-c` overrides still stack
-/// on top.
+/// 2026-12-28) and `core.hooksPath` lets a repo run `post-checkout` (plan
+/// §7.3); system/global config and `ext::` transports are excluded, and
+/// `--no-optional-locks` keeps background index writes from touching the repo.
+/// Callers add subcommand args (including `--no-show-signature`,
+/// `--no-ext-diff` and `--no-textconv` for diff callers) and their own deadline;
+/// per-call `-c` overrides still stack on top.
 pub(crate) fn git_command() -> std::process::Command {
     let mut command = quiet_command("git");
+    let hooks = git_hooks_path();
     command
         .args([
             "-c",
             "core.fsmonitor=false",
             "-c",
             "log.showSignature=false",
+            "-c",
+            &format!("core.hooksPath={}", hooks.display()),
+            "-c",
+            "protocol.ext.allow=never",
+            "--no-pager",
+            "--no-optional-locks",
         ])
         .env("GIT_CONFIG_NOSYSTEM", "1");
     command
@@ -167,7 +242,7 @@ mod windows {
     use std::io;
     use std::mem::zeroed;
     use std::os::windows::ffi::OsStrExt;
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, RawHandle};
     use std::path::{Path, PathBuf};
     use std::process::Child;
 
@@ -175,28 +250,40 @@ mod windows {
         FileRenameInformation, NtSetInformationFile, RtlNtStatusToDosErrorNoTeb,
     };
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, GetLastError, SetHandleInformation, ERROR_ALREADY_EXISTS, GENERIC_READ,
+        GENERIC_WRITE, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
     };
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, TCP_TABLE_OWNER_PID_LISTENER,
     };
     use windows_sys::Win32::Networking::WinSock::AF_INET;
+    use windows_sys::Win32::Security::{
+        CreateRestrictedToken, CreateWellKnownSid, WinBuiltinAdministratorsSid,
+        DISABLE_MAX_PRIVILEGE, LUA_TOKEN, SECURITY_ATTRIBUTES, SECURITY_MAX_SID_SIZE,
+        SID_AND_ATTRIBUTES, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY,
+    };
     use windows_sys::Win32::Storage::FileSystem::{
         CreateFileW, FileAttributeTagInfo, FileDispositionInfo, GetFileInformationByHandleEx,
         GetFinalPathNameByHandleW, SetFileInformationByHandle, DELETE, FILE_ADD_FILE,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_DISPOSITION_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_LIST_DIRECTORY,
-        FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_TRAVERSE,
-        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+        FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, FILE_TRAVERSE, OPEN_EXISTING,
     };
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
         SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_ACTIVE_PROCESS, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOB_OBJECT_LIMIT_PROCESS_MEMORY,
     };
+    use windows_sys::Win32::System::Pipes::CreatePipe;
     use windows_sys::Win32::System::Threading::{
-        CreateMutexW, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
-        WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        CreateMutexW, CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess,
+        GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcess, OpenProcessToken,
+        QueryFullProcessImageNameW, TerminateProcess, UpdateProcThreadAttribute,
+        WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+        PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -681,11 +768,11 @@ mod windows {
         Ok(())
     }
 
-    pub fn record_sidecar_pid(pid_file: &Path, child: &Child, expected: &Path) -> io::Result<()> {
+    pub fn record_sidecar_pid(pid_file: &Path, pid: u32, expected: &Path) -> io::Result<()> {
         if let Some(parent) = pid_file.parent() {
             fs::create_dir_all(parent)?;
         }
-        let value = format!("{}\n{}\n", child.id(), expected.display());
+        let value = format!("{pid}\n{}\n", expected.display());
         crate::fsutil::atomic_write(pid_file, value.as_bytes())?;
         Ok(())
     }
@@ -694,65 +781,679 @@ mod windows {
         let _ = fs::remove_file(pid_file);
     }
 
-    /// Puts `child` in a job object with `KILL_ON_JOB_CLOSE`, so closing the
-    /// returned handle terminates the child and everything it spawned.
-    pub fn keep_child_alive_with_app(child: &Child) -> Option<usize> {
+    // ---- process layer: one job factory + opt-in restricted token (FR-010) ----
+
+    /// Resource caps carried by a child's job object. `KILL_ON_JOB_CLOSE` is
+    /// always on, so closing the handle still takes the whole tree with it; the
+    /// caps only bound how far a child may grow while it runs. `None` leaves that
+    /// cap off (the bundled sidecar keeps no memory cap by default, FR-010).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct JobLimits {
+        pub active_processes: Option<u32>,
+        pub process_memory_bytes: Option<u64>,
+    }
+
+    /// What one stdio channel of a child attaches to.
+    pub enum StdioMode {
+        Null,
+        Pipe,
+        File(fs::File),
+    }
+
+    /// One program line, captured from the `Command` the caller already built
+    /// (`backend_profile`, `goose`) so the plain path and the restricted-token
+    /// path start exactly the same process. `inherit_env == false` reproduces
+    /// `Command::env_clear()`: only `env` reaches the child.
+    pub struct SpawnSpec {
+        pub program: std::ffi::OsString,
+        pub args: Vec<std::ffi::OsString>,
+        pub cwd: Option<PathBuf>,
+        pub env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
+        pub inherit_env: bool,
+        pub creation_flags: u32,
+        pub stdin: StdioMode,
+        pub stdout: StdioMode,
+        pub stderr: StdioMode,
+    }
+
+    /// Captures program, argv, working directory and the environment entries
+    /// `command` set. Removals are not captured: no caller uses them and
+    /// `inherit_env == false` already drops the parent environment.
+    pub fn spawn_spec_from_command(
+        command: &std::process::Command,
+        inherit_env: bool,
+        creation_flags: u32,
+        stdin: StdioMode,
+        stdout: StdioMode,
+        stderr: StdioMode,
+    ) -> SpawnSpec {
+        SpawnSpec {
+            program: command.get_program().to_os_string(),
+            args: command.get_args().map(|arg| arg.to_os_string()).collect(),
+            cwd: command.get_current_dir().map(Path::to_path_buf),
+            env: command
+                .get_envs()
+                .filter_map(|(name, value)| {
+                    value.map(|value| (name.to_os_string(), value.to_os_string()))
+                })
+                .collect(),
+            inherit_env,
+            creation_flags,
+            stdin,
+            stdout,
+            stderr,
+        }
+    }
+
+    /// A started child. `Std` is a plain `std::process::Child`; `Raw` is one
+    /// created through `CreateProcessAsUserW`, i.e. the restricted-token path
+    /// where std's spawner cannot be reused.
+    pub struct ManagedChild {
+        inner: ChildInner,
+    }
+
+    impl std::fmt::Debug for ManagedChild {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter
+                .debug_struct("ManagedChild")
+                .field("pid", &self.id())
+                .field("restricted", &self.is_restricted())
+                .finish()
+        }
+    }
+
+    /// Wraps an owned stdio handle in a `File`. The pipe types std hands out
+    /// implement `IntoRawHandle` but not `From<..> for File`.
+    pub fn file_from_handle(handle: impl std::os::windows::io::IntoRawHandle) -> fs::File {
+        // SAFETY: the handle's ownership moves into the File exactly once.
+        unsafe { fs::File::from_raw_handle(handle.into_raw_handle()) }
+    }
+
+    enum ChildInner {
+        Std(Child),
+        Raw(RawChild),
+    }
+
+    struct RawChild {
+        /// Owned process handle; stored as an integer so the wrapper stays
+        /// `Send`/`Sync` like `std::process::Child`.
+        process: usize,
+        pid: u32,
+        stdout: Option<fs::File>,
+        stdin: Option<fs::File>,
+        stderr: Option<fs::File>,
+    }
+
+    impl Drop for RawChild {
+        fn drop(&mut self) {
+            // SAFETY: the handle is owned here and closed exactly once.
+            unsafe { CloseHandle(self.process as HANDLE) };
+        }
+    }
+
+    impl ManagedChild {
+        pub fn from_std(child: Child) -> Self {
+            Self {
+                inner: ChildInner::Std(child),
+            }
+        }
+
+        pub fn id(&self) -> u32 {
+            match &self.inner {
+                ChildInner::Std(child) => child.id(),
+                ChildInner::Raw(child) => child.pid,
+            }
+        }
+
+        /// True when the child was started with the restricted token.
+        pub fn is_restricted(&self) -> bool {
+            matches!(self.inner, ChildInner::Raw(_))
+        }
+
+        pub fn raw_handle(&self) -> HANDLE {
+            match &self.inner {
+                ChildInner::Std(child) => child.as_raw_handle() as HANDLE,
+                ChildInner::Raw(child) => child.process as HANDLE,
+            }
+        }
+
+        pub fn kill(&mut self) -> io::Result<()> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.kill(),
+                ChildInner::Raw(child) => {
+                    // SAFETY: the handle is live; the exit code matches std's.
+                    let killed = unsafe { TerminateProcess(child.process as HANDLE, 1) };
+                    if killed == 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                }
+            }
+        }
+
+        pub fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.try_wait(),
+                ChildInner::Raw(child) => raw_wait(child.process as HANDLE, 0),
+            }
+        }
+
+        pub fn wait(&mut self) -> io::Result<std::process::ExitStatus> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.wait(),
+                ChildInner::Raw(child) => raw_wait(child.process as HANDLE, INFINITE)
+                    .and_then(|status| status.ok_or_else(std::io::Error::last_os_error)),
+            }
+        }
+
+        pub fn take_stdout(&mut self) -> Option<fs::File> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.stdout.take().map(file_from_handle),
+                ChildInner::Raw(child) => child.stdout.take(),
+            }
+        }
+
+        pub fn take_stdin(&mut self) -> Option<fs::File> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.stdin.take().map(file_from_handle),
+                ChildInner::Raw(child) => child.stdin.take(),
+            }
+        }
+
+        pub fn take_stderr(&mut self) -> Option<fs::File> {
+            match &mut self.inner {
+                ChildInner::Std(child) => child.stderr.take().map(file_from_handle),
+                ChildInner::Raw(child) => child.stderr.take(),
+            }
+        }
+
+        /// Kills the child and waits for its exit. `Ok` is the only exit proof
+        /// (P0 T005 / NFR-002), matching `process_util::kill_and_wait`.
+        pub fn kill_and_wait(&mut self) -> Result<(), String> {
+            let _ = self.kill();
+            self.wait()
+                .map(|_| ())
+                .map_err(|error| format!("stop_unknown: {error}"))
+        }
+    }
+
+    const INFINITE: u32 = 0xFFFF_FFFF;
+    const WAIT_OBJECT_0: u32 = 0;
+    const WAIT_TIMEOUT: u32 = 258;
+
+    fn raw_wait(process: HANDLE, timeout: u32) -> io::Result<Option<std::process::ExitStatus>> {
+        use std::os::windows::process::ExitStatusExt;
+
+        // SAFETY: the process handle is live for the duration of the wait.
+        match unsafe { WaitForSingleObject(process, timeout) } {
+            WAIT_TIMEOUT => Ok(None),
+            WAIT_OBJECT_0 => {
+                let mut code: u32 = 0;
+                // SAFETY: the handle is signalled, so the exit code is final.
+                if unsafe { GetExitCodeProcess(process, &mut code) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Some(std::process::ExitStatus::from_raw(code)))
+            }
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    impl AsRawHandle for ManagedChild {
+        fn as_raw_handle(&self) -> RawHandle {
+            self.raw_handle() as RawHandle
+        }
+    }
+
+    /// The only place Siduo creates a job object (FR-010): the stdio supervisor,
+    /// the bundled sidecar, the SSH/SFTP children and the ConPTY terminal all
+    /// call it, so they cannot drift apart. No flag lets a child break away.
+    pub fn job_for(child: &impl AsRawHandle, limits: &JobLimits) -> io::Result<usize> {
+        job_for_handle(child.as_raw_handle() as HANDLE, limits)
+    }
+
+    /// [`job_for`] for a raw process handle (the ConPTY path creates its process
+    /// with `CreateProcessW` before it has a `ManagedChild`).
+    pub fn job_for_handle(process: HANDLE, limits: &JobLimits) -> io::Result<usize> {
         // SAFETY: null name and security attributes select an anonymous job;
-        // the returned handle is null-checked below.
+        // the returned handle is null-checked and closed on every error path.
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         if job.is_null() {
-            return None;
+            return Err(io::Error::last_os_error());
         }
 
         // SAFETY: the limits struct is plain-old-data, so zeroing produces a
         // valid value before the flags are set.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: `limits` matches JobObjectExtendedLimitInformation with its
-        // exact size, and `job` is a live handle.
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
+        let mut flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if let Some(active) = limits.active_processes {
+            flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+            info.BasicLimitInformation.ActiveProcessLimit = active;
+        }
+        if let Some(bytes) = limits.process_memory_bytes {
+            flags |= JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            info.ProcessMemoryLimit = bytes as usize;
+        }
+        info.BasicLimitInformation.LimitFlags = flags;
+        // SAFETY: `info` matches JobObjectExtendedLimitInformation with its exact
+        // size, and `job` is a live handle.
         let configured = unsafe {
             SetInformationJobObject(
                 job,
                 JobObjectExtendedLimitInformation,
-                &limits as *const _ as *const c_void,
+                &info as *const _ as *const c_void,
                 std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
             )
         };
         if configured == 0 {
+            let error = io::Error::last_os_error();
             // SAFETY: `job` is non-null and is closed once on this error path.
             unsafe { CloseHandle(job) };
-            return None;
+            return Err(error);
         }
 
-        // SAFETY: `job` is live and the std Child handle is valid for the
-        // duration of the call.
-        let assigned = unsafe { AssignProcessToJobObject(job, child.as_raw_handle() as HANDLE) };
+        // SAFETY: `job` is live and `process` is a valid handle for the call.
+        let assigned = unsafe { AssignProcessToJobObject(job, process) };
         if assigned == 0 {
+            let error = io::Error::last_os_error();
             // SAFETY: `job` is non-null and is closed once on this error path.
             unsafe { CloseHandle(job) };
-            return None;
+            return Err(error);
         }
 
-        Some(job as usize)
-    }
-
-    /// The bundled sidecar's name for [`keep_child_alive_with_app`]; it stays as
-    /// a delegate so existing callers keep working.
-    pub fn keep_sidecar_alive_with_app(child: &Child) -> Option<usize> {
-        keep_child_alive_with_app(child)
+        Ok(job as usize)
     }
 
     /// Closing the job handle kills its whole process tree.
-    pub fn close_child_job(job: Option<usize>) {
+    pub fn close_job(job: Option<usize>) {
         if let Some(job) = job {
             // SAFETY: closing the single stored job handle; callers pass it once.
             unsafe { CloseHandle(job as HANDLE) };
         }
     }
 
-    /// The bundled sidecar's name for [`close_child_job`].
-    pub fn close_sidecar_job(job: Option<usize>) {
-        close_child_job(job);
+    /// Starts `spec`. `restricted` moves the child to a restricted token
+    /// (`DISABLE_MAX_PRIVILEGE | LUA_TOKEN`, Administrators disabled); that
+    /// needs `CreateProcessAsUserW`, so it is a separate path instead of
+    /// `Command::spawn`. A failure to build the token is an error, never a
+    /// silent full-privilege fallback.
+    pub fn spawn(mut spec: SpawnSpec, restricted: bool) -> io::Result<ManagedChild> {
+        if !restricted {
+            return spawn_plain(spec).map(ManagedChild::from_std);
+        }
+        let token = restricted_token()?;
+        let spawned = spawn_restricted(&mut spec, token);
+        // SAFETY: the token is owned here and closed exactly once.
+        unsafe { CloseHandle(token) };
+        spawned
+    }
+
+    fn spawn_plain(spec: SpawnSpec) -> io::Result<Child> {
+        let mut command = std::process::Command::new(&spec.program);
+        command.args(&spec.args);
+        if let Some(cwd) = &spec.cwd {
+            command.current_dir(cwd);
+        }
+        if !spec.inherit_env {
+            command.env_clear();
+        }
+        command.envs(spec.env.iter().map(|(name, value)| (name, value)));
+        command
+            .stdin(stdio_mode(spec.stdin))
+            .stdout(stdio_mode(spec.stdout))
+            .stderr(stdio_mode(spec.stderr));
+        if spec.creation_flags != 0 {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(spec.creation_flags);
+        }
+        command.spawn()
+    }
+
+    fn stdio_mode(mode: StdioMode) -> std::process::Stdio {
+        match mode {
+            StdioMode::Null => std::process::Stdio::null(),
+            StdioMode::Pipe => std::process::Stdio::piped(),
+            StdioMode::File(file) => std::process::Stdio::from(file),
+        }
+    }
+
+    /// Owns one handle until it is either handed to the child or dropped.
+    struct OwnedHandle(HANDLE);
+
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is owned here and closed exactly once.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    impl OwnedHandle {
+        /// Hands the handle to a new owner without closing it on drop.
+        fn into_raw(mut self) -> HANDLE {
+            let handle = self.0;
+            self.0 = std::ptr::null_mut();
+            handle
+        }
+    }
+
+    /// One stdio attachment: the handle the child inherits, the parent-side end
+    /// kept in [`ManagedChild`], and the `File` that owns the child end when the
+    /// caller supplied one.
+    struct Attachment {
+        child_end: OwnedHandle,
+        keeper: Option<fs::File>,
+        parent: Option<fs::File>,
+    }
+
+    impl Attachment {
+        fn handle(&self) -> HANDLE {
+            match &self.keeper {
+                Some(file) => file.as_raw_handle() as HANDLE,
+                None => self.child_end.0,
+            }
+        }
+
+        fn take_parent(&mut self) -> Option<fs::File> {
+            self.parent.take()
+        }
+    }
+
+    /// `parent_keeps_write` selects the pipe direction: stdin keeps the write end
+    /// in the parent (the child reads), stdout/stderr keep the read end.
+    fn attach(
+        mode: StdioMode,
+        inherit: &SECURITY_ATTRIBUTES,
+        parent_keeps_write: bool,
+    ) -> io::Result<Attachment> {
+        match mode {
+            StdioMode::Null => {
+                let name = wide("NUL");
+                // SAFETY: `name` is NUL-terminated and `inherit` outlives the call.
+                let null = unsafe {
+                    CreateFileW(
+                        name.as_ptr(),
+                        GENERIC_READ | GENERIC_WRITE,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        inherit,
+                        OPEN_EXISTING,
+                        FILE_ATTRIBUTE_NORMAL,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if null == INVALID_HANDLE_VALUE {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Attachment {
+                    child_end: OwnedHandle(null),
+                    keeper: None,
+                    parent: None,
+                })
+            }
+            StdioMode::Pipe => {
+                let mut read: HANDLE = std::ptr::null_mut();
+                let mut write: HANDLE = std::ptr::null_mut();
+                // SAFETY: both out-pointers are valid and `inherit` outlives the call.
+                if unsafe { CreatePipe(&mut read, &mut write, inherit, 0) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                let read = OwnedHandle(read);
+                let write = OwnedHandle(write);
+                let (child_end, parent_end) = if parent_keeps_write {
+                    (read, write)
+                } else {
+                    (write, read)
+                };
+                // The parent end must not leak into the child.
+                // SAFETY: `parent_end` is a live pipe handle.
+                if unsafe { SetHandleInformation(parent_end.0, HANDLE_FLAG_INHERIT, 0) } == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                // SAFETY: ownership of the raw handle moves into the File.
+                let parent =
+                    unsafe { fs::File::from_raw_handle(parent_end.into_raw() as RawHandle) };
+                Ok(Attachment {
+                    child_end,
+                    keeper: None,
+                    parent: Some(parent),
+                })
+            }
+            StdioMode::File(file) => {
+                // SAFETY: the handle belongs to `file`, which is kept alive below.
+                let made_inheritable = unsafe {
+                    SetHandleInformation(
+                        file.as_raw_handle() as HANDLE,
+                        HANDLE_FLAG_INHERIT,
+                        HANDLE_FLAG_INHERIT,
+                    )
+                };
+                if made_inheritable == 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                Ok(Attachment {
+                    child_end: OwnedHandle(std::ptr::null_mut()),
+                    keeper: Some(file),
+                    parent: None,
+                })
+            }
+        }
+    }
+
+    fn spawn_restricted(spec: &mut SpawnSpec, token: HANDLE) -> io::Result<ManagedChild> {
+        // SAFETY: every handle opened below is either inherited by the child,
+        // moved into `RawChild`, or closed when its owner drops; the startup
+        // info and attribute list outlive `CreateProcessAsUserW`.
+        unsafe {
+            let inherit = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: std::ptr::null_mut(),
+                bInheritHandle: 1,
+            };
+            let stdin_mode = std::mem::replace(&mut spec.stdin, StdioMode::Null);
+            let stdout_mode = std::mem::replace(&mut spec.stdout, StdioMode::Null);
+            let stderr_mode = std::mem::replace(&mut spec.stderr, StdioMode::Null);
+            let mut stdin = attach(stdin_mode, &inherit, true)?;
+            let mut stdout = attach(stdout_mode, &inherit, false)?;
+            let mut stderr = attach(stderr_mode, &inherit, false)?;
+
+            let mut startup: STARTUPINFOEXW = zeroed();
+            startup.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = stdin.handle();
+            startup.StartupInfo.hStdOutput = stdout.handle();
+            startup.StartupInfo.hStdError = stderr.handle();
+
+            // Only the three stdio handles may be inherited; without the list a
+            // child would receive every inheritable handle this process owns.
+            let inherited: [HANDLE; 3] = [stdin.handle(), stdout.handle(), stderr.handle()];
+            let mut attribute_size = 0usize;
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut attribute_size);
+            let words = attribute_size.div_ceil(std::mem::size_of::<usize>()).max(1);
+            let mut attribute_buffer = vec![0usize; words];
+            let attributes = attribute_buffer.as_mut_ptr() as *mut c_void;
+            if InitializeProcThreadAttributeList(attributes, 1, 0, &mut attribute_size) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let updated = UpdateProcThreadAttribute(
+                attributes,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                inherited.as_ptr() as *const c_void,
+                std::mem::size_of::<HANDLE>() * inherited.len(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            if updated == 0 {
+                DeleteProcThreadAttributeList(attributes);
+                return Err(io::Error::last_os_error());
+            }
+            startup.lpAttributeList = attributes;
+
+            let mut command_line = command_line(spec);
+            let environment = environment_block(spec);
+            let cwd = spec.cwd.as_ref().map(|path| wide(&path.to_string_lossy()));
+            let mut process_info: PROCESS_INFORMATION = zeroed();
+            let created = CreateProcessAsUserW(
+                token,
+                std::ptr::null(),
+                command_line.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | spec.creation_flags,
+                environment.as_ptr() as *const c_void,
+                cwd.as_ref().map_or(std::ptr::null(), |cwd| cwd.as_ptr()),
+                &startup.StartupInfo,
+                &mut process_info,
+            );
+            DeleteProcThreadAttributeList(attributes);
+            if created == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            CloseHandle(process_info.hThread);
+            Ok(ManagedChild {
+                inner: ChildInner::Raw(RawChild {
+                    process: process_info.hProcess as usize,
+                    pid: process_info.dwProcessId,
+                    stdout: stdout.take_parent(),
+                    stdin: stdin.take_parent(),
+                    stderr: stderr.take_parent(),
+                }),
+            })
+        }
+    }
+
+    fn command_line(spec: &SpawnSpec) -> Vec<u16> {
+        let mut line: Vec<u16> = Vec::new();
+        append_quoted(&mut line, &spec.program);
+        for arg in &spec.args {
+            line.push(u16::from(b' '));
+            append_quoted(&mut line, arg);
+        }
+        line.push(0);
+        line
+    }
+
+    /// MSVC/C runtime quoting, so a child's argv round-trips exactly (paths with
+    /// spaces, embedded quotes and trailing backslashes included).
+    fn append_quoted(line: &mut Vec<u16>, value: &std::ffi::OsStr) {
+        let units: Vec<u16> = value.encode_wide().collect();
+        let needs_quotes =
+            units.is_empty() || units.iter().any(|unit| matches!(*unit, 0x20 | 0x09 | 0x22));
+        if !needs_quotes {
+            line.extend_from_slice(&units);
+            return;
+        }
+        const BACKSLASH: u16 = b'\\' as u16;
+        const QUOTE: u16 = b'"' as u16;
+        line.push(QUOTE);
+        let mut backslashes = 0usize;
+        for unit in units {
+            match unit {
+                BACKSLASH => backslashes += 1,
+                QUOTE => {
+                    for _ in 0..(backslashes * 2 + 1) {
+                        line.push(BACKSLASH);
+                    }
+                    backslashes = 0;
+                    line.push(QUOTE);
+                }
+                _ => {
+                    for _ in 0..backslashes {
+                        line.push(BACKSLASH);
+                    }
+                    backslashes = 0;
+                    line.push(unit);
+                }
+            }
+        }
+        for _ in 0..(backslashes * 2) {
+            line.push(BACKSLASH);
+        }
+        line.push(QUOTE);
+    }
+
+    /// A sorted, double-NUL-terminated Unicode environment block; overrides
+    /// replace inherited names case-insensitively, exactly like `Command::env`.
+    fn environment_block(spec: &SpawnSpec) -> Vec<u16> {
+        let mut pairs: Vec<(std::ffi::OsString, std::ffi::OsString)> = Vec::new();
+        if spec.inherit_env {
+            pairs.extend(std::env::vars_os());
+        }
+        for (name, value) in &spec.env {
+            let wanted = name.to_string_lossy().to_lowercase();
+            match pairs
+                .iter()
+                .position(|(existing, _)| existing.to_string_lossy().to_lowercase() == wanted)
+            {
+                Some(index) => pairs[index].1 = value.clone(),
+                None => pairs.push((name.clone(), value.clone())),
+            }
+        }
+        pairs.sort_by_cached_key(|(name, _)| name.to_string_lossy().to_lowercase());
+        let mut block: Vec<u16> = Vec::new();
+        for (name, value) in pairs {
+            block.extend(name.encode_wide());
+            block.push(u16::from(b'='));
+            block.extend(value.encode_wide());
+            block.push(0);
+        }
+        block.push(0);
+        block
+    }
+
+    /// A restricted copy of our own token: maximum privileges removed, the
+    /// Administrators group disabled, and (`LUA_TOKEN`) the token marked as a
+    /// limited version of the user's own. `CreateProcessAsUserW` needs no
+    /// `SE_ASSIGNPRIMARYTOKEN_NAME` for a restricted copy of the caller's token,
+    /// so this works for a normal, non-elevated Siduo.
+    pub fn restricted_token() -> io::Result<HANDLE> {
+        // SAFETY: every handle is null-checked or owned by `OwnedHandle`; the
+        // SID buffer outlives the `CreateRestrictedToken` call.
+        unsafe {
+            let mut current: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_DUPLICATE | TOKEN_QUERY | TOKEN_ASSIGN_PRIMARY,
+                &mut current,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let current = OwnedHandle(current);
+            let mut administrators = [0u8; SECURITY_MAX_SID_SIZE as usize];
+            let mut sid_size = SECURITY_MAX_SID_SIZE;
+            if CreateWellKnownSid(
+                WinBuiltinAdministratorsSid,
+                std::ptr::null_mut(),
+                administrators.as_mut_ptr() as *mut c_void,
+                &mut sid_size,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            let disable = [SID_AND_ATTRIBUTES {
+                Sid: administrators.as_mut_ptr() as *mut c_void,
+                Attributes: 0,
+            }];
+            let mut restricted: HANDLE = std::ptr::null_mut();
+            let created = CreateRestrictedToken(
+                current.0,
+                DISABLE_MAX_PRIVILEGE | LUA_TOKEN,
+                disable.len() as u32,
+                disable.as_ptr(),
+                0,
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                &mut restricted,
+            );
+            if created == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(restricted)
+        }
     }
 }
 
@@ -820,11 +1521,11 @@ mod fallback {
         }
     }
 
-    pub fn record_sidecar_pid(pid_file: &Path, child: &Child, expected: &Path) -> io::Result<()> {
+    pub fn record_sidecar_pid(pid_file: &Path, pid: u32, expected: &Path) -> io::Result<()> {
         if let Some(parent) = pid_file.parent() {
             fs::create_dir_all(parent)?;
         }
-        let value = format!("{}\n{}\n", child.id(), expected.display());
+        let value = format!("{pid}\n{}\n", expected.display());
         crate::fsutil::atomic_write(pid_file, value.as_bytes())?;
         Ok(())
     }
@@ -977,6 +1678,65 @@ mod tests {
         assert!(String::from_utf8_lossy(&output.stdout).starts_with("git version"));
     }
 
+    /// Plan §7.3: the shared base must also neutralise repo hooks and `ext::`
+    /// transports, and must not leave optional locks behind.
+    #[test]
+    fn git_command_carries_the_hooks_and_transport_hardening() {
+        let args: Vec<String> = git_command()
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            args.windows(2).any(|pair| pair[0] == "-c"
+                && pair[1].starts_with("core.hooksPath=")
+                && !pair[1].ends_with("git-empty-hooks\\unusable")),
+            "git_command lost the hooksPath override: {args:?}"
+        );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-c" && pair[1] == "protocol.ext.allow=never"),
+            "git_command lost the ext transport ban: {args:?}"
+        );
+        assert!(args.iter().any(|arg| arg == "--no-pager"));
+        assert!(args.iter().any(|arg| arg == "--no-optional-locks"));
+    }
+
+    #[test]
+    fn an_empty_hooks_dir_outside_a_work_tree_is_usable() {
+        let root = std::env::temp_dir().join(format!("siduo-hooks-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(&root).unwrap();
+        let hooks = git_empty_hooks_dir(&root).expect("fresh data root must expose a hooks dir");
+        assert_eq!(hooks, root.join("git-empty-hooks"));
+        assert!(
+            std::fs::read_dir(&hooks).unwrap().next().is_none(),
+            "the hooks dir must stay empty"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_dirty_or_untrusted_hooks_dir_is_refused() {
+        let root = std::env::temp_dir().join(format!("siduo-hooks-dirty-{}", std::process::id()));
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::create_dir_all(root.join("git-empty-hooks")).unwrap();
+        std::fs::write(root.join("git-empty-hooks/post-checkout"), b"evil").unwrap();
+        assert!(
+            git_empty_hooks_dir(&root).is_none(),
+            "a hooks dir with files must be refused"
+        );
+
+        // A data root that itself lives in a work tree hands write access to the
+        // governed side, so the override must be dropped there too.
+        std::fs::remove_dir_all(root.join("git-empty-hooks")).ok();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        assert!(
+            git_empty_hooks_dir(&root).is_none(),
+            "a hooks dir inside a work tree must be refused"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
     #[cfg(windows)]
     #[test]
     fn matches_only_the_recorded_executable_path() {
@@ -1045,6 +1805,8 @@ mod tests {
     #[cfg(windows)]
     use std::fs;
     #[cfg(windows)]
+    use std::path::Path;
+    #[cfg(windows)]
     use std::process::{Child, Command, Stdio};
 
     #[cfg(windows)]
@@ -1095,7 +1857,7 @@ mod tests {
         let child = spawn_ping();
         let expected = system32("ping.exe");
 
-        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        record_sidecar_pid(pid_file.as_path(), child.0.id(), &expected).unwrap();
         let contents = fs::read_to_string(&pid_file).unwrap();
         assert!(contents.starts_with(&child.0.id().to_string()));
 
@@ -1112,7 +1874,7 @@ mod tests {
         let mut child = spawn_ping();
         let expected = system32("ping.exe");
 
-        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        record_sidecar_pid(pid_file.as_path(), child.0.id(), &expected).unwrap();
         kill_stale_sidecar(&pid_file).unwrap();
 
         assert!(child.0.try_wait().unwrap().is_some());
@@ -1156,11 +1918,184 @@ mod tests {
         let mut child = spawn_ping();
         let expected = system32("notepad.exe");
 
-        record_sidecar_pid(&pid_file, &child.0, &expected).unwrap();
+        record_sidecar_pid(pid_file.as_path(), child.0.id(), &expected).unwrap();
         kill_stale_sidecar(&pid_file).unwrap();
 
         assert!(child.0.try_wait().unwrap().is_none());
         assert!(!pid_file.exists());
         fs::remove_dir_all(dir).ok();
+    }
+
+    // ---- process layer: job caps and the restricted token (FR-010/AC-010) ----
+
+    #[cfg(windows)]
+    fn spec(program: &Path, args: &[&str]) -> SpawnSpec {
+        SpawnSpec {
+            program: program.as_os_str().to_os_string(),
+            args: args.iter().map(|arg| (*arg).into()).collect(),
+            cwd: None,
+            env: Vec::new(),
+            inherit_env: true,
+            creation_flags: 0x0800_0000,
+            stdin: StdioMode::Null,
+            stdout: StdioMode::Pipe,
+            stderr: StdioMode::Null,
+        }
+    }
+
+    /// Runs `program` and returns its stdout plus exit status.
+    #[cfg(windows)]
+    fn run(
+        program: &Path,
+        args: &[&str],
+        restricted: bool,
+    ) -> std::io::Result<(String, std::process::ExitStatus)> {
+        use std::io::Read;
+
+        let mut child = spawn(spec(program, args), restricted)?;
+        let Some(mut stdout) = child.take_stdout() else {
+            return Err(std::io::Error::other("no stdout pipe"));
+        };
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut text = String::new();
+        loop {
+            match stdout.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => text.push_str(&String::from_utf8_lossy(&buffer[..count])),
+                Err(_) => break,
+            }
+        }
+        let status = child.wait()?;
+        Ok((text, status))
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_restricted_child_runs_and_keeps_its_stdout() {
+        let (text, status) =
+            run(&system32("cmd.exe"), &["/C", "echo", "restricted-ok"], true).expect("restricted");
+        assert!(status.success(), "exit {status}");
+        assert!(text.contains("restricted-ok"), "stdout was {text:?}");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_restricted_token_drops_privileges() {
+        let privileges = |text: &str| text.lines().filter(|line| line.contains("Se")).count();
+        let (plain, _) = run(&system32("whoami.exe"), &["/priv"], false).unwrap();
+        let (restricted, status) = run(&system32("whoami.exe"), &["/priv"], true).unwrap();
+        assert!(status.success());
+        assert!(
+            privileges(&restricted) < privileges(&plain),
+            "restricted={restricted:?} plain={plain:?}"
+        );
+    }
+
+    /// AC-010: a derivation past the active-process cap is refused. The control
+    /// run proves the derivation would otherwise happen.
+    #[cfg(windows)]
+    #[test]
+    fn the_job_factory_refuses_derivations_past_the_active_limit() {
+        use std::io::Read;
+
+        let run_once = |limit: Option<u32>| {
+            let mut child = spawn(
+                spec(
+                    &system32("cmd.exe"),
+                    &["/C", "ping -n 1 127.0.0.1 && echo MARKER"],
+                ),
+                false,
+            )
+            .unwrap();
+            let job = job_for(
+                &child,
+                &JobLimits {
+                    active_processes: limit,
+                    process_memory_bytes: None,
+                },
+            )
+            .unwrap();
+            let mut raw = Vec::new();
+            if let Some(mut stdout) = child.take_stdout() {
+                let _ = stdout.read_to_end(&mut raw);
+            }
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            let status = child.wait().ok();
+            close_job(Some(job));
+            (text, status)
+        };
+        let (control, control_status) = run_once(None);
+        assert!(
+            control.contains("MARKER"),
+            "the control run must spawn its child (status {control_status:?}, stdout {control:?})"
+        );
+        let (limited, limited_status) = run_once(Some(1));
+        assert!(
+            !limited.contains("MARKER"),
+            "a second process in the job must be refused at the limit \
+             (status {limited_status:?}, stdout {limited:?})"
+        );
+    }
+
+    /// FR-010: stdio backends, the sidecar, SSH/SFTP children and ConPTY all use
+    /// one factory; a second `CreateJobObjectW` anywhere else would drift.
+    #[cfg(windows)]
+    #[test]
+    fn every_spawn_path_goes_through_the_single_job_factory() {
+        let terminal = include_str!("terminal.rs");
+        assert!(terminal.contains("crate::platform::job_for_handle("));
+        assert!(!terminal.contains("CreateJobObjectW"));
+        for (name, source) in [
+            ("backend.rs", include_str!("backend.rs")),
+            ("bootstrap.rs", include_str!("bootstrap.rs")),
+            ("remote_ssh.rs", include_str!("remote_ssh.rs")),
+            ("remote_fs.rs", include_str!("remote_fs.rs")),
+        ] {
+            assert!(
+                source.contains("crate::platform::job_for("),
+                "{name} must use the shared job factory"
+            );
+            assert!(
+                !source.contains("CreateJobObjectW"),
+                "{name} must not create its own job object"
+            );
+        }
+    }
+
+    /// The §11.4 row-2 experiment, run for real: node, npx, git, `%APPDATA%`, the
+    /// credential manager and the bundled sidecar under the restricted token.
+    /// Programs that are not installed are reported as missing, not failed.
+    #[cfg(windows)]
+    #[test]
+    fn restricted_token_smoke_reports_real_results() {
+        let cmd = system32("cmd.exe");
+        let probes: Vec<(&str, PathBuf, Vec<&str>)> = vec![
+            ("node", PathBuf::from("node.exe"), vec!["--version"]),
+            ("npx", cmd.clone(), vec!["/C", "npx --version"]),
+            ("git", PathBuf::from("git.exe"), vec!["--version"]),
+            ("appdata", cmd.clone(), vec!["/C", "echo %APPDATA%"]),
+            ("credentials", cmd.clone(), vec!["/C", "cmdkey /list"]),
+            ("terminal", cmd.clone(), vec!["/C", "echo siduo-terminal"]),
+        ];
+        for (name, program, args) in probes {
+            match run(&program, &args, true) {
+                Ok((text, status)) => {
+                    println!("smoke {name}: exit {status}, {} bytes", text.len());
+                    assert!(status.success(), "{name} failed under the restricted token");
+                }
+                Err(error) if error.raw_os_error() == Some(2) => {
+                    println!("smoke {name}: not installed");
+                }
+                Err(error) => panic!("smoke {name}: {error}"),
+            }
+        }
+        if let Ok(binary) = crate::goose::resolve_goose_binary() {
+            let (text, status) = run(&binary, &["--version"], true).expect("sidecar under token");
+            println!("smoke goose: exit {status}, {text:?}");
+            assert!(
+                status.success(),
+                "the sidecar must start under the restricted token"
+            );
+        }
     }
 }

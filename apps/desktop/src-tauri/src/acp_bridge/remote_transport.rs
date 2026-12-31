@@ -405,6 +405,11 @@ fn relay_remote_plain(
     let relay_writer = Arc::clone(&client_writer);
     let relay_activity = Arc::clone(&activity);
     let relay_boundary = Arc::clone(&boundary);
+    let governance = crate::governance::bridge::GovernanceContext::new(
+        crate::governance::bridge::Transport::RemoteWs,
+        &audit.backend_id,
+        audit.root.as_deref(),
+    );
     let to_client = thread::spawn(move || {
         // A broken remote ends the tunnel. Record whether the remote side
         // ended first (not already torn down by a stop/watchdog/client close).
@@ -414,6 +419,7 @@ fn relay_remote_plain(
             &relay_boundary,
             &relay_activity,
             &client_done_flag,
+            &governance,
         );
         let upstream_ended = !client_done_flag.swap(true, Ordering::SeqCst);
         let _ = client_done.send(upstream_ended);
@@ -540,6 +546,11 @@ fn relay_remote_tls(
         bridge_stop,
     );
 
+    let governance = crate::governance::bridge::GovernanceContext::new(
+        crate::governance::bridge::Transport::RemoteWs,
+        &audit.backend_id,
+        audit.root.as_deref(),
+    );
     let outcome = pump_tls_downstream(
         &mut stream,
         &client_writer,
@@ -548,6 +559,7 @@ fn relay_remote_tls(
         &activity,
         &done,
         &stop_rx,
+        &governance,
     );
     // However the tunnel ends, the client pump's read has to come back: closing
     // the client socket is what wakes it.
@@ -627,6 +639,7 @@ pub(crate) fn flush_client_queue(stream: &mut impl Write, queue: &ByteQueue) -> 
 
 /// The single thread that owns the TLS stream: it flushes what the client
 /// queued, forwards what the remote sent, and reports the first real failure.
+#[allow(clippy::too_many_arguments)] // the TLS tunnel's whole vocabulary
 fn pump_tls_downstream(
     stream: &mut (impl Read + Write),
     client_writer: &Mutex<TcpStream>,
@@ -635,9 +648,10 @@ fn pump_tls_downstream(
     activity: &Mutex<Instant>,
     stop: &AtomicBool,
     client_stop: &mpsc::Receiver<io::Result<()>>,
+    governance: &crate::governance::bridge::GovernanceContext,
 ) -> io::Result<()> {
     let mut buffer = [0u8; 8192];
-    let mut redactor = ws_protocol::ServerFrameRedactor::new();
+    let mut redactor = ws_protocol::ServerFrameRedactor::new().with_governance(governance.clone());
     loop {
         if stop.load(Ordering::SeqCst) {
             return Ok(());

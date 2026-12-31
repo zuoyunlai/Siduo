@@ -84,6 +84,9 @@ pub(crate) fn audited_transform(
     let audit = audit.clone();
     move |line: &str| {
         audit.record_line(line);
+        // Human command rules are snapshotted per session (FR-004 rule 4): the
+        // session-opening calls refresh the governance snapshot.
+        crate::governance::policy::note_client_line(line);
         match context.as_ref() {
             Some(context) => apply_bridge_credentials(line, context),
             None => Ok(line.to_string()),

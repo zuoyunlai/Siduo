@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "contractVersion": "1.0.0",
+  "contractVersion": "1.1.0",
   "bridgeCapabilities": [
     {
       "id": "mcp-credential-bridge",
@@ -44,6 +44,50 @@
       "source": "bridge",
       "guarantees": {
         "full": "所有后端共享：司舵 MCP 按后端与一次性令牌显式授权。"
+      }
+    },
+    {
+      "id": "tool-call-governance",
+      "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.1.0",
+      "label": "工具调用统一裁决",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：审批请求在桥内按同一份规则求值，forbidden 直接拒绝、prompt 交由人工审批，策略不可读时 fail-closed。"
+      }
+    },
+    {
+      "id": "unified-governance-audit",
+      "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.1.0",
+      "label": "跨后端治理审计",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：每次裁决写入独立事件流（规则 ID、意图哈希与结果），不记录命令原文、文件内容与凭据。"
+      }
+    },
+    {
+      "id": "credential-gateway",
+      "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.1.0",
+      "label": "凭据网关",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：凭据只驻留网关，子进程仅得短时票据或声明过的环境变量（各后端模式见矩阵）。"
+      }
+    },
+    {
+      "id": "governance-report",
+      "layer": "bridge",
+      "required": false,
+      "sinceContract": "1.1.0",
+      "label": "保护报告",
+      "source": "bridge",
+      "guarantees": {
+        "full": "所有后端共享：可从诊断导出只含本机观察事实的一页保护报告，不含密钥、prompt 正文与文件内容。"
       }
     }
   ],

@@ -1,4 +1,4 @@
-import { translate } from "./i18n";
+import { SKILL_ERROR_TEXT, translate } from "./i18n";
 import { localizeBackendMessage } from "./backendMessages";
 import { acpCloseReasonOf } from "./acp/closeReason";
 
@@ -265,17 +265,17 @@ const SKILL_ERROR_TEMPLATES: SkillErrorTemplate[] = [
   },
   {
     pattern: /^无法创建共享技能目录：(.+)$/,
-    key: "无法创建共享技能目录：{error}",
+    key: SKILL_ERROR_TEXT.createSharedSkillDirFailed,
     params: ["error"],
   },
   {
     pattern: /^无法写入共享技能：(.+)$/,
-    key: "无法写入共享技能：{error}",
+    key: SKILL_ERROR_TEXT.writeSharedSkillFailed,
     params: ["error"],
   },
   {
     pattern: /^无法删除共享技能目录：(.+)$/,
-    key: "无法删除共享技能目录：{error}",
+    key: SKILL_ERROR_TEXT.deleteSharedSkillDirFailed,
     params: ["error"],
   },
   {
@@ -491,12 +491,12 @@ const SKILL_ERROR_KEYS = new Set([
   "技能路径不是文件夹",
   "技能目录缺少 SKILL.md",
   "技能目录不存在",
-  "共享技能内容不能为空",
-  "共享技能内容超过 512 KiB",
-  "共享技能文件超过 512 KiB",
-  "同名共享技能已存在",
-  "规范技能目录包含链接或 junction，拒绝访问",
-  "规范技能文件不是 UTF-8 文本",
+  SKILL_ERROR_TEXT.sharedContentEmpty,
+  SKILL_ERROR_TEXT.sharedContentTooLarge,
+  SKILL_ERROR_TEXT.sharedFileTooLarge,
+  SKILL_ERROR_TEXT.sharedNameTaken,
+  SKILL_ERROR_TEXT.canonicalDirLinkRefused,
+  SKILL_ERROR_TEXT.canonicalFileNotUtf8,
   "技能名称包含不允许的字符或连续空格",
   "不支持的技能导出格式版本",
   "只支持导入技能类型的 JSON",
@@ -555,7 +555,7 @@ const SKILL_ERROR_KEYS = new Set([
   "无法计算资产相对路径",
   "资产目录层级过深",
   "团队资产包超过 16 MiB 上限",
-  "团队资产包在预览后已变化，请重新预览",
+  SKILL_ERROR_TEXT.teamAssetChanged,
   ".siduo 目录不能是符号链接或 junction",
   ".siduo 不是目录",
   ".siduo 目录逃出工作区",

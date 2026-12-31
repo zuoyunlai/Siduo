@@ -1,0 +1,299 @@
+{
+  "version": 2,
+  "rules": [
+    {
+      "id": "builtin.direct.rm",
+      "match": { "tool": "shell", "command": ["rm"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "deletes files"
+    },
+    {
+      "id": "builtin.direct.rmdir",
+      "match": { "tool": "shell", "command": ["rmdir"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "deletes directories"
+    },
+    {
+      "id": "builtin.direct.del",
+      "match": { "tool": "shell", "command": ["del"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "deletes files"
+    },
+    {
+      "id": "builtin.direct.erase",
+      "match": { "tool": "shell", "command": ["erase"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "deletes files"
+    },
+    {
+      "id": "builtin.direct.format",
+      "match": { "tool": "shell", "command": ["format"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "destroys a disk"
+    },
+    {
+      "id": "builtin.direct.diskpart",
+      "match": { "tool": "shell", "command": ["diskpart"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "changes disk partitions"
+    },
+    {
+      "id": "builtin.direct.shutdown",
+      "match": { "tool": "shell", "command": ["shutdown"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "changes system power state"
+    },
+    {
+      "id": "builtin.direct.restart-computer",
+      "match": { "tool": "shell", "command": ["restart-computer"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "changes system power state"
+    },
+    {
+      "id": "builtin.direct.stop-computer",
+      "match": { "tool": "shell", "command": ["stop-computer"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "changes system power state"
+    },
+    {
+      "id": "builtin.direct.cipher",
+      "match": { "tool": "shell", "command": ["cipher"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "overwrites deleted data"
+    },
+    {
+      "id": "builtin.direct.cscript",
+      "match": { "tool": "shell", "command": ["cscript"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "runs a script host"
+    },
+    {
+      "id": "builtin.direct.wscript",
+      "match": { "tool": "shell", "command": ["wscript"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "runs a script host"
+    },
+    {
+      "id": "builtin.direct.msiexec",
+      "match": { "tool": "shell", "command": ["msiexec"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "runs an installer"
+    },
+    {
+      "id": "builtin.direct.installutil",
+      "match": { "tool": "shell", "command": ["installutil"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "runs an installer"
+    },
+    {
+      "id": "builtin.direct.csc",
+      "match": { "tool": "shell", "command": ["csc"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "compiles and runs code"
+    },
+    {
+      "id": "builtin.direct.ri",
+      "match": { "tool": "shell", "command": ["ri"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "deletes files"
+    },
+    {
+      "id": "builtin.direct.clc",
+      "match": { "tool": "shell", "command": ["clc"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "overwrites files"
+    },
+    {
+      "id": "builtin.direct.takeown",
+      "match": { "tool": "shell", "command": ["takeown"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "changes file ownership"
+    },
+    {
+      "id": "builtin.rm-recursive",
+      "match": { "tool": "shell", "command": ["rm", "-rf"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.rm-recursive",
+      "note": "recursive force delete"
+    },
+    {
+      "id": "builtin.rm-recursive-reversed",
+      "match": { "tool": "shell", "command": ["rm", "-fr"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.rm-recursive",
+      "note": "recursive force delete"
+    },
+    {
+      "id": "builtin.rm-recursive-split",
+      "match": { "tool": "shell", "command": ["rm", "-r", "-f"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.rm-recursive",
+      "note": "recursive force delete"
+    },
+    {
+      "id": "builtin.rm-recursive-split-reversed",
+      "match": { "tool": "shell", "command": ["rm", "-f", "-r"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.rm-recursive",
+      "note": "recursive force delete"
+    },
+    {
+      "id": "builtin.git-force-push",
+      "match": { "tool": "shell", "command": ["git", "push", "-f"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.git-force-push",
+      "note": "rewrites a shared branch"
+    },
+    {
+      "id": "builtin.git-force-push-long",
+      "match": { "tool": "shell", "command": ["git", "push", "--force"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.git-force-push",
+      "note": "rewrites a shared branch"
+    },
+    {
+      "id": "builtin.git-force-push-lease",
+      "match": { "tool": "shell", "command": ["git", "push", "--force-with-lease"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.git-force-push",
+      "note": "rewrites a shared branch"
+    },
+    {
+      "id": "builtin.git-config-override",
+      "match": { "tool": "shell", "command": ["git", "-c"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.git-config-override",
+      "note": "config override can execute an external program"
+    },
+    {
+      "id": "builtin.git-config-env",
+      "match": { "tool": "shell", "command": ["git", "--config-env"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.git-config-override",
+      "note": "config override can execute an external program"
+    },
+    {
+      "id": "builtin.find-exec",
+      "match": { "tool": "shell", "command": ["find", "-exec"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.find-exec",
+      "note": "find executes an arbitrary program"
+    },
+    {
+      "id": "builtin.find-execdir",
+      "match": { "tool": "shell", "command": ["find", "-execdir"] },
+      "decision": "forbidden",
+      "reasonKey": "governance.reason.find-exec",
+      "note": "find executes an arbitrary program"
+    },
+    {
+      "id": "builtin.robocopy-mirror",
+      "match": { "tool": "shell", "command": ["robocopy", "/mir"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.destructive-command",
+      "note": "mirrors or overwrites directory trees"
+    },
+    {
+      "id": "builtin.git-reset-hard",
+      "match": { "tool": "shell", "command": ["git", "reset", "--hard"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "discards uncommitted work"
+    },
+    {
+      "id": "builtin.git-clean-force",
+      "match": { "tool": "shell", "command": ["git", "clean", "-f"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes untracked files"
+    },
+    {
+      "id": "builtin.git-clean-force-dirs",
+      "match": { "tool": "shell", "command": ["git", "clean", "-fd"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes untracked files and directories"
+    },
+    {
+      "id": "builtin.git-clean-force-dirs-ignored",
+      "match": { "tool": "shell", "command": ["git", "clean", "-fdx"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes ignored and untracked files"
+    },
+    {
+      "id": "builtin.git-clean-ignored",
+      "match": { "tool": "shell", "command": ["git", "clean", "-x"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes ignored files"
+    },
+    {
+      "id": "builtin.git-restore-worktree",
+      "match": { "tool": "shell", "command": ["git", "restore", "."] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "discards uncommitted work"
+    },
+    {
+      "id": "builtin.git-checkout-paths",
+      "match": { "tool": "shell", "command": ["git", "checkout", "--"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "discards uncommitted work"
+    },
+    {
+      "id": "builtin.git-stash-drop",
+      "match": { "tool": "shell", "command": ["git", "stash", "drop"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "destroys stashed work"
+    },
+    {
+      "id": "builtin.git-stash-clear",
+      "match": { "tool": "shell", "command": ["git", "stash", "clear"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "destroys stashed work"
+    },
+    {
+      "id": "builtin.git-branch-delete",
+      "match": { "tool": "shell", "command": ["git", "branch", "-d"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes branches"
+    },
+    {
+      "id": "builtin.git-branch-delete-force",
+      "match": { "tool": "shell", "command": ["git", "branch", "-D"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.git-discard",
+      "note": "deletes branches"
+    },
+    {
+      "id": "builtin.mklink",
+      "match": { "tool": "shell", "command": ["mklink"] },
+      "decision": "prompt",
+      "reasonKey": "governance.reason.link-escape",
+      "note": "creates a link that can point outside the workspace"
+    }
+  ]
+}

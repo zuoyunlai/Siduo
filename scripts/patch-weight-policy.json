@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "date": "2026-12-30",
-  "batch": "2026-12-30-goose-audit-hardening",
-  "maxPatches": 42,
-  "maxAddedLines": 16900,
+  "date": "2026-12-31",
+  "batch": "2026-12-31-governance-gateway-g4",
+  "maxPatches": 40,
+  "maxAddedLines": 14400,
   "requireNewPatchTests": true
 }

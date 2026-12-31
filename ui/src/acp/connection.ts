@@ -312,6 +312,8 @@ export interface AcpConnection {
   /** Slash commands advertised by the backend over the ACP standard update. */
   sessionAvailableCommands?(sessionId?: string): SlashCommand[];
   onCustomNotification?(handler: (params: unknown) => void): void;
+  /** A `forbidden` governance decision already answered upstream (FR-008). */
+  onGovernanceBlocked?(handler: (params: unknown) => void): void;
   onPermissionRequest(
     handler: (
       request: RequestPermissionRequest,
@@ -328,6 +330,13 @@ export interface AcpConnection {
 
 /** JSON-RPC error code for "The method does not exist / is not available". */
 const METHOD_NOT_FOUND_CODE = -32601;
+
+/**
+ * Bridge notification for a `forbidden` decision it already answered upstream
+ * (`governance::bridge::BLOCKED_METHOD`). Carries `ruleId`/`reasonKey`/
+ * `intentHash`, never the command text.
+ */
+export const GOVERNANCE_BLOCKED_METHOD = "_siduo/governance/blocked";
 
 export type SafeRequestResult<T> =
   | { supported: true; result: T }
@@ -457,6 +466,7 @@ export async function connectAcp(options: ConnectOptions): Promise<AcpConnection
 let updateHandler = (_notification: SessionNotification) => {};
 const sessionCommands = new Map<string, SlashCommand[]>();
   let customNotificationHandler = (_params: unknown) => {};
+  let governanceBlockedHandler = (_params: unknown) => {};
   let permissionHandler: (
     request: RequestPermissionRequest,
   ) => Promise<RequestPermissionResponse> = async () => ({
@@ -516,6 +526,8 @@ const sessionCommands = new Map<string, SlashCommand[]>();
     .onNotification("*", ({ method, params }) => {
       if (method === "_goose/unstable/session/update") {
         customNotificationHandler(params);
+      } else if (method === GOVERNANCE_BLOCKED_METHOD) {
+        governanceBlockedHandler(params);
       }
     })
     .connect(stream);
@@ -1142,6 +1154,9 @@ const sessionCommands = new Map<string, SlashCommand[]>();
         : [...sessionCommands.values()].flat(),
     onCustomNotification: (handler) => {
       customNotificationHandler = handler;
+    },
+    onGovernanceBlocked: (handler) => {
+      governanceBlockedHandler = handler;
     },
     onPermissionRequest: (handler) => {
       permissionHandler = handler;

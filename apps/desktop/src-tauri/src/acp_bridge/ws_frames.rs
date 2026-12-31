@@ -177,6 +177,7 @@ pub(crate) fn ndjson_line(mut payload: Vec<u8>) -> io::Result<Vec<u8>> {
 /// Bounded hand-off between the client reader and the child-stdin writer. The
 /// cap is what a child that stopped reading can make the tunnel buffer; beyond
 /// it the tunnel ends instead of growing.
+#[derive(Clone)]
 pub(crate) struct WriteQueue {
     pub(crate) sender: mpsc::Sender<Vec<u8>>,
     pub(crate) queued: Arc<AtomicUsize>,

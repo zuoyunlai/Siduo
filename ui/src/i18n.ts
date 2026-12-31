@@ -2905,6 +2905,74 @@ const EN: Record<string, string> = {
   "方法级审计": "Method-level audit",
   "按后端隔离的审批路由": "Backend-isolated approval routing",
   "司舵 MCP 授权": "Siduo MCP grants",
+  "工具调用统一裁决": "Unified tool-call decisions",
+  "跨后端治理审计": "Cross-backend governance audit",
+  "凭据网关": "Credential gateway",
+  "保护报告": "Protection report",
+  "该请求调用了可能具有破坏性的命令（{matched}），请核对后再批准。":
+    "This request runs a potentially destructive command ({matched}). Check it before approving.",
+  "该请求会递归强制删除文件（{matched}），司舵已按规则阻止本次调用。":
+    "This request would force-delete files recursively ({matched}); Siduo blocked it by policy.",
+  "该请求会强制推送并改写共享分支历史（{matched}），司舵已按规则阻止本次调用。":
+    "This request would force-push and rewrite shared branch history ({matched}); Siduo blocked it by policy.",
+  "该请求通过 git 配置覆盖可能执行外部程序（{matched}），司舵已按规则阻止本次调用。":
+    "This request overrides git config and can execute an external program ({matched}); Siduo blocked it by policy.",
+  "该请求让 find 执行任意程序（{matched}），司舵已按规则阻止本次调用。":
+    "This request makes find execute an arbitrary program ({matched}); Siduo blocked it by policy.",
+  "该请求会丢弃未提交的改动（{matched}），请核对后再批准。":
+    "This request discards uncommitted work ({matched}). Check it before approving.",
+  "该请求会创建可能指向工作区外的链接（{matched}），请核对后再批准。":
+    "This request creates a link that may point outside the workspace ({matched}). Check it before approving.",
+  "命令策略无法读取或解析，司舵按 fail-closed 拒绝了本次调用。":
+    "The command policy could not be read or parsed, so Siduo failed closed and rejected this call.",
+  "本次裁决超出时间预算，司舵按 fail-closed 拒绝了本次调用。":
+    "This decision exceeded its time budget, so Siduo failed closed and rejected the call.",
+  "该请求包含多条命令，规则不允许自动放行，请逐条核对后再批准。":
+    "This request contains several commands; rules never auto-approve it. Check each command before approving.",
+  "该请求命中了自定义命令规则，请核对后再批准。":
+    "This request matched a custom command rule. Check it before approving.",
+  "该请求未命中风险规则。": "This request matched no risk rule.",
+  "生成时间": "Generated at",
+  "后端 × 三层深度": "Backend × three-tier depth",
+  "语义层": "Semantic tier",
+  "进程层": "Process tier",
+  "事后层": "Post-hoc tier",
+  "决策统计": "Decision counts",
+  "本机尚未记录裁决。": "No decision has been recorded on this machine yet.",
+  "规则 ID": "Rule ID",
+  "次数": "Count",
+  "裁决来源": "Who adjudicated",
+  "放行方": "Decided by",
+  "宿主自动放行": "Host auto-allow",
+  "转交人工裁决": "Forwarded to a human",
+  "规则拒绝": "Rule rejection",
+  "本机尚未记录裁决来源。": "No adjudication has been recorded on this machine yet.",
+  "被阻止样本（本次进程，最多 5 条）": "Blocked samples (this process, up to 5)",
+  "本次进程内没有记录被阻止的样本；样本只保留在内存中，重启后清空，历史拦截见上方「决策统计」。":
+    "No blocked sample was recorded in this process; samples live in memory only and are cleared on restart — see the decision counts above for earlier blocks.",
+  "意图哈希": "Intent hash",
+  "掩码": "Masked",
+  "计数": "Counters",
+  "脱敏次数": "Redactions",
+  "快照次数": "Snapshots",
+  "回滚次数": "Rollbacks",
+  "fail-closed 次数": "Fail-closed decisions",
+  "攻击样本基线": "Attack-sample baseline",
+  "导出保护报告": "Export protection report",
+  "导出保护报告（机器可读）": "Export protection report (machine-readable)",
+  "Markdown 文件": "Markdown file",
+  "导出本机治理观察事实（决策统计、被阻止样本与三层深度），不含命令原文与密钥。":
+    "Export what this machine observed about governance (decision counts, blocked samples and three-tier depth) without command text or credentials.",
+  "本机已阻止 {blocked} 次调用，共记录 {total} 条裁决。":
+    "This machine blocked {blocked} calls out of {total} recorded decisions.",
+  "{label}：{value}": "{label}: {value}",
+  "已阻止一次工具调用（规则 {ruleId}）：{reason}":
+    "Blocked one tool call (rule {ruleId}): {reason}",
+  "已阻止一次工具调用：{reason}": "Blocked one tool call: {reason}",
+  "该请求命中了保护规则，司舵已按规则阻止本次调用。":
+    "The request matched a protection rule and Siduo blocked this call.",
+  "检测到指向工作区外的链接：{paths}。回滚不会写入这些位置，请手动核对。":
+    "Found links that point outside the workspace: {paths}. The undo will not write through them; check them manually.",
   "命令策略": "Command policy",
   "工具输出脱敏与密钥代理": "Tool-output redaction and secret broker",
   "Claude hooks 兼容（goose 进程内）":
@@ -3536,6 +3604,25 @@ const EN: Record<string, string> = {
   "读取失败：{error}": "Read failed: {error}",
   "远程文件不是 UTF-8 文本": "The remote file is not UTF-8 text",
   "重定向次数过多": "Too many redirects",
+  "进程层（高级）": "Process tier (advanced)",
+  "内置 goose、外部后端与终端都以 Job Object 限额启动；受限令牌默认关闭，开启后只影响新启动的进程，且不是沙箱。":
+    "The bundled goose, external backends and terminals all start under a Job Object with limits. The restricted token is off by default; when enabled it only affects newly started processes, and it is not a sandbox.",
+  "受限令牌（高级，默认关闭）": "Restricted token (advanced, off by default)",
+  "受限令牌": "Restricted token",
+  "默认关闭": "Off by default",
+  "活动进程上限": "Active process limit",
+  "单进程内存上限（MB）": "Per-process memory limit (MB)",
+  "内置 goose 内存上限（MB）": "Bundled goose memory limit (MB)",
+  "未设": "Not set",
+  "Job 创建失败次数": "Job creation failures",
+  "已运行的进程不受影响；切换后端或重启后生效。":
+    "Already running processes are unaffected; the change applies after a backend switch or restart.",
+  "冒烟项": "Probe",
+  "结果": "Result",
+  "未安装": "Not installed",
+  "受限令牌尚未运行冒烟实验。":
+    "The restricted token has not run its smoke experiment yet.",
+  "切换受限令牌失败：{message}": "Could not switch the restricted token: {message}",
 };
 
 /**
@@ -3543,6 +3630,25 @@ const EN: Record<string, string> = {
  * 手抄第二份会让同一含义静默分裂成两条文案，因此调用处只允许引用本常量。
  */
 export const REMOTE_UNAVAILABLE_TEXT = "远程工作区模式下此功能不可用";
+
+/**
+ * 技能/共享技能错误文案：中文原句本身即 i18n key（见 EN 表同名条目），由后端
+ * 原样抛出后在 `errors.ts` 做键表查找。字面量集中在这里，`errors.ts` 只引用常量，
+ * 避免第二份手抄与其被 check-i18n-visible 当成漏译。
+ */
+export const SKILL_ERROR_TEXT = {
+  sharedContentEmpty: "共享技能内容不能为空",
+  sharedContentTooLarge: "共享技能内容超过 512 KiB",
+  sharedFileTooLarge: "共享技能文件超过 512 KiB",
+  sharedNameTaken: "同名共享技能已存在",
+  teamAssetChanged: "团队资产包在预览后已变化，请重新预览",
+  canonicalFileNotUtf8: "规范技能文件不是 UTF-8 文本",
+  canonicalDirLinkRefused: "规范技能目录包含链接或 junction，拒绝访问",
+  writeSharedSkillFailed: "无法写入共享技能：{error}",
+  createSharedSkillDirFailed: "无法创建共享技能目录：{error}",
+  deleteSharedSkillDirFailed: "无法删除共享技能目录：{error}",
+} as const;
+
 
 export function hasEnglishTranslation(key: string): boolean {
   return key in EN;
@@ -3581,6 +3687,51 @@ export function useLanguage(): Language {
   return useSyncExternalStore(subscribe, getLanguage, getLanguage);
 }
 
+export type TFunction = (
+  text: string,
+  params?: Record<string, string | number>,
+) => string;
+
+/**
+ * Copy for governance reason keys (`governance.reason.*`) emitted by the Rust
+ * evaluator and the built-in rule set. Keys with dots are contract strings, not
+ * user copy, so the table maps them to ordinary i18n keys that carry the
+ * English translation in `EN` above. Kept in this file so the copy stays next to
+ * every other user-visible sentence.
+ */
+export const GOVERNANCE_REASON_TEXT: Record<string, string> = {
+  "governance.reason.destructive-command":
+    "该请求调用了可能具有破坏性的命令（{matched}），请核对后再批准。",
+  "governance.reason.rm-recursive":
+    "该请求会递归强制删除文件（{matched}），司舵已按规则阻止本次调用。",
+  "governance.reason.git-force-push":
+    "该请求会强制推送并改写共享分支历史（{matched}），司舵已按规则阻止本次调用。",
+  "governance.reason.git-config-override":
+    "该请求通过 git 配置覆盖可能执行外部程序（{matched}），司舵已按规则阻止本次调用。",
+  "governance.reason.find-exec":
+    "该请求让 find 执行任意程序（{matched}），司舵已按规则阻止本次调用。",
+  "governance.reason.git-discard":
+    "该请求会丢弃未提交的改动（{matched}），请核对后再批准。",
+  "governance.reason.link-escape":
+    "该请求会创建可能指向工作区外的链接（{matched}），请核对后再批准。",
+  "governance.reason.policy-load-error":
+    "命令策略无法读取或解析，司舵按 fail-closed 拒绝了本次调用。",
+  "governance.reason.governance-timeout":
+    "本次裁决超出时间预算，司舵按 fail-closed 拒绝了本次调用。",
+  "governance.reason.complex-command":
+    "该请求包含多条命令，规则不允许自动放行，请逐条核对后再批准。",
+  "governance.reason.user-rule": "该请求命中了自定义命令规则，请核对后再批准。",
+  "governance.reason.allowed": "该请求未命中风险规则。",
+};
+
+/** Chinese i18n key for a reason, or `undefined` for unknown keys. */
+export function governanceReasonText(
+  reasonKey: string | undefined,
+): string | undefined {
+  if (!reasonKey) return undefined;
+  return GOVERNANCE_REASON_TEXT[reasonKey];
+}
+
 export function translate(
   text: string,
   params?: Record<string, string | number>,
@@ -3593,7 +3744,7 @@ export function translate(
   );
 }
 
-export function useT() {
+export function useT(): TFunction {
   const lang = useLanguage();
   return (text: string, params?: Record<string, string | number>) =>
     translate(text, params, lang);

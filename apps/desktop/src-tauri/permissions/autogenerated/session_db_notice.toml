@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-session-db-notice"
+description = "Enables the session_db_notice command without any pre-configured scope."
+commands.allow = ["session_db_notice"]
+
+[[permission]]
+identifier = "deny-session-db-notice"
+description = "Denies the session_db_notice command without any pre-configured scope."
+commands.deny = ["session_db_notice"]

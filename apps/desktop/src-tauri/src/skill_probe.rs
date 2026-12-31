@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::AtomicU16;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -15,6 +15,9 @@ use tauri::State;
 
 const MAX_PROBES: usize = 2;
 const PROBE_TIMEOUT_SECS: u64 = 60;
+/// Ceiling for reaping a probe child after its kill; same bounded reap pattern
+/// as the SSH supervisor, so a stuck probe never blocks exit (FR-010).
+const PROBE_REAP_BUDGET: Duration = Duration::from_secs(2);
 const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub struct ProbePaths {
@@ -168,7 +171,7 @@ pub fn sweep_stale_probes(base: &Path, max_age: Duration) {
 }
 
 struct Probe {
-    child: Option<Child>,
+    child: Option<crate::platform::ManagedChild>,
     proxy: Option<AcpBridge>,
     paths: Option<ProbePaths>,
 }
@@ -342,7 +345,7 @@ pub fn start_skill_probe(
         command.creation_flags(0x0800_0000);
     }
     let mut child = match command.spawn() {
-        Ok(child) => child,
+        Ok(child) => crate::platform::ManagedChild::from_std(child),
         Err(error) => {
             cleanup_probe_root(&paths);
             return Err(format!("无法启动探测引擎：{error}"));
@@ -403,7 +406,7 @@ pub fn start_skill_probe(
         }
         Err(error) => {
             let _ = child.kill();
-            let _ = child.wait();
+            let _ = crate::process_util::reap_within(PROBE_REAP_BUDGET, || child.try_wait());
             drop(proxy);
             cleanup_probe_root(&paths);
             return Err(error);
@@ -437,7 +440,17 @@ pub fn stop_all() {
 fn stop_probe(mut probe: Probe) {
     if let Some(mut child) = probe.child.take() {
         let _ = child.kill();
-        let _ = child.wait();
+        // Bounded reap: the app exit path calls this, and a probe that ignores
+        // the kill must not hold the exit open (FR-010).
+        if crate::process_util::reap_within(PROBE_REAP_BUDGET, || child.try_wait())
+            != crate::process_util::Reap::Exited
+        {
+            crate::log_warn!(
+                "skill_probe",
+                "probe child did not exit within {} ms after kill",
+                PROBE_REAP_BUDGET.as_millis()
+            );
+        }
     }
     drop(probe.proxy.take());
     if let Some(paths) = probe.paths.take() {

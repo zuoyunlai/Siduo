@@ -192,14 +192,15 @@ pub(crate) fn lift_subagent_task(payload: &str) -> Option<(String, Option<String
     Some((value.to_string(), Some(native.to_string())))
 }
 
-/// Transforms one upstream text frame before it reaches the UI/transcript
-/// (ADR 0008 bridge baseline): secret-like tokens are masked, a high-risk
-/// `session/request_permission` request gets a
-/// `params._meta.siduo.bridgePolicy` warning and loses `allow_always` options
-/// (per-request approval stays available). Returns `Some` only when the text
-/// changed, so plain frames keep the fast raw-copy path. Redaction can only
-/// protect the display and stored transcript; the external backend has already
-/// seen the payload internally.
+/// Redacts one upstream text frame before it reaches the UI/transcript
+/// (ADR 0008 bridge baseline). Returns `Some` only when the text changed, so
+/// plain frames keep the fast raw-copy path. Redaction can only protect the
+/// display and stored transcript; the external backend has already seen the
+/// payload internally.
+///
+/// Policy adjudication is **not** done here: the relay asks
+/// [`crate::governance::bridge::screen`] for one decision and writes (or
+/// forwards) the result, so the evaluator stays the single decision point.
 pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let text = std::str::from_utf8(payload).ok()?;
     // Parse-aware path: JSON escapes (`\u0061` etc.) hide a token from a
@@ -210,22 +211,16 @@ pub(crate) fn transform_server_payload(payload: &[u8]) -> Option<Vec<u8>> {
     let raw_redacted = crate::redaction::redact_if_secret(text);
     if has_json_unicode_escape(text) || matches!(raw_redacted, std::borrow::Cow::Owned(_)) {
         if let Some(json_redacted) = redact_json_payload(text) {
-            if let Some(annotated) =
-                crate::bridge_policy::annotate_permission_request(&json_redacted)
-            {
-                return Some(annotated.into_bytes());
-            }
+            crate::governance::audit::record_redaction_hit();
             return Some(json_redacted.into_bytes());
         }
     }
-    if let Some(annotated) =
-        crate::bridge_policy::annotate_permission_request(raw_redacted.as_ref())
-    {
-        return Some(annotated.into_bytes());
-    }
     match raw_redacted {
         std::borrow::Cow::Borrowed(_) => None,
-        std::borrow::Cow::Owned(redacted) => Some(redacted.into_bytes()),
+        std::borrow::Cow::Owned(redacted) => {
+            crate::governance::audit::record_redaction_hit();
+            Some(redacted.into_bytes())
+        }
     }
 }
 
@@ -351,11 +346,14 @@ mod tests {
             .iter()
             .map(|entry| entry["id"].as_str().unwrap())
             .collect();
-        assert_eq!(manifest_ids.len(), 7);
+        assert_eq!(
+            serde_json::json!(manifest_ids),
+            serde_json::json!(crate::acp_bridge::contract::deep_capability_ids())
+        );
         let contract = &parsed["result"]["agentCapabilities"]["_meta"]["siduo"]["deepContract"];
         assert_eq!(contract["version"], manifest["contractVersion"]);
         assert_eq!(contract["capabilities"], serde_json::json!(manifest_ids));
-        assert_eq!(contract["version"], "1.0.0");
+        assert_eq!(contract["version"], crate::acp_bridge::contract_version());
 
         // Existing _meta entries and sibling capability fields survive.
         let meta = &parsed["result"]["agentCapabilities"]["_meta"];

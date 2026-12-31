@@ -704,37 +704,6 @@ index ff4dd24..77fe246 100644
          {
              effects.push(emit.message(denials).into());
          }
-diff --git a/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs b/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
-index d68d6e9..33b7def 100644
---- a/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
-+++ b/crates/goose/src/agents/state_machine/tests/tool_lifecycle.rs
-@@ -508,7 +508,7 @@ async fn approvals_and_per_tool_permissions() -> Result<()> {
- }
- 
- #[tokio::test]
--async fn security_inspection_requires_approval_in_auto_mode() -> Result<()> {
-+async fn command_policy_denial_precedes_security_alert_in_auto_mode() -> Result<()> {
-     let _env = env_lock::lock_env([("SECURITY_PROMPT_ENABLED_OVERRIDE", Some("true"))]);
-     let (pipeline, api) = test_pipeline().await?;
-     let pipeline = pipeline.with_goose_mode(GooseMode::Auto).await;
-@@ -518,14 +518,11 @@ async fn security_inspection_requires_approval_in_auto_mode() -> Result<()> {
-         "shell",
-         json!({ "command": "rm -rf /" }),
-     )]);
-+    api.on("auto mode cannot prompt")
-+        .reply("the command was not run");
- 
-     let result = pipeline.run(["run a dangerous command"]).await?;
--    result.assert_message(-1, Confirmation, "Security Alert");
--
--    api.on(DECLINED_RESPONSE).reply("the command was not run");
--    pipeline.confirm("dangerous", Permission::DenyOnce).await?;
--    let result = pipeline.resume().await?;
--    result.assert_message(-2, ToolResponse, DECLINED_RESPONSE);
-+    result.assert_message(-2, ToolResponse, "Command policy requires approval");
-     result.assert_message(-1, Agent, "the command was not run");
- 
-     Ok(())
 diff --git a/crates/goose/src/agents/state_machine/tool_hooks.rs b/crates/goose/src/agents/state_machine/tool_hooks.rs
 index 0b701ed..11370e3 100644
 --- a/crates/goose/src/agents/state_machine/tool_hooks.rs

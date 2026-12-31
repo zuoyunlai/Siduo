@@ -325,8 +325,8 @@ pub fn try_start_ssh_runtime(
                 };
                 let bridge = AcpBridge::start_child_stdio_with_credentials(
                     ChildStdioPipes {
-                        stdin,
-                        stdout: std::io::BufReader::new(stdout),
+                        stdin: crate::platform::file_from_handle(stdin),
+                        stdout: std::io::BufReader::new(crate::platform::file_from_handle(stdout)),
                     },
                     credentials,
                 )

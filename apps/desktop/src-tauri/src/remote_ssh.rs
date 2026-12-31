@@ -730,7 +730,19 @@ impl SshSupervisor {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
-        let job = crate::platform::keep_child_alive_with_app(&child);
+        let job = match crate::platform::job_for(
+            &child,
+            &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Stdio),
+        ) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                crate::governance::proc::record_job_failure(
+                    crate::governance::proc::JobKind::Stdio,
+                    &error,
+                );
+                None
+            }
+        };
         if job.is_none() {
             crate::log_warn!(
                 "remote_ssh",
@@ -828,7 +840,7 @@ impl SshSupervisor {
                 }
             }
         }
-        crate::platform::close_child_job(self.job.take());
+        crate::platform::close_job(self.job.take());
         self.tree_managed = false;
         // Dropping the write end here is what closes the ACP channel's input, so
         // a child that survives the kill still sees EOF instead of hanging on a

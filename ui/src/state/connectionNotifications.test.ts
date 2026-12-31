@@ -18,9 +18,13 @@ import type { SessionSnapshot } from "./sessionSnapshots";
 class FakeConnection {
   private updateHandler: ((notification: SessionNotification) => void) | null =
     null;
+  private blockedHandler: ((params: unknown) => void) | null = null;
 
   onSessionUpdate(handler: (notification: SessionNotification) => void) {
     this.updateHandler = handler;
+  }
+  onGovernanceBlocked(handler: (params: unknown) => void) {
+    this.blockedHandler = handler;
   }
   onPermissionRequest() {}
   onElicitationRequest() {}
@@ -32,6 +36,10 @@ class FakeConnection {
       sessionId,
       update: update as unknown as SessionUpdate,
     });
+  }
+
+  emitBlocked(params: unknown) {
+    this.blockedHandler?.(params);
   }
 }
 
@@ -147,8 +155,7 @@ describe("connectionNotifications chunk batching", () => {
     expect(harness.setCalls()).toBe(2);
   });
 
-  it("flushes buffered text before a non-text update to preserve order", () => {
-    vi.useFakeTimers();
+  it("flushes buffered text before a non-text update to preserve order", () => {    vi.useFakeTimers();
     const harness = makeHarness();
     harness.connection.emit("s1", text("A"));
     harness.connection.emit("s1", text("B"));
@@ -405,6 +412,24 @@ describe("connectionNotifications chunk batching", () => {
     });
     expect(harness.getState().sessions[1].title).toBe("后台标题");
     expect(getRetainedUpdates("bundled:s1")).toEqual([]);
+    expect(harness.getState().items).toEqual([]);
+  });
+});
+
+describe("governance blocked notice", () => {
+  it("surfaces a translated banner without touching the transcript", () => {
+    const harness = makeHarness();
+    harness.connection.emitBlocked({
+      sessionId: "s1",
+      toolCallId: "t-1",
+      ruleId: "builtin.rm-recursive",
+      reasonKey: "governance.reason.rm-recursive",
+      matched: "rm -rf",
+      intentHash: "abc",
+    });
+    const notice = harness.getState().notice;
+    expect(notice).toContain("builtin.rm-recursive");
+    expect(notice).toContain("递归强制删除");
     expect(harness.getState().items).toEqual([]);
   });
 });

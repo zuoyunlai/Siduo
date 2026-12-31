@@ -481,6 +481,34 @@ describe("ChatPane", () => {
     expect(onAlwaysAllowTool).toHaveBeenCalledWith("developer__shell");
   });
 
+  it("hides always-allow for backends whose grant the host cannot revoke", () => {
+    const onAlwaysAllowTool = vi.fn();
+    const toolItems: TranscriptItem[] = [
+      {
+        kind: "tool",
+        id: "1",
+        toolCallId: "t1",
+        title: "shell",
+        status: "pending",
+        toolName: "developer__shell",
+      },
+    ];
+    renderPane(
+      <ChatPane
+        items={toolItems}
+        streaming={false}
+        onSend={() => {}}
+        onCancel={() => {}}
+        onAlwaysAllowTool={onAlwaysAllowTool}
+        allowPersistentGrant={false}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "始终允许此工具" }),
+    ).toBeNull();
+  });
+
   it("offers a preview for tool output with a local server", () => {
     const onPreviewTool = vi.fn();
     const toolItems: TranscriptItem[] = [

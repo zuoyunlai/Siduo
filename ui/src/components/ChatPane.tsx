@@ -75,6 +75,13 @@ export interface ChatPaneProps {
   onRegenerate?: () => void;
   onBranch?: (itemId: string) => void;
   onAlwaysAllowTool?: (toolName: string) => void;
+  /**
+   * Whether tool cards may offer "always allow this tool". That grant is stored
+   * in the backend's own approval cache, so only the bundled sidecar (which this
+   * host owns) may show it; external and remote backends would keep granting
+   * after the host stops seeing the call. Defaults to true for standalone use.
+   */
+  allowPersistentGrant?: boolean;
   dictation?: { recording: boolean; busy: boolean; message: string | null };
   onToggleDictation?: () => void;
   onPreviewTool?: (port: number) => void;
@@ -177,6 +184,7 @@ export function ChatPane({
   onRegenerate,
   onBranch,
   onAlwaysAllowTool,
+  allowPersistentGrant = true,
   dictation,
   onToggleDictation,
   onPreviewTool,
@@ -199,7 +207,7 @@ export function ChatPane({
   alwaysAllowToolRef.current = onAlwaysAllowTool;
   const alwaysAllowHandlers = useRef(new Map<string, () => void>());
   const alwaysAllowFor = (toolName: string | undefined) => {
-    if (!toolName) return undefined;
+    if (!toolName || !allowPersistentGrant) return undefined;
     let handler = alwaysAllowHandlers.current.get(toolName);
     if (!handler) {
       handler = () => alwaysAllowToolRef.current?.(toolName);

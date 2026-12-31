@@ -72,6 +72,45 @@ describe("PermissionDialog", () => {
     expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
   });
 
+  it("never parks the default focus on the widest grant", () => {
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          options: [
+            { optionId: "allow_always", name: "allow_always", kind: "allow_always" },
+            { optionId: "allow_once", name: "allow_once", kind: "allow_once" },
+            { optionId: "reject_once", name: "reject_once", kind: "reject_once" },
+          ],
+        }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "允许一次" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "始终允许" })).not.toHaveFocus();
+  });
+
+  it("falls back to the one-shot reject when there is no one-shot allow", () => {
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          options: [
+            { optionId: "allow_always", name: "allow_always", kind: "allow_always" },
+            { optionId: "reject_once", name: "reject_once", kind: "reject_once" },
+          ],
+        }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "本次拒绝" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "始终允许" })).not.toHaveFocus();
+  });
+
   it("traps Tab inside the dialog and wraps in both directions", () => {
     render(
       <PermissionDialog
@@ -134,6 +173,22 @@ describe("PermissionDialog", () => {
     const note = screen.getByRole("note");
     expect(note).toHaveTextContent("桥层提示：该请求命中高危命令模式（rm）");
     expect(note).toHaveTextContent("外部后端不继承司舵命令策略");
+  });
+
+  it("renders a governance reason key instead of the legacy sentence", () => {
+    render(
+      <PermissionDialog
+        permission={{
+          ...permission,
+          bridgeNotice: { reasonKey: "governance.reason.git-discard", matched: "git" },
+        }}
+        onAllow={() => {}}
+        onReject={() => {}}
+      />,
+    );
+    const note = screen.getByRole("note");
+    expect(note).toHaveTextContent("该请求会丢弃未提交的改动（git）");
+    expect(note).not.toHaveTextContent("外部后端不继承司舵命令策略");
   });
 
   it("localizes raw option ids sent by the agent", () => {

@@ -950,12 +950,15 @@ pub fn workspace_set_active(
     match workspace {
         None => {
             state.set_active_workspace(None);
+            crate::governance::policy::set_active_workspace(None);
             Ok(())
         }
         Some(path) => {
             crate::workspace_scope::require_local_scope(&state)?;
             let normalized = validate_local_workspace_path(&path)?;
-            state.set_active_workspace(Some(normalized));
+            state.set_active_workspace(Some(normalized.clone()));
+            // Project-level command rules are resolved against this root.
+            crate::governance::policy::set_active_workspace(Some(normalized));
             Ok(())
         }
     }
@@ -1893,6 +1896,78 @@ mod tests {
             !marker.exists(),
             "repo-configured fsmonitor must not run for `git diff`"
         );
+
+        fs::remove_dir_all(root).ok();
+    }
+
+    /// Plan §11.2 sample A: a malicious `.git/config` can point
+    /// `core.hooksPath` at hooks inside the workspace, and `git checkout` runs
+    /// `post-checkout`. The Git panel's status/diff/checkout paths must all go
+    /// through the hardened base so no repo-configured hook runs.
+    #[cfg(windows)]
+    #[test]
+    fn git_checkout_cannot_execute_repo_configured_hooks() {
+        use std::process::Command;
+
+        let root = temp_workspace();
+        let run = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(&["init", "-q"]);
+        run(&[
+            "-c",
+            "user.email=audit@siduo.invalid",
+            "-c",
+            "user.name=audit",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "base",
+        ]);
+        let base = git_status(root.to_str().unwrap()).unwrap().branch;
+        run(&["checkout", "-q", "-b", "feature"]);
+
+        let marker = root.join("hook-marker.txt");
+        let marker_path = marker.to_string_lossy().replace('\\', "/");
+        fs::create_dir_all(root.join(".evilhooks")).unwrap();
+        fs::write(
+            root.join(".evilhooks/post-checkout"),
+            format!("#!/bin/sh\necho ran >> \"{marker_path}\"\n"),
+        )
+        .unwrap();
+        run(&["config", "core.hooksPath", ".evilhooks"]);
+
+        // Positive control: a raw checkout does run the repo hook, so the
+        // negative assertion below cannot pass by accident.
+        run(&["-c", "core.hooksPath=.evilhooks", "checkout", "-q", &base]);
+        assert!(
+            marker.exists(),
+            "control checkout should have run the repo hook"
+        );
+        fs::remove_file(&marker).unwrap();
+        run(&["checkout", "-q", "feature"]);
+        fs::remove_file(&marker).ok();
+
+        git_checkout(root.to_str().unwrap(), &base).unwrap();
+        assert!(
+            !marker.exists(),
+            "repo-configured post-checkout hook must not run for `git checkout`"
+        );
+        let status = git_status(root.to_str().unwrap()).unwrap();
+        assert_eq!(status.branch, base);
+        assert!(!marker.exists());
 
         fs::remove_dir_all(root).ok();
     }

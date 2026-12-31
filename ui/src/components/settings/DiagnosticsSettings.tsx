@@ -8,6 +8,11 @@ import { redactText } from "../../redaction";
 import { allFeatureFlags } from "../../features";
 import { getLocalMetrics } from "../../metrics";
 import { buildDiagnosticsExport } from "../../diagnosticsExport";
+import {
+  buildGovernanceMarkdown,
+  type GovernanceProcessState,
+  type GovernanceReport,
+} from "../../governanceReport";
 import { CONTRACT_VERSION, contractSnapshot, readDeepContract } from "../../backendContract";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useAppStore } from "../../state/store";
@@ -53,8 +58,27 @@ export function DiagnosticsSettings() {
   const [copied, setCopied] = useState(false);
   const [exportedPath, setExportedPath] = useState<string | null>(null);
   const [backends, setBackends] = useState<AuditUsageBackend[]>([]);
+  const [governance, setGovernance] = useState<GovernanceReport | null>(null);
+  const [governanceBusy, setGovernanceBusy] = useState(false);
+  const [process, setProcess] = useState<GovernanceProcessState | null>(null);
+  const [processBusy, setProcessBusy] = useState(false);
   const tRef = useRef(t);
   tRef.current = t;
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    void invoke<GovernanceProcessState>("governance_process_state")
+      .then((state) => {
+        if (!cancelled) setProcess(state);
+      })
+      .catch(() => {
+        // Keep the block empty when the process layer cannot be read.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -169,6 +193,83 @@ export function DiagnosticsSettings() {
     }
   }
 
+  async function exportGovernanceReport() {
+    setError(null);
+    setExportedPath(null);
+    setGovernanceBusy(true);
+    try {
+      const loaded = await invoke<GovernanceReport>("governance_report");
+      setGovernance(loaded);
+      const markdown = buildGovernanceMarkdown(loaded, t);
+      const stamp = new Date()
+        .toISOString()
+        .slice(0, 19)
+        .replace(/[:T]/g, "-");
+      if (!getPlatformCapabilities().desktop) {
+        for (const [name, type, content] of [
+          [`siduo-governance-${stamp}.md`, "text/markdown", markdown],
+          [
+            `siduo-governance-${stamp}.json`,
+            "application/json",
+            JSON.stringify(loaded, null, 2),
+          ],
+        ] as const) {
+          const blob = new Blob([content], { type });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = name;
+          link.click();
+          URL.revokeObjectURL(url);
+        }
+        setExportedPath(`siduo-governance-${stamp}`);
+        return;
+      }
+      const markdownPath = await invoke<string | null>("save_file_as", {
+        defaultName: `siduo-governance-${stamp}.md`,
+        content: markdown,
+        title: t("导出保护报告"),
+        filterLabel: t("Markdown 文件"),
+        extension: "md",
+      });
+      if (!markdownPath) return;
+      const jsonPath = await invoke<string | null>("save_file_as", {
+        defaultName: `siduo-governance-${stamp}.json`,
+        content: JSON.stringify(loaded, null, 2),
+        title: t("导出保护报告（机器可读）"),
+        filterLabel: t("JSON 文件"),
+        extension: "json",
+      });
+      setExportedPath(jsonPath ?? markdownPath);
+    } catch (reportError) {
+      setError(
+        t("导出失败：{message}", { message: errorMessage(reportError) }),
+      );
+    } finally {
+      setGovernanceBusy(false);
+    }
+  }
+
+  async function toggleRestrictedToken(next: boolean) {
+    setError(null);
+    setProcessBusy(true);
+    try {
+      setProcess(
+        await invoke<GovernanceProcessState>("governance_set_restricted_token", {
+          enabled: next,
+        }),
+      );
+    } catch (toggleError) {
+      setError(
+        t("切换受限令牌失败：{message}", {
+          message: errorMessage(toggleError),
+        }),
+      );
+    } finally {
+      setProcessBusy(false);
+    }
+  }
+
   if (disabled) {
     return (
       <div className="space-y-4 text-sm">
@@ -241,6 +342,107 @@ export function DiagnosticsSettings() {
           <Download className="h-3.5 w-3.5" />
           {t("导出诊断包")}
         </button>
+      </div>
+
+      <div className="rounded-md border border-border p-3 text-xs">
+        <p className="font-medium">{t("保护报告")}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t(
+            "导出本机治理观察事实（决策统计、被阻止样本与三层深度），不含命令原文与密钥。",
+          )}
+        </p>
+        <button
+          type="button"
+          onClick={() => void exportGovernanceReport()}
+          disabled={governanceBusy}
+          className="mt-2 flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-sm disabled:opacity-50"
+        >
+          <Download className="h-3.5 w-3.5" />
+          {t("导出保护报告")}
+        </button>
+        {governance ? (
+          <p role="status" className="mt-2 text-muted-foreground">
+            {t("本机已阻止 {blocked} 次调用，共记录 {total} 条裁决。", {
+              blocked: governance.decisions
+                .filter((row) => row.kind === "blocked")
+                .reduce((sum, row) => sum + row.count, 0),
+              total: governance.decisions.reduce(
+                (sum, row) => sum + row.count,
+                0,
+              ),
+            })}
+          </p>
+        ) : null}
+      </div>
+
+      <div className="rounded-md border border-border p-3 text-xs">
+        <p className="font-medium">{t("进程层（高级）")}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t(
+            "内置 goose、外部后端与终端都以 Job Object 限额启动；受限令牌默认关闭，开启后只影响新启动的进程，且不是沙箱。",
+          )}
+        </p>
+        <label className="mt-2 flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={process?.restrictedToken ?? false}
+            disabled={processBusy || !process}
+            onChange={(event) =>
+              void toggleRestrictedToken(event.target.checked)
+            }
+          />
+          <span>{t("受限令牌（高级，默认关闭）")}</span>
+        </label>
+        {process ? (
+          <>
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-muted-foreground">
+              <dt>{t("活动进程上限")}</dt>
+              <dd data-testid="process-active-limit">
+                {process.activeProcesses}
+              </dd>
+              <dt>{t("单进程内存上限（MB）")}</dt>
+              <dd>{process.processMemoryMb}</dd>
+              <dt>{t("内置 goose 内存上限（MB）")}</dt>
+              <dd>{process.sidecarMemoryMb ?? t("未设")}</dd>
+              <dt>{t("Job 创建失败次数")}</dt>
+              <dd>{process.jobFailures}</dd>
+            </dl>
+            {process.restrictedToken ? (
+              <p className="mt-2 text-muted-foreground">
+                {t("已运行的进程不受影响；切换后端或重启后生效。")}
+              </p>
+            ) : null}
+            {process.lastSmoke.length > 0 ? (
+              <table
+                data-testid="process-smoke"
+                className="mt-2 w-full text-left text-muted-foreground"
+              >
+                <thead>
+                  <tr>
+                    <th>{t("冒烟项")}</th>
+                    <th>{t("结果")}</th>
+                    <th>{t("详情")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {process.lastSmoke.map((row) => (
+                    <tr key={row.name}>
+                      <td>{row.name}</td>
+                      <td>{row.ok ? t("通过") : t("失败")}</td>
+                      <td>
+                        {row.detail === "ok"
+                          ? t("通过")
+                          : row.detail === "missing"
+                            ? t("未安装")
+                            : row.detail}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : null}
+          </>
+        ) : null}
       </div>
 
       {exportedPath ? (

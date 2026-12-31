@@ -98,7 +98,7 @@ pub struct RuntimeRegistry {
     remote_proxy: Mutex<Option<crate::acp_bridge::AcpBridge>>,
     /// Bundled sidecar's readiness port, child handle and Job Object handle.
     sidecar_port: Arc<AtomicU16>,
-    sidecar_child: Mutex<Option<std::process::Child>>,
+    sidecar_child: Mutex<Option<crate::platform::ManagedChild>>,
     sidecar_job: Mutex<Option<usize>>,
     /// Supervisors for pooled (currently non-active) stdio and SSH runtimes.
     /// The registry is the single owner of these maps; callers go through the
@@ -314,7 +314,10 @@ impl RuntimeRegistry {
             .take()
     }
 
-    pub fn set_sidecar_child(&self, child: Option<std::process::Child>) -> Result<(), String> {
+    pub fn set_sidecar_child(
+        &self,
+        child: Option<crate::platform::ManagedChild>,
+    ) -> Result<(), String> {
         let mut guard = self
             .sidecar_child
             .lock()
@@ -323,7 +326,7 @@ impl RuntimeRegistry {
         Ok(())
     }
 
-    pub fn take_sidecar_child(&self) -> Option<std::process::Child> {
+    pub fn take_sidecar_child(&self) -> Option<crate::platform::ManagedChild> {
         self.sidecar_child
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

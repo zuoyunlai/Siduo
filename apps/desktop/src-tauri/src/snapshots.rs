@@ -91,6 +91,10 @@ pub struct SnapshotPlanFile {
 pub struct SnapshotPlan {
     pub checkpoint_id: String,
     pub files: Vec<SnapshotPlanFile>,
+    /// Workspace-relative reparse points that resolve outside the workspace.
+    /// The undo never writes through them; the UI must warn and suggest a
+    /// manual check (plan §11.2 sample B).
+    pub escapes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -974,9 +978,63 @@ fn compute_plan(
         SnapshotPlan {
             checkpoint_id: checkpoint.id.clone(),
             files,
+            escapes: escaped_links(store),
         },
         checkpoint,
     ))
+}
+
+/// Bounded scan for reparse points inside the workspace that resolve outside
+/// it (`mklink /J escape %USERPROFILE%\.ssh`). The semantic layer cannot catch
+/// a relative write through such a link, so the post-hoc layer reports it
+/// instead of claiming coverage (plan §4.3 / §11.2).
+const MAX_LINK_SCAN_DEPTH: usize = 5;
+const MAX_LINK_SCAN_ENTRIES: usize = 4_000;
+
+fn escaped_links(store: &Store) -> Vec<String> {
+    let base = store
+        .work_tree
+        .canonicalize()
+        .unwrap_or_else(|_| store.work_tree.clone());
+    let mut escapes = Vec::new();
+    let mut stack = vec![(store.work_tree.clone(), 0usize)];
+    let mut seen = 0usize;
+    while let Some((dir, depth)) = stack.pop() {
+        if depth > MAX_LINK_SCAN_DEPTH || seen > MAX_LINK_SCAN_ENTRIES {
+            break;
+        }
+        let Ok(entries) = fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            seen += 1;
+            if seen > MAX_LINK_SCAN_ENTRIES {
+                break;
+            }
+            let path = entry.path();
+            let Ok(metadata) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if crate::fsutil::is_reparse_metadata(&metadata) {
+                let outside = fs::canonicalize(&path)
+                    .map(|real| !real.starts_with(&base))
+                    .unwrap_or(true);
+                if outside {
+                    if let Ok(relative) = path.strip_prefix(&store.work_tree) {
+                        escapes.push(relative.to_string_lossy().replace('\\', "/"));
+                    }
+                }
+                // Never descend through a link: the walk must stay inside.
+                continue;
+            }
+            if metadata.is_dir() && entry.file_name() != ".git" {
+                stack.push((path, depth + 1));
+            }
+        }
+    }
+    escapes.sort();
+    escapes.dedup();
+    escapes
 }
 
 fn blob_at(store: &Store, commit: &str, path: &str) -> Result<Option<String>, String> {
@@ -1621,6 +1679,44 @@ mod tests {
 
         fs::remove_dir(&junction).ok();
         fs::remove_dir_all(root).ok();
+    }
+
+    /// Plan §11.2 sample B: a junction inside the workspace that points outside
+    /// it is invisible to the semantic layer, so the undo plan must report it.
+    #[cfg(windows)]
+    #[test]
+    fn escaped_links_reports_junctions_leaving_the_workspace() {
+        use std::process::Command;
+
+        let root = unique_root();
+        let work = root.join("work");
+        let outside = root.join("outside");
+        fs::create_dir_all(&work).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let junction = work.join("escape");
+        let linked = Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(&outside)
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+        if !linked {
+            fs::remove_dir_all(&root).ok();
+            return;
+        }
+        fs::create_dir_all(work.join("src")).unwrap();
+        fs::write(work.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+        let store = Store {
+            git_dir: root.join("store"),
+            sessions: root.join("sessions"),
+            work_tree: work.clone(),
+        };
+        assert_eq!(escaped_links(&store), vec!["escape".to_string()]);
+
+        fs::remove_dir(&junction).ok();
+        fs::remove_dir_all(&root).ok();
     }
 
     fn write(store: &Store, path: &str, text: &str) {

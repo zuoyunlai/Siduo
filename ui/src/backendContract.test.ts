@@ -18,6 +18,23 @@ function capsWith(meta: unknown): AgentCapabilities {
 }
 
 describe("backend contract manifest (backend-contract FR-001)", () => {
+  it("declares the 1.1.0 governance contract with 15 capability IDs", () => {
+    expect(CONTRACT_VERSION).toBe("1.1.0");
+    const ids = [
+      ...BRIDGE_CAPABILITIES.map((entry) => entry.id),
+      ...DEEP_CAPABILITIES.map((entry) => entry.id),
+    ];
+    expect(ids).toHaveLength(15);
+    for (const governanceId of [
+      "tool-call-governance",
+      "unified-governance-audit",
+      "credential-gateway",
+      "governance-report",
+    ]) {
+      expect(ids).toContain(governanceId);
+    }
+  });
+
   it("lists unique bridge and deep capabilities with three-state guarantees", () => {
     expect(CONTRACT_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
     const ids = [

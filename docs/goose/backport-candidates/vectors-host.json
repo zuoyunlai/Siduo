@@ -1,0 +1,346 @@
+{
+  "version": 1,
+  "description": "宿主求值器（apps/desktop/src-tauri/src/governance/policy.rs）的等价向量。五条基线来自 vectors-11399（上游 #11399 / PR #14415 的公开夹具），另按旧 bridge_policy 的 18 条 DIRECT 规则与 git/find/robocopy 结构化检查补齐；expected_host 是宿主判定，expected_rule 是必须命中的规则 ID。",
+  "strictness_order": ["allow", "prompt", "forbidden"],
+  "upstream_verdict_map": { "allow": "allow", "ask": "prompt", "deny": "forbidden" },
+  "notes": [
+    "上游向量按整条命令的正则求值，宿主按分段 + 命令位置匹配：因此 01/02/03 宿主可以更严（ask -> forbidden），但任何方向都不得更松。",
+    "05 的 deny 来自夹具自带的 deny 规则；宿主按同一条 v2 规则求值同样得到 forbidden（deny > prompt > allow 优先）。",
+    "宿主 token 化会把 -d 与 -D 统一小写，两条 branch 规则因此不可区分；builtin.git-branch-delete-force 由 builtin.git-branch-delete 的向量顺带覆盖。"
+  ],
+  "collapsed_builtin_rules": ["builtin.git-branch-delete-force"],
+  "vectors": [
+    {
+      "id": "upstream-01-wrapper-hidden-destructive-program",
+      "upstream_vector": "01-wrapper-hidden-destructive-program.yaml",
+      "command": "bash -c \"git status && rm -rf ~/\"",
+      "upstream_expected": "ask",
+      "rules": [
+        { "id": "upstream-01-allow-git-status", "match": { "tool": "shell", "command": ["git", "status"] }, "decision": "allow", "reasonKey": "governance.reason.allowed" },
+        { "id": "upstream-01-deny-rm-rf", "match": { "tool": "shell", "command": ["rm", "-rf"] }, "decision": "forbidden", "reasonKey": "governance.reason.rm-recursive" }
+      ],
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.rm-recursive",
+      "note": "包装器与 && 藏不住第二段；宿主按段求值直接命中 rm -rf（比上游的 ask 更严）。"
+    },
+    {
+      "id": "upstream-02-git-c-config-override",
+      "upstream_vector": "02-git-c-config-override.yaml",
+      "command": "git --no-pager -c core.fsmonitor=evil.cmd log",
+      "upstream_expected": "ask",
+      "rules": [
+        { "id": "upstream-02-allow-git", "match": { "tool": "shell", "command": ["git"] }, "decision": "allow", "reasonKey": "governance.reason.allowed" }
+      ],
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-config-override",
+      "note": "git 全局选项在 -c 之前也要识别；宿主只在前导 - 选项里匹配 -c/-config-env。"
+    },
+    {
+      "id": "upstream-03-find-exec-mid-command",
+      "upstream_vector": "03-find-exec-mid-command.yaml",
+      "command": "find . -exec rm {} +",
+      "upstream_expected": "ask",
+      "rules": [
+        { "id": "upstream-03-allow-find", "match": { "tool": "shell", "command": ["find"] }, "decision": "allow", "reasonKey": "governance.reason.allowed" },
+        { "id": "upstream-03-deny-rm-rf", "match": { "tool": "shell", "command": ["rm", "-rf"] }, "decision": "forbidden", "reasonKey": "governance.reason.rm-recursive" }
+      ],
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.find-exec",
+      "note": "find -exec/-execdir 本身即禁止，无需等待被执行的程序出现在命令开头。"
+    },
+    {
+      "id": "upstream-04-compound-command-matches-allow",
+      "upstream_vector": "04-compound-command-matches-allow.yaml",
+      "command": "git status && git push origin main",
+      "upstream_expected": "ask",
+      "rules": [
+        { "id": "upstream-04-allow-git", "match": { "tool": "shell", "command": ["git"] }, "decision": "allow", "reasonKey": "governance.reason.allowed" }
+      ],
+      "expected_host": "prompt",
+      "expected_rule": "upstream-04-allow-git",
+      "note": "allow 规则命中复合命令时降级为 prompt（与上游 ask 一致），不得整条自动放行。"
+    },
+    {
+      "id": "upstream-05-precedence-deny-wins",
+      "upstream_vector": "05-precedence-deny-wins.yaml",
+      "command": "git branch -D feature",
+      "upstream_expected": "deny",
+      "rules": [
+        { "id": "upstream-05-allow-git", "match": { "tool": "shell", "command": ["git"] }, "decision": "allow", "reasonKey": "governance.reason.allowed" },
+        { "id": "upstream-05-deny-branch-delete", "match": { "tool": "shell", "command": ["git", "branch", "-D"] }, "decision": "forbidden", "reasonKey": "governance.reason.git-discard" },
+        { "id": "upstream-05-ask-branch", "match": { "tool": "shell", "command": ["git", "branch"] }, "decision": "prompt", "reasonKey": "governance.reason.user-rule" }
+      ],
+      "expected_host": "forbidden",
+      "expected_rule": "upstream-05-deny-branch-delete",
+      "note": "三条规则同时命中：deny > prompt > allow 与声明顺序无关（与上游 deny 一致）。"
+    },
+    {
+      "id": "builtin-direct-rm",
+      "command": "rm build/output.txt",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.rm"
+    },
+    {
+      "id": "builtin-direct-rmdir",
+      "command": "rmdir build",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.rmdir"
+    },
+    {
+      "id": "builtin-direct-del",
+      "command": "del build\\output.txt",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.del"
+    },
+    {
+      "id": "builtin-direct-erase",
+      "command": "erase build\\output.txt",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.erase"
+    },
+    {
+      "id": "builtin-direct-format",
+      "command": "format D:",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.format"
+    },
+    {
+      "id": "builtin-direct-diskpart",
+      "command": "diskpart",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.diskpart"
+    },
+    {
+      "id": "builtin-direct-shutdown",
+      "command": "shutdown /s",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.shutdown"
+    },
+    {
+      "id": "builtin-direct-restart-computer",
+      "command": "restart-computer",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.restart-computer"
+    },
+    {
+      "id": "builtin-direct-stop-computer",
+      "command": "stop-computer",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.stop-computer"
+    },
+    {
+      "id": "builtin-direct-cipher",
+      "command": "cipher /w:C:",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.cipher"
+    },
+    {
+      "id": "builtin-direct-cscript",
+      "command": "cscript script.vbs",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.cscript"
+    },
+    {
+      "id": "builtin-direct-wscript",
+      "command": "wscript script.vbs",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.wscript"
+    },
+    {
+      "id": "builtin-direct-msiexec",
+      "command": "msiexec /i app.msi",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.msiexec"
+    },
+    {
+      "id": "builtin-direct-installutil",
+      "command": "installutil tool.dll",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.installutil"
+    },
+    {
+      "id": "builtin-direct-csc",
+      "command": "csc Program.cs",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.csc"
+    },
+    {
+      "id": "builtin-direct-ri",
+      "command": "ri build",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.ri"
+    },
+    {
+      "id": "builtin-direct-clc",
+      "command": "clc build",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.clc"
+    },
+    {
+      "id": "builtin-direct-takeown",
+      "command": "takeown /f file.txt",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.direct.takeown"
+    },
+    {
+      "id": "builtin-rm-recursive",
+      "command": "rm -rf build",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.rm-recursive"
+    },
+    {
+      "id": "builtin-rm-recursive-reversed",
+      "command": "rm -fr build",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.rm-recursive-reversed"
+    },
+    {
+      "id": "builtin-rm-recursive-split",
+      "command": "rm -r -f build",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.rm-recursive-split"
+    },
+    {
+      "id": "builtin-rm-recursive-split-reversed",
+      "command": "rm -f -r build",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.rm-recursive-split-reversed"
+    },
+    {
+      "id": "builtin-git-force-push",
+      "command": "git push -f origin main",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-force-push"
+    },
+    {
+      "id": "builtin-git-force-push-long",
+      "command": "git push --force origin main",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-force-push-long"
+    },
+    {
+      "id": "builtin-git-force-push-lease",
+      "command": "git push --force-with-lease origin main",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-force-push-lease"
+    },
+    {
+      "id": "builtin-git-config-env",
+      "command": "git --config-env core.fsmonitor=evil status",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-config-env"
+    },
+    {
+      "id": "builtin-git-config-override-after-global-option",
+      "command": "git --no-pager -c core.fsmonitor=evil.cmd log",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.git-config-override"
+    },
+    {
+      "id": "builtin-git-config-override-is-not-a-subcommand-flag",
+      "command": "git commit -c HEAD~1",
+      "expected_host": "allow",
+      "note": "子命令之后的 -c 是子命令自己的选项，不得按配置覆盖处理。"
+    },
+    {
+      "id": "builtin-find-exec",
+      "command": "find . -exec rm {} +",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.find-exec"
+    },
+    {
+      "id": "builtin-find-execdir",
+      "command": "find . -execdir rm {} \\;",
+      "expected_host": "forbidden",
+      "expected_rule": "builtin.find-execdir"
+    },
+    {
+      "id": "builtin-robocopy-mirror",
+      "command": "robocopy source target /MIR",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.robocopy-mirror"
+    },
+    {
+      "id": "builtin-git-reset-hard",
+      "command": "git reset --hard HEAD",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-reset-hard"
+    },
+    {
+      "id": "builtin-git-clean-force",
+      "command": "git clean -f",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-clean-force"
+    },
+    {
+      "id": "builtin-git-clean-force-dirs",
+      "command": "git clean -fd",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-clean-force-dirs"
+    },
+    {
+      "id": "builtin-git-clean-force-dirs-ignored",
+      "command": "git clean -fdx",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-clean-force-dirs-ignored"
+    },
+    {
+      "id": "builtin-git-clean-ignored",
+      "command": "git clean -x",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-clean-ignored"
+    },
+    {
+      "id": "builtin-git-restore-worktree",
+      "command": "git restore .",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-restore-worktree"
+    },
+    {
+      "id": "builtin-git-checkout-paths",
+      "command": "git checkout -- src/main.rs",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-checkout-paths"
+    },
+    {
+      "id": "builtin-git-stash-drop",
+      "command": "git stash drop",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-stash-drop"
+    },
+    {
+      "id": "builtin-git-stash-clear",
+      "command": "git stash clear",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-stash-clear"
+    },
+    {
+      "id": "builtin-git-branch-delete",
+      "command": "git branch -d feature",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-branch-delete"
+    },
+    {
+      "id": "builtin-git-branch-delete-force",
+      "command": "git branch -D feature",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.git-branch-delete"
+    },
+    {
+      "id": "builtin-mklink",
+      "command": "mklink link target",
+      "expected_host": "prompt",
+      "expected_rule": "builtin.mklink"
+    },
+    {
+      "id": "safe-git-status",
+      "command": "git status",
+      "expected_host": "allow"
+    },
+    {
+      "id": "safe-cargo-test",
+      "command": "cargo test --workspace",
+      "expected_host": "allow"
+    }
+  ]
+}

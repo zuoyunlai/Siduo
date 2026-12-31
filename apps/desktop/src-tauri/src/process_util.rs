@@ -1,7 +1,36 @@
 use std::collections::VecDeque;
 use std::process::Child;
+use std::time::{Duration, Instant};
 
 pub(crate) const STDERR_LIMIT_BYTES: usize = 64 * 1024;
+
+/// How a bounded reap ended. Only `Exited` is exit proof (NFR-002); the other
+/// two variants exist so the caller can log which step ran out of time.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reap {
+    Exited,
+    Unverifiable,
+    TimedOut,
+}
+
+/// Polls `try_wait` until the child is proved gone or `budget` elapses. A child
+/// that ignores `kill` must not block its caller — on the exit path that caller
+/// is the whole application (FR-010).
+pub(crate) fn reap_within(
+    budget: Duration,
+    mut try_wait: impl FnMut() -> std::io::Result<Option<std::process::ExitStatus>>,
+) -> Reap {
+    let deadline = Instant::now() + budget;
+    loop {
+        match try_wait() {
+            Ok(Some(_)) => return Reap::Exited,
+            // The handle no longer answers; waiting cannot turn that into proof.
+            Err(_) => return Reap::Unverifiable,
+            Ok(None) if Instant::now() >= deadline => return Reap::TimedOut,
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub(crate) struct StderrTail {
@@ -79,6 +108,7 @@ pub(crate) fn pipe_available<T>(_pipe: &T) -> std::io::Result<u32> {
 mod tests {
     use super::StderrTail;
     use super::STDERR_LIMIT_BYTES;
+    use std::time::{Duration, Instant};
 
     #[test]
     fn keeps_only_the_most_recent_stderr_bytes() {
@@ -101,5 +131,37 @@ mod tests {
         // Either the kill lands or the child already exited; both must end in a
         // proved exit (`Ok`), never an error-free silent success without a wait.
         assert!(super::kill_and_wait(&mut child).is_ok());
+    }
+
+    #[test]
+    fn reap_within_gives_up_when_the_child_never_exits() {
+        let started = Instant::now();
+        let outcome = super::reap_within(Duration::from_millis(50), || Ok(None));
+        assert_eq!(outcome, super::Reap::TimedOut);
+        // The budget is the ceiling; a busy-wait would blow past it.
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn reap_within_stops_polling_when_the_wait_errors() {
+        let started = Instant::now();
+        let outcome = super::reap_within(Duration::from_secs(5), || {
+            Err(std::io::Error::other("handle closed"))
+        });
+        assert_eq!(outcome, super::Reap::Unverifiable);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn reap_within_proves_a_real_exit() {
+        let mut child = std::process::Command::new("cmd")
+            .args(["/C", "exit", "0"])
+            .spawn()
+            .unwrap();
+        assert_eq!(
+            super::reap_within(Duration::from_secs(2), || child.try_wait()),
+            super::Reap::Exited
+        );
     }
 }

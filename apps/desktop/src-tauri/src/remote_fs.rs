@@ -204,7 +204,19 @@ impl SftpChannel {
         let mut child = command
             .spawn()
             .map_err(|e| format!("SFTP spawn failed: {e}"))?;
-        let job = crate::platform::keep_child_alive_with_app(&child);
+        let job = match crate::platform::job_for(
+            &child,
+            &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Stdio),
+        ) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                crate::governance::proc::record_job_failure(
+                    crate::governance::proc::JobKind::Stdio,
+                    &error,
+                );
+                None
+            }
+        };
         if job.is_none() {
             crate::log_warn!(
                 "remote_fs",
@@ -218,7 +230,7 @@ impl SftpChannel {
         let (Some(stdin), Some(stdout)) = (stdin, stdout) else {
             let _ = child.kill();
             let _ = child.wait();
-            crate::platform::close_child_job(job);
+            crate::platform::close_job(job);
             return Err("SFTP child is missing its protocol pipes".to_string());
         };
 
@@ -463,7 +475,7 @@ impl SftpChannel {
             self.stdin = None;
             let _ = crate::process_util::kill_and_wait(&mut self.child);
             self.stderr_tail = self.drain_stderr();
-            crate::platform::close_child_job(self.job.take());
+            crate::platform::close_job(self.job.take());
             self.stdout = None;
         }
         self.stderr_tail.clone()
@@ -2024,11 +2036,11 @@ mod tests {
     fn sftp_channel_adopts_its_ssh_child_into_the_app_job() {
         let source = production_source(include_str!("remote_fs.rs"));
         assert!(
-            source.contains("keep_child_alive_with_app(&child)"),
+            source.contains("crate::platform::job_for("),
             "the SFTP ssh.exe must be placed in the app Job Object"
         );
         assert!(
-            source.contains("close_child_job(self.job.take())"),
+            source.contains("crate::platform::close_job(self.job.take())"),
             "terminate must close the SFTP job object"
         );
     }

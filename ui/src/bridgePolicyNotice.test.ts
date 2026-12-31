@@ -2,7 +2,49 @@ import { describe, expect, it } from "vitest";
 import { bridgePolicyNotice } from "./bridgePolicyNotice";
 
 describe("bridgePolicyNotice", () => {
-  it("extracts the bridge policy hint without touching other metadata", () => {
+  it("prefers the 1.1.0 governance key", () => {
+    expect(
+      bridgePolicyNotice({
+        _meta: {
+          siduo: {
+            governance: {
+              decision: "prompt",
+              ruleId: "builtin.git-reset-hard",
+              reasonKey: "governance.reason.git-discard",
+              matched: "git",
+            },
+            bridgePolicy: {
+              level: "warning",
+              reason: "destructive-command",
+              matched: "git",
+            },
+          },
+        },
+      }),
+    ).toEqual({
+      reasonKey: "governance.reason.git-discard",
+      decision: "prompt",
+      matched: "git",
+    });
+  });
+
+  it("ignores an allow decision instead of warning about it", () => {
+    expect(
+      bridgePolicyNotice({
+        _meta: {
+          siduo: {
+            governance: {
+              decision: "allow",
+              ruleId: "builtin.allow",
+              reasonKey: "governance.reason.allowed",
+            },
+          },
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it("falls back to the legacy bridgePolicy shape for older bridges", () => {
     expect(
       bridgePolicyNotice({
         _meta: {

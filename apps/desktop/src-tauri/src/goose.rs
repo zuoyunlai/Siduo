@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub const GOOSE_PROVIDER: &str = "siduo-deepseek";
@@ -695,7 +695,7 @@ fn sidecar_health_ok(port: u16, token: &str) -> bool {
 
 #[cfg(test)]
 pub fn wait_for_ready_sidecar(
-    child: &mut Child,
+    child: &mut crate::platform::ManagedChild,
     port: u16,
     token: &str,
     timeout: Duration,
@@ -719,7 +719,7 @@ pub fn wait_for_ready_sidecar(
 /// it up from the child's PID avoids the race of binding a port here, releasing
 /// it, and hoping nothing else takes it before the sidecar binds.
 pub fn wait_for_discovered_sidecar(
-    child: &mut Child,
+    child: &mut crate::platform::ManagedChild,
     token: &str,
     timeout: Duration,
 ) -> Option<u16> {
@@ -780,7 +780,7 @@ pub fn spawn_goose(
     token: &str,
     broker_url: &str,
     broker_token: &str,
-) -> io::Result<Child> {
+) -> io::Result<crate::platform::ManagedChild> {
     let stderr = match open_sidecar_log(home) {
         Some(mut file) => {
             let stamp = std::time::SystemTime::now()
@@ -788,13 +788,13 @@ pub fn spawn_goose(
                 .map(|duration| duration.as_secs())
                 .unwrap_or(0);
             let _ = writeln!(file, "\n--- sidecar start ts={stamp} port=auto ---");
-            Stdio::from(file)
+            crate::platform::StdioMode::File(file)
         }
-        None => Stdio::null(),
+        None => crate::platform::StdioMode::Null,
     };
 
     let goose_binary = resolve_goose_binary().map_err(io::Error::other)?;
-    let mut command = configure_goose_command(
+    let command = configure_goose_command(
         Command::new(goose_binary),
         home,
         token,
@@ -802,18 +802,17 @@ pub fn spawn_goose(
         broker_token,
         &[],
     );
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(stderr);
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000);
-    }
-
-    command.spawn()
+    // The sidecar keeps Siduo's environment (it needs it to start tools), so the
+    // spec inherits and only overrides: `configure_goose_command` set the rest.
+    let spec = crate::platform::spawn_spec_from_command(
+        &command,
+        true,
+        0x0800_0000,
+        crate::platform::StdioMode::Null,
+        crate::platform::StdioMode::Null,
+        stderr,
+    );
+    crate::platform::spawn(spec, crate::governance::proc::restricted_token_enabled())
 }
 
 #[cfg(windows)]
@@ -912,6 +911,9 @@ pub(crate) fn configure_goose_command(
 
     #[cfg(windows)]
     command.env("GOOSE_SHELL", "powershell");
+    // The governance seam (0081): shell calls go back to this host for a
+    // decision even in auto mode. Set only here, never by user settings.
+    command.env("SIDUO_GOVERNANCE_SEAM", "1");
 
     // Claude plugin hooks assume a bash shell. Without `sh` on PATH, goose
     // falls back to PowerShell and breaks quoted commands such as
@@ -1183,6 +1185,7 @@ fn write_capabilities(path: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Stdio;
 
     use std::net::TcpListener;
 
@@ -1611,12 +1614,14 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn discovery_fails_fast_when_child_exits() {
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "exit", "1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = crate::platform::ManagedChild::from_std(
+            std::process::Command::new("cmd")
+                .args(["/c", "exit", "1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
 
         let started = std::time::Instant::now();
         assert!(
@@ -1632,12 +1637,14 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "exit", "1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = crate::platform::ManagedChild::from_std(
+            std::process::Command::new("cmd")
+                .args(["/c", "exit", "1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
 
         let started = std::time::Instant::now();
         assert!(!wait_for_ready_sidecar(
@@ -1656,12 +1663,14 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = crate::platform::ManagedChild::from_std(
+            std::process::Command::new("cmd")
+                .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
 
         let started = std::time::Instant::now();
         assert!(!wait_for_ready_sidecar(
@@ -1696,12 +1705,14 @@ mod tests {
                 let _ = socket.write_all(response);
             }
         });
-        let mut child = std::process::Command::new("cmd")
-            .args(["/c", "ping", "-n", "30", "127.0.0.1"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+        let mut child = crate::platform::ManagedChild::from_std(
+            std::process::Command::new("cmd")
+                .args(["/c", "ping", "-n", "30", "127.0.0.1"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
 
         assert!(wait_for_ready_sidecar(
             &mut child,

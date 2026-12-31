@@ -181,7 +181,7 @@ pub(crate) fn run_restart(host: &mut impl RestartHost) -> Result<(), String> {
 struct RealRestartHost<'a> {
     state: &'a BackendState,
     goose_bin: std::path::PathBuf,
-    child: Option<std::process::Child>,
+    child: Option<crate::platform::ManagedChild>,
     exit_detail: Option<String>,
 }
 
@@ -236,7 +236,7 @@ impl RestartHost for RealRestartHost<'_> {
             .child
             .as_ref()
             .ok_or_else(|| "后端进程状态不可用".to_string())?;
-        crate::platform::record_sidecar_pid(&self.state.pid_file, child, &self.goose_bin)
+        crate::platform::record_sidecar_pid(&self.state.pid_file, child.id(), &self.goose_bin)
             .map_err(|error| error.to_string())
     }
 
@@ -270,9 +270,23 @@ impl RestartHost for RealRestartHost<'_> {
             .as_ref()
             .ok_or_else(|| "后端进程状态不可用".to_string())?;
         self.state.runtimes.sidecar_port_store(port);
-        let job = crate::platform::keep_sidecar_alive_with_app(child);
+        // FR-010: the sidecar goes through the same job factory as stdio
+        // backends and terminals; only its limits differ (no memory cap).
+        let job = match crate::platform::job_for(
+            child,
+            &crate::governance::proc::job_limits(crate::governance::proc::JobKind::Sidecar),
+        ) {
+            Ok(job) => Some(job),
+            Err(error) => {
+                crate::governance::proc::record_job_failure(
+                    crate::governance::proc::JobKind::Sidecar,
+                    &error,
+                );
+                None
+            }
+        };
         let old_job = self.state.runtimes.replace_sidecar_job(job)?;
-        crate::platform::close_sidecar_job(old_job);
+        crate::platform::close_job(old_job);
         self.state.runtimes.set_sidecar_child(self.child.take())?;
         Ok(())
     }
@@ -1274,7 +1288,7 @@ fn stop_running(state: &BackendState) {
         }
         crate::platform::clear_sidecar_pid(&state.pid_file);
         // No child of ours is left in the job, so closing it only drops the handle.
-        crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
+        crate::platform::close_job(state.runtimes.take_sidecar_job());
     }
 }
 
@@ -1902,7 +1916,7 @@ fn stop_inactive_bundled_runtime(state: &BackendState) {
             crate::log_warn!("backend", "failed to kill a stale sidecar: {error}");
         }
         crate::platform::clear_sidecar_pid(&state.pid_file);
-        crate::platform::close_sidecar_job(state.runtimes.take_sidecar_job());
+        crate::platform::close_job(state.runtimes.take_sidecar_job());
         state.runtimes.set_liveness(
             backend::BUNDLED_ID,
             crate::backend_runtime::Liveness::Exited,
@@ -3255,7 +3269,7 @@ mod tests {
             .collect();
         assert!(
             handed_over.starts_with(
-                "AcpBridge::start_child_stdio_with_credentials(ChildStdioPipes{stdin,stdout:"
+                "AcpBridge::start_child_stdio_with_credentials(ChildStdioPipes{stdin:crate::platform::file_from_handle(stdin),stdout:"
             ),
             "the bridge is not handed the child's stdin/stdout pair by name: {dial}"
         );
@@ -3328,6 +3342,54 @@ mod tests {
         assert!(
             shutdown.contains("drop_all_proxies()"),
             "shutdown_all_runtimes no longer drops every pooled bridge"
+        );
+    }
+
+    /// `RunEvent::Exit` is not guaranteed: wry destroys the `WebView2` host on the
+    /// main thread on the way out, and a hang there never reaches the exit loop —
+    /// the window is gone while the sidecar keeps running (FR-010). Pin both ways
+    /// into the cleanup plus the bounded, idempotent body, so the exit path
+    /// cannot silently regress to "only the exit event cleans up".
+    #[test]
+    fn the_exit_path_also_runs_without_the_exit_event() {
+        let source = production_source(include_str!("main.rs"));
+        let run = body_of(&source, "app.run(|app, event|");
+        assert!(
+            run.contains("WindowEvent::Destroyed")
+                && run.contains("start_exit_watchdog(app.clone())"),
+            "window destroy no longer starts the exit watchdog"
+        );
+        assert!(
+            run.contains("tauri::RunEvent::Exit => run_exit_cleanup(app)"),
+            "the exit event no longer shares the exit cleanup helper"
+        );
+        let watchdog = body_of(&source, "fn start_exit_watchdog(");
+        assert!(
+            watchdog.contains("run_exit_cleanup(&app)"),
+            "the watchdog no longer runs the shared exit cleanup"
+        );
+        assert!(
+            watchdog.contains("process::exit"),
+            "the watchdog must end a process whose event loop is blocked"
+        );
+        let cleanup = body_of(&source, "fn run_exit_cleanup(");
+        for needle in [
+            "skill_probe::stop_all()",
+            "close_all()",
+            "reap_within(SIDECAR_REAP_BUDGET",
+            "kill_stale_sidecar",
+            "clear_sidecar_pid",
+            "shutdown_all_runtimes()",
+            "close_job(state.runtimes.take_sidecar_job())",
+        ] {
+            assert!(
+                cleanup.contains(needle),
+                "the exit cleanup no longer does {needle}"
+            );
+        }
+        assert!(
+            !cleanup.contains("child.wait()"),
+            "the exit cleanup is back to an unbounded child wait"
         );
     }
 
@@ -5552,8 +5614,8 @@ mod tests {
             panic!("a piped ssh.exe stand-in must expose both pipes");
         };
         let bridge = AcpBridge::start_child_stdio(ChildStdioPipes {
-            stdin,
-            stdout: std::io::BufReader::new(stdout),
+            stdin: crate::platform::file_from_handle(stdin),
+            stdout: std::io::BufReader::new(crate::platform::file_from_handle(stdout)),
         })
         .expect("a bridge over the stand-in");
         state.set_remote_proxy(Some(bridge));

@@ -17,18 +17,46 @@ const CLAUDE_INFO: InitializeResponse = {
   agentCapabilities: {},
 };
 
-const { storeState, listBackendsMock, getAuditStatsMock } = vi.hoisted(() => ({
-  storeState: {
-    currentId: "s1" as string | null,
-    getDiagnostics: vi.fn(),
-    backendInfo: null as unknown,
-    backendStatus: null as unknown,
-  },
-  listBackendsMock: vi.fn(),
-  getAuditStatsMock: vi.fn(async () => []),
-}));
+const { storeState, listBackendsMock, getAuditStatsMock, processStateMock, setRestrictedMock } =
+  vi.hoisted(() => ({
+    storeState: {
+      currentId: "s1" as string | null,
+      getDiagnostics: vi.fn(),
+      backendInfo: null as unknown,
+      backendStatus: null as unknown,
+    },
+    listBackendsMock: vi.fn(),
+    getAuditStatsMock: vi.fn(async () => []),
+    processStateMock: vi.fn(async () => ({
+      restrictedToken: false,
+      activeProcesses: 128,
+      processMemoryMb: 4096,
+      sidecarMemoryMb: null,
+      jobFailures: 0,
+      lastSmoke: [],
+    })),
+    setRestrictedMock: vi.fn(async (args: { enabled: boolean }) => ({
+      restrictedToken: args.enabled,
+      activeProcesses: 128,
+      processMemoryMb: 4096,
+      sidecarMemoryMb: null,
+      jobFailures: 0,
+      lastSmoke: args.enabled
+        ? [{ name: "node", ok: true, detail: "ok" }]
+        : [],
+    })),
+  }));
 
-vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => true,
+  invoke: (command: string, args?: { enabled: boolean }) => {
+    if (command === "governance_process_state") return processStateMock();
+    if (command === "governance_set_restricted_token") {
+      return setRestrictedMock(args as { enabled: boolean });
+    }
+    return Promise.resolve(null);
+  },
+}));
 vi.mock("../../backendAdmin", () => ({
   listBackends: listBackendsMock,
   getAuditStats: getAuditStatsMock,
@@ -173,8 +201,27 @@ describe("DiagnosticsSettings", () => {
     expect(listBackendsMock).toHaveBeenCalledTimes(1);
   });
 
-  it("requires an active session", () => {
-    storeState.currentId = null;
+  it("shows the process layer and records the restricted-token smoke run", async () => {
+    render(<DiagnosticsSettings />);
+
+    expect(await screen.findByText("进程层（高级）")).toBeInTheDocument();
+    const toggle = screen.getByRole("checkbox", {
+      name: "受限令牌（高级，默认关闭）",
+    });
+    expect(toggle).not.toBeChecked();
+
+    fireEvent.click(toggle);
+
+    await waitFor(() =>
+      expect(setRestrictedMock).toHaveBeenCalledWith({ enabled: true }),
+    );
+    expect(await screen.findByTestId("process-smoke")).toBeInTheDocument();
+    expect(
+      screen.getByText("已运行的进程不受影响；切换后端或重启后生效。"),
+    ).toBeInTheDocument();
+  });
+
+  it("requires an active session", () => {    storeState.currentId = null;
     render(<DiagnosticsSettings />);
 
     expect(

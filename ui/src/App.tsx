@@ -1042,6 +1042,13 @@ const slashCommandsEpoch = useAppStore((state) => state.slashCommandsEpoch);
         showToast(t("这一轮没有可恢复的文件改动"));
         return;
       }
+      if ((plan.escapes ?? []).length > 0) {
+        showToast(
+          t("检测到指向工作区外的链接：{paths}。回滚不会写入这些位置，请手动核对。", {
+            paths: (plan.escapes ?? []).join("、"),
+          }),
+        );
+      }
       const conflicts = plan.files.filter(
         (file) => file.status === "conflict",
       ).length;
@@ -2507,6 +2514,7 @@ useHostScheduleListener();
                   }
                   onRegenerate={sessionOpsOff ? undefined : regenerateLast}
                   onAlwaysAllowTool={alwaysAllowTool}
+                  allowPersistentGrant={builtInBackend}
                   onPreviewTool={previewTool}
                   onUndoFiles={undoFiles}
                   onSwitchToApprove={

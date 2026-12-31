@@ -95,7 +95,7 @@ interface CatalogDeps {
     fallback: T,
     call: () => Promise<T>,
   ) => Promise<T>;
-  get: () => Pick<AppState, "workspace" | "currentId">;
+  get: () => Pick<AppState, "workspace" | "currentId" | "backendStatus">;
   set: (partial: Partial<AppState>) => void;
 }
 
@@ -654,6 +654,12 @@ export function createCatalogActions(deps: CatalogDeps): Pick<AppState, CatalogK
 
     async setToolPermissions(entries) {
       try {
+        // `always_allow` is the backend's own persistent approval cache. Only
+        // the bundled sidecar belongs to this host; on any other backend
+        // (including a stdio `goose acp`) the grant would outlive the host's
+        // adjudication and later calls would never reach the approval dialog.
+        const status = get().backendStatus;
+        if (status && status.kind !== "bundled") return;
         const conn = await ensureConnection();
         if (!conn.setToolPermissions) return;
         const applied = await gooseOptional<boolean>("tools", false, async () => {
