@@ -50,7 +50,7 @@ jobs:
         working-directory: ui
         run: npm audit --omit=dev --registry=https://registry.npmjs.org
 
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-deny@0.22.3
 
@@ -90,7 +90,7 @@ jobs:
         with:
           workspaces: 'apps/desktop/src-tauri -> target'
 
-      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2
+      - uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2
         with:
           tool: cargo-llvm-cov@0.9.4
 
