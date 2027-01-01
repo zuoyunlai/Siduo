@@ -694,6 +694,7 @@ fn main() {
             workspace::workspace_git_log,
             workspace::workspace_git_worktrees,
             workspace::workspace_git_worktree_diff_stat,
+            workspace::workspace_git_worktree_commit,
             workspace::workspace_git_worktree_create,
             workspace::workspace_git_worktree_remove,
             terminal_backend::terminal_backend_capabilities,

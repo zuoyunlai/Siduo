@@ -160,6 +160,7 @@ import {
   type CollaborationIsolation,
   type CollaborationRun,
   type CollaborationStageChange,
+  type CollaborationRole,
   type CollaborationTemplate,
 } from "../collaboration";
 import type { BackendProfile } from "../backendProfiles";
@@ -635,6 +636,14 @@ interface ActiveCollaborationWorktree {
   /** HEAD of the base workspace when this worktree branched (FR-012 baseline). */
   baseCommit: string | null;
   removed: boolean;
+  /** Which stage created this worktree (FR-015: execute vs review cleanup). */
+  role: CollaborationRole;
+  /** Execute stages with real change keep their worktree until the run ends. */
+  preserved: boolean;
+  /** True when the run-end commit failed; the worktree is then kept in place. */
+  commitFailed?: boolean;
+  /** Commit hash after run-end commit; absent until committed. */
+  commitHash?: string;
 }
 
 /**
@@ -2572,6 +2581,53 @@ function createState(
     }
 
     /**
+     * Commit a preserved execute worktree's changes to its branch (FR-014).
+     * On success the commit hash is recorded on the worktree and the caller
+     * then removes the worktree directory (the branch keeps the commit). On
+     * failure the worktree is left in place (`removed` stays false) and the
+     * reason is stored on the stage's change as `unavailable` — the现场 is
+     * never lost and the user sees why.
+     */
+    async function commitPreservedWorktree(
+      entry: ActiveCollaborationWorktree,
+    ): Promise<void> {
+      try {
+        if (
+          normalizeWorkspacePath(get().workspace) !==
+          normalizeWorkspacePath(entry.baseWorkspace)
+        ) {
+          await setActiveWorkspace(entry.baseWorkspace);
+        }
+      } catch (error) {
+        logError("collaboration-commit-workspace", error);
+      }
+      try {
+        const hash = await core.invoke<string | null>(
+          "workspace_git_worktree_commit",
+          {
+            workspace: entry.baseWorkspace,
+            path: entry.path,
+            message: `collaboration stage ${entry.role}`,
+          },
+        );
+        entry.commitHash = hash ?? undefined;
+      } catch (error) {
+        // Commit failed: keep the worktree alive and surface the reason.
+        entry.commitFailed = true;
+        const reason = errorMessage(error);
+        const stage = run.stages.find((s) => s.workspace === entry.path);
+        if (stage) {
+          stage.change = {
+            kind: "unavailable",
+            reason: `${translate("提交失败，工作树已保留")}：${reason}`,
+          };
+          saveCollaborationRun(run);
+        }
+        logError("collaboration-commit", error);
+      }
+    }
+
+    /**
      * Remove a stage worktree after its turn has ended. The backend command
      * requires the base workspace to be active, so sync it back first; any
      * failure is logged and never changes the stage result.
@@ -2631,6 +2687,7 @@ function createState(
           changed_files: number;
           added: number;
           removed: number;
+          truncated: boolean;
         }>("workspace_git_worktree_diff_stat", {
           workspace: entry.baseWorkspace,
           path: entry.path,
@@ -2651,10 +2708,7 @@ function createState(
           changedFiles: stat.changed_files,
           added: stat.added,
           removed: stat.removed,
-          // The backend marks a capped diff with a synthetic entry whose path
-          // starts with "…（差异过大已截断）"; keying off the prefix keeps the
-          // check independent of that marker's wording.
-          truncated: stat.files.some((f) => f.path.startsWith("…")),
+          truncated: stat.truncated,
           worktreePath: entry.path,
         };
       } catch (error) {
@@ -2750,6 +2804,8 @@ function createState(
               path: stageWorkspace,
               baseCommit,
               removed: false,
+              role: stage.role,
+              preserved: false,
             };
             activeTrack.worktrees.push(stageWorktree);
             await get().setWorkspace(stageWorkspace);
@@ -2941,7 +2997,17 @@ function createState(
           if (stageWorktree) {
             result.change = await captureStageChange(stageWorktree);
             saveCollaborationRun(run);
-            await removeStageWorktree(stageWorktree);
+            // FR-014/015: an execute stage that left REAL change keeps its
+            // worktree alive until the run ends, so later stages (review) can
+            // read the changed files. Review-stage and no-change worktrees are
+            // removed immediately.
+            const keepAlive =
+              stage.role === "execute" && result.change?.kind === "captured";
+            if (keepAlive) {
+              stageWorktree.preserved = true;
+            } else {
+              await removeStageWorktree(stageWorktree);
+            }
           }
         }
       }
@@ -2949,7 +3015,16 @@ function createState(
     } finally {
       try {
         for (const worktree of activeTrack.worktrees) {
-          if (!worktree.removed) await removeStageWorktree(worktree);
+          if (worktree.removed) continue;
+          // FR-014: preserved execute worktrees are committed to their branch
+          // BEFORE removal, so the branch still carries the commit afterwards.
+          // If the commit fails, the worktree is NOT removed and the reason is
+          // recorded on the stage result (三态: 不丢失现场).
+          if (worktree.preserved) {
+            await commitPreservedWorktree(worktree);
+            if (worktree.commitFailed || worktree.removed) continue;
+          }
+          await removeStageWorktree(worktree);
         }
       } finally {
         try {

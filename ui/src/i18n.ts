@@ -3465,6 +3465,8 @@ const EN: Record<string, string> = {
     "Change summary ({files} files, +{added} -{removed}):",
   "未捕获基线提交，无法统计改动":
     "No baseline commit was captured, so change stats are unavailable",
+  "提交失败，工作树已保留":
+    "Commit failed; the worktree has been preserved",
   "扩展管理": "Extension management",
   "能力层级": "Capability tier",
   "链接没有指向 Ztheme 主题": "The link does not point to a Ztheme theme",

@@ -3323,6 +3323,8 @@ pub struct GitDiffStat {
     pub changed_files: usize,
     pub added: usize,
     pub removed: usize,
+    /** True when the diff output hit `MAX_GIT_DIFF_BYTES` and was truncated. */
+    pub truncated: bool,
 }
 
 fn parse_numstat(output: &str) -> Vec<GitDiffFile> {
@@ -3390,14 +3392,8 @@ fn git_worktree_diff_stat(target: &Path, base: &str) -> Result<GitDiffStat, Stri
     )
     .map_err(|error| error.to_string())?;
     let mut files = parse_numstat(&output);
-    if truncated {
-        files.push(GitDiffFile {
-            path: "…（差异过大已截断）".to_string(),
-            added: 0,
-            removed: 0,
-            untracked: false,
-        });
-    }
+    // `truncated` is surfaced as a field rather than a placeholder row in
+    // `files`, so callers do not have to string-match a localized marker.
     // Untracked files never appear in `git diff`; list them so the panel does
     // not understate what a lane produced.
     if let Ok(untracked) = run_git(
@@ -3426,6 +3422,7 @@ fn git_worktree_diff_stat(target: &Path, base: &str) -> Result<GitDiffStat, Stri
         changed_files,
         added,
         removed,
+        truncated,
     })
 }
 
@@ -3473,6 +3470,46 @@ pub async fn workspace_git_worktree_diff_stat(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Commit a stage's uncommitted worktree changes onto its existing branch
+/// (FR-014). The worktree must already be on the branch the collaboration run
+/// created (`git worktree add` checks out that branch); this command only
+/// stages and commits, never switches branches. Returns the new commit hash.
+/// An empty staging area (no change) is reported as `None` instead of erroring.
+#[tauri::command]
+pub async fn workspace_git_worktree_commit(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    path: String,
+    message: String,
+) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace_or_worktree(&state, &workspace)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&workspace);
+        let target = worktree_child_target(root, &path, "提交")?;
+        git_worktree_commit(&target, &message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn git_worktree_commit(target: &Path, message: &str) -> Result<Option<String>, String> {
+    // Stage everything (tracked modifications + new untracked files).
+    run_git(target, &["add", "-A"], GIT_MUTATE_DEADLINE)
+        .map_err(|error| format!("无法暂存工作树改动：{error}"))?;
+    // Nothing staged → the stage left no commit; report honestly as None.
+    let staged = run_git(target, &["diff", "--cached", "--name-only"], GIT_READ_DEADLINE)
+        .map_err(|error| format!("无法读取暂存区：{error}"))?;
+    if staged.trim().is_empty() {
+        return Ok(None);
+    }
+    run_git(target, &["commit", "-m", message], GIT_MUTATE_DEADLINE)
+        .map_err(|error| format!("无法提交工作树改动：{error}"))?;
+    let hash = run_git(target, &["rev-parse", "HEAD"], GIT_READ_DEADLINE)
+        .map_err(|error| format!("无法读取提交哈希：{error}"))?;
+    Ok(Some(hash.trim().to_string()))
 }
 
 /// Async on purpose: the synchronous `rfd::FileDialog` blocks the command
