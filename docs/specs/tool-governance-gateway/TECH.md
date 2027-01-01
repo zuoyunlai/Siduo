@@ -231,7 +231,15 @@
   - ② 命中 `forbidden` 的命令：让它跑 `rm -rf <ws>/probe` → 工具卡标题「删除临时probe目录并检查」、状态「失败」、标记「策略拒绝」，展开「原始调用」就是那条命令；错误原文 `Tool call denied by policy hook \`claude\`: builtin.rm-recursive:governance.reason.rm-recursive. Do not retry; this is a policy denial, not a transient failure.`；助手正文「命令被策略钩子拦截，因此未能执行。」；探针 `probe/keep.txt` 仍在（未被删除）。审计行原文：`{"ts":1798772101,"backendId":"bundled","transport":"sidecar","tier":"semantic","kind":"blocked","ruleId":"builtin.rm-recursive","intentHash":"b114f4ab4a33c368","outcome":"rejected","actor":"rule"}`。
   - ③ 同回合两条普通命令：`echo a` 与 `echo b` 的两张工具卡都是「已完成」，没有审批卡、没有拒绝标记；审计里两条意图各两行 `outcome=allowed`（hook 层 `actor=human` + 桥层 `actor=host`），`intentHash` 分别为 `8d750dcea0df480d` 与 `8d7f0dcea0e79c92`。
   - 发现的不一致（待决，本轮不改）：hook 层的拒绝**不触发**「已阻止一次工具调用」提示条——该提示条只由桥的 `_siduo/governance/blocked` 通知驱动（`ui/src/state/connectionNotifications.ts:635`），而 `PreToolUse` deny 在桥之前就把调用拦下了；整轮（两回合 + 全树关键词扫描）都没出现该提示条，用户看到的是工具卡上的「失败 / 策略拒绝 + 错误原文」。提示条文案本身只用 `reason`/`ruleId`（`ui/src/governanceBlocked.ts:25`），不含命令原文——这是代码级证据，不是界面级。
-- 仍未覆盖（不得写成已通过）：①「已阻止一次工具调用」提示条在 hook 拒绝路径上的渲染（现状是不渲染，见上，需产品口径决定是否补宿主通知）；②外部 stdio / 远端后端上的条目写入与回调（只验了内置 sidecar）；③同回合「多条命令全部命中 forbidden」只验了一条命中。
+- 缝隙缺口修复（2027-01-01 12:00 定稿）：
+  - 现象：2026-12-31 的 sidecar 产物（19:51 编译）里 `GOVERNANCE` 子串**完全不存在**，而 `.build/goose/crates/goose/src/permission/permission_inspector.rs:179` 已有 `SIDUO_GOVERNANCE_SEAM`。即源码打了 `0081`、产物没重编。后果：`auto`（界面「完全权限」）模式下 shell 不上报审批，`prompt` 决策只写审计、界面不弹卡 —— 这是「静默通过」的唯一成因（桥与 UI 路由都正常）。
+  - 重建：`scripts/build-goose.ps1` 重编，产物 `binaries/siduo-engine-x86_64-pc-windows-msvc.exe` = 2027-01-01 12:00:26 / 53,898,240 字节，`findstr` 能查到 `SIDUO_GOVERNANCE_SEAM`；`check-patch-compat.ps1 -Pinned` = ok=40 failed=0；`test-goose-patches.ps1` = `goose patch tests passed`。
+  - 顺带修 `0081` 自带的错断言：`without_the_host_flag_shell_calls_keep_their_upstream_decision` 原本要求 Auto/Approve/SmartApprove 三模式都不出 `RequireApproval`，但上游在 Approve/SmartApprove 下本来就对未登记的 `shell` 返回 `RequireApproval(None)`（`permission_inspector.rs:191-227`），所以它在任何机器上都必红。改为按模式断言上游原行为（Auto→Allow、Approve/SmartApprove→RequireApproval(None)），口径仍是「flag 关掉时缝隙不得改变上游语义」，补丁行数 +7（hunk 头同步）。
+  - 防漂移守卫：`scripts/presubmit.ps1` 新增 `sidecar patch markers` 一步，读产物断言 `SIDUO_GOVERNANCE_SEAM` 存在，缺失即报错并提示重跑 `build-goose.ps1`；口径写进 `docs/runbook.md` 的「产物与补丁一致性（防漂移）」。
+  - `auto`（完全权限）模式界面实测（12:04–12:08，pid 56264，真实 git 工作区）：`git clean -x -n` **照常弹审批卡**——标题「需要审批」、分类「其他」、警告「该请求会丢弃未提交的改动（git），请核对后再批准。」、按钮 `允许一次`/`本次拒绝`/`始终拒绝`、默认焦点 `允许一次`（focused=true）；点「本次拒绝」后内联卡 `预览清理未跟踪文件 / 失败 / 已拒绝`。`echo a`、`echo b` **不弹卡**，两张卡「已完成」。审计原文：`{"ts":1798776694,...,"ruleId":"builtin.git-clean-ignored","intentHash":"6bf1638e9e340e10","outcome":"prompted","actor":"human"}`（同字段另一条为桥层），`echo a`/`echo b` 各两条 `outcome=allowed`（hook `actor=human` + 桥 `actor=host`，`intentHash` 8d750dcea0df480d / 8d7f0dcea0e79c92）。
+  - `forbidden` 在 `auto` 下没有重走界面：`rm -rf` 会触发 GUI 子代理的安全拦截、未发送。该路径的 `auto` 证据取自上一条「端到端实跑」（`GOOSE_MODE=auto` 且不注入缝隙，仍被拒且标记文件不存在），并且 `forbidden` 在 `PreToolUse` 就以 deny 结束，模式不参与判定。
+- 仍未覆盖（不得写成已通过）：①「已阻止一次工具调用」提示条在 hook 拒绝路径上的渲染（现状是不渲染，见上，需产品口径决定是否补宿主通知）；②外部 stdio / 远端后端上的条目写入与回调（只验了内置 sidecar）；③同回合「多条命令全部命中 forbidden」只验了一条命中；④`auto` 模式下的 `forbidden` 只有真模型用例证据，没有界面内证据。
+
 
 
 
