@@ -52,6 +52,100 @@
 
 - 未决项（如实记录）：`hooks_lifecycle::{unclaimed_offered_call_gets_pre_and_failed_post_hooks, post_tool_use_failure_carries_the_text_and_result_of_an_error_result}` 两条上游测试用 `!` 直接执行模拟「未注册调用」；0081 让这类调用也进入审批，而审批放行后上游 bang 路径不再触发 PreToolUse / PostToolUseFailure 钩子（实测 0 条 payload），因此这两条仍红。没有通过删除断言或放宽缝隙来变绿；下一步要么在测试里注册真实 `shell` 工具、要么在 bang 路径补钩子，需要单独一批。
 
+## 2027-01-01 上游吸收比对（v1.64.0 release note 全量 24 条变更 × 40 个补丁）
+
+前提：司舵已于 2026-12-26 升级 pin 到 v1.64.0（commit `360f14ee`）。比对对象为 [v1.64.0 release note](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) 的全部变更（Features：#13624 PostToolUse hooks 传 tool result+error、#14122 models.dev 统一 provider 目录；Bug Fixes：#14258 DeepSeek thinking-off、#14014 OpenAI reasoning 保留、#13949 Windows ARM64 自更新、#14013 Google 并行函数签名、#13951 code-mode 自动运行、#13708 Windows 安装 PATH 引导、#14137 Bedrock 文档名、#14200 ACP 新 OTel trace、#13920 压缩过滤、#14212 GPT-6.3 Astra、#14029/#14004/#14020 Desktop、#13953 Windows shell 清理测试、#14033 IPC、#14098 shell 预览保留、#13956 MCP stdio 握手重试、#14150 ACP 保留 CallToolResult._meta、#14059 MCP Unicode tag 消毒、#14173 goose-mcp 记忆、#13992 技能发现跳过隐藏目录、#13980 oi-kit thinking/session resume）。**本轮不删任何补丁、不改任何文件**，只记录比对结论。
+
+结论分档：
+
+| 档位 | 数量 | 补丁 | 口径 |
+|---|---|---|---|
+| v1.64.0 下可删 / 收窄 | **0** | 无 | 司舵私有增量（outcome 元数据、Windows UTF-8 shell、治理缝隙、技能语义、密钥卫生）全部是差异化能力，上游未收 |
+| 升 v1.65 优先重跑确认 | 3 | 0025（与 #13953 可能重叠）、0055（与 #13980 同域）、0079（v1.64.0 构建适配） | 升版本时重跑对应测试文件，上游已修则删 |
+| 已提上游待 Ready | 6 | 0001(#14540)、0002(#14541)、0003(#14542)、0010/0033/0036/0038(#14534)、0011(#14556) | `capability-map.json` 状态仍 `submitted`，v1.64.0 未接受 |
+| 私有差异化，上游不会收 | 31 | 其余全部（0004/0009/0012/0013/0026/0029/0034/0037/0039/0041/0043/0044/0045/0046/0047/0048/0049/0052/0053/0057/0063/0068/0069/0070/0071/0072/0073/0077/0081 等） | 保留，属治理语义/技能语义/ACP 扩展/模型可靠性/工作区信任/密钥卫生 |
+
+关键误报澄清（避免后续按 release note 误删）：
+
+- **#13624「PostToolUse hooks 传 tool result+error」≠ 0037/0039**：0037/0039 注入的是 `response.meta.outcome`（审批过期/解析错误/policy_denied 的失败归类元数据），不是 hook payload 字段；上游只改 PreToolUse/PostToolUse 的入参，未覆盖 outcome 模型。
+- **#14122「models.dev 统一 provider 目录」≠ 0049/0004**：0049 是 `decision_provider`（openai-compatible 决策后端）这一架构新增，上游修的是 provider 层 bug（#14258/#14014）。长期可评估司舵 `ui/src/settings/engine.json` 对接 models.dev 目录，属长期简化非即期减债。
+- **#13992「技能发现跳过隐藏目录」≠ 0053/0057/0069/0070/0071**：上游只改发现过滤；司舵改 frontmatter 执行语义、技能 fork agent、项目源 containment、源分层（shadowed），跨多文件，未被覆盖。
+- **#14150「ACP 保留 CallToolResult._meta」≠ 0012/0073**：0073 的 `enrichment.rs` 与自定义请求扩展（`custom_requests.rs`/`load_session.rs`）是司舵 UI 专用协议，非 `_meta` 保留。
+- **#13980「oi-kit thinking/session resume」≠ 0047**：0047 的 fork 分支是协作模板语义；上游改 resume key 与 trace。
+
+对 v0.8 行数债的含义：上游侧即期减债空间为零。行数缺口（v0.8 阈值 4,860、当前私有生产新增 8,840、差约 3,980）只能走台账既定两条路径——`0052-workspace-trust` 重复判定清理（预估 ≤10%）、`0048-secret-hygiene-bundle` 拆 bundle 把桥基线部分外移宿主。下一次升 v1.65 时的固定动作：重跑 0025/0055/0079 三个 C 类补丁对应测试，上游已修则删。
+
+## 2027-01-01 上游补提（继全量比对后的漏报补齐）
+
+依据「能提上游的都提」原则，对上一轮比对中「已提 / 应提未提 / 不可提」三档做最终核查，发现两处漏报并补齐，同步修正两处状态标注。**本轮只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0043-windows-image-path-detection | **新提 issue** | [#14673](https://github.com/aaif-goose/goose/issues/14673) | 此前 capability-map 只关联 #13003 但从未发言；本次单开 issue 说明 Windows 反斜杠路径检测 + clean_path dot 处理，注明等 #13003 定 keep vs remove 后再提 PR |
+| 0073 bundle 内 0080 重连路由 | **新提 issue** | [#14674](https://github.com/aaif-goose/goose/issues/14674) | 此前只在 #11684 评论、未单提；本次单开 issue 聚焦 session/load 重发 pending permission 的 reconnect 契约，等 maintainer 确认后提取独立 PR |
+| 0047-session-fork-branch | 状态修正 | 引用 #14464 | `upstreamStatus` 由 `not-submitted` 改为 `by-design-private`——fork 分支是协作模板语义，私有差异化，不适用上游化 |
+| 0043 | 状态修正 | #14673 | `upstreamStatus` 由 `not-submitted` 改为 `submitted`，`maintenance` 改为 `upstream-candidate` |
+| 0073-bundle | 状态修正 | #14674 | `upstreamStatus` 由 `not-submitted` 改为 `partial-submitted`（0080 已提，0073/0075 私有） |
+
+至此「可提上游」清单全部清零：已提 issue 共 8 条（#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674），另两条已以评论贡献（#11399 测试向量、#11684 回归用例）。剩余 30 个补丁为私有差异化或 C 类测试维护，不适用上游化。
+
+## 2027-01-01 上游二轮补提（复查「私有」簇中的通用缺陷）
+
+对上一轮被归为「私有差异化」的 30 个补丁做二次复查，发现其中两个含通用缺陷而非纯私有语义，补提上游。**本轮仍只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0034-redact-tool-secrets | **新提 issue** | [#14675](https://github.com/aaif-goose/goose/issues/14675) | 工具结果进入模型上下文前自动掩码环境中识别为密钥的值。通用安全能力，任何 goose 用户都会受益；硬编码点仅「从 std::env::vars() 收集」可上游化。等 maintainer 定 placeholder 是否等长、structured_content 是否扫描 |
+| 0053-skill-frontmatter-execution | **新提 issue（部分）** | [#14676](https://github.com/aaif-goose/goose/issues/14676) | 仅「agent frontmatter 未知字段被静默丢弃」属通用缺陷（#[serde(flatten)] catch-all）；补丁内 memory 文件加载与 skills/frontmatter 执行语义仍私有 |
+
+**明确不提的（如实记录原因）**：
+
+- **0041-secret-env-scrub / 0077-mcp-env-user-declared**：实现依赖 `crate::subprocess::apply_siduo_tool_environment` 私有函数与 `SIDUO_` 前缀环境变量，是司舵宿主↔sidecar 的私有协议，非 goose 通用能力。
+- **0048-secret-hygiene-bundle**：含 redact 正则（桥基线，已宿主化）与 secret-broker（司舵密钥管理私有机制），bundle 拆分时已规划，不作为单一 issue 上游化。
+- **0052-workspace-trust**：工作区信任快照是司舵安全边界，上游无等价概念；其「重复判定清理」是司舵自己代码债，不该提上游。
+- **claude-hooks 簇（0009/0013/0026/0063/0072）**：对 Claude Code settings.json 的兼容映射，非 goose 上游通用能力。
+- **skill-agent 语义簇其余（0057/0069/0071）**：技能 fork agent、worktree 隔离、源分层是司舵私有产品语义。
+- **model-reliability（0004/0049/0079）**：decision_provider 架构新增、构建适配，非上游 bug。
+
+更新后已提 issue 共 **10 条**：#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674、#14675、#14676；评论贡献 2 条（#11399、#11684）。剩余 28 个补丁确认为私有差异化或 C 类测试维护，不再适用上游化。
+
+## 2027-01-01 上游三轮补提（复查「ACP 协议层」簇）
+
+对剩余 28 个补丁做三次复查，发现两个 ACP 协议层通用 gap 此前被误判为「司舵 UI 专用协议」，补提上游。**本轮仍只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0037-tool-outcome-meta + 0039-tool-outcome-coverage | **新提 issue（同簇合并）** | [#14677](https://github.com/aaif-goose/goose/issues/14677) | 「工具失败只返回纯文本错误，ACP client 无法结构化区分 user_denied / policy_denied / parse_error / tool_unavailable」是 ACP 协议层通用 gap；司舵 outcome meta（code/source/retryable）可上游化。等 maintainer 定 code 词表后提 PR |
+| 0012-available-extensions | **新提 issue** | [#14678](https://github.com/aaif-goose/goose/issues/14678) | `session/config/extensions` 只返回已配置扩展，client 无法发现「还有哪些可启用」；`available` 字段是 ACP 协议层通用 gap |
+
+**明确不提的（继续如实记录）**：
+
+- **0073 bundle 内 0073-session-suggest / 0075-tool-call-label-language**：司舵 UI 专用（suggest 下一步问题、工具标题本地化），非 ACP 协议通用 gap。
+- **0071-source-layers 的 include_shadowed**：源分层（受信任/项目/全局 shadowed 查询）是司舵工作区信任模型的私有语义，上游无等价概念。
+- **0004-model-reliability-bundle**：provider fallback 与能力画像是司舵多后端统一的私有架构，非上游 bug。
+- **0029-regenerate-truncate**：ACP 重生成截断是司舵 UI 专用交互。
+
+更新后已提 issue 共 **12 条**：#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674、#14675、#14676、#14677、#14678；评论贡献 2 条（#11399、#11684）。剩余 26 个补丁确认为私有差异化或 C 类测试维护。
+
+## 2027-01-01 capability-map.json 对账（三轮补提后状态闭环）
+
+按 `capability-map.json` 实际分桶（`node` 解析校验 JSON 合法），40 个补丁的上游状态分布：
+
+| upstreamStatus | 数量 | 补丁 | 对应 issue |
+|---|---|---|---|
+| submitted | 14 | 0001、0002、0003、0010、0011、0012、0033、0034、0036、0037、0038、0039、0043、0070 | #14540、#14541、#14542、#14534(×4)、#14556、#14678、#14675、#14677(×2)、#14673、#14557 |
+| partial-submitted | 2 | 0053、0073 | #14676、#14674 |
+| comment-contributed | 1 | 0081 | #11399（评论） |
+| by-design-private | 1 | 0047 | #14464（引用，不适用） |
+| not-submitted | 22 | 0004、0009、0013、0025、0026、0029、0041、0044、0045、0046、0048、0049、0052、0055、0057、0063、0068、0069、0071、0072、0077、0079 | 私有差异化 / C 类测试维护 |
+
+对账修正（本轮补）：
+
+- **0073-bundle**：`upstreamIssue` 由 `#11684` 改为 `#14674`（0080 已单提），`#11684` 降级为历史评论贡献；`maintenance` 补 `upstream-candidate`。
+- **0081**：`upstreamStatus` 由 `not-submitted` 改为 `comment-contributed`（2026-12-25 已在 #11399 评论贡献测试向量）；`maintenance` 同步。
+
+issue 去重口径：14 个 submitted 补丁对应 12 条独立 issue（#14534 一条覆盖 EFS 簇 4 个补丁）。「能提上游的都提」到此闭环。
+
 ## 2026-12-28 跨后端资产归属修订（ADR 0010）
 
 依据 [ADR 0010](../../docs/adr/0010-host-owned-assets-backend-adapters.md) 与 [`backend-skills`](../../docs/specs/backend-skills/TECH.md)：司舵 Host 已为 `claude-code` 预设提供原生技能管理（`.claude/skills` / `~/.claude/skills`，受信任门禁与路径 containment），该路径不经过 goose 的 `_goose/unstable/sources/*`。**本轮不改任何补丁文件或 sidecar，补丁总数仍为 53 个**；下表是本轮后的保留依据与后续清理口径。
