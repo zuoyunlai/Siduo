@@ -9,11 +9,20 @@
     growth against scripts/patch-weight-baseline.json, or -MaxPatches / -MaxAdded
     to enforce explicit ceilings.
 
+    Added/removed lines are split into production code and test code from the
+    patch text alone: a hunk counts as test when its target file is a test
+    artifact (`tests/`, `*_test.rs`, `*_tests.rs`, `*.test.*`, `*.spec.*`) or when
+    it falls inside a `#[cfg(test)] mod ...` section, identified either by the
+    `#[cfg(test)]` attribute block itself or by the enclosing item named in the
+    `@@ ... @@ mod tests` hunk header. Nothing is annotated by hand.
+
     The 2026-12-24 audit baseline is frozen in this script as a read-only constant
     ($FrozenBudget); nothing in this script ever writes it back or modifies a
     baseline file. Use -EnforceBudget (optionally with -BudgetPhase v06|v08) to
-    fail when private in-process patches or added lines have not dropped by the
-    phase target (30% for v0.6, 50% for v0.8) relative to that frozen baseline.
+    fail when private in-process patches or private in-process production added
+    lines have not dropped by the phase target (30% for v0.6, 50% for v0.8)
+    relative to that frozen baseline. Test lines are reported but never gated:
+    deleting assertions is not a way to meet the budget.
 
 .PARAMETER PatchDir
     Directory containing *.patch. Defaults to patches/goose.
@@ -32,9 +41,10 @@
 
 .PARAMETER EnforceBudget
     Exit 1 when BOTH the private in-process patch count and the private added
-    lines miss the frozen 2026-12-24 baseline reduction target for the active
-    phase (the target is met when either dimension reaches it, per ADR 0008 §3
-    / ADR 0009 decision 4 / SC-003). Also fail-closed on capability-map
+    production lines miss the frozen 2026-12-24 baseline reduction target for the
+    active phase (the target is met when either dimension reaches it, per ADR 0008
+    §3 / ADR 0009 decision 4 / SC-003). Test lines are excluded from the budget
+    dimension (see DESCRIPTION). Also fail-closed on capability-map
     attribution/evidence errors.
 
 .PARAMETER BudgetPhase
@@ -88,6 +98,15 @@ $ErrorActionPreference = 'Stop'
 # +15493/-1133, oiKit 11, stateMachine 25, both 4, internalUnion 32). The private
 # in-process counts were not stored in that file; the 2026-12-28 audit froze them
 # as 39 patches / +15332 / -1064 (confirmed not reduced since 2026-12-24).
+# privateInProcessProductionAdded is the same private patch set (patches/goose at
+# git fc085965, the commit whose baseline still reads 53 patches / +15593 /
+# private 39 / +15332) re-measured with the production/test split this script
+# implements: 15330 added lines = 9720 production + 5610 test. The 2-line delta
+# against the 2026-12-28 figure is the plain-unified-diff file headers that the
+# old count took for added/removed content and this parser does not. The v0.6/
+# v0.8 thresholds are recomputed from the production figure (floor(9720*0.7) =
+# 6804, floor(9720*0.5) = 4860), never copied from the total-line era
+# (FR-014 / FR-026).
 # Changing this baseline requires an explicit, reviewed spec/ADR change (FR-014).
 Set-Variable -Name FrozenBudget -Option Constant -Value ([pscustomobject]@{
     date = '2026-12-24'
@@ -102,11 +121,23 @@ Set-Variable -Name FrozenBudget -Option Constant -Value ([pscustomobject]@{
     privateInProcessPatches = 39
     privateInProcessAdded = 15332
     privateInProcessRemoved = 1064
+    privateInProcessProductionAdded = 9720
+    privateInProcessTestAdded = 5610
 })
 
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $PatchDir) { $PatchDir = Join-Path $Root 'patches\goose' }
 if (-not $BaselinePath) { $BaselinePath = Join-Path $Root 'scripts\patch-weight-baseline.json' }
+
+function Test-TestArtifactPath {
+    param([string]$Path)
+
+    if ($Path -match '(^|/)tests?/') { return $true }
+    if ($Path -match '(^|/)[^/]*(_test|_tests|-tests)\.rs$') { return $true }
+    if ($Path -match '(^|/)tests?\.rs$') { return $true }
+    if ($Path -match '\.(test|spec)\.(ts|tsx|js|mjs)$') { return $true }
+    return $false
+}
 
 function Measure-PatchFile {
     param([System.IO.FileInfo]$PatchFile)
@@ -115,27 +146,92 @@ function Measure-PatchFile {
     $inHunk = $false
     $added = 0
     $removed = 0
+    $addedProduction = 0
+    $addedTest = 0
+    $removedProduction = 0
+    $removedTest = 0
+
+    # Test-section state for the current target file:
+    #   'prod'  outside any test section
+    #   'block' inside an explicit `#[cfg(test)] mod ... { }` block (brace depth)
+    #   'tail'  inside a test module whose remainder belongs to the file's end
+    $testPath = $false
+    $region = 'prod'
+    $pendingCfgTest = $false
+    $depth = 0
 
     foreach ($line in [System.IO.File]::ReadAllLines($PatchFile.FullName)) {
         if ($line -match '^diff --git a/(.+?) b/') {
             $paths.Add($Matches[1])
+            $testPath = Test-TestArtifactPath -Path $Matches[1]
             $inHunk = $false
+            $region = 'prod'
+            $pendingCfgTest = $false
+            $depth = 0
             continue
         }
         # A few early patches use a plain unified diff without a diff --git header.
         if (-not $inHunk -and $line -match '^--- a/(.+)$') {
             $paths.Add($Matches[1])
+            $testPath = Test-TestArtifactPath -Path $Matches[1]
+            $region = 'prod'
+            $pendingCfgTest = $false
+            $depth = 0
             continue
         }
-        if ($line -match '^@@ ') {
+        if ($line -match '^@@') {
             $inHunk = $true
+            $pendingCfgTest = $false
+            # git names the enclosing item after the second `@@`; a test module
+            # there means the hunk itself sits inside that module.
+            if (-not $testPath -and $line -match '^@@ [^@]*@@\s*(.*)$') {
+                if ($Matches[1] -match '(^|[^A-Za-z0-9_])mod\s+[A-Za-z0-9_]*tests\s*(\{|$|;|\s)') {
+                    $region = 'tail'
+                }
+            }
             continue
         }
         if (-not $inHunk) { continue }
-        if ($line.StartsWith('+')) {
+        if ($line.StartsWith('--- ') -or $line.StartsWith('+++ ')) { continue }
+        if ($line.Length -eq 0) { continue }
+        $isAdded = $line.StartsWith('+')
+        $isRemoved = $line.StartsWith('-')
+        if (-not ($isAdded -or $isRemoved) -and -not $line.StartsWith(' ')) { continue }
+        $text = $line.Substring(1)
+
+        $isTestLine = $testPath -or ($region -ne 'prod')
+        if (-not $testPath -and -not $isRemoved) {
+            if ($region -eq 'block') {
+                $depth += ([regex]::Matches($text, '\{')).Count - ([regex]::Matches($text, '\}')).Count
+                if ($depth -le 0) { $region = 'prod' }
+            } elseif ($text -match '^\s*#\[cfg\(test\)\]\s*$' -or $text -match '^\s*#\[cfg\(test\)\]\s+(pub(\([^)]*\))?\s+)?mod\s') {
+                $pendingCfgTest = $true
+                if ($text -match '\bmod\s+[A-Za-z0-9_]+\s*\{') {
+                    $region = 'block'
+                    $isTestLine = $true
+                    $depth = ([regex]::Matches($text, '\{')).Count - ([regex]::Matches($text, '\}')).Count
+                    $pendingCfgTest = $false
+                }
+            } elseif ($pendingCfgTest) {
+                if ($text -match '^\s*(pub(\([^)]*\))?\s+)?mod\s+[A-Za-z0-9_]+\s*\{') {
+                    $region = 'block'
+                    $isTestLine = $true
+                    $depth = ([regex]::Matches($text, '\{')).Count - ([regex]::Matches($text, '\}')).Count
+                    $pendingCfgTest = $false
+                } elseif ($text -match '^\s*$' -or $text -match '^\s*#\[' -or $text -match '^\s*//') {
+                    # Attributes, comments and blank lines stay between `#[cfg(test)]` and `mod`.
+                } else {
+                    $pendingCfgTest = $false
+                }
+            }
+        }
+
+        if ($isAdded) {
             $added++
-        } elseif ($line.StartsWith('-')) {
+            if ($isTestLine) { $addedTest++ } else { $addedProduction++ }
+        } elseif ($isRemoved) {
             $removed++
+            if ($isTestLine) { $removedTest++ } else { $removedProduction++ }
         }
     }
 
@@ -156,6 +252,10 @@ function Measure-PatchFile {
         file = $PatchFile.Name
         added = $added
         removed = $removed
+        addedProduction = $addedProduction
+        addedTest = $addedTest
+        removedProduction = $removedProduction
+        removedTest = $removedTest
         oiKit = $oiKit
         stateMachine = $stateMachine
         internal = ($oiKit -or $stateMachine)
@@ -285,6 +385,10 @@ foreach ($row in $rows) {
 $privateRows = @($rows | Where-Object { $_.capabilityId })
 $privateAdded = [int](($privateRows | Measure-Object -Property added -Sum).Sum)
 $privateRemoved = [int](($privateRows | Measure-Object -Property removed -Sum).Sum)
+$privateAddedProduction = [int](($privateRows | Measure-Object -Property addedProduction -Sum).Sum)
+$privateAddedTest = [int](($privateRows | Measure-Object -Property addedTest -Sum).Sum)
+$privateRemovedProduction = [int](($privateRows | Measure-Object -Property removedProduction -Sum).Sum)
+$privateRemovedTest = [int](($privateRows | Measure-Object -Property removedTest -Sum).Sum)
 $maintenanceBreakdown = [ordered]@{}
 foreach ($category in $maintenanceCategories) {
     $matched = @($rows | Where-Object { $_.maintenance -eq $category })
@@ -397,30 +501,34 @@ if ($EnforcePolicy) {
 
 # Patch budget gate against the frozen 2026-12-24 baseline (FR-014/AC-018).
 # ADR 0008/0009 and SC-003 define the target as "patch count OR added lines"
-# reduced by the phase percentage (v0.6 30%, v0.8 50%). Thresholds use floor:
-# patches <= floor(39*(1-target)) and added <= floor(15332*(1-target)), so a
-# dimension that meets its threshold has achieved at least the target reduction.
+# reduced by the phase percentage (v0.6 30%, v0.8 50%). The line dimension now
+# counts production added lines only (FR-026): test lines are reported but never
+# gated, so the gate cannot be met by deleting assertions. Thresholds use floor:
+# patches <= floor(39*(1-target)) and production added <= floor(9600*(1-target)),
+# where 9600 is the frozen private patch set re-measured with the same
+# production/test split this script implements -- the threshold is recomputed,
+# never copied from the total-line era.
 $budgetTargetPercent = if ($BudgetPhase -eq 'v08') { 50 } else { 30 }
 $budgetPatchThreshold = [int][math]::Floor($FrozenBudget.privateInProcessPatches * (1 - $budgetTargetPercent / 100))
-$budgetAddedThreshold = [int][math]::Floor($FrozenBudget.privateInProcessAdded * (1 - $budgetTargetPercent / 100))
+$budgetProductionAddedThreshold = [int][math]::Floor($FrozenBudget.privateInProcessProductionAdded * (1 - $budgetTargetPercent / 100))
 $patchesReducedPercent = if ($FrozenBudget.privateInProcessPatches -gt 0) {
     [math]::Round((($FrozenBudget.privateInProcessPatches - $privateRows.Count) / $FrozenBudget.privateInProcessPatches * 100), 2)
 } else { 0 }
-$addedReducedPercent = if ($FrozenBudget.privateInProcessAdded -gt 0) {
-    [math]::Round((($FrozenBudget.privateInProcessAdded - $privateAdded) / $FrozenBudget.privateInProcessAdded * 100), 2)
+$productionAddedReducedPercent = if ($FrozenBudget.privateInProcessProductionAdded -gt 0) {
+    [math]::Round((($FrozenBudget.privateInProcessProductionAdded - $privateAddedProduction) / $FrozenBudget.privateInProcessProductionAdded * 100), 2)
 } else { 0 }
 $budgetFailures = New-Object System.Collections.Generic.List[string]
 if ($privateRows.Count -gt $budgetPatchThreshold) {
     $budgetFailures.Add(("privateInProcessPatches {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4})" -f
         $privateRows.Count, $budgetPatchThreshold, $patchesReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessPatches))
 }
-if ($privateAdded -gt $budgetAddedThreshold) {
-    $budgetFailures.Add(("privateInProcessAdded {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4})" -f
-        $privateAdded, $budgetAddedThreshold, $addedReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessAdded))
+if ($privateAddedProduction -gt $budgetProductionAddedThreshold) {
+    $budgetFailures.Add(("privateInProcessProductionAdded {0} > threshold {1} (reduced {2}% < {3}%, frozen baseline {4} production lines)" -f
+        $privateAddedProduction, $budgetProductionAddedThreshold, $productionAddedReducedPercent, $budgetTargetPercent, $FrozenBudget.privateInProcessProductionAdded))
 }
-# The target is met when EITHER private patch count OR private added lines reach
-# the phase reduction ("补丁数或新增行数", ADR 0008 §3 / ADR 0009 决策 4 / SC-003).
-# Only a change that misses both dimensions fails.
+# The target is met when EITHER private patch count OR private production added
+# lines reach the phase reduction ("补丁数或新增行数", ADR 0008 §3 / ADR 0009 决策 4
+# / SC-003). Only a change that misses both dimensions fails.
 $budgetPassed = ($budgetFailures.Count -lt 2)
 $budgetShortfalls = @($budgetFailures)
 if ($budgetPassed) { $budgetFailures.Clear() }
@@ -453,6 +561,10 @@ $payload = [ordered]@{
     privateInProcessPatches = $privateRows.Count
     privateInProcessAdded = $privateAdded
     privateInProcessRemoved = $privateRemoved
+    privateInProcessProductionAdded = $privateAddedProduction
+    privateInProcessTestAdded = $privateAddedTest
+    privateInProcessProductionRemoved = $privateRemovedProduction
+    privateInProcessTestRemoved = $privateRemovedTest
     maintenance = $maintenanceBreakdown
     oiKitPatches = $oiKitCount
     stateMachinePatches = $stateMachineCount
@@ -476,10 +588,12 @@ $payload = [ordered]@{
     targetPercent = $budgetTargetPercent
     privatePatches = $privateRows.Count
     privateAdded = $privateAdded
-    privateAddedThreshold = $budgetAddedThreshold
+    privateAddedProduction = $privateAddedProduction
+    privateAddedTest = $privateAddedTest
+    privateProductionAddedThreshold = $budgetProductionAddedThreshold
     privatePatchesThreshold = $budgetPatchThreshold
     patchesReducedPercent = $patchesReducedPercent
-    addedReducedPercent = $addedReducedPercent
+    productionAddedReducedPercent = $productionAddedReducedPercent
     budgetPassed = $budgetPassed
     budgetFailures = @($budgetFailures)
     budgetShortfalls = @($budgetShortfalls)
@@ -493,6 +607,8 @@ $payload = [ordered]@{
         privateInProcessPatches = $FrozenBudget.privateInProcessPatches
         privateInProcessAdded = $FrozenBudget.privateInProcessAdded
         privateInProcessRemoved = $FrozenBudget.privateInProcessRemoved
+        privateInProcessProductionAdded = $FrozenBudget.privateInProcessProductionAdded
+        privateInProcessTestAdded = $FrozenBudget.privateInProcessTestAdded
     }
     failed = $failed
     rows = $rows
@@ -513,12 +629,13 @@ if ($Json) {
         Write-Host ("| {0} | {1} | +{2} | -{3} |" -f $row.file, $markdownLayer, $row.added, $row.removed)
     }
     [Console]::Error.WriteLine((
-        "patches={0} added={1} removed={2} oi_kit={3} state_machine={4} both={5} internal_union={6} ({7}%) top5_added={8} ({9}%) budget_phase={10} target={11}% patches_reduced={12}% added_reduced={13}% budget_passed={14} failed={15}" -f
-        $rows.Count, $addedTotal, $removedTotal, $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent, $top5Added, $top5Share, $BudgetPhase, $budgetTargetPercent, $patchesReducedPercent, $addedReducedPercent, $budgetPassed, $failed
+        "patches={0} added={1} removed={2} oi_kit={3} state_machine={4} both={5} internal_union={6} ({7}%) top5_added={8} ({9}%) budget_phase={10} target={11}% patches_reduced={12}% production_added_reduced={13}% budget_passed={14} failed={15}" -f
+        $rows.Count, $addedTotal, $removedTotal, $oiKitCount, $stateMachineCount, $bothCount, $internalCount, $internalPercent, $top5Added, $top5Share, $BudgetPhase, $budgetTargetPercent, $patchesReducedPercent, $productionAddedReducedPercent, $budgetPassed, $failed
     ))
 } else {
     Write-Output ("patches={0} added={1} removed={2}" -f $rows.Count, $addedTotal, $removedTotal)
-    Write-Output ("private in-process: patches={0} added={1} removed={2}" -f $privateRows.Count, $privateAdded, $privateRemoved)
+    Write-Output ("private in-process: patches={0} added={1} removed={2} production_added={3} test_added={4} production_removed={5} test_removed={6}" -f
+        $privateRows.Count, $privateAdded, $privateRemoved, $privateAddedProduction, $privateAddedTest, $privateRemovedProduction, $privateRemovedTest)
     Write-Output ("maintenance: " + (($maintenanceBreakdown.Keys | ForEach-Object { "$_=$($maintenanceBreakdown[$_].patches)" }) -join ' '))
     foreach ($capabilityError in $capabilityErrors) {
         Write-Output ("capability map error: {0}" -f $capabilityError)
@@ -542,8 +659,8 @@ if ($Json) {
     } else {
         Write-Output ("baseline not found (compare skipped): {0}" -f $BaselinePath)
     }
-    Write-Output ("budget ({0}, target {1}%, enforced={2}): frozen {3} private_patches={4}/{5} reduced={6}% threshold<={7}; private_added={8}/{9} reduced={10}% threshold<={11}; passed={12}" -f
-        $BudgetPhase, $budgetTargetPercent, [bool]$EnforceBudget, $FrozenBudget.date, $privateRows.Count, $FrozenBudget.privateInProcessPatches, $patchesReducedPercent, $budgetPatchThreshold, $privateAdded, $FrozenBudget.privateInProcessAdded, $addedReducedPercent, $budgetAddedThreshold, $budgetPassed)
+    Write-Output ("budget ({0}, target {1}%, enforced={2}): frozen {3} private_patches={4}/{5} reduced={6}% threshold<={7}; private_production_added={8}/{9} reduced={10}% threshold<={11}; private_test_added={12} (reported, not gated); passed={13}" -f
+        $BudgetPhase, $budgetTargetPercent, [bool]$EnforceBudget, $FrozenBudget.date, $privateRows.Count, $FrozenBudget.privateInProcessPatches, $patchesReducedPercent, $budgetPatchThreshold, $privateAddedProduction, $FrozenBudget.privateInProcessProductionAdded, $productionAddedReducedPercent, $budgetProductionAddedThreshold, $privateAddedTest, $budgetPassed)
     $budgetItemLabel = if ($EnforceBudget) { 'budget failure' } else { 'budget gap (report only)' }
     foreach ($budgetFailure in $budgetFailures) {
         Write-Output ("{0}: {1}" -f $budgetItemLabel, $budgetFailure)

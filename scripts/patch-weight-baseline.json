@@ -35,6 +35,10 @@
   "privateInProcessPatches": 25,
   "privateInProcessAdded": 13815,
   "privateInProcessRemoved": 953,
+  "privateInProcessProductionAdded": 8840,
+  "privateInProcessTestAdded": 4975,
+  "privateInProcessProductionRemoved": 844,
+  "privateInProcessTestRemoved": 109,
   "patchFiles": [
     "0001-windows-utf8-shell.patch",
     "0002-acp-diff-output.patch",

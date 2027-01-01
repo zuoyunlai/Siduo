@@ -23,6 +23,15 @@
 - **三态口径下沉到层**：`BackendProtectionNotice.tsx` 的 `protectionLines` 改为消费 `tool-governance-gateway` 的「后端 × 三层」矩阵（语义 / 进程 / 事后），三态（完整 / 部分 / 不可用）只作为每层的取值；「仅事后兜底」单独呈现。`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类（AC-029）。
 - **补丁归属与预算**：`0035` 删除、`0006`/`0076` 迁移、`0052` 只删重复判定、`0048` 拆回按主体瘦身；`capability-map.json` 与 `docs/adr/0009-backend-contract-layers.md` 的统计随 `scripts/patch-weight-baseline.json` 同批更新。G4 只声明补丁数维度达标（27 → 24），行数缺口约 3,000 行如实记录（AC-030）。
 - **验收口径**：`check-patch-weight.ps1 -EnforceBudget` 的 `budgetShortfalls` 必须同时暴露「补丁数达标」与「行数不足」两件事，验收说明不得合并成「预算达标」。
+
+### 2027-01-01（补丁预算行数维度改为只考核生产代码行，FR-026）
+
+- **口径变更**：`scripts/check-patch-weight.ps1` 从补丁文本自动拆出生产行与测试行（测试产物路径 `tests/`、`*_test.rs`、`*.test.*`/`*.spec.*`，以及 `#[cfg(test)] mod tests` 段边界——含 `@@ … @@ mod tests` hunk header），新增 `privateInProcessProductionAdded` / `privateInProcessTestAdded`（新增）与 `privateInProcessProductionRemoved` / `privateInProcessTestRemoved`（删除）四个字段；v0.6/v0.8 的行数维度只判生产行，测试行继续打印但不参与判定。补丁数维度不变。
+- **阈值重算**：冻结基线的私有新增行按同一方法重算为生产 9,720 / 测试 5,610（原 15,332 里包含 2 行纯 unified diff 文件头，旧计数把它当成了增删行），因此 v0.6 阈值是 `floor(9,720×0.7)=6,804`、v0.8 是 `floor(9,720×0.5)=4,860`；旧口径的 10,732 不再使用，也没有被搬到新口径。
+- **实测结论**：私有进程内 25 个 / 新增 13,815（生产 8,840 + 测试 4,975）/ 删除 953（生产 844 + 测试 109）；补丁数维度 25/39（降 35.9%，≤27）达标，生产行维度 8,840 对阈值 6,804 **仍差 2,036 行**，`budgetShortfalls` / `budget note` 如实保留。
+- **原因**：`0052` 的 2,460 行新增里一半以上是测试（旧人工拆分口径 1,358 测试 / 1,102 生产），按总新增行考核等于逼着删测试断言，与 ADR 0009 决策 4「不得删测试或降低安全边界」冲突。
+- **方法边界**：只有补丁文本可见的证据才参与判定——若某个 hunk 落在测试模块里、但补丁里既没有 `#[cfg(test)]` 也没有 `@@ … @@ mod tests` 上下文（例如 `0052` 的 `acp/server.rs` hunk header 只有 `extensions:` 这类测试载荷行），该 hunk 计为生产行。这种情形只会**多算生产、少算测试**，即门禁更严，不会变松。
+
 ### 2026-12-28 批次 10（FR-017 i18n 可见中文扫描）
 
 - 新增 `scripts/check-i18n-visible.mjs` + 测试：扫描 `.tsx` JSX 文本/可见属性与 `.ts` 可见落点的未翻译中文；历史 `.ts` 命中写入 `scripts/i18n-visible-baseline.json` 指纹白名单（只减不增），新增即失败；`.tsx` 命中直接失败。`presubmit.ps1` 接入该脚本与测试。既有 `ui/src/i18n.test.ts` 保留 t()/translate() 的 EN 表校验。
@@ -130,7 +139,7 @@
    - Tauri 启动路径：sidecar 缺失、哈希不符或握手未返回 `deepContract` 时返回错误与修复指引（重装/修复安装包），禁止静默回退 PATH goose（消除审计 S5）。
 4. **补丁台账与预算（FR-006、FR-007、FR-008）**
    - 机器可读归属表为 `patches/goose/capability-map.json`（`capabilityId` 或维护类别 `test-format` / `upstream-candidate` / `bridge-candidate`，以及 `upstreamStatus`）；`scripts/check-patch-weight.ps1` 校验：无归属 => 失败；`LEDGER.md` 只做摘要。
-   - 新增预算字段：`privateInProcessAdded`（排除测试/格式与上游已接受补丁）；v0.6/v0.8 预算只看该字段；C 类单独清单输出。
+   - 新增预算字段：`privateInProcessAdded`（排除测试/格式与上游已接受补丁），并按补丁文本拆出 `privateInProcessProductionAdded` 与 `privateInProcessTestAdded`（测试产物路径 + `#[cfg(test)] mod tests` 段边界，含 `@@ … @@ mod tests` hunk header）；v0.6/v0.8 的行数维度只看生产行，测试行照常输出、不参与判定；C 类单独清单输出。
    - 新补丁评审模板加三问：桥层可观察？上游会要？能力 ID？缺一不得进补丁目录。
 5. **减负路径（与 ADR 0009 一致）**
    - 先外移：已外移 0040（就绪探测改走上游 `/mcp-app-proxy` 鉴权路由）与 0005（桥转发内置 sidecar 时丢弃 `Origin`，不再放宽 goose 默认策略）；已外移内容型内置技能 0054/0056/0058/0059/0064（7 个方法论技能改由司舵 `skill_pack` 投放到 goose 配置目录 `skills/`，语义与回滚见 `docs/specs/skill-layers/TECH.md` 修订）；已外移 0008 断线待审批重放（`acp_bridge.rs::relay_sidecar` 在存在未应答 `session/request_permission` 时保持 sidecar 连接并读空服务端帧，最多 600s；重连后 UI 的 `session/load` 走上游 `resend_pending_tool_permissions`，规格见 `attention-queue` 修订）。
@@ -164,7 +173,7 @@
 - 外部口径：`ui/src/components/BackendProtectionNotice.test.tsx` 覆盖 stdio 无契约时不显示「必需能力未激活」、显示「不继承（仅内置 goose 进程内提供）」与 Host 管理范围说明（AC-016）；内置缺 required 能力仍显示未激活。
 - 握手：Rust 桥测试覆盖 `_meta.siduo.deepContract` 解析、缺失/畸形时的降级与 `(backendId, generation)` fencing；fake backend 不声明契约时不得完整（AC-002、AC-005）。
 - 交付校验：启动路径测试覆盖 sidecar 缺失/损坏/握手失败三种情形，断言没有 PATH goose 启动（AC-004）。
-- 台账与预算：`scripts/check-patch-weight.ps1` 与 `scripts/check-backend-contract.mjs` 覆盖当前全部补丁（53/53）归属校验、预算口径（`privateInProcessAdded`）与维护类别单独清单（AC-006、AC-007、AC-008）。
+- 台账与预算：`scripts/check-patch-weight.ps1` 与 `scripts/check-backend-contract.mjs` 覆盖当前全部补丁（53/53）归属校验、预算口径（`privateInProcessAdded` 及其生产/测试拆分，行数维度只判生产行）与维护类别单独清单（AC-006、AC-007、AC-008）。
 - 降级回退：部分声明/缺失契约测试断言只降级缺项、其余保持完整、会话可用、数据保留（AC-009）。
 - 安全与回归：既有工作区信任、命令策略与脱敏测试全绿；`npm --prefix ui test -- --run`、Rust 测试与 e2e（AC-010、AC-011）。
 - 诊断与 i18n：诊断导出快照测试与 `ui/src/i18n.test.ts`（AC-012、AC-013）。

@@ -78,7 +78,9 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 powershell -File scripts/check-patch-compat.ps1 -Pinned
 ```
 
-`test-goose-patches.ps1` 在 Windows 上若 PATH 中没有可用的 `sh`，会自动查找 Git for Windows 的 `usr\bin`（按当前 git 安装位置及常见目录）并加入当前进程 PATH；找不到时明确报错，避免 hook 测试误报失败。`presubmit.ps1` 已内置 `scripts/check-patch-weight.ps1 -FailOnRegression` 步骤，补丁数、新增行或触内层补丁增长会在预提交阶段被拦下，先更新台账/基线并评审再继续。
+`test-goose-patches.ps1` 在 Windows 上若 PATH 中没有可用的 `sh`，会自动查找 Git for Windows 的 `usr\bin`（按当前 git 安装位置及常见目录）并加入当前进程 PATH；找不到时明确报错，避免 hook 测试误报失败。`presubmit.ps1` 已内置 `scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy` 步骤，补丁数、私有进程内生产行、触内层补丁增长或新增补丁缺行为测试会在预提交阶段被拦下，先更新台账/基线并评审再继续。
+
+**预算门禁口径（2027-01-01 起）**：行数维度只考核 `privateInProcessProductionAdded`（私有进程内**生产代码**新增行），测试行由脚本从补丁文本自动拆分——`tests/`/`*_test.rs`/`*.test.*` 等测试产物路径，以及 `#[cfg(test)] mod tests` 段边界（含 `@@ … @@ mod tests` hunk header）——并在输出里以 `test_added` / `privateInProcessTestAdded` 照常显示，但不参与 `budgetPassed`。阈值按同一拆分方法从冻结基线重算：基线私有新增行 15,332 = 生产 9,720 + 测试 5,610，v0.6 阈值 `floor(9,720×0.7)=6,804`、v0.8 `floor(9,720×0.5)=4,860`；旧的 10,732（总新增行口径）不再有效。不要为了变绿回写基线、放宽 `check-patch-weight.test.mjs` 或删测试断言；补丁数维度与行数维度仍按「任一达标即通过」，未达标维度留在 `budgetShortfalls` / `budget note` 里如实打印。补丁文本里看不到测试段证据的 hunk（例如 `@@ … @@ extensions:` 这类测试载荷行上下文）计为生产行，方向只会更严。
 
 构建脚本会：
 

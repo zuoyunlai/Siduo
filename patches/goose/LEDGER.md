@@ -446,6 +446,8 @@ result=PASS
 presubmit passed
 ```
 
+口径提示（2027-01-01 更新）：上面第 4 步的 `private_added=13815/15332` 与 `threshold<=10732` 是**总新增行**口径的历史输出。行数维度自 2027-01-01 起只考核生产代码行，基线生产行重算为 9,720、v0.6 阈值 6,804，见文末「补丁预算行数维度改为只考核生产代码行」。
+
 
 
 ## 2026-12-30 审计 P2 建议收口：补丁治理门禁（第 1 条）与结构化审计日志（第 5 条）
@@ -458,3 +460,34 @@ presubmit passed
 - **第 5 条（可观测性）**：
   - 新增 host `audit_log` 模块：JSONL 写入 `<data_root>/logs/siduo-audit-YYYY-MM-DD.log`，现有 log viewer 的 `parse_log_day` 支持该文件名，可直接在日志面板查看；host 事件包括 `secret_broker_served`（仅 `name`，不含值）与 host `redaction` 命中计数。
   - sidecar 新增 `crates/goose/src/audit_log.rs`（`SIDUO_AUDIT_LOG_DIR` 由 host `configure_goose_command` 传入）：`permission_inspector` 对每次 `Prompt`/`Forbidden` 决策写入 `command_policy_decision`（`sessionId`/`decision`/`enforced`/`rule`/`justification`，不含原始命令）；`extension_manager::redact_text` 命中时写入 `redaction` 分类计数（secret/token/custom），不含密钥值。
+
+## 2027-01-01 补丁预算行数维度改为只考核生产代码行
+
+**为什么改**：上一节 `0052` 瘦身的量化暴露了口径问题——该补丁 2,460 行新增里 1,358 行是测试、生产代码只有 1,102 行。**按总新增行考核等于逼着人删测试断言**，与 ADR 0009 决策 4「不得删测试或降低安全边界」直接冲突；补丁数维度（25/39，≤27）一直是达标的，行数维度此前从未达标过，缺口约 3,000 行。本轮只改「怎么数」，不改补丁、不改安全边界。
+
+**新口径**（`scripts/check-patch-weight.ps1`）：
+
+- 增删行按补丁文本自动拆成生产/测试，不靠人工标注。判为测试的条件：目标文件是测试产物（`tests/` 目录、`*_test.rs`/`*_tests.rs`/`tests.rs`、`*.test.*`/`*.spec.*`），或该行落在 `#[cfg(test)] mod …` 段内——由补丁里出现的 `#[cfg(test)]` 属性块，或 `@@ … @@ mod tests {` 这种 hunk header 的所属项名识别；`#[cfg(test)] mod` 段用花括号深度闭合，`mod tests` 视为延伸到文件末尾。
+- 新增字段：`privateInProcessProductionAdded` / `privateInProcessTestAdded` / `privateInProcessProductionRemoved` / `privateInProcessTestRemoved`（`-Json` 里另见 `privateAddedProduction`、`privateAddedTest`、`privateProductionAddedThreshold`、`productionAddedReducedPercent`）。
+- 判定：**补丁数或生产代码新增行**任一维度达到阶段目标即通过（ADR 0008 §3 / ADR 0009 决策 4 / SC-003 不变），测试行只输出、不进 `budgetPassed`；未达标维度继续写 `budgetShortfalls` / `budget note`。
+- 阈值用同一方法从 v0.6 基线重算：冻结基线私有新增行 15,332（`patches/goose` @ `fc085965`）在新方法下是**生产 9,720 / 测试 5,610**（合计 15,330；差的 2 行是纯 unified diff 的 `---`/`+++` 文件头，旧计数把它当成了增删行）。因此 v0.6 阈值 `floor(9,720×0.7) = 6,804`、v0.8 阈值 `floor(9,720×0.5) = 4,860`。**旧的 10,732 直接作废，没有搬到新口径**；本轮也没有为了让门禁变绿去调阈值或回写基线。
+
+**实测（`check-patch-weight.ps1 -Json`，2027-01-01）**：
+
+| 维度 | 全部补丁 | 私有进程内 | 冻结基线（v0.6） | 阈值 | 结论 |
+|---|---:|---:|---:|---:|---|
+| 补丁数 | 40 | 25 | 39 | ≤27 | 达标（降 35.9%） |
+| 生产代码新增行 | +9,151（合计 14,327） | +8,840（合计 13,815） | 9,720 | ≤6,804 | **不达标（仍差 2,036 行，降 9.05%）** |
+| 测试新增行 | 5,176 | 4,975 | 5,610 | 不参与 | 仅展示 |
+| 删除行 | −1,074（生产 914 / 测试 160） | −953（生产 844 / 测试 109） | 1,064 | 不参与 | 仅展示 |
+
+- 私有新增行合计仍是 +13,815 / −953（与上一节一致）：其中生产 +8,840 / −844、测试 +4,975 / −109。
+- `-FailOnRegression -EnforceBudget -EnforcePolicy` 结果 `PASS`：由补丁数维度满足，生产行维度的 2,036 行缺口如实留在 `budget note`。**按生产行重算后仍不达标，这里不粉饰。**
+- `0052` 在新方法下是生产 1,146 / 测试 1,247（合计 2,393）：比上一节的人工拆分（1,102 / 1,358）多算 101 行生产，差在「hunk 确实落在测试模块里，但补丁里既没有 `#[cfg(test)]` 也没在 hunk header 标出 `mod tests`」的段落（例如 `acp/server.rs` 的 hunk header 只有 `extensions:` 这类测试载荷行）。这类歧义一律计为生产行——只会多算生产、少算测试，门禁方向更严，不会变松。
+
+**方法边界与不得越过的线**：不新增人工标注表、不引入 AST/编译依赖、不改 `-FailOnRegression` 的基线比较口径（仍按合计行数比较，防增长）；`check-patch-weight.test.mjs` 新增两条拆分用例（`tests/` 产物 + `#[cfg(test)]` 段不计入预算；hunk header 标 `mod tests` 时后续 hunk 归测试）并更新既有阈值期望，不得放宽断言。
+
+**同步改动**：`scripts/check-patch-weight.ps1`、`scripts/patch-weight-baseline.json`（新增 4 个拆分字段）、`scripts/check-patch-weight.test.mjs`、`scripts/check-doc-facts.mjs`（ADR 0009 必须同时引用生产/测试两个数）、`docs/adr/0009-backend-contract-layers.md`（决策 4 与验证）、`docs/specs/backend-contract/{PRODUCT,TECH}.md`（FR-026 / AC-030 / SC-003 / 修订节）、`docs/runbook.md`（门禁口径段）。
+
+**回滚**：把 `-EnforceBudget` 的行数维度改回合计行数、阈值恢复 `floor(15,332×0.7)=10,732`，并回退上面列的文档段；不涉及补丁内容、不涉及 sidecar 重建、不涉及持久化格式。
+

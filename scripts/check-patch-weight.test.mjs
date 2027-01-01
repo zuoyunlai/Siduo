@@ -41,7 +41,7 @@ function sha256(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
 
-function makeFixture({ count, addedLines = 100, entries, baseline, policy, knownPatches } = {}) {
+function makeFixture({ count, addedLines = 100, testLines = 0, cfgTestLines = 0, entries, baseline, policy, knownPatches } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'siduo-patch-weight-'));
   const patchDir = join(root, 'patches', 'goose');
   mkdirSync(patchDir, { recursive: true });
@@ -54,13 +54,28 @@ function makeFixture({ count, addedLines = 100, entries, baseline, policy, known
   const patches = {};
   for (let i = 0; i < count; i++) {
     const name = `${String(i + 1).padStart(4, '0')}-fixture.patch`;
+    const production = Array.from({ length: addedLines }, () => '+line');
+    if (cfgTestLines > 0) {
+      production.push(' #[cfg(test)]', ' mod tests {');
+      for (let line = 0; line < cfgTestLines; line++) production.push('+    assert!(true);');
+      production.push(' }');
+    }
     const lines = [
       'diff --git a/src/a.rs b/src/a.rs',
       '--- a/src/a.rs',
       '+++ b/src/a.rs',
-      `@@ -0,0 +1,${addedLines} @@`,
-      ...Array.from({ length: addedLines }, () => '+line')
+      `@@ -0,0 +1,${addedLines + cfgTestLines + 2} @@`,
+      ...production
     ];
+    if (testLines > 0) {
+      lines.push(
+        'diff --git a/crates/goose/tests/fixture_test.rs b/crates/goose/tests/fixture_test.rs',
+        '--- a/crates/goose/tests/fixture_test.rs',
+        '+++ b/crates/goose/tests/fixture_test.rs',
+        `@@ -0,0 +1,${testLines} @@`,
+        ...Array.from({ length: testLines }, () => '+check();')
+      );
+    }
     writeFileSync(join(patchDir, name), `${lines.join('\n')}\n`);
     patches[name] = { capabilityId: 'cap-a', maintenance: null, upstreamStatus: 'not-submitted' };
   }
@@ -73,11 +88,12 @@ function makeFixture({ count, addedLines = 100, entries, baseline, policy, known
     JSON.stringify({ schemaVersion: 1, contractVersion: '1.0.0', patches }, null, 2)
   );
 
+  const addedPerPatch = addedLines + cfgTestLines + testLines;
   const baselineData = baseline ?? {
     schemaVersion: 1,
     date: '2026-12-24',
     patches: count,
-    added: count * addedLines,
+    added: count * addedPerPatch,
     removed: 0,
     oiKitPatches: 0,
     stateMachinePatches: 0,
@@ -86,7 +102,7 @@ function makeFixture({ count, addedLines = 100, entries, baseline, policy, known
     internalPatchFiles: [],
     patchFiles: knownPatches ?? Object.keys(patches),
     privateInProcessPatches: count,
-    privateInProcessAdded: count * addedLines,
+    privateInProcessAdded: count * addedPerPatch,
     privateInProcessRemoved: 0
   };
   const fixtureBaseline = join(root, 'baseline.json');
@@ -109,7 +125,10 @@ test('real repo: report-only stays exit 0 and REPORT_ONLY', () => {
   const run = runScript([]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /result=REPORT_ONLY/);
-  assert.match(run.stdout, /private in-process: patches=25 added=13815 removed=953/);
+  assert.match(
+    run.stdout,
+    /private in-process: patches=25 added=13815 removed=953 production_added=8840 test_added=4975/
+  );
   assert.match(run.stdout, /budget \(v06, target 30%, enforced=False\)/);
 });
 
@@ -127,14 +146,18 @@ test('real repo: -Json -EnforceBudget passes via the patch-count dimension', () 
   assert.equal(json.targetPercent, 30);
   assert.equal(json.privatePatches, 25);
   assert.equal(json.privateAdded, 13815);
+  assert.equal(json.privateAddedProduction, 8840);
+  assert.equal(json.privateAddedTest, 4975);
   assert.equal(json.patchesReducedPercent, 35.9);
-  assert.equal(json.addedReducedPercent, 9.89);
+  assert.equal(json.productionAddedReducedPercent, 9.05);
   assert.equal(json.budgetPassed, true);
   assert.equal(json.budgetFailures.length, 0);
   assert.equal(json.budgetShortfalls.length, 1);
-  assert.match(json.budgetShortfalls[0], /privateInProcessAdded 13815 > threshold 10732/);
+  assert.match(json.budgetShortfalls[0], /privateInProcessProductionAdded 8840 > threshold 6804/);
   assert.equal(json.privatePatchesThreshold, 27);
-  assert.equal(json.privateAddedThreshold, 10732);
+  assert.equal(json.privateProductionAddedThreshold, 6804);
+  assert.equal(json.frozenBaseline.privateInProcessProductionAdded, 9720);
+  assert.equal(json.frozenBaseline.privateInProcessTestAdded, 5610);
   assert.ok(Array.isArray(json.capabilityErrors) && json.capabilityErrors.length === 0);
 });
 
@@ -146,16 +169,17 @@ test('frozen baseline file is never modified by enforcement runs', () => {
 });
 
 test('budget gate: v06 passes at the patch-count boundary; v08 fails when both dimensions miss', () => {
-  // 27 private patches (threshold boundary) and +8100 added: v06 meets both
-  // dimensions; v08 (thresholds 19 / 7666) misses both.
-  const fixture = makeFixture({ count: 27, addedLines: 300 });
+  // 27 private patches (threshold boundary) and +6750 production lines: v06
+  // meets both dimensions; v08 (thresholds 19 / 4860) misses both.
+  const fixture = makeFixture({ count: 27, addedLines: 250 });
   try {
     const v06 = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforceBudget']));
     assert.equal(v06.status, 0, v06.stdout + v06.stderr);
     assert.equal(v06.json.budgetPassed, true);
     assert.equal(v06.json.targetPercent, 30);
     assert.equal(v06.json.privatePatches, 27);
-    assert.equal(v06.json.privateAdded, 8100);
+    assert.equal(v06.json.privateAdded, 6750);
+    assert.equal(v06.json.privateAddedProduction, 6750);
     assert.equal(v06.json.budgetFailures.length, 0);
     assert.equal(v06.json.budgetShortfalls.length, 0);
     assert.equal(v06.json.failed, false);
@@ -166,7 +190,7 @@ test('budget gate: v06 passes at the patch-count boundary; v08 fails when both d
     assert.equal(v08.status, 1);
     assert.equal(v08.json.targetPercent, 50);
     assert.equal(v08.json.privatePatchesThreshold, 19);
-    assert.equal(v08.json.privateAddedThreshold, 7666);
+    assert.equal(v08.json.privateProductionAddedThreshold, 4860);
     assert.equal(v08.json.budgetPassed, false);
     assert.equal(v08.json.budgetFailures.length, 2);
   } finally {
@@ -195,14 +219,14 @@ test('budget gate: either dimension meeting the target passes; missing both fail
   });
   try {
     const run = parseJsonRun(fixtureArgs(addedOnly, ['-Json', '-EnforceBudget']));
-    // Patch count is 27 (meets the v06 threshold) even though added lines are
-    // short: the OR criterion passes and the shortfall is reported separately.
+    // Patch count is 27 (meets the v06 threshold) even though production lines
+    // are over: the OR criterion passes and the shortfall is reported separately.
     assert.equal(run.status, 0);
     assert.equal(run.json.budgetPassed, true);
     assert.equal(run.json.budgetFailures.length, 0);
     assert.equal(run.json.budgetShortfalls.length, 1);
-    assert.match(run.json.budgetShortfalls[0], /privateInProcessAdded 10800 > threshold 10732/);
-    assert.match(run.json.budgetShortfalls[0], /reduced 29\.56% < 30%/);
+    assert.match(run.json.budgetShortfalls[0], /privateInProcessProductionAdded 10800 > threshold 6804/);
+    assert.match(run.json.budgetShortfalls[0], /reduced -11\.11% < 30%/);
   } finally {
     rmSync(addedOnly.root, { recursive: true, force: true });
   }
@@ -210,8 +234,8 @@ test('budget gate: either dimension meeting the target passes; missing both fail
   const patchesOnly = makeFixture({ count: 28, addedLines: 100 });
   try {
     const run = parseJsonRun(fixtureArgs(patchesOnly, ['-Json', '-EnforceBudget']));
-    // Added lines are +2800 (meets the threshold) even though the patch count
-    // is 28: the OR criterion passes.
+    // Production lines are +2800 (meets the threshold) even though the patch
+    // count is 28: the OR criterion passes.
     assert.equal(run.status, 0);
     assert.equal(run.json.budgetPassed, true);
     assert.equal(run.json.budgetFailures.length, 0);
@@ -229,6 +253,94 @@ test('budget gate: either dimension meeting the target passes; missing both fail
     assert.equal(run.json.budgetFailures.length, 2);
   } finally {
     rmSync(bothMissing.root, { recursive: true, force: true });
+  }
+});
+
+test('production/test split: test artifacts and #[cfg(test)] modules stay out of the budget dimension', () => {
+  // 25 private patches, +200 production lines each (5000 total) and +2000 test
+  // lines in a tests/ artifact plus +800 lines inside a `#[cfg(test)] mod tests`
+  // block. The line dimension is judged on production only, so the budget looks
+  // like 5000/6804 while the report still shows every test line.
+  const fixture = makeFixture({ count: 25, addedLines: 200, testLines: 2000, cfgTestLines: 800 });
+  try {
+    const run = parseJsonRun(fixtureArgs(fixture, ['-Json', '-EnforceBudget']));
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(run.json.privateAddedProduction, 5000);
+    assert.equal(run.json.privateAddedTest, 70000);
+    assert.equal(run.json.privateAdded, 75000);
+    assert.equal(run.json.budgetPassed, true);
+    assert.equal(run.json.budgetFailures.length, 0);
+    assert.equal(run.json.budgetShortfalls.length, 0);
+  } finally {
+    rmSync(fixture.root, { recursive: true, force: true });
+  }
+
+  // Same test volume, but production overshoots the frozen production
+  // threshold: the surplus test lines must not rescue the gate.
+  const overshoot = makeFixture({ count: 28, addedLines: 250, testLines: 2000 });
+  try {
+    const run = parseJsonRun(fixtureArgs(overshoot, ['-Json', '-EnforceBudget']));
+    assert.equal(run.status, 1);
+    assert.equal(run.json.privateAddedProduction, 7000);
+    assert.equal(run.json.privateAddedTest, 56000);
+    assert.equal(run.json.budgetPassed, false);
+    assert.match(run.json.budgetFailures.join('\n'), /privateInProcessProductionAdded 7000 > threshold 6804/);
+  } finally {
+    rmSync(overshoot.root, { recursive: true, force: true });
+  }
+});
+
+test('production/test split: hunk header naming `mod tests` keeps later hunks in the test segment', () => {
+  const root = mkdtempSync(join(tmpdir(), 'siduo-patch-weight-'));
+  const patchDir = join(root, 'patches', 'goose');
+  mkdirSync(patchDir, { recursive: true });
+  mkdirSync(join(root, 'ui', 'src'), { recursive: true });
+  writeFileSync(
+    join(root, 'ui', 'src', 'backendContract.json'),
+    JSON.stringify({ contractVersion: '1.0.0', deepCapabilities: [{ id: 'cap-a' }] })
+  );
+  const patch = [
+    'diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs',
+    '--- a/crates/goose/src/hooks/mod.rs',
+    '+++ b/crates/goose/src/hooks/mod.rs',
+    '@@ -10,3 +10,4 @@ impl HookManager',
+    ' context',
+    '+production_line();',
+    ' context',
+    '@@ -6018,6 +6082,8 @@ mod tests {',
+    '     #[test]',
+    '+    fn added_assertion() {}',
+    '+    assert_eq!(1, 1);',
+    ' }',
+    'diff --git a/crates/goose/tests/acp_fork_session_test.rs b/crates/goose/tests/acp_fork_session_test.rs',
+    '--- a/crates/goose/tests/acp_fork_session_test.rs',
+    '+++ b/crates/goose/tests/acp_fork_session_test.rs',
+    '@@ -1,2 +1,3 @@',
+    ' use goose::session;',
+    '+fn extra_case() {}'
+  ].join('\n');
+  writeFileSync(join(patchDir, '0001-fixture.patch'), `${patch}\n`);
+  writeFileSync(
+    join(patchDir, 'capability-map.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      contractVersion: '1.0.0',
+      patches: { '0001-fixture.patch': { capabilityId: 'cap-a', maintenance: null, upstreamStatus: 'not-submitted' } }
+    })
+  );
+  const fixtureBaseline = join(root, 'baseline.json');
+  writeFileSync(
+    fixtureBaseline,
+    JSON.stringify({ schemaVersion: 1, date: '2027-01-01', patches: 1, added: 4, removed: 0 })
+  );
+  try {
+    const run = parseJsonRun(['-PatchDir', patchDir, '-BaselinePath', fixtureBaseline, '-Json']);
+    assert.equal(run.status, 0, run.stdout + run.stderr);
+    assert.equal(run.json.privateInProcessProductionAdded, 1);
+    assert.equal(run.json.privateInProcessTestAdded, 3);
+    assert.equal(run.json.privateInProcessAdded, 4);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
