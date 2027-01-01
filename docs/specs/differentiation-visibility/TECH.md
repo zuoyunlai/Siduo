@@ -12,6 +12,7 @@
 - Provider 保存：`ui/src/components/settings/ModelSettings.tsx:416` 保存后提示「已保存，重启应用后生效」；Rust 侧为 `provider_models.rs`、`engine_settings.rs` 与凭据管理器写入。
 - 启动与重连：`apps/desktop/src-tauri/src/bootstrap.rs` 的 sidecar 重启路径；`goose.rs` 启动时注入 provider 环境变量。
 - 设置与引导存储：`ui/src/settings/schema.ts` 的版本化设置模式；`ui/src/onboarding.ts` 已扩展 `guideShownVersion`、`setupShownVersion` 版本化记录。
+- 启动计时埋点（AC-011）：`ui/src/startupTiming.ts`（`markUiReady` 由 `ui/src/main.tsx` 调用，`beginMatrixRequest` 由 `ui/src/components/ProtectionMatrix.tsx` 的 `governance_report` 调用），开发构建恒开、发布构建默认关。
 - 已实现（2026-12-24）：`ui/src/components/onboarding/CapabilityGuide.tsx`、`FirstRunSetup.tsx`、`ui/src/examples.ts`、`apps/desktop/src-tauri/src/example_workspace.rs`（`prepare_example_workspace`，只创建缺失文件）、`ui/src/providerReload.ts` 与 `state/store.ts::reloadAfterProviderChange`（含 `softReconnectAfterRestart` 与忙碌延后）；`BackendProtectionNotice.tsx` 导出三类保障分类；`features.ts` / `features.rs` 版本 2 迁移。
 - 已实现（2026-12-24，R2）：`ui/src/metrics.ts`（`siduo.metrics` 版本 1 本地指标，store 在回合完成/失败、新会话、审批回答与并行扇出处记录）、`ui/src/components/settings/MetricsPanel.tsx`（设置 → 本地指标）、`ui/src/diagnosticsExport.ts` + `DiagnosticsSettings` 的「导出诊断包」（复用 `save_file_as`，已扩展可选 `extension` 参数并保存 `.json`）；`.github/ISSUE_TEMPLATE/` 与关于页「反馈问题」链接；`docs/evaluation/strategy-metrics.md` 指标定义与访谈提纲。
 
@@ -31,7 +32,7 @@
 | AC-008 | 已实现 | 本地面板与清除：`ui/src/components/settings/MetricsPanel.tsx`、`ui/src/metrics.ts:19`、测试 `metrics.test.ts`；诊断包导出经 `redactText` 与上限丢弃：`ui/src/diagnosticsExport.ts` |
 | AC-009 | 已实现 | 文案全部 `t()`；焦点陷阱与 Esc 关闭：`CapabilityGuide.tsx:56-75`；无硬编码颜色（使用主题变量类） |
 | AC-010 | 已实现（2027-01-01 实测 + 同轮门禁复跑） | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关）；真机实测未信任工作区：横幅原文、项目 MCP 与项目 hooks 未加载、模型不回显项目标记、`find -exec` 被策略拒绝并出提示条与审计行；「既有安全边界测试全绿」已达成：`rust tests` 结论行 `test result: ok. 1361 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out`，此前唯一红军由用例自己种子化 `features.json` 修好（见「实测」节的门禁） |
-| AC-011 | 未验证（2027-01-01 部分实测） | 已有实测方法与原始数字：窗口可交互差异 27–91 ms（≤200 ms 成立），sidecar 就绪差异 167–587 ms（不稳定 ≤200 ms），因此不计为通过；缺口与测量口径见「实测（2027-01-01，开发版四条 AC）」 |
+| AC-011 | 未验证（2027-01-02 加埋点后复测，仍不能判过） | 启动计时埋点已落地：`ui/src/startupTiming.ts`（`markUiReady` / `beginMatrixRequest`），渲染完成来自 `ui/src/main.tsx`，矩阵请求来自 `ui/src/components/ProtectionMatrix.tsx`；测试 `ui/src/startupTiming.test.ts`（4 例）。2027-01-02 用该埋点做 16 次 ABBA 交替采样（引导开 8 / 关 8）：渲染完成中位数 2592.5 vs 2629 ms（差 −36.5 ms，落在 200 ms 内），sidecar 就绪中位数 6197 vs 6439.5 ms（差 −242.5 ms，方向与「引导更慢」相反），单样本漂移 870→1552 ms（窗口可交互）与 4234→9697 ms（sidecar）远超 200 ms 阈值 → 该阈值在本机并发负载下不可分辨，AC 保持未勾。原始数字、测量起止点与缺口见「AC-011 埋点与交替采样（2027-01-02）」 |
 | AC-012 | 已实现（2027-01-01 修复后复核） | 默认诊断包只保留结构统计与计数：会话正文/思考/工具参数值/工具结果正文、日志正文、`backendDiagnostics.detail`、错误条目里的文件路径都被折叠（`ui/src/diagnosticsExport.ts` 的 `sanitizeReport` 及其 summarizer）；标记串 `rm -rf probe`／`keep.txt`／`Run exactly this one shell command` 在 `.json`（`diagnosticsExport.test.ts`、`DiagnosticsSettings.test.tsx`）与 `.md`（`governanceReport.test.ts`）两面均 0 命中（修复前 5 / 9 / 1）；导出路径无新网络请求（`fetch`／`XMLHttpRequest.open` 0 次）且只发 `backend_diagnostics` 与 `save_file_as`。取证范围与原始数字见「AC-012（修复后复核）」 |
 
 | AC-013 | 已实现 | `createVersionedStorage`（`siduo.metrics` version 1 + 上限 + 损坏回退）：`ui/src/metrics.ts`，测试 `metrics.test.ts`（含损坏负载）；已展示记录版本化：`ui/src/onboarding.ts` |
@@ -88,6 +89,56 @@
   | D（已写已展示记录） | 关 | 741 | 2585 |
 - 结论：窗口可交互的两两差异 27–91 ms，**≤200 ms 成立**；sidecar 就绪差异 167–587 ms，**不能稳定落在 200 ms 内**，因此 AC-011 保持未勾。
 - 缺什么条件才能勾：①至少 10 次交替采样取分位，而不是 2+2；②把「引导渲染」与「引导内的矩阵/报告请求」分开计时——本轮「引导开」的两个样本都伴随全新 WebView2 配置目录，配置目录冷初始化与引导渲染成本混在同一个数里；③给 UI 侧加启动埋点（渲染完成、矩阵请求发出/返回），当前只能从进程与 stderr 外部观测。
+
+### AC-011 埋点与交替采样（2027-01-02）
+
+上一轮缺的三个条件已补上两个半：② 与 ③ 已落地为 UI 侧埋点，① 做了 16 次 ABBA 交替采样；但本机并发负载让样本漂移远大于 200 ms 判据，故仍不判过。
+
+**埋点（可在发布构建关闭）**
+
+- `ui/src/startupTiming.ts`：记录写进 `localStorage["siduo.startup.timing"]`，每条带 `launch`（本次启动的 epoch ms，用于区分不同次启动的陈旧记录）。
+  - `markUiReady()`：`ui/src/main.tsx` 在 `root.render` 之后调用，连续两帧 `requestAnimationFrame` 后取值 → **渲染完成**（首帧已布局与绘制）。
+  - `beginMatrixRequest()`：`ui/src/components/ProtectionMatrix.tsx` 的 `governance_report` 请求前后，只计本次启动的**第一个**请求；返回的 settle 回调写 `matrixRequestEndMs` 与 `matrixRequestOk` → **保护矩阵请求发出 / 返回**，与渲染完成分开计时。
+  - 三处起点统一用 `performance.now()`，即相对 `performance.timeOrigin`（导航开始），因此可与其他口径的 t0 对齐比较。
+  - 开关：`startupTimingEnabled(dev, flag)` —— 开发构建恒开；发布构建默认关，只有在启动前写了 `localStorage["siduo.startupTiming"]="1"` 才开。关时两个入口只做一次 flag 读取即返回，不装计时器、不写存储、不进渲染路径。
+- 测试：`ui/src/startupTiming.test.ts`（发布构建默认关 / 两个计时点分开记录 / 同一启动只计第一个矩阵请求 / 关闭时不写任何记录）。
+
+**采样（2027-01-02，本机开发构建）**
+
+- 载体：`apps/desktop/src-tauri/target/debug/siduo-desktop.exe`（`cargo build` 产物，前端由已在跑的 vite `http://localhost:5199` 提供，页面 URL 实测 `http://localhost:5199/`）；`WEBVIEW2_USER_DATA_FOLDER` 指向 `.tmp` 下的一次性配置目录，真实 `%LOCALAPPDATA%\com.siduo.desktop\EBWebView` 未被写入。活动后端临时切到内置（`backends.json` 的 `activeId=bundled`，测后已还原为 `g4-external-goose`）。
+- 引导开/关的构造：先用同一份已热起来的 WebView2 配置目录做两次预热——一次不关引导（得到「引导开」快照），一次在真实 UI 里点「稍后再说」（`#capability-guide-title` 消失，得到「引导关」快照）；之后每次采样前把对应快照复制回来，两侧配置目录同为热启动，避免上一轮「配置目录冷初始化混进引导成本」的偏差。
+- 采样顺序：ABBA（开、关、关、开）4 组共 16 次启动，用来抵消线性漂移；顺序与「引导开/关」由 `guideShownVersion` 是否出现在该次配置目录里独立核对（开=FALSE / 关=TRUE，16 次全部一致）。
+- 原始数字（ms；`uiReady` = 渲染完成，`matrixStart/End` = 矩阵请求，均相对导航开始）：
+
+  | # | 引导 | 窗口可交互 | sidecar 就绪 | uiReady | matrixStart | matrixEnd |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | g1-a1 | 开 | 870 | 4234 | 2541 | 2546 | 2623 |
+  | g1-b1 | 关 | 944 | 4948 | 1919 | 1923 | 2052 |
+  | g1-b2 | 关 | 1005 | 5049 | 2011 | 2055 | 2133 |
+  | g1-a2 | 开 | 1007 | 4766 | 1671 | 2822 | 2866 |
+  | g2-a1 | 开 | 1029 | 5129 | 3141 | 3145 | 3223 |
+  | g2-b1 | 关 | 1049 | 5684 | 2373 | 2377 | 2468 |
+  | g2-b2 | 关 | 1100 | 5975 | 2429 | 2433 | 2521 |
+  | g2-a2 | 开 | 1110 | 6067 | 2260 | 3887 | 3982 |
+  | g3-a1 | 开 | 1163 | 6327 | 2375 | 3971 | 4022 |
+  | g3-b1 | 关 | 1212 | 6904 | 2829 | 2832 | 2933 |
+  | g3-b2 | 关 | 1289 | 7224 | 2961 | 2964 | 3082 |
+  | g3-a2 | 开 | 1313 | 7194 | 2644 | 4542 | 4642 |
+  | g4-a1 | 开 | 1361 | 7498 | 2775 | 4762 | 4897 |
+  | g4-b1 | 关 | 1369 | 8240 | 3351 | 3355 | 3484 |
+  | g4-b2 | 关 | 1525 | 9322 | 3806 | 3810 | 4001 |
+  | g4-a2 | 开 | 1552 | 9697 | 3905 | 6385 | 6555 |
+
+- 统计（每组 8 个样本，中位数；差值 = 引导开 − 引导关）：
+  - 窗口可交互：1136.5 vs 1156 → **−19.5 ms**
+  - 渲染完成 `uiReady`：2592.5 vs 2629 → **−36.5 ms**
+  - sidecar 就绪：6197 vs 6439.5 → **−242.5 ms**
+  - 矩阵请求发出 `matrixStart`：3929 vs 2632.5 → **+1296.5 ms**；矩阵请求耗时中位数 86.5 vs 104.5 ms
+  - 按组 ABBA 平均后的差值（开−关）：窗口 −36 / −5 / −12.5 / +9.5 ms；渲染完成 +415 / −144.5 / −7.5 / +17.5 ms；sidecar −498.5 / −231.5 / −303.5 / −183.5 ms
+- 判读：
+  - **引导不阻塞主壳首帧**：渲染完成的中位差 −36.5 ms，且全部 16 次里 `matrixStart ≥ uiReady` 恒成立；引导开时矩阵请求在渲染完成之后 5–2480 ms（中位 1373.5 ms）才发出，引导关时只晚 3–12 ms（中位 4 ms）。也就是说引导的开销落在**它自己的渲染与它自己的矩阵请求**上，不落在主壳首帧。
+  - **但 200 ms 判据不可分辨**：同一臂内部的漂移（窗口可交互 870→1552 ms、sidecar 4234→9697 ms，随采样次序单调上升）与按组 ABBA 差值（sidecar −183.5…−498.5 ms）都远大于 200 ms，且方向与「引导更慢」相反，只能归因于本机并发负载的漂移，不能据此判过。
+  - 因此 AC-011 **保持未勾**。还缺的条件（写进 AC 行）：①在无并发构建/其他 agent 的空闲机器上重跑同一脚本，或把采样次数提到统计可分位（≥10 组 ABBA）并报告分位区间；②「窗口可交互」仍需外部口径配合，UI 侧只有「首帧渲染完成」，两者不是同一时刻；③若判据要按「引导渲染完成」而非「首帧」，需再补一个「引导内容可交互」的埋点（当前只有 `matrixRequestEnd` 可近似）。
 
 ### AC-012（修复后复核，2027-01-01）
 
@@ -160,7 +211,7 @@
 ## 测试
 
 - 界面组件测试：`FeatureSettings` 分组与说明、`CapabilityGuide` 显示/跳过/启用推荐/焦点恢复/「保护在哪」/保护自检卡片（未点击不执行、三条演示、导出双格式）、`FirstRunSetup` 三步与跳过/连接测试、保护矩阵四类后端 × 三层（`ui/src/protectionMatrix.test.ts` 与 `BackendProtectionNotice.test.tsx`）、`onboarding.ts` 两类一次性记录、`protectionSelfCheck.test.ts`（文件名、演示文案、冲突提示与导出内容）（FR-001、FR-003、FR-004、FR-006、FR-009、FR-010、FR-011、NFR-004）。
-- 状态测试：`src/state/providerReload.test.ts` 覆盖热重连保留工作区/当前会话、忙碌延后与外部后端跳过（FR-005）；`features.test.ts` 覆盖默认值、版本 2 信封（FR-002）；`metrics.test.ts`、`MetricsPanel.test.tsx` 覆盖记录、持久化、清除、损坏/越界字段与面板渲染（FR-008）；`diagnosticsExport.test.ts` 覆盖脱敏、会话正文/工具参数/工具结果的裁剪与 512 KiB 截断，并用标记串断言 0 命中（FR-008、NFR-003、AC-012）；`DiagnosticsSettings.test.tsx` 的导出用例额外断言导出全程 `fetch`/`XMLHttpRequest.open` 0 次、`invoke` 仅 `backend_diagnostics` 与 `save_file_as`；`governanceReport.test.ts` 用同一批标记串扫描 `.md` 输出（AC-012）。
+- 状态测试：`src/state/providerReload.test.ts` 覆盖热重连保留工作区/当前会话、忙碌延后与外部后端跳过（FR-005）；`startupTiming.test.ts` 覆盖启动埋点的开关与两个计时点（AC-011）；`features.test.ts` 覆盖默认值、版本 2 信封（FR-002）；`metrics.test.ts`、`MetricsPanel.test.tsx` 覆盖记录、持久化、清除、损坏/越界字段与面板渲染（FR-008）；`diagnosticsExport.test.ts` 覆盖脱敏、会话正文/工具参数/工具结果的裁剪与 512 KiB 截断，并用标记串断言 0 命中（FR-008、NFR-003、AC-012）；`DiagnosticsSettings.test.tsx` 的导出用例额外断言导出全程 `fetch`/`XMLHttpRequest.open` 0 次、`invoke` 仅 `backend_diagnostics` 与 `save_file_as`；`governanceReport.test.ts` 用同一批标记串扫描 `.md` 输出（AC-012）。
 - Rust 测试：`features.rs` 默认值、版本 1→2 迁移与显式关闭读取（FR-002）；`example_workspace.rs` 只创建缺失文件并保留用户修改（FR-007）；`save_dialog.rs` 扩展名清洗与过滤器（NFR-004）；`governance::selfcheck::tests` 覆盖三条演示的 id/结果集合、`kind=probe` 事件只落在 `transport=demo`、演示目录清理、演示不计入决策统计（FR-011）；`governance::report` 覆盖 `probe` 字段只读 `kind=probe` 且拒绝进程冒烟的 `ok/failed`。
 - e2e：全新安装或无已展示记录首启引导零进程且 `backends.json` 未变更；保存 provider 后自动重连可用；示例任务完成审批与 diff；诊断包经系统保存对话框导出（FR-001、FR-005、FR-007、FR-008）待 e2e 补齐。
 - 手工与真机：真实 provider 下热重连与成本估算；签名与升级路径（SC-001 样本访谈记录在 `docs/evaluation/`）。

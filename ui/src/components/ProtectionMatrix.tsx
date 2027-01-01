@@ -17,6 +17,7 @@ import {
   type ProtectionTransport,
 } from "../protectionMatrix";
 import { useAppStore } from "../state/store";
+import { beginMatrixRequest } from "../startupTiming";
 
 /**
  * The four-backend × three-tier protection matrix (differentiation-visibility
@@ -86,11 +87,15 @@ export function useProtectionMatrix(
   useEffect(() => {
     if (!isTauri()) return;
     let cancelled = false;
+    // AC-011 保护矩阵请求: timed apart from rendering, first request only.
+    const settle = beginMatrixRequest();
     void invoke<GovernanceReport>("governance_report")
       .then((report) => {
+        settle(true);
         if (!cancelled) setFacts(matrixFactsFromReport(report));
       })
       .catch(() => {
+        settle(false);
         // Keep the manifest ceiling when the host cannot read the audit stream.
       });
     return () => {
