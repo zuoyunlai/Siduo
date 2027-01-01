@@ -5,6 +5,7 @@ import {
   RESUME_AGENT_HTTP_URL,
   RESUME_AGENT_WS_URL,
 } from "./ports.mjs";
+import { expectAgentReply } from "./reply";
 
 const composerPlaceholder = "发送消息，/ 调用指令";
 const resumeBootstrap = `/?acp=${RESUME_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
@@ -39,9 +40,7 @@ test.describe("session resume (resume-only fake agent)", () => {
     await expect(
       page.getByTestId("message-list").getByText("resume-local-view"),
     ).toBeVisible();
-    await expect(
-      page.getByTestId("message-list").getByText("你好完成"),
-    ).toBeVisible({ timeout: 15_000 });
+    await expectAgentReply(page, 15_000);
 
     // Opening an existing session must send session/resume. There is no replay,
     // so the server-side history never appears in the view.
@@ -74,9 +73,7 @@ test.describe("session resume (resume-only fake agent)", () => {
     // Switching back to the local conversation resumes it too, and the
     // in-process snapshot keeps the transcript that was never replayed.
     await page.getByRole("button", { name: /^resume-local-view/ }).click();
-    await expect(
-      page.getByTestId("message-list").getByText("你好完成"),
-    ).toBeVisible({ timeout: 10_000 });
+    await expectAgentReply(page, 10_000);
     await expect(
       page.getByTestId("message-list").getByText("resume-local-view"),
     ).toBeVisible();
