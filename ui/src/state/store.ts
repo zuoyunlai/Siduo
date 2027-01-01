@@ -153,7 +153,7 @@ import {
   latestArtifactByName,
   loadCollaborationRuns,
   saveCollaborationRun,
-  describeStageChange,
+  stageHandoffText,
   truncateForHandoff,
   validateCollaborationStages,
   type CollaborationArtifact,
@@ -2812,16 +2812,14 @@ function createState(
           const sourceArtifact = visibleArtifacts[0];
           // FR-013: the review stage must see the execute stage's REAL change
           // (files + line counts + untracked), not only its prose output. The
-          // change summary is appended as an untrusted reference block.
+          // change summary leads the handoff so the 2000-character cut can not
+          // silently drop it from the review stage's prompt.
           const previousChange =
             index > 0 ? run.stages[index - 1]?.change : undefined;
-          const changeSummary = previousChange
-            ? `\n\n${describeStageChange(previousChange)}`
-            : "";
           const prompt = buildStagePrompt(
             stage,
             input.task,
-            previousOutput + changeSummary,
+            stageHandoffText(previousOutput, previousChange),
             sourceArtifact
               ? {
                   role: sourceArtifact.producer.role,

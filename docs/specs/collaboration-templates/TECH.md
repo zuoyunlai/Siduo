@@ -178,3 +178,4 @@
 ## 修订记录（2027-01-01）
 
 - 创建入口缺省态口径（AC-001）：产品口径定为「任一阶段未选后端时按钮为禁用态」，而不是「点击后报错」。AC 措辞补上禁用原因提示与可访问性要求（`aria-describedby`/可访问名称覆盖原因），与 `ui/src/components/CollaborationDialog.tsx:406-413` 现状（只按 `busy` 禁用、未选后端点击才报错）的差集仍记为缺口，代码另派；本轮只改规格，未删除或放宽任何 AC。
+- 阶段交付（FR-013）交接顺序修正：改动摘要原先是拼在助手输出**之后**再一起交给 `buildStagePrompt`，而后者从头部截到 `MAX_HANDOFF_CHARS = 2000`，因此执行阶段输出超过约 2000 字时改动块被**静默截掉**（审查阶段只拿到自述文本，正是 FR-013 禁止的情形）；边界落在改动块中间时还会把某一行文件统计切成半截。现由 `ui/src/collaboration.ts` 的 `stageHandoffText` 把改动块放在交接文本最前，截断优先丢弃助手散文而不是真实改动；回归用例见 `ui/src/collaboration.test.ts`（「keeps the captured change block when the handed-off prose exceeds the limit」）。FR-013 的「审查阶段能读到执行阶段工作树/分支」整体仍未实现，AC-017 保持未勾选。

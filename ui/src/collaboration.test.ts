@@ -11,10 +11,12 @@ import {
   loadTemplates,
   saveCollaborationRun,
   saveCustomTemplate,
+  stageHandoffText,
   truncateForHandoff,
   validateCollaborationStages,
 } from "./collaboration";
 import type { BackendProfile } from "./backendProfiles";
+import type { CollaborationStageChange } from "./collaboration";
 
 describe("collaboration templates (R4-1)", () => {
   beforeEach(() => {
@@ -40,6 +42,36 @@ describe("collaboration templates (R4-1)", () => {
     expect(buildStagePrompt(DEFAULT_COLLABORATION_TEMPLATE.stages[1], "t", text)).toContain(
       "[已截断]",
     );
+  });
+
+  it("keeps the captured change block when the handed-off prose exceeds the limit", () => {
+    const change: CollaborationStageChange = {
+      kind: "captured",
+      base: "base-sha",
+      files: [
+        { path: "src/a.ts", added: 10, removed: 2, untracked: false },
+        { path: "src/new.ts", added: 4, removed: 0, untracked: true },
+      ],
+      changedFiles: 2,
+      added: 14,
+      removed: 2,
+      truncated: false,
+      worktreePath: "C:\\work\\.worktrees\\collab-x-1",
+    };
+    // A coding agent's summary is routinely longer than the 2000-character
+    // handoff budget; the change block must survive the cut (FR-013).
+    const prose = "做完了。".repeat(MAX_HANDOFF_CHARS);
+    const handoff = stageHandoffText(prose, change);
+    expect(handoff.length).toBeGreaterThan(MAX_HANDOFF_CHARS);
+
+    const prompt = buildStagePrompt(
+      DEFAULT_COLLABORATION_TEMPLATE.stages[2],
+      "ship it",
+      handoff,
+    );
+    expect(prompt).toContain("[已截断]");
+    expect(prompt).toContain("改动统计（2 个文件，+14 -2）：");
+    expect(prompt).toContain("src/new.ts（未跟踪）");
   });
 
   it("saves, updates and deletes custom templates without touching the builtin", () => {

@@ -213,6 +213,24 @@ export function describeStageChange(
   return [summary, lines.join("\n"), truncated].filter(Boolean).join("\n");
 }
 
+/**
+ * Handoff text one stage passes to the next (FR-013). The change block comes
+ * first on purpose: [`buildStagePrompt`] truncates the handoff to
+ * `MAX_HANDOFF_CHARS` from the head, so appending the change block after a long
+ * stage output meant the real change was cut away whenever the execute stage
+ * wrote more than ~2000 characters — the review stage then silently fell back
+ * to the assistant's own prose, which is the failure FR-013 forbids. Keeping
+ * the block at the head makes truncation drop prose first, and never splits a
+ * change line in half.
+ */
+export function stageHandoffText(
+  previousOutput: string,
+  change: CollaborationStageChange | undefined,
+): string {
+  const block = change ? describeStageChange(change) : "";
+  return [block, previousOutput.trim()].filter(Boolean).join("\n\n");
+}
+
 export interface ArtifactAttribution {
   role: CollaborationRole;
   threadId?: string;
