@@ -384,8 +384,9 @@ pub fn start_bundled(state: &BackendState) -> Result<(), String> {
 
 /// FR-009: a restart spawns the same external child a select would, so it
 /// carries the same transport gate. Split out from [`restart_runtime`] so the
-/// refusal can be tested against a temp root — the restart itself reads the real
-/// data directory, which a unit test cannot redirect.
+/// refusal can be tested against a temp root; the restart takes the root from
+/// its caller so a unit test seeds `features.json` in its own directory instead
+/// of depending on (or writing to) the real data directory.
 ///
 /// Without this gate, turning `RemoteWorkspace` off while an SSH profile is the
 /// active backend leaves `active` naming that profile (the feature teardown only
@@ -410,16 +411,23 @@ fn gate_restart_transport(root: &std::path::Path, target: &SwitchTarget) -> Resu
 /// a restart that worked before into an `Err` (FR-002): the command only loads
 /// the file when an external backend is active.
 ///
+/// `features_root` names the data directory whose `features.json` gates the
+/// transport. Production passes `None` and the gate reads the application data
+/// directory; the bundled arm never reads it either (a data-dir error must not
+/// break a restart that always worked, FR-002). Tests pass their temp root so
+/// the gate is hermetic — a unit test cannot redirect the real data directory.
+///
 /// External contract (FR-009, FR-015): `Err` is reserved for a request that
 /// changed nothing — the active profile is missing from `file`, no longer
-/// validates, or no longer declares an external transport — and that is decided
-/// before anything is stopped or bumped. The restart's own outcome is conveyed
-/// through `status` (and the event the command emits), exactly like
-/// [`backend_select`]: an SSH or WebSocket failure becomes a visible `error` and
-/// never falls back to the bundled sidecar.
+/// validates, no longer declares an external transport, or its transport is
+/// gated off — and that is decided before anything is stopped or bumped. The
+/// restart's own outcome is conveyed through `status` (and the event the command
+/// emits), exactly like [`backend_select`]: an SSH or WebSocket failure becomes a
+/// visible `error` and never falls back to the bundled sidecar.
 fn restart_runtime(
     state: &BackendState,
     file: Option<&backend::BackendsFile>,
+    features_root: Option<&std::path::Path>,
 ) -> Result<(), String> {
     if !state.active_backend().is_external() {
         // The bundled restart: no bridge recreation and no epoch bump — the
@@ -455,7 +463,10 @@ fn restart_runtime(
     // FR-009: the retry path is a start path. Checked after resolution (so an
     // invalid profile is still reported as such) and before the switch stops or
     // bumps anything, so a refused restart changes nothing.
-    gate_restart_transport(&crate::data_root()?, &target)?;
+    match features_root {
+        Some(root) => gate_restart_transport(root, &target)?,
+        None => gate_restart_transport(&crate::data_root()?, &target)?,
+    }
     // The switch already redials a WebSocket or spawns a stdio child (and turns
     // SSH into a visible placeholder error); it needs no kind-specific arm here.
     if let Err(error) = switch_runtime(state, &target) {
@@ -514,9 +525,9 @@ pub fn restart_backend(
     // (FR-002). A load failure is still an `Err` that changed nothing.
     if state.active_backend().is_external() {
         let file = load_backends()?;
-        restart_runtime(&state, Some(&file))?;
+        restart_runtime(&state, Some(&file), None)?;
     } else {
-        restart_runtime(&state, None)?;
+        restart_runtime(&state, None, None)?;
         // The bundled restart reuses the bridge (no incarnation bump), but the
         // UI keys reconnect state on the public generation: without this bump
         // the event below carries the same runtime key, `applyBackendStatus`
@@ -2564,6 +2575,18 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// Seeds `features.json` in a temp root. A restart reads its transport gate
+    /// from the directory it is handed (FR-009), so a start-path test must own
+    /// the flags it needs instead of inheriting the real data directory's
+    /// (where a risky switch such as `RemoteWorkspace` defaults to off).
+    fn enable_features(root: &std::path::Path, ids: &[&str]) {
+        let flags = ids
+            .iter()
+            .map(|id| ((*id).to_string(), true))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        crate::features::set_flags(root, flags).expect("seed features.json");
     }
 
     fn system32(name: &str) -> PathBuf {
@@ -4821,6 +4844,7 @@ mod tests {
     fn restart_external_stdio_spawns_a_new_child_and_never_a_sidecar() {
         let root = temp_root("restart-stdio");
         let state = test_state(&root);
+        enable_features(&root, &[crate::features::EXTERNAL_BACKEND]);
         let backend_profile = long_lived_profile("long-lived", &root);
         let file = backends_file("long-lived", vec![backend_profile.clone()]);
 
@@ -4830,7 +4854,7 @@ mod tests {
         let generation = state.active_generation();
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
 
-        restart_runtime(&state, Some(&file))
+        restart_runtime(&state, Some(&file), Some(&root))
             .expect("an external restart reports through the status, not the result");
 
         assert!(
@@ -4883,10 +4907,19 @@ mod tests {
 
     /// FR-015: an SSH restart failure is a visible `error`, not a silent
     /// fallback, and it still counts as one switch (both epochs bump once).
+    /// The transport gate is seeded on purpose: an SSH restart is a start path
+    /// and is only allowed while `RemoteWorkspace` is on (FR-009).
     #[test]
     fn restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar() {
         let root = temp_root("restart-ssh");
         let state = test_state(&root);
+        enable_features(
+            &root,
+            &[
+                crate::features::EXTERNAL_BACKEND,
+                crate::features::REMOTE_WORKSPACE,
+            ],
+        );
         let file = backends_file(
             "ssh-dev",
             vec![profile(
@@ -4908,7 +4941,8 @@ mod tests {
         });
         let generation = state.active_generation();
 
-        restart_runtime(&state, Some(&file)).expect("switch outcomes are conveyed by the status");
+        restart_runtime(&state, Some(&file), Some(&root))
+            .expect("switch outcomes are conveyed by the status");
 
         // SSH spawn succeeds (the process starts), so status is "ready" initially.
         // The connection will fail asynchronously when the child exits.
@@ -4958,8 +4992,8 @@ mod tests {
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let file = backends_file("other", vec![profile("other", stdio("goose.exe"))]);
 
-        let error =
-            restart_runtime(&state, Some(&file)).expect_err("a missing profile must be refused");
+        let error = restart_runtime(&state, Some(&file), Some(&root))
+            .expect_err("a missing profile must be refused");
 
         assert!(error.contains("不存在的后端配置 id"), "{error}");
         assert_eq!(state.active_generation(), generation);
@@ -4998,7 +5032,7 @@ mod tests {
         let apply_epoch = state.apply_epoch.load(Ordering::SeqCst);
         let file = backends_file("local", vec![profile("local", BackendTransport::Bundled)]);
 
-        let error = restart_runtime(&state, Some(&file))
+        let error = restart_runtime(&state, Some(&file), Some(&root))
             .expect_err("an external restart must never resolve to the built-in backend");
 
         assert_eq!(error, "活动后端配置不是外部传输");
@@ -5076,7 +5110,7 @@ mod tests {
         let source = include_str!("bootstrap.rs").replace("\r\n", "\n");
         let body = body_of(&production_source(&source), "fn restart_runtime(");
         let gate = body
-            .find("gate_restart_transport(&crate::data_root()?, &target)?")
+            .find("gate_restart_transport(")
             .unwrap_or_else(|| panic!("restart_runtime lost its transport gate: {body}"));
         let switch = body
             .find("switch_runtime(state, &target)")
@@ -5103,7 +5137,7 @@ mod tests {
         state.set_status(BackendRunStatus::error("上一次启动失败"));
         let generation = state.active_generation();
 
-        let error = restart_runtime(&state, None).expect_err("a restart while exiting fails");
+        let error = restart_runtime(&state, None, None).expect_err("a restart while exiting fails");
 
         assert_eq!(error, "应用正在退出");
         assert_eq!(
