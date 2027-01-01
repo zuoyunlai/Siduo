@@ -4,6 +4,8 @@
 - 状态：已实现
 - 关联计划：`docs/superpowers/plans/2026-12-07-workspace-trust.md`
 - 关联任务：无
+- 关联 ADR：`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳；信任判定归属共享网关）、`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；服务宿主的信任判定由共享 crate 执行，规则集与快照语义不变）
+- 关联规格：`docs/specs/host-parity/PRODUCT.md`（待批准）、`docs/specs/tool-governance-gateway/PRODUCT.md`
 
 ## 意图
 

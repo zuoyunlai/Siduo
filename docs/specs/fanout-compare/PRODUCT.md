@@ -2,7 +2,7 @@
 
 - ID：`fanout-compare`
 - 状态：已实现
-- 收敛核实：逐条 AC 结论与缺口见 `docs/specs/fanout-compare/TECH.md` 的「收敛核实（2027-01-01）」（勾选项 = 已按代码事实核对通过，未勾 = 未实现或未验证）。
+- 收敛核实：8 条 AC 全部已勾选并附证据（2027-01-01 两轮：静态核对 + 代码补齐 + 26 用例实跑全过）；逐条结论见 `docs/specs/fanout-compare/TECH.md` 的「收敛核实（2027-01-01）」。
 - 关联计划：`docs/superpowers/plans/2026-12-29-fanout-compare.md`（可选）
 - 关联任务：`docs/specs/fanout-compare/TASKS.md`
 

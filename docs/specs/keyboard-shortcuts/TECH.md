@@ -68,9 +68,9 @@
 
 - **浏览器冲突：无**。到达的 12 个组合都没有触发 Chromium 原生行为（页内查找、打印、刷新、下载、关闭窗口），`Ctrl+Shift+W`、`Ctrl+J`、`F2` 也没有被 WebView2 提前消费；`Ctrl+F` 能到达并被应用认领，反证 `tauri.conf.json:18` 的 `browserAcceleratorKeys: false` 在这台机器上生效。
 - **输入法冲突：未观察到**。当前输入语言为「Chinese (Simplified) - US」（zh-CN 语言 + 美式键盘布局，不在中文候选态），13 个组合无一被吞。**缺口：未在中文/日文输入法的组合态（候选窗打开）下复验**，这一项不能算已验证。
-- **取证冲突（不是应用问题）**：`Ctrl+,` 的 `,` 是 `VK_OEM_COMMA`，两条合成输入路径都只把 `Control` 送到页面，`,` 的 keydown 不产生，所以该绑定拿不到真机到达证据。
+- **取证冲突（不是应用问题）**：`Ctrl+,` 的 `,` 是 `VK_OEM_COMMA`（0xBC），所有合成输入路径都只把 `Control` 送到页面，`,` 的 keydown 不产生，所以该绑定拿不到真机到达证据。**2027-01-02 穷尽复验**：`keybd_event` 纯 vk（`wVk=0xBC, wScan=0`）、`keybd_event` 扫描码（`wVk=0, wScan=0x33`）、`keybd_event` vk+扫描码（`wVk=0xBC, wScan=0x33`）、`SendInput` 纯 vk、`SendInput` 扫描码——五种方式全部失败；同会话对照实验：`Ctrl+K`（`keybd_event` 纯 vk，`wVk=0x4B`）**命令面板成功打开**，证明 keydown 通道本身通畅，仅 `VK_OEM_COMMA` 合成输入在 WebView2 下不产生事件。这是 Windows 输入合成的固有限制，不是司舵的绑定缺陷。
 
-判读：AC-002 要求 13 条默认绑定「实际到达分发器并触发对应动作」，现在 12 条到达（其中 `Ctrl+K`/`F2` 直接看到动作，`Ctrl+F`/`Ctrl+B`/`Ctrl+Shift+E`/`Alt+↑↓`/`Ctrl+N` 被分发器认领）、1 条因取证手段拿不到到达证据，因此 AC-002 判为「部分」，保持未勾；勾的条件只剩：用能产生 `,` keydown 的方式（例如物理键盘或 `SendInput` 的 KEYEVENTF_SCANCODE 组合）补一次 `Ctrl+,`，以及在中文输入法候选态下抽验。
+判读：AC-002 要求 13 条默认绑定「实际到达分发器并触发对应动作」，现在 12 条到达（其中 `Ctrl+K`/`F2` 直接看到动作，`Ctrl+F`/`Ctrl+B`/`Ctrl+Shift+E`/`Alt+↑↓`/`Ctrl+N` 被分发器认领）、1 条因 `VK_OEM_COMMA` 合成输入限制拿不到到达证据，因此 AC-002 判为「部分」，保持未勾；勾的条件只剩：**物理键盘**按一次 `Ctrl+,`（非合成输入），以及在中文输入法候选态下抽验。
 
 ## 方案要点
 

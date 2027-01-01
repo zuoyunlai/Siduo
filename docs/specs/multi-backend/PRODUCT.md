@@ -4,7 +4,8 @@
 - 状态：已实现
 - 关联计划：`docs/superpowers/plans/2026-12-19-multi-backend-shared-assets-design.md`、`docs/superpowers/plans/2026-12-19-multi-backend-wizard-detail.md`
 - 关联任务：`docs/specs/multi-backend/TASKS.md`
-- 关联规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`、`docs/specs/skill-layers/`
+- 关联规格：`docs/specs/external-backend/`、`docs/specs/remote-workspace/`、`docs/specs/skill-layers/`、`docs/specs/host-parity/PRODUCT.md`（待批准；保护矩阵口径将扩展为「后端 × 三层深度 × 宿主」维度，跨宿主对齐后逐后端档位由探测驱动）、`docs/specs/client-tiers/PRODUCT.md`（待批准；端分层不改变后端注册表语义）
+- 关联决策：`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；`allow` 自动放行判定依据锁死为后端标识，与宿主无关）
 
 ## 意图
 

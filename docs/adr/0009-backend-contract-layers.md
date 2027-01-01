@@ -1,8 +1,8 @@
 # ADR 0009：多端总控采用后端契约分层，内置 goose 以深度契约提供进程内能力
 
-- 状态：已采纳
+- 状态：已取代（2027-01-01 由 ADR 0011 采纳触发；结论正文不改写，仅状态与取代关系更新）
 - 日期：2026-12-24
-- 取代关系：[ADR 0011](0011-tool-invocation-governance-gateway.md)（提议中）取代本 ADR 决策 1 的桥层/深度能力层定义、决策 2 的「深度能力只存在于随包 goose 进程内」、决策 3 中第一方扩展的执行位置，以及备选方案「把深度能力全部下沉到桥层：否决」；四层结构的其余部分（产品层唯一资产、上游层回馈、补丁记账与预算口径）继续有效。0011 采纳后本文件状态改为「已取代」，结论正文不改写。
+- 取代关系：[ADR 0011](0011-tool-invocation-governance-gateway.md)（已采纳）取代本 ADR 决策 1 的桥层/深度能力层定义、决策 2 的「深度能力只存在于随包 goose 进程内」、决策 3 中第一方扩展的执行位置，以及备选方案「把深度能力全部下沉到桥层：否决」；四层结构的其余部分（产品层唯一资产、上游层回馈、补丁记账与预算口径）继续有效。
 - 相关 ADR：[0007](0007-acp-backend-transport-modes.md)、[0008](0008-acp-bridge-security-baseline.md)、[0011](0011-tool-invocation-governance-gateway.md)
 - 相关规格：[`backend-contract`](../specs/backend-contract/PRODUCT.md)、[`multi-backend`](../specs/multi-backend/PRODUCT.md)、[`differentiation-visibility`](../specs/differentiation-visibility/PRODUCT.md)
 - 相关代码：`apps/desktop/src-tauri/src/acp_bridge.rs`、`apps/desktop/src-tauri/src/governance/policy.rs`、`ui/src/backendCapabilities.ts:34`、`ui/src/components/BackendProtectionNotice.tsx:5`、`patches/goose/LEDGER.md`

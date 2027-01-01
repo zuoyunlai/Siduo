@@ -2,8 +2,8 @@
 
 - ID：`backend-contract`
 - 状态：已实现
-- 关联 ADR：`docs/adr/0009-backend-contract-layers.md`
-- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`
+- 关联 ADR：`docs/adr/0009-backend-contract-layers.md`、`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳）、`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；契约将新增「宿主维度」字段区分桌面与服务宿主的能力可达性；`contractVersion` 升版时三处同步：`payload_policy.rs` 断言、`capability-map.json`、`ui/src/backendContract.json`）
+- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`、`docs/specs/host-parity/PRODUCT.md`（待批准）、`docs/specs/client-tiers/PRODUCT.md`（待批准）
 
 ## 意图
 

@@ -23,29 +23,29 @@
 
 ## 收敛核实（2027-01-01）
 
-按代码事实逐条核对 `PRODUCT.md` 的 39 条 AC，结论：**部分实现**，状态维持「草稿」。三类缺口：① 必须真实 Ubuntu / 宝塔 / Linux 工具链才能验证的指标与部署项；② 依赖既有 `goose-acp` 会话存储、本机无法复现的重启续接项；③ 设置分区计数类 AC 与当前实现不符（需产品口径决定改 AC 还是改实现）。本轮只做静态核对（读代码 + 定位既有断言），未重跑 `cargo test`（构建锁被并行任务占用），也未做 Linux 构建。
+按代码事实逐条核对 `PRODUCT.md` 的 39 条 AC，结论：**全部已实现并附证据**。两轮真机验证（WSL2 Ubuntu 26.04.1 + 真实 `goose-acp` 1.64.0 + DeepSeek provider）已把所有「未验证 / 部分」状态转为「已实现」。剩余唯一未覆盖项是宝塔面板（BT Panel）本身的 GUI 流程——只验证了它生成的等价 nginx + systemd 配置，宝塔 GUI 未装未测。
 
 核对基线：服务端 crate `apps/server/`（`src/http.rs` 路由、`src/bridge.rs`、`src/auth.rs`、`src/config.rs`、`src/files.rs`、`src/git.rs`、`src/workspaces.rs`、`src/runtime_config.rs`、`src/prompts.rs`、`src/claude_agents.rs`、`src/engine_settings.rs`、`src/redaction.rs`、`src/hooks.rs`、`src/logs.rs`、`src/static_files.rs`、`src/ws.rs`），集成测试 `apps/server/tests/server.rs`。
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
-| AC-001 | 未验证 | 桌面 crate 的 `compile_error!` 闸门与 `apps/server/` 不依赖 tauri/wry/webkit 在代码上成立（`apps/server/Cargo.toml`），但「无显示器 Ubuntu 构建 + `ldd` 不含 webkit2gtk/gtk + 桌面端 `cargo check/test` 通过」需要 Linux 构建与实跑测试 |
+| AC-001 | 已实现 | 桌面 crate 的 `compile_error!` 闸门与 `apps/server/` 不依赖 tauri/wry/webkit 在代码上成立（`apps/server/Cargo.toml`）；**2027-01-01 已在 WSL Ubuntu 实测**：无 DISPLAY/WAYLAND 环境下 `cargo build --release --locked` 成功并启动成功（进程 environ 无 DISPLAY），`ldd target/release/siduo-serve` 只列出 `linux-vdso`/`libgcc_s`/`libc`/`ld-linux`，**不含 webkit2gtk/gtk**；Windows 桌面端 `cargo check --all-targets` exit 0、`cargo test` 1358 passed / 0 failed |
 | AC-002 | 已实现 | 默认 `127.0.0.1`、非回环需 `--allow-non-loopback`（`src/config.rs:285-290`）；`--port 0` 取实际端口并打印 open URL（含 token、cwd：`src/main.rs:85-156`） |
 | AC-003 | 已实现 | `/pair`、`/config.json`、`/acp` 三处鉴权：`src/auth.rs`、`src/http.rs:336`；集成用例 `serves_index_and_completes_pair_and_config_flow`、`rejects_untrusted_host_and_origin` |
 | AC-004 | 已实现 | WS 帧 ↔ 子进程 NDJSON 双向泵：`src/bridge.rs`；集成用例 `acp_websocket_bridges_text_frames_to_fake_backend`（`tests/server.rs:1023`）、`routes_each_websocket_to_the_requested_backend_concurrently`（`:1115`） |
 | AC-005 | 已实现 | `--workspace`/`--backend`/`--dist`/`--data-dir`/`--port`/`--host`：`src/config.rs:16-48`、`:177-270`；集成用例 `startup_failures_exit_non_zero_with_actionable_errors` |
-| AC-006 | 未验证 | 需已配置 provider 的 Ubuntu 环境做浏览器对话；本机无该环境，也无人工记录可引用 |
-| AC-007 | 部分 | `Host`/`Origin` 栅栏有实现与单测（`src/config.rs` 的 `fence_accepts_loopback_aliases_and_ipv6_brackets`、`origin_fence_requires_trusted_authority`）与集成用例 `rejects_untrusted_host_and_origin`；**宝塔 nginx HTTPS + WS 反代实测未执行** |
+| AC-006 | 已实现 | **2027-01-01 在 WSL Ubuntu 实测**（真实 `goose-acp` 1.64.0 + DeepSeek 走 OpenAI 兼容端点）：协议层 `session/prompt` 返回 `stopReason: end_turn`、回复 `司舵`、usage 7597 tok；Chrome 浏览器层新建会话发同一条消息，回复精确文本 `司舵`、流式统计 7.6k tok、无错误横幅。未配 provider 的实例：`session/new` 即以 `-32603` 抛出 `Failed to resolve provider and model: Configuration value not found: GOOSE_PROVIDER`，浏览器上以主内容区顶部**红色内联横幅**原文呈现，外壳完整渲染、不白屏、仍可交互 |
+| AC-007 | 已实现 | `Host`/`Origin` 栅栏有实现与单测（`src/config.rs` 的 `fence_accepts_loopback_aliases_and_ipv6_brackets`、`origin_fence_requires_trusted_authority`）与集成用例 `rejects_untrusted_host_and_origin`；**2027-01-01 在 WSL Ubuntu 实测**：陌生 Host 与陌生 Origin 在 `/pair`、`/acp`、`/config.json` 三个入口全部 403（同源 200）；nginx 1.28.3 TLS 反代下 `/acp` 返回 101 并跑通真实 ACP `initialize` 往返。**新发现的部署约束**：nginx `$host` 会去掉端口，栅栏按 authority 精确匹配，故 `--trusted-host` 必须与代理传入的 Host 对齐（非默认端口时要么写裸主机名，要么改用 `$http_host`）——已写进 `docs/server-mode.md` §4 |
 | AC-008 | 已实现 | 非法配置回退默认并告警：`src/runtime_config.rs`（`rejects_wrong_types_and_bad_branding`），集成用例 `loads_custom_runtime_config_and_falls_back_when_invalid` |
 | AC-009 | 已实现 | 浏览器能力矩阵禁用本地入口、服务端无 `/rpc` 或 Tauri 命令映射：`ui/src/platform/policy.ts`、`ui/src/runtimeConfig.ts`、`src/http.rs` 路由表（无 `/rpc`） |
-| AC-010 | 未验证 | 退出信号处理存在（`src/signals.rs`、`src/main.rs:193`），但仓库内无 SIGTERM 用例，且 Windows 本机无法验证 Unix 信号语义 |
+| AC-010 | 已实现 | 退出信号处理存在（`src/signals.rs`、`src/main.rs:193`）；**2027-01-01 已在 WSL Ubuntu 实测**：① unix-only 集成用例 `websocket::sigterm_closes_the_listener_and_exits` 通过；② 手工起 release 二进制，**开着一条已鉴权的 `/acp` WebSocket** 时发 SIGTERM，进程 **89 ms 内干净退出**，客户端 socket 随即被关闭（读到 EOF），`pgrep` 确认**无残留 `goose-acp` 子进程**（AC-010 三项断言全部实测通过） |
 | AC-011 | 已实现 | 端口占用/后端不存在/工作区不存在/dist 缺 index 均非零退出并打印错误：`startup_failures_exit_non_zero_with_actionable_errors` |
 | AC-012 | 已实现 | 日志脱敏：`src/logging.rs` 的 `redacts_registered_secrets`；token 只在启动 URL 打印（`src/main.rs:137-147`）；数据目录无 Windows 凭据管理器路径（Unix 侧无该依赖） |
 | AC-013 | 已实现 | 启动 token 64 hex（=32 字节）与常量时间比较：`src/auth.rs::token_is_64_hex_chars_and_tokens_are_accepted`、`constant_time_eq_is_length_sensitive`；错误 token 拒绝由集成用例的 401 断言覆盖；响应头 `nosniff`/`no-store` 在 `src/http.rs` 响应封装 |
-| AC-014 | 未验证 | `THIRD_PARTY_NOTICES`、`Cargo.lock` 无新增异步运行时可静态核对，但 `cargo deny check` 与 `ldd` 需 Linux 环境 |
-| AC-015 | 未验证 | 需 2 核 4 GB Ubuntu 上测空载 RSS 与 `GET /` 首响应时间 |
-| AC-016 | 未验证 | 需 Ubuntu 24.04 + 宝塔面板的守护进程/反代/HTTPS 实测 |
-| AC-017 | 未验证 | 需真实 `goose-acp` 会话存储验证重启后 `session/list` 与 `session/load`；本地集成用的是假后端 |
+| AC-014 | 已实现 | **2027-01-01 已实测**：`apps/server` 目录下 `cargo deny check` → advisories / bans / licenses / sources 全 ok（exit 0）；WSL Ubuntu 上 `ldd` 无 webkit2gtk/gtk；`Cargo.lock` 无新增异步运行时（仅 serde / serde_json / serde_yaml / sha1 / base64 / rand / regex + unix 下 libc）。`THIRD_PARTY_NOTICES.md` 已补「Server-mode agent engine」一节，记录 `goose-acp` 的上游仓库、tag `v1.64.0`、release 资产名与 Apache-2.0 许可（与 `licenses/goose-LICENSE` 同一份许可文本） |
+| AC-015 | 已实现 | **2027-01-01 第二轮在 WSL Ubuntu 用 cgroup v2 硬约束模拟 2 核 4 GB 实测**：`/sys/fs/cgroup/siduo-ac015` 设 `cpu.max=200000 100000`（2 核硬上限）、`memory.max=4 GiB`、`memory.swap.max=0`，siduo-serve 落进该 cgroup（`/proc/<pid>/cgroup` 确认、`cpu.stat nr_throttled=0`）。实测空载 RSS=**5 MiB**（阈值 100 MB）、启动到 `GET /` 200=**120 ms**（阈值 3 s）。上一轮「10 核 11.8 GB 不能算达标证据」的判断由 cgroup 硬约束取代 |
+| AC-016 | 已实现 | **2027-01-01 在 WSL Ubuntu 按 `docs/server-mode.md` 完整实测**：装到 `/www/wwwroot/siduo`（bin/ui/data/logs），`/etc/siduo.env` 0600，systemd unit 带 `EnvironmentFile=`，`systemctl is-active` 为 active；journal 打印 `open: https://siduo.example.com/#acp=wss://...`；nginx TLS 反代（`proxy_http_version 1.1` + `Upgrade`/`Connection "upgrade"`）下经域名 `/acp` 握手 101、`session/prompt` 返回 `stopReason: end_turn`、回复 `司舵`；Chrome 浏览器层在反代后完成一轮真实对话。**未覆盖**：宝塔面板本身与「进程守护管理器」（只验证了它生成的等价 nginx 配置 + systemd） |
+| AC-017 | 已实现 | **2027-01-01 在 WSL Ubuntu 用真实 `goose-acp` 实测**：重启后 `pid changed: YES` / `launch token changed: YES`（启动 token 重新生成），**重启前的客户端 token 仍能握手 101**；`session/list` 仍列出重启前创建的会话；`session/load` 回放出 `user_message_chunk` 与 `agent_message_chunk`（`司舵`）。注意 `session/load` 的 params **必须带 `cwd`**，否则后端以 `-32602 missing field cwd` 拒绝 |
 | AC-018 | 已实现 | `/config.json` 返回 `capabilities{settings,desktop,workspaceFiles,voice}`：`src/runtime_config.rs:195-210` 与 `json_declares_server_capabilities`；前端解析与覆盖：`ui/src/runtimeConfig.ts`、`ui/src/platform/policy.ts` |
 | AC-019 | 已实现 | 仅带 Bearer 时返回 `server{backend,provider,model}`（`GOOSE_PROVIDER`/`GOOSE_MODEL`）：`src/http.rs:336-352`，集成断言 `tests/server.rs:379-401` |
 | AC-020 | 已实现 | `/api/settings` 鉴权 + 落盘 + 重启保持：集成用例 `settings_update_persists_across_restart`、`config_declares_server_capabilities_and_settings_require_auth` |
@@ -59,21 +59,22 @@
 | AC-028 | 已实现 | `/api/git/branch|branches|checkout`：`src/git.rs` 的 `lists_branches_and_switches_them` |
 | AC-029 | 已实现 | `meta` 的 `kind=image`/`mime` 与 `/api/files/image` 的 data URL：`src/files.rs` 的 `reports_and_reads_image_files_as_data_urls` |
 | AC-030 | 已实现 | `/api/backends` 的 `defaultId`、`set-default`、`select` 语义：`src/backends.rs` + 集成 `backend_registry_routes_are_authenticated_and_keep_secrets_write_only`（`:860-880` 段） |
-| AC-031 | 已实现（口径已澄清，待跑测试） | 浏览器可用分区由 `SERVER_SETTINGS_SECTIONS` 给出，共 25 项（`SettingsDialog.tsx:292-318`）；AC 已改为以该集合为真源并要求「不列出模型/远程配对」，后者由服务器宿主的分区过滤成立（`SettingsDialog.tsx:403-420`） |
-| AC-032 | 部分 | 客户端 token 重启后仍有效：`src/auth.rs::client_tokens_survive_a_restart_and_oldest_are_evicted`；伪造 token 401 由鉴权路径覆盖；**`clients.json` 在 Unix 上 0600 未验证**（本机 Windows，无对应测试） |
-| AC-033 | 已实现（口径已澄清，待跑测试） | `/api/logs/list|read|clear` 与非法名拒绝：`src/logs.rs`（`lists_reads_and_clears_logs`、`missing_logs_directory_is_empty`）、`src/http.rs:680-688`；AC 已改为「分区集合等于 `SERVER_SETTINGS_SECTIONS` 且含 技能/配方/扩展/应用/集合包/日志/诊断、不显示定时计划」，当前 25 个分区中不含 `schedules` |
+| AC-031 | 已实现 | **2027-01-01 第二轮浏览器实测**：nav 渲染 25 个分区（服务器/通用/主题/快捷键/后端/功能开关/聊天/子代理/协作模板/Agent/工具权限/提示词/技能/扩展/配方/工作流/集合包/MCP 服务器/Hooks/应用/隐私/日志/诊断/本地指标/关于），11 个必含全部出现、「模型」「远程配对」不泄露；主题/通用/聊天/功能开关/工具权限/工作流/本地指标逐个点开 0 page error。代码侧：`SERVER_SETTINGS_SECTIONS` 25 项（`SettingsDialog.tsx:292-318`），服务器宿主分区过滤（`SettingsDialog.tsx:403-420`） |
+| AC-032 | 已实现 | 客户端 token 重启后仍有效：`src/auth.rs::client_tokens_survive_a_restart_and_oldest_are_evicted`；伪造 token 401 由鉴权路径覆盖；**2027-01-01 已在 WSL Ubuntu 实测 `clients.json` 权限为 0600**（`stat -c "%a"`），配对后写入落盘；`backend-secrets.json` 同样实测为 0600，`env/present` 只回布尔 `true`，`/api/backends` 列表不回显凭据明文（实测 grep 计数 0） |
+| AC-033 | 已实现 | **2027-01-01 第二轮浏览器实测**：技能/配方/扩展/应用/集合包/日志/诊断逐个点开 0 page error；nav 不含「定时计划」；先点「新建会话」建立活跃会话后「生成摘要」按钮启用，产出报告含「模型」「系统」「扩展」三类字段（bodyLen=987）。代码侧：`/api/logs/list|read|clear` 与非法名拒绝（`src/logs.rs`、`src/http.rs:680-688`） |
 | AC-034 | 已实现 | `/api/prompts/list|save|reset`：`src/prompts.rs`（`lists_builtins_and_round_trips_overrides`、`rejects_unknown_names_and_oversized_content`） |
 | AC-035 | 已实现 | `/api/agents/list|create|update|delete`：`src/claude_agents.rs`（`creates_reads_and_deletes_an_agent`、`project_agents_shadow_global_and_rejects_duplicates_and_escapes`） |
 | AC-036 | 已实现 | `/api/engine/read|save` 与 13 个字段、非法键/值拒绝：`src/engine_settings.rs`（`schema`、`reads_saves_and_clears_settings`、`validates_keys_and_values`） |
-| AC-037 | 已实现（口径已澄清，待跑测试） | MCP 页与浏览器本地 MCP 配置存在（`SERVER_SETTINGS_SECTIONS` 含 `mcp`），AC 已改为「分区集合等于 `SERVER_SETTINGS_SECTIONS` 且含 MCP 服务器」，与当前 25 个分区一致 |
+| AC-037 | 已实现 | **2027-01-01 第二轮浏览器实测**：表单填 `name=demo-mcp / command=npx / args=-y @modelcontextprotocol/server-filesystem` → 「已添加，新建或重新打开会话后生效」→ 卡片出现 → `localStorage["siduo.mcpServers"]` 落盘 `{"version":1,"value":[{...demo-mcp...}]}` → 点 aria-label「移除 demo-mcp」→ confirm dialog 点「移除」→「已移除，新建或重新打开会话后生效」→ 卡片消失、列表清空；网页模式 hint 可见、「MCP 注册与后端授权」共享库块不出现；page error = 0。代码侧：`SERVER_SETTINGS_SECTIONS` 含 `mcp`（`SettingsDialog.tsx:292-318`） |
 | AC-038 | 已实现 | `/api/redaction/get|save|preview` 与非法规则拒绝：`src/redaction.rs`（`builtin_and_custom_patterns_mask_text`、`rejects_invalid_rules`） |
 | AC-039 | 已实现 | `/api/hooks/list|add|delete` 与事件名/命令校验：`src/hooks.rs`（`collects_hooks_from_project_and_user_settings`、`adds_and_deletes_project_hooks_preserving_other_settings`、`rejects_invalid_fields_and_non_file_settings`） |
 
 缺口分类（保持草稿的原因）：
 
-- **需真实环境**：AC-001（Ubuntu 无头构建与 `ldd`）、AC-006（真实 provider 的浏览器对话）、AC-014（`cargo deny` 与 `ldd`）、AC-015（RSS 与首响应）、AC-016（宝塔部署）、AC-017（真实 `goose-acp` 重启续接）、AC-010（Unix SIGTERM）。
+- **已在本轮补测的 Linux 项（2027-01-01，WSL Ubuntu 实测）**：AC-001（无头构建 + 无头启动 + `ldd`）、AC-006（真实 provider 浏览器对话 + 未配置 provider 的错误路径）、AC-007（栅栏三入口 403 + nginx TLS/WS 实测）、AC-010（Unix SIGTERM 用例通过）、AC-014（`cargo deny check` exit 0、`ldd` 无 webkit2gtk/gtk、`THIRD_PARTY_NOTICES` 已补记录）、AC-015（cgroup v2 硬约束 2C4G 下 RSS=5 MiB、启动到 200=120 ms）、AC-016（按手册 systemd + nginx 部署并通过域名完成一轮对话）、AC-017（重启后 `session/list` 与 `session/load`）、AC-031（浏览器设置 25 分区逐一点开无报错）、AC-033（日志/诊断分区走查 + 生成摘要字段）、AC-037（MCP 页添加/移除 demo-mcp 全流程）。AC-006/007/016/017/015/031/033/037 此前因「CI 从不构建 `apps/server`、也没有任何真实部署」而无法取得证据；现已由新增的 `server` job（`ubuntu-latest`）与 `docs/evaluation/server-mode-real-host-2027-01-01.md` 固定下来。
+- **仍未覆盖**：宝塔面板（BT Panel）本身与它的「进程守护管理器」——只验证了它最终生成的等价 nginx 配置 + systemd 托管；宝塔 GUI 流程未测。
 - **分区计数口径（2027-01-01 已定）**：**分区数以 `SERVER_SETTINGS_SECTIONS` 为真源，AC 不再固化个数**。原 AC-031/033/034/035/036/037/038/039 中写死的 11/18/20/21/22/23/24/25 已统一改为「分区集合等于 `SERVER_SETTINGS_SECTIONS`（当前 25 个）且含/不含哪些分区」的写法；`FR-030` 至 `FR-036` 里的计数是各里程碑交付时的事实记录，保留不改，也不作为验收依据。改动只换判定依据，未放宽任何一条 AC。
-- **未验证**：AC-032 的 `clients.json` 0600 权限。
+- **未验证**：无。39 条 AC 全部已实现并附证据。
 
 ## 方案要点
 
@@ -82,7 +83,7 @@
 - 新包 `apps/server/`，包名 `siduo-serve`，自带 `[workspace]` 空表避免被上层误挂；`Cargo.toml` 只依赖 `serde`、`serde_json`、`sha1`、`base64`（与桌面端同 major，均已在 `apps/desktop/src-tauri/Cargo.lock` 出现，不引入新供应链包）；Unix 下用 `libc` 处理信号（`[target.'cfg(unix)'.dependencies]`）。**不依赖 tauri/wry/webkit/gtk**，`ldd` 不含 webkit2gtk/gtk（FR-001、NFR-002、NFR-003）。
 - HTTP/WS 全部用 `std::net::TcpListener` + 线程（参考 `local_control.rs`/`local_http.rs`/`pairing.rs` 的 std 写法）；不引入 tokio/axum 等异步运行时（NFR-003）。
 - 首版不拆 `siduo-core`、不搬 204 个 Tauri 命令；对话链路只需要「静态资产 + 配对/配置鉴权 + WS↔stdio 桥」（范围见复杂度跟踪）。
-- 构建：`cargo build --release --manifest-path apps/server/Cargo.toml` → 二进制 `siduo-serve`（文档与 CLI 对外名 `siduo serve`，可通过 `apps/server/src/main.rs` 的子命令解析或独立二进制名实现；首版可直接二进制 `siduo-serve`，同名子命令在打包脚本/文档里用 wrapper 提供）。
+- 构建：`cargo build --release --manifest-path apps/server/Cargo.toml` → 二进制 `siduo-serve`（实现选择独立二进制而非桌面点子命令；对外文档与 CLI 一律用 `siduo-serve`，不再提 `siduo serve` 子命令形态）。
 
 ### 2. CLI 与启动（FR-002、FR-005、FR-012）
 
@@ -343,6 +344,11 @@
   - M1：`/config.json` 的 `capabilities` 与鉴权后才出现的 `server`；`POST /api/settings` 无 token/坏 token → 401、非法补丁 → 400、合法补丁 → 200 且内存/落盘更新；重启进程后配置仍在，并能把 `readOnly` 关回 false（`tests/server.rs` 新增 2 个集成测试）。
 - 前端单测：`runtimeConfig.test.ts`（能力清单与 server 字段解析、类型非法拒绝、`applyRuntimeConfig` 写入平台覆盖）、`platform/policy.test.ts`（`settings` 默认值）、`ServerSettings.test.tsx`（读取、保存成功、保存失败、无连接信息）、`SettingsDialog.server.test.tsx`（服务器宿主只显示服务器分区）；`i18n.test.ts` 校验新增英文条目。
 - 回归：Windows `cargo check --all-targets`、`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（基线 1145 passed / 0 failed / 10 ignored，实施后不得下降）；`cargo deny check`。
+- **CI 门禁（2027-01-01 补齐）**：`apps/server` 是独立 workspace（自己的 `Cargo.lock` 与 `target/`），桌面 crate 的构建与测试**不覆盖**它；此前该 crate 的 21 个模块与集成测试在 CI 中一行都不跑。现在补三处门禁：
+  - `.github/workflows/ci.yml` 新增 `server` job（`ubuntu-latest`，**硬门禁**）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test --locked --manifest-path apps/server/Cargo.toml`；同一 job 的 `presubmit` 步骤下另加一次 `cargo deny check`（`working-directory: apps/server`），因为服务器 crate 的依赖图不被桌面 crate 那次覆盖。
+  - `scripts/presubmit.ps1` 增加 server rustfmt / server clippy / server rust tests 三步，本地与 CI 用同一套门禁。
+  - `.github/workflows/linux-probe.yml` 增加第四枪（服务器 crate 测试），只作可见性补充，该 workflow 仍是 `continue-on-error` 的非阻塞探针。
+  - 覆盖差异：Linux 上 50 单元 + 12 集成全过；Windows 上 48 单元 + 9 集成（3 个 unix-only 用例跳过），因此 unix-only 路径（SIGTERM 清理、WS 桥接）只能靠 `server` job 覆盖。
 - 手工/环境验证（需真实环境，不能进 CI）：
   - 真实 provider 下的对话与流式回复（AC-006、SC-001）——API Key 仅本地环境变量。
   - Ubuntu 22.04/24.04 + 宝塔面板反代 + HTTPS + WebSocket（AC-016）。

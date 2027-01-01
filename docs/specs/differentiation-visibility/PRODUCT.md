@@ -4,7 +4,8 @@
 - 状态：草稿
 - 收敛核实：逐条 AC 结论与缺口见 `docs/specs/differentiation-visibility/TECH.md` 的「收敛核实（2027-01-01）」（勾选项 = 已按代码事实核对通过，未勾 = 未实现或未验证）。
 - 关联计划：`docs/superpowers/plans/2026-12-24-strategy-remediation.md`
-- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/external-backend/PRODUCT.md`、`docs/specs/provider-ui/PRODUCT.md`、`docs/specs/workspace-trust/PRODUCT.md`
+- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/external-backend/PRODUCT.md`、`docs/specs/provider-ui/PRODUCT.md`、`docs/specs/workspace-trust/PRODUCT.md`、`docs/specs/host-parity/PRODUCT.md`（待批准；保护矩阵将新增「服务宿主进程层不可用」格位）、`docs/specs/client-tiers/PRODUCT.md`（待批准；遥控端可见性）
+- 关联 ADR：`docs/adr/0012-dual-host-parity-client-tiers.md`（提议）
 
 ## 意图
 

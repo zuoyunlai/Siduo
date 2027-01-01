@@ -2,9 +2,9 @@
 
 - ID：`tool-governance-gateway`
 - 状态：草稿
-- 关联决策：`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳；取代 ADR 0008/0009 关于「桥层不得裁决」与「深度能力只能在 goose 进程内」的部分结论）
-- 关联计划：`docs/superpowers/plans/2026-12-30-tool-invocation-governance-gateway.md`
-- 关联规格：`docs/specs/command-policy/PRODUCT.md`、`docs/specs/workspace-trust/PRODUCT.md`、`docs/specs/backend-contract/PRODUCT.md`、`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/external-backend/PRODUCT.md`、`docs/specs/integrated-terminal/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`、`docs/specs/remote-workspace/PRODUCT.md`、`docs/specs/backend-credential-broker/PRODUCT.md`（新增）
+- 关联决策：`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳；取代 ADR 0008/0009 关于「桥层不得裁决」与「深度能力只能在 goose 进程内」的部分结论）、`docs/adr/0012-dual-host-parity-client-tiers.md`（**提议**；把本规格的「宿主进程内网关」升级为跨宿主复用的独立 crate，桌面与服务宿主共用同一实现；进程层仅桌面，服务宿主如实标「不可用」；本规格先行定义行为，crate 抽取与跨宿主复用按 `host-parity` 规格执行）
+- 关联计划：`docs/superpowers/plans/2026-12-30-tool-invocation-governance-gateway.md`、`docs/superpowers/plans/2027-01-01-dual-host-parity.md`（待评审，H1–H8 批次执行跨宿主复用）
+- 关联规格：`docs/specs/command-policy/PRODUCT.md`、`docs/specs/workspace-trust/PRODUCT.md`、`docs/specs/backend-contract/PRODUCT.md`、`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/external-backend/PRODUCT.md`、`docs/specs/integrated-terminal/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`、`docs/specs/remote-workspace/PRODUCT.md`、`docs/specs/backend-credential-broker/PRODUCT.md`（新增）、`docs/specs/host-parity/PRODUCT.md`（待批准；跨宿主复用规格）、`docs/specs/client-tiers/PRODUCT.md`（待批准；端分层规格）
 
 ## 意图
 

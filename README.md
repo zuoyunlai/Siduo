@@ -314,6 +314,35 @@ powershell -File scripts/build-installer.ps1
 - 终端托管后端为降级形态：不提供结构化审批卡、能力探测与工具卡，权限与交互提示需在原始终端视图直接回答；可在终端与对话之间做显式有损续接（原会话保留）。
 - 局域网配对的代理只面向 goose（内置）sidecar：当前活动/默认后端为外部后端时，“开始配对”会被拒绝并给出原因。
 
+## 服务器模式（Ubuntu + 浏览器）
+
+桌面客户端目前只有 Windows x64 一版。若要在 Ubuntu（服务器、宝塔面板等）上使用司舵，
+可以用**服务器模式**：仓库里的独立 crate `apps/server`（二进制 `siduo-serve`）是无头 HTTP +
+WebSocket 服务，**不依赖 Tauri / WebKit / GTK**，加载与桌面端**同一份** `ui/dist` 前端，
+用户在浏览器里完成同一套操作。这不是「装个桌面版」，而是另一个可执行产物。
+
+已实现：ACP 对话与流式回复、启动 token 配对、多后端注册表与路由、工作区新建/切换、
+文件树与读写/搜索/图片预览、Git 面板（status / log / diff / 分支切换）、与桌面端共用的
+25 个设置分区（服务器、后端、通用、主题、快捷键、功能开关、聊天、协作模板、工具权限、
+工作流、本地指标、技能、扩展、配方、集合包、应用、日志、诊断、提示词、关于、子代理、
+Agent、MCP、隐私、Hooks）。
+
+```bash
+# 在 Ubuntu x86_64 上构建（独立 crate）
+cargo build --release --manifest-path apps/server/Cargo.toml
+```
+
+部署、反向代理（宝塔 nginx + HTTPS + WebSocket 升级）、systemd 托管与常见问题见
+[docs/server-mode.md](docs/server-mode.md)。
+
+> **保护能力不对等**：服务器模式使用上游未打补丁的 `goose-acp`，**不继承**内置 sidecar 的
+> 工作区信任、命令策略（`forbidden`/`prompt`/`allow`）与**工具输出脱敏**——桌面端在桥层
+> 对后端回帧做 JSON 级脱敏，服务器则原样转发。服务器侧只有**日志**脱敏。
+> 也未接入 ADR 0011 的治理网关。请用最小权限用户运行，并按需在反代层限制访问来源。
+
+`apps/server` 有自己的 `Cargo.lock` 与 `target/`，桌面 crate 的构建与测试**不覆盖**它；
+CI 的 `server` job（`ubuntu-latest`）与 `scripts/presubmit.ps1` 里的 server 三步是它的门禁。
+
 ## 测试
 
 ```powershell
@@ -338,7 +367,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 ## 已知限制（M2 Phase A）
 
 - diff 由打过补丁的 goose（内置）后端的 write/edit 工具回传；shell 内改文件不会产生 diff 卡片；
-- 项目树仅桌面端可浏览；文件预览可编辑并保存；浏览器模式只能聊天与看会话；
+- 项目树仅桌面端可浏览；文件预览可编辑并保存；**桌面端配对出去的浏览器**只能聊天与看会话（这是「局域网配对」，与上面的「服务器模式」是两条独立路径）；
 - PDF 预览依赖 WebView2 内置查看器；音视频通过 `127.0.0.1` 回环媒体服务流式播放，只放行当前文件，切换或关闭预览后失效；
 - HTML 预览通过 `{ticket}.localhost` 子域的回环静态服务加载同目录资源，绝对路径也可用；iframe 使用 `sandbox="allow-scripts"`（无 same-origin），CSP 只允许该子域源，外部 CDN、图片与网络请求会被阻止；
 - 生成中不能切换工作区；
@@ -358,6 +387,7 @@ cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 ```
 apps/desktop/        Tauri 壳、sidecar、密钥
+apps/server/         服务器模式：无头 HTTP + WebSocket 服务（siduo-serve）
 ui/                  React 界面、ACP 客户端、主题
 docs/                设计与实施计划
 ```

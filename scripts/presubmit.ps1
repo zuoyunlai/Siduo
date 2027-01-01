@@ -92,6 +92,15 @@ Step 'clippy' {
 Step 'rust tests' {
     & $Cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
 }
+# apps/server is a standalone workspace: the desktop commands above never build
+# or test it, so without these steps the server crate has no local gate.
+Step 'server rustfmt' { & $Cargo fmt --manifest-path apps/server/Cargo.toml -- --check }
+Step 'server clippy' {
+    & $Cargo clippy --manifest-path apps/server/Cargo.toml --all-targets -- -D warnings
+}
+Step 'server rust tests' {
+    & $Cargo test --manifest-path apps/server/Cargo.toml
+}
 Step 'ui build' { & npm --prefix ui run build }
 Step 'ui unit tests' { & npm --prefix ui test -- --run }
 if (-not $SkipE2e) {
