@@ -76,6 +76,7 @@ const GATED_COMMANDS: &[&str] = &[
     "backend_diagnostics",
     "session_db_notice",
     "governance_report",
+    "governance_selfcheck",
     "governance_turn_hooks",
     "governance_process_state",
     "governance_set_restricted_token",

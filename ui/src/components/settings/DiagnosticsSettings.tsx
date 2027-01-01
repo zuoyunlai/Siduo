@@ -19,6 +19,7 @@ import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
 import { backendLabel } from "../../backendProfiles";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { ProtectionMatrix, useProtectionMatrix } from "../ProtectionMatrix";
 import { AuditUsagePanel, type AuditUsageBackend } from "./AuditUsagePanel";
 
 function record(value: unknown): Record<string, unknown> {
@@ -42,6 +43,8 @@ export function DiagnosticsSettings() {
   const currentId = useAppStore((state) => state.currentId);
   const getDiagnostics = useAppStore((state) => state.getDiagnostics);
   const disabled = useCapability("diagnostics") === "off";
+  const backendKind = useAppStore((state) => state.backendStatus?.kind ?? null);
+  const matrixRows = useProtectionMatrix(backendKind);
   const contractCapabilities = useAppStore(
     (state) => state.backendInfo?.agentCapabilities ?? null,
   );
@@ -342,6 +345,16 @@ export function DiagnosticsSettings() {
           <Download className="h-3.5 w-3.5" />
           {t("导出诊断包")}
         </button>
+      </div>
+
+      <div className="rounded-md border border-border p-3 text-xs">
+        <p className="font-medium">{t("保护矩阵")}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t(
+            "四类后端逐层显示：每一格取「能力清单静态上限」与该后端最近一次探测结果的较保守者，两者都缺时显示「未探测」。",
+          )}
+        </p>
+        <ProtectionMatrix rows={matrixRows} active={backendKind} />
       </div>
 
       <div className="rounded-md border border-border p-3 text-xs">

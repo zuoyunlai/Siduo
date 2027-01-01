@@ -14,7 +14,7 @@
 - 路径围栏：`platform.rs:300`（`open_file_within`）、`platform.rs:323`（`open_dir_guard`）、`workspace_trust.rs::normalize_key`。
 - 事后层：`snapshots.rs:17`（100 上限与 `SNAPSHOT_LOCK`）、`ui/src/snapshots.ts:23`（回合触发，本身后端无关）、`snapshot_plan_undo` / `snapshot_undo`。
 - 审计：`apps/desktop/src-tauri/src/audit.rs`（方法计数）、`audit_log.rs`（宿主事件，JSONL，见 `patches/goose/LEDGER.md` 2026-12-30 第 5 条）。
-- 保护矩阵与审批显示：`ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE`）、`ui/src/components/PermissionDialog.tsx`（优先 `_meta.siduo.governance.reasonKey`，回退旧 `bridgePolicy`）、`ui/src/bridgePolicyNotice.ts`、`ui/src/governanceReport.ts`（报告 Markdown 渲染）、`ui/src/backendContract.json`。
+- 保护矩阵与审批显示：`ui/src/components/BackendProtectionNotice.tsx`（按层重写，档位来自 `ui/src/protectionMatrix.ts`；共用渲染见 `ui/src/components/ProtectionMatrix.tsx`）、`ui/src/components/PermissionDialog.tsx`（优先 `_meta.siduo.governance.reasonKey`，回退旧 `bridgePolicy`）、`ui/src/bridgePolicyNotice.ts`、`ui/src/governanceReport.ts`（报告 Markdown 渲染）、`ui/src/backendContract.json`。
 - hooks：`hooks_info.rs`（读项目/用户 `.claude/settings.json`，`native_hook_add` / `native_hook_delete` 做项目级写回，另有 `upsert_host_hook` / `remove_host_hook` 只维护宿主自己的 `PreToolUse` HTTP 动作，`main.rs:554-556`）；`siduo_mcp.rs:47`（14 个工具、一次性 caller token、`CALLER_TOKEN_TTL_SECS` 10 分钟、`CallerScope`）；`governance/hooks.rs` 在 `siduo_mcp/http.rs` 的既有监听上处理 `POST /governance/hooks/pretooluse`（按回合票据授权，先于 `/mcp` 的票证校验）。
 - 终端托管：`terminal_backend.rs`（结构化能力全 false）、`terminal.rs`。
 
@@ -69,7 +69,8 @@
 - `PermissionDialog.tsx` 从「只认 `destructive-command`」改为按 `reasonKey` 查 `i18n.ts`；未知 key 用通用兜底文案。默认焦点由 `preferredFocusIndex()` 决定：`allow_once` → `reject_once` → 首个非拒绝选项，`allow_always` 永不吃回车（选项顺序由后端决定，不能依赖「第一个非拒绝项」）；`focusKey` 仍按 `sessionId + options[0].optionId` 只在换请求时重新聚焦，避免同步刷新把焦点抢回去。
 - `ToolCallCard.tsx` 的「始终允许此工具」按钮（`onAlwaysAllow`）写入 sidecar 自己的工具授权缓存：`store.setToolPermissions` 走 `_goose/unstable/tools/permissions/set` 的 `always_allow`，等价于 ACP `allow_always`。因此 `ChatPane` 新增 `allowPersistentGrant`（默认 `true`），`App.tsx` 用 `builtInBackend` 传入；`setToolPermissions` 在 `backendStatus.kind !== "bundled"` 时直接返回（`backendStatus` 为 `null` 的启动早期保持原行为）。不能用能力探测代替这层判断：外部 `goose acp` 同样声明 goose 扩展方法，`gooseOptional` 挡不住。
 - `bridgePolicyNotice.ts` 只透传 `reasonKey`；桥侧 `_meta.siduo.governance` 为新键，`_meta.siduo.bridgePolicy` 兼容保留一个版本（读新键、写回旧键），避免 UI 与测试同批改。
-- `BackendProtectionNotice.tsx` 三个模板按层重写（语义 / 进程 / 事后），只改文案不算改口径；矩阵数据源为 `ui/src/backendContract.json` 的治理桥层能力（静态上限）与该后端的 `kind=probe` 探测结果（取较保守者），组件内不硬编码档位。
+- `BackendProtectionNotice.tsx` 已按层重写（语义 / 进程 / 事后），模板常量化：档位来自 `ui/src/protectionMatrix.ts`（min(清单治理桥层能力静态上限, 该后端 `kind=probe` 结果)，都没有时 `unknown`），组件内不硬编码档位；`ui/src/components/ProtectionMatrix.tsx` 是引导、设置页与线程页共用的渲染入口。
+- 保护自检已实现（FR-016）：`apps/desktop/src-tauri/src/governance/selfcheck.rs` 的 `governance_selfcheck` 跑三条演示（`transport=demo` 的 `kind=probe` 事件）、再用 `report::build` 出报告；`CapabilityGuide` 的卡片与 `ui/src/protectionSelfCheck.ts` 负责展示与 `.md`/`.json` 双导出。命令三点同步已加入 `main.rs` / `build.rs` / `capabilities/default.json`。
 
 ### 6. 契约版本与能力 ID（与 `backend-contract` 联动）
 

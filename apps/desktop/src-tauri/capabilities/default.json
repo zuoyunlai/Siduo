@@ -45,6 +45,7 @@
     "allow-backend-diagnostics",
     "allow-session-db-notice",
     "allow-governance-report",
+    "allow-governance-selfcheck",
     "allow-governance-turn-hooks",
     "allow-governance-process-state",
     "allow-governance-set-restricted-token",

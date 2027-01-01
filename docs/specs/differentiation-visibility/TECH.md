@@ -7,7 +7,8 @@
 - 功能开关默认值：`apps/desktop/src-tauri/src/features.rs:42` 的 `DEFAULTS` 与 `ui/src/features.ts` 的 `FEATURE_DEFINITIONS`；Rust 侧 `features.json` 是界面开关的服务端镜像，缺失或损坏时回退已文档化的默认值（风险与新开关关闭）。
 - 功能设置页：`ui/src/components/settings/FeatureSettings.tsx`（单项开关列表，无分组与影响说明）。
 - 发现向导：`ui/src/components/onboarding/BackendDiscoveryWizard.tsx`（已有版本化「已展示」状态；只检测候选、不启动进程）。
-- 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx`（`BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板，当前按「内置 / 外部 / 终端」三类文案渲染，含桥保障行 `BRIDGE_LINE`）。
+- 保护矩阵：`ui/src/components/BackendProtectionNotice.tsx`（按「语义 / 进程 / 事后」三层重写，档位来自 `ui/src/protectionMatrix.ts`）、`ui/src/components/ProtectionMatrix.tsx`（引导、设置页与线程页共用的四类后端 × 三层表格）。
+- 保护自检：`apps/desktop/src-tauri/src/governance/selfcheck.rs`（`governance_selfcheck`，三条演示 + `report::build`）、`ui/src/protectionSelfCheck.ts`（导出与冲突提示）、`CapabilityGuide.tsx` 的自检卡片。
 - Provider 保存：`ui/src/components/settings/ModelSettings.tsx:416` 保存后提示「已保存，重启应用后生效」；Rust 侧为 `provider_models.rs`、`engine_settings.rs` 与凭据管理器写入。
 - 启动与重连：`apps/desktop/src-tauri/src/bootstrap.rs` 的 sidecar 重启路径；`goose.rs` 启动时注入 provider 环境变量。
 - 设置与引导存储：`ui/src/settings/schema.ts` 的版本化设置模式；`ui/src/onboarding.ts` 已扩展 `guideShownVersion`、`setupShownVersion` 版本化记录。
@@ -16,14 +17,14 @@
 
 ## 收敛核实（2027-01-01）
 
-按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑测试（构建锁被并行任务占用）。
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。2027-01-01 第二轮：AC-004 / AC-014 / AC-015 已实现并跑过界面与 Rust 测试，其余 AC 结论沿用上一轮；未验证项仍不计为通过。
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
 | AC-001 | 已实现 | 首次启动打开引导并写入已展示记录：`ui/src/App.tsx:422-433`、`markCapabilityGuideShown`（`ui/src/onboarding.ts`）；引导自身只读写功能开关，不启动进程、不写 `backends.json`（`ui/src/components/onboarding/CapabilityGuide.tsx:82-95`）；组件测试 `CapabilityGuide.test.tsx` |
 | AC-002 | 已实现 | 三个开关默认开启：`ui/src/features.ts:79-104`；版本 2 迁移把旧版本的隐式默认重设为开启、之后的显式关闭保留：`features.ts:145-157`；`ui/src/features.test.ts` |
 | AC-003 | 已实现 | 三组分组与说明：`ui/src/components/settings/FeatureSettings.tsx:23-31`、`:139-158`；`SiduoMcp`/`TerminalBackend`/`RemoteWorkspace` 默认 `false`（`features.ts:40`、`:75`、`:89`） |
-| AC-004 | 未满足 | 保护矩阵仍是「桥基线 / 完整（内置 goose 进程内）/ 不继承」三分类、只有三类后端（内置 / 外部 / 终端，**无远端**）：`ui/src/components/BackendProtectionNotice.tsx:26-30`、`:32-50`。FR-004 要求按「后端 × 三层深度」重写模板；其中「远端固定显示『仅审批裁决与审计』」的原文已在 2027-01-01 按矩阵档位唯一来源（`tool-governance-gateway` 的「能力探测与逐项标注」需求）改为按探测态呈现，因此缺口只余「按层结构 + 远端一行 + 逐格按静态上限与探测推导」；`CapabilityGuide.tsx:167-185` 复用同一 `PROTECTION_MATRIX_KINDS`，引导页同样缺远端一行 |
+| AC-004 | 已实现 | 逐格推导在 `ui/src/protectionMatrix.ts`（`deriveProtectionMatrix` / `protectionCell`，档位排序 full > partial > postHocOnly > unintercepted > unavailable，两者皆无则 `unknown`）；渲染入口唯一：`ui/src/components/ProtectionMatrix.tsx`（`useProtectionMatrix`，引导、设置页与线程页共用）；`BackendProtectionNotice.tsx` 按三层重写，不再有 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 分类；测试 `ui/src/protectionMatrix.test.ts`（四类后端 × 三层无缺项、清单缺 `tool-call-governance` 时 ACP 行降为未拦截、探测降档、`unprobed` 不参与、远端 process/postHoc 无事实为 `unknown`）与 `BackendProtectionNotice.test.tsx` |
 | AC-005 | 已实现 | 保存 provider 后自动重连、忙碌延后、失败保留配置：`ui/src/components/settings/ModelSettings.tsx:540-553`、`ui/src/providerReload.ts`、`ui/src/state/store.ts:3122` 起，测试 `ui/src/state/providerReload.test.ts:110-210` |
 | AC-006 | 已实现 | 分步首次配置引导与 `reloadAfterProviderChange`：`ui/src/components/onboarding/FirstRunSetup.tsx:198`、`:272`，测试 `FirstRunSetup.test.tsx` |
 | AC-007 | 未验证 | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`），但「3 分钟内完成一次审批与一次 diff 渲染」属真机流程，无自动化或人工记录可引用 |
@@ -33,22 +34,21 @@
 | AC-011 | 未验证 | 无启动耗时埋点或记录可引用，无法断言「≤ 200ms」 |
 | AC-012 | 未验证 | 指标只落 `localStorage`、诊断包经 `redactText` 且无自动上报（结构事实），但「扫描断言无密钥/prompt/文件内容」无对应测试 |
 | AC-013 | 已实现 | `createVersionedStorage`（`siduo.metrics` version 1 + 上限 + 损坏回退）：`ui/src/metrics.ts`，测试 `metrics.test.ts`（含损坏负载）；已展示记录版本化：`ui/src/onboarding.ts` |
-| AC-014 | 部分 | 「无用户级治理网关开关」成立（`ui/src/features.ts` 无网关开关，`FeatureSettings` 分组未变）；**但首次体验缺「保护在哪」三层说明**：`CapabilityGuide.tsx:152-162` 只有一句「下方矩阵列出三类后端的保障范围」 |
-| AC-015 | 未满足 | `CapabilityGuide.tsx` 内无「保护自检」卡片、无 `governance_selfcheck` 调用、无 `.md`/`.json` 双导出入口（全文 `:97-232`） |
+| AC-014 | 已实现 | 「无用户级治理网关开关」成立（`ui/src/features.ts` 无网关开关，`FeatureSettings` 分组未变）；`CapabilityGuide.tsx` 新增「保护在哪」三层说明并指向矩阵，测试 `CapabilityGuide.test.tsx`（`保护在哪` + 三层 + 「任何一格都不代表该后端已被隔离」）；设置页同一矩阵见 `ui/src/components/settings/DiagnosticsSettings.tsx` |
+| AC-015 | 已实现 | `CapabilityGuide.tsx` 的「保护自检」卡片点击后调用 `governance_selfcheck`（`apps/desktop/src-tauri/src/governance/selfcheck.rs`，三条演示 + `report::build`），报告渲染与导出复用 `ui/src/governanceReport.ts` + `ui/src/protectionSelfCheck.ts`；测试 `CapabilityGuide.test.tsx`（未点击不调用、点击后三条演示与报告、导出两次 `save_file_as` 为同名 `.md`/`.json`）、`ui/src/protectionSelfCheck.test.ts`、Rust `governance::selfcheck::tests` |
 
 缺实现（保持草稿的原因）：
 
-- FR-004 / AC-004：`BackendProtectionNotice` 的三个模板未按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 仍缺远端一类；每格也还没有接「能力清单静态上限 + 探测结果」的推导（档位口径以 `tool-governance-gateway` 的「能力探测与逐项标注」需求 为唯一来源，本规格不再按后端类型写死结论）。
-- FR-010 / AC-014：首次引导缺三层「保护在哪」说明。
-- FR-011 / AC-015：首次引导缺「保护自检」卡片与双格式导出。
-- AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮标「未验证」，不计为通过。
+- AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮仍标「未验证」，不计为通过。
+- 治理网关侧的「每后端能力探测」（`tool-governance-gateway` 的「能力探测与逐项标注」需求与 AC-015）仍未实现：`kind=probe` 目前只有进程层冒烟与本次自检的演示事件（`transport=demo`），因此矩阵的语义/进程/事后格在真实后端上只由清单静态上限与审计观测得出，探测字段为空即显示「未探测」。本规格按该口径推导，没有代替网关补探测。
 
 ## 方案要点
 
 - **开关默认值与迁移（FR-002）**：仅当用户没有显式值时采用新默认值；`ui/src/features.ts` 的读取逻辑区分「未设置」与「显式 false」，`features.rs` 同步默认值并让 `is_enabled` 读取显式值。同步修订 `multi-backend` 的开关默认值需求与验收、`external-backend` 的开关断言及界面与 Rust 测试；关闭路径回归旧行为。
 - **功能开关分组（FR-003）**：在 `ui/src/features.ts` 的开关定义增加分组元数据（推荐 / 高级 / 实验）与说明键，在 `FeatureSettings.tsx` 渲染；文案进入 `ui/src/i18n.ts`；不新增存储格式。
 - **能力发现引导（FR-001）**：复用 `ui/src/settings/schema.ts` 的版本化存储新增一个「已展示版本」键；组件放在 `ui/src/components/onboarding/`；不调用启动或配置类命令；只在窗口可交互后渲染（NFR-002）；引导页内嵌保护矩阵摘要与前往配置动作。
-- **保护矩阵分类（FR-004，2026-12-31 修订，2027-01-01 档位口径对齐）**：`BackendProtectionNotice.tsx` 的 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板按层重写为「语义 / 进程 / 事后」三组，数据源改为 `tool-governance-gateway` 的「后端 × 三层」矩阵；`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类。每格取值由「能力清单静态上限」与「该后端最近一次能力探测结果」取较保守者推导，两者皆无时为 `unknown`；不得按后端类型写死「完整」「不可用」等结论，也不新增「仅审批裁决与审计」这类专属档位。只改文案不算完成——模板结构必须能表达「同一后端在不同层深浅不同」。与 `docs/compatibility/acp-backends.md` 事实基线同步。
+- **保护矩阵分类（FR-004，2026-12-31 修订，2027-01-01 实现）**：模板已按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 已删除。`ui/src/protectionMatrix.ts` 的每格 = min(清单静态上限, 该后端最近一次 `kind=probe` 结果)，两者皆无时用审计观测兜底（只把空格抬到「部分」），再没有事实就 `unknown`。静态上限的输入只有两类事实：清单是否声明 `tool-call-governance`（未声明则 ACP 行的语义层就是「未拦截」），以及该传输是否有本地子进程 / 本地副本（决定进程层与事后层是否存在可达上限）；内置行只有在 `command-policy` 深层能力被握手激活时才到「完整」，并标注「仅内置」。探测输入来自 `governance_report` 矩阵行的新增 `probe` 字段（读 `kind=probe` 事件），因此报告与界面逐格同源。
+- **保护自检（FR-011，2027-01-01 实现）**：`governance_selfcheck` 在应用数据根的 `governance-selfcheck/` 一次性目录里跑三条演示（恶意 `.git/config` 的 `core.fsmonitor`、指向目录外的 junction、不发审批的 fake agent），每条写一条 `kind=probe` 事件（`transport=demo`，因此不会改写四条真实矩阵行），随后用同一个 `report::build` 产出报告；目录在前后都清空。导出走既有 `save_file_as`，文件名 `siduo-protection-report-<UTC>.md|.json`，导出前过 `redactText`。演示无法运行时结果为 `unavailable`，不当作通过。
 - **治理网关不引入开关（FR-010）**：首次体验中的「保护在哪」说明放在 `CapabilityGuide` 内，指向矩阵而非给结论；`features.ts` / `features.rs` 的默认值与分组不变（治理网关不提供用户级关闭开关，见 `tool-governance-gateway` 的非目标与不变量）。
 - **保护自检入口（FR-011）**：在 `ui/src/components/CapabilityGuide.tsx` 增加「保护自检」卡片，按钮调用 Tauri 命令 `governance_selfcheck`（实现见 `tool-governance-gateway/TECH.md`），结果就地渲染三条演示结论 + 矩阵快照 + 报告摘要；「导出」按钮调用 `governance_report` 并把导出路径写到同一卡片。导出格式固定为同名的 `.md` 与 `.json`（`siduo-protection-report-<UTC 时间戳>`），与设置 → 诊断页导出同一实现，不复制第二套报告逻辑。卡片文案固定含「本次演示」，且组件挂载时不自动请求自检。
 - **Provider 热生效（FR-005）**：保存成功后，若无活动生成回合，自动调用现有侧车重启或重连路径并显示重连状态；若存在活动回合，先提示并等待用户确认或回合结束；重连失败时恢复保存前的配置备份并显示错误。不新增常驻服务；依赖现有会话恢复（`session/load`）保留界面状态，草稿与待审批沿用现有持久化。
@@ -86,9 +86,9 @@
 
 ## 测试
 
-- 界面组件测试：`FeatureSettings` 分组与说明、`CapabilityGuide` 显示/跳过/启用推荐/焦点恢复、`FirstRunSetup` 三步与跳过/连接测试、保护矩阵三类后端、`onboarding.ts` 两类一次性记录（FR-001、FR-003、FR-004、FR-006、FR-009、NFR-004）。
+- 界面组件测试：`FeatureSettings` 分组与说明、`CapabilityGuide` 显示/跳过/启用推荐/焦点恢复/「保护在哪」/保护自检卡片（未点击不执行、三条演示、导出双格式）、`FirstRunSetup` 三步与跳过/连接测试、保护矩阵四类后端 × 三层（`ui/src/protectionMatrix.test.ts` 与 `BackendProtectionNotice.test.tsx`）、`onboarding.ts` 两类一次性记录、`protectionSelfCheck.test.ts`（文件名、演示文案、冲突提示与导出内容）（FR-001、FR-003、FR-004、FR-006、FR-009、FR-010、FR-011、NFR-004）。
 - 状态测试：`src/state/providerReload.test.ts` 覆盖热重连保留工作区/当前会话、忙碌延后与外部后端跳过（FR-005）；`features.test.ts` 覆盖默认值、版本 2 信封（FR-002）；`metrics.test.ts`、`MetricsPanel.test.tsx` 覆盖记录、持久化、清除、损坏/越界字段与面板渲染（FR-008）；`diagnosticsExport.test.ts` 覆盖脱敏与 512 KiB 截断（FR-008、NFR-003）。
-- Rust 测试：`features.rs` 默认值、版本 1→2 迁移与显式关闭读取（FR-002）；`example_workspace.rs` 只创建缺失文件并保留用户修改（FR-007）；`save_dialog.rs` 扩展名清洗与过滤器（NFR-004）。
+- Rust 测试：`features.rs` 默认值、版本 1→2 迁移与显式关闭读取（FR-002）；`example_workspace.rs` 只创建缺失文件并保留用户修改（FR-007）；`save_dialog.rs` 扩展名清洗与过滤器（NFR-004）；`governance::selfcheck::tests` 覆盖三条演示的 id/结果集合、`kind=probe` 事件只落在 `transport=demo`、演示目录清理、演示不计入决策统计（FR-011）；`governance::report` 覆盖 `probe` 字段只读 `kind=probe` 且拒绝进程冒烟的 `ok/failed`。
 - e2e：全新安装或无已展示记录首启引导零进程且 `backends.json` 未变更；保存 provider 后自动重连可用；示例任务完成审批与 diff；诊断包经系统保存对话框导出（FR-001、FR-005、FR-007、FR-008）待 e2e 补齐。
 - 手工与真机：真实 provider 下热重连与成本估算；签名与升级路径（SC-001 样本访谈记录在 `docs/evaluation/`）。
 
@@ -101,7 +101,10 @@
 
 ## 复杂度跟踪
 
-无。新增引导、面板与指标模块复用现有设置存储与组件模式，不新增依赖、补丁或后台服务；示例资源为随包静态文件。
+- **矩阵推导模块（`ui/src/protectionMatrix.ts`）**：新增一个纯函数模块，代价是比原来「三个模板」多一层间接；更简单的方案（在组件里按后端种类写死档位）被 AC-004 明确禁止，且会让清单与探测结果无法参与推导，否决。
+- **共享矩阵组件（`ui/src/components/ProtectionMatrix.tsx`）**：把同一张表抽成组件，是因为规格要求引导、设置页、线程页三处逐格一致；三处各写一份渲染无法保证不漂移，否决。
+- **自检命令（`apps/desktop/src-tauri/src/governance/selfcheck.rs`）**：新增一个宿主内模块与一个命令（三点同步：`main.rs` / `build.rs` / `capabilities/default.json`）。更简单的方案（只展示报告里的固定基线引用）无法满足「三条攻击演示的实际结果」，否决；不复用 `probe_stdio` 之外的新进程机制，演示目录一次性使用并在前后清理。
+- 报告矩阵新增 `probe` 字段是加字段而不是换口径：`semantic` / `process` / `postHoc` 仍按 `tool-governance-gateway` AC-013 输出 `observed` / `unknown`，未改动该规格的语义。其余（引导、面板、存储、i18n）复用现有模式，不新增依赖与后台服务。
 
 ## 修订记录（2027-01-01，保护矩阵档位口径）
 
