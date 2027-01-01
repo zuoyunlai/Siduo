@@ -2070,6 +2070,7 @@ const EN: Record<string, string> = {
   "独立 worktree": "Isolated worktree",
   "共享工作区": "Shared workspace",
   "打开线程": "Open thread",
+  "取消本阶段": "Cancel this stage",
   "团队资产": "Team assets",
   "导出工作区 .siduo 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。":
     "Export supported assets under the workspace .siduo directory and non-secret MCP structure; the package contains no credential values and import shows an itemized plan first.",

@@ -38,6 +38,9 @@ export function CollaborationSettings() {
     (state) => state.openCollaborationStage,
   );
   const cancelCollaboration = useAppStore((state) => state.cancelCollaboration);
+  const cancelCollaborationStage = useAppStore(
+    (state) => state.cancelCollaborationStage,
+  );
   const [runs, setRuns] = useState<CollaborationRun[]>(() =>
     loadCollaborationRuns(),
   );
@@ -210,6 +213,16 @@ export function CollaborationSettings() {
                         {t("打开线程")}
                       </button>
                     ) : null}
+                    {(stage.status === "running" ||
+                      stage.status === "pending") && (
+                      <button
+                        type="button"
+                        onClick={() => cancelCollaborationStage?.(index)}
+                        className="rounded border border-border px-1.5 py-0.5 text-[11px]"
+                      >
+                        {t("取消本阶段")}
+                      </button>
+                    )}
                     {stage.error ? (
                       <span
                         role="alert"

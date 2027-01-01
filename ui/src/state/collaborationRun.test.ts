@@ -798,4 +798,49 @@ describe("collaboration run engine integration (batch 8)", () => {
     expect(selects.at(-1)).toBe("alpha");
     expect(resetSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
+
+  it("cancels a single stage while keeping the other stages running (AC-004)", async () => {
+    const template: CollaborationTemplate = {
+      id: "cancel-one",
+      name: "Cancel one",
+      isolation: "worktree",
+      stages: [
+        { role: "plan", backendId: "alpha", prompt: "plan {task}" },
+        { role: "execute", backendId: "alpha", prompt: "execute {task}" },
+        { role: "review", backendId: "alpha", prompt: "review {task}" },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "cancel stage 1",
+      backendIds: ["alpha", "alpha", "alpha"],
+      isolation: "worktree",
+    });
+    // Stage 1 (plan) starts and sends its prompt.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
+    alpha.answer("plan output", 0);
+    // Now stage 2 (execute) starts and sends its prompt.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2), WAIT);
+    // Cancel the execute stage (index 1) while it is running.
+    store.getState().cancelCollaborationStage(1);
+    // Answer stage 2's prompt so its send() resolves and the cancel check fires.
+    alpha.answer("cancelled execute", 1);
+    const runId = loadCollaborationRuns()[0].id;
+    const afterCancel = loadCollaborationRuns().find((run) => run.id === runId);
+    // Stage 2 is cancelled immediately; stage 3 stays pending.
+    expect(afterCancel?.stages[1].status).toBe("cancelled");
+    expect(afterCancel?.stages[2].status).toBe("pending");
+    // Stage 3 (review) still runs after stage 2 was cancelled.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(3), WAIT);
+    alpha.answer("review output", 2);
+    const result = await runPromise;
+    expect(result.run.stages.map((s) => s.status)).toEqual([
+      "completed",
+      "cancelled",
+      "completed",
+    ]);
+  });
 });

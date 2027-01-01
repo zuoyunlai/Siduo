@@ -462,6 +462,8 @@ export interface AppState {
     isolation: CollaborationIsolation;
   }): Promise<{ run: CollaborationRun; error?: string }>;
   cancelCollaboration(): void;
+  /** Cancel a single stage while keeping the other stages running (AC-004). */
+  cancelCollaborationStage(stageIndex: number): void;
   openCollaborationStage(backendId: string, sessionId: string): Promise<void>;
   setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
   setDelegatedSessions(sessions: Record<string, string>): void;
@@ -708,6 +710,8 @@ function createState(
   /** Latest session the user asked to open; stale loads must not own the view. */
   let openSessionTarget: string | null = null;
   let collaborationAbort = false;
+  /** Per-stage indices the user asked to skip (AC-004: cancel one stage, keep the others). */
+  const collaborationCancelledStages = new Set<number>();
   let collaborationRunning = false;
   let pendingPermissions: Array<{
     attentionId: string;
@@ -2536,6 +2540,7 @@ function createState(
       })),
     };
     collaborationAbort = false;
+    collaborationCancelledStages.clear();
     collaborationRunning = true;
     const activeTrack: ActiveCollaborationRun = {
       runId,
@@ -2551,8 +2556,13 @@ function createState(
     /** Mark running/pending stages cancelled and cancel a registered task. */
     async function settleCancelled(
       tracked?: ActiveCollaborationStageTask,
+      /** When set, only this stage index is cancelled (per-stage cancel, AC-004). */
+      onlyIndex?: number,
     ): Promise<void> {
-      for (const stageResult of run.stages) {
+      for (let i = 0; i < run.stages.length; i += 1) {
+        // Per-stage cancel: leave other pending stages untouched so they keep running.
+        if (onlyIndex !== undefined && i !== onlyIndex) continue;
+        const stageResult = run.stages[i];
         if (stageResult.status === "running") {
           stageResult.status = "cancelled";
           if (stageResult.finishedAt === undefined) {
@@ -2760,6 +2770,17 @@ function createState(
           await settleCancelled();
           break;
         }
+        // AC-004: cancel a single stage → mark it cancelled and keep running
+        // the remaining stages (other stages' results are preserved).
+        if (collaborationCancelledStages.has(index)) {
+          const skipped = run.stages[index];
+          if (skipped && skipped.status === "pending") {
+            skipped.status = "cancelled";
+            skipped.finishedAt = Date.now();
+            saveCollaborationRun(run);
+          }
+          continue;
+        }
         const stage = input.template.stages[index];
         const result = run.stages[index];
         result.status = "running";
@@ -2930,11 +2951,21 @@ function createState(
             await settleCancelled(tracked);
             break;
           }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            // AC-004: per-stage cancel → continue so remaining stages keep running.
+            continue;
+          }
           const before = get().items.length;
           await get().send(prompt);
           if (collaborationAbort) {
             await settleCancelled(tracked);
             break;
+          }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            // AC-004: per-stage cancel → continue so remaining stages keep running.
+            continue;
           }
           if (get().status === "error" || get().error) {
       throw new Error(get().error ?? translate("阶段执行失败"));
@@ -2969,9 +3000,13 @@ function createState(
           saveCollaborationRun(run);
         } catch (error) {
           const message = errorMessage(error);
-          if (collaborationAbort || String(result.status) === "cancelled") {
+          if (collaborationAbort) {
             await settleCancelled(tracked);
             break;
+          }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            continue;
           }
           if (
             tracked &&
@@ -3854,6 +3889,32 @@ function createState(
         }
       }
       void get().cancel();
+    },
+
+    cancelCollaborationStage(stageIndex) {
+      if (!collaborationRunning || !activeCollaboration) return;
+      const active = activeCollaboration;
+      collaborationCancelledStages.add(stageIndex);
+      const stageResult = active.run.stages[stageIndex];
+      if (!stageResult) return;
+      // If this stage is currently running, cancel its task too; if it is
+      // pending, the loop will skip it. Already-finished stages are untouched.
+      if (stageResult.status === "running") {
+        stageResult.status = "cancelled";
+        stageResult.finishedAt = Date.now();
+        const tracked = active.stages.find(
+          (task) => task.started && !task.finished && !task.cancelled,
+        );
+        if (tracked) {
+          tracked.cancelled = true;
+          void cancelCollaborationTask(tracked.taskId);
+        }
+        saveCollaborationRun(active.run);
+      } else if (stageResult.status === "pending") {
+        stageResult.status = "cancelled";
+        stageResult.finishedAt = Date.now();
+        saveCollaborationRun(active.run);
+      }
     },
 
     async openCollaborationStage(backendId, sessionId) {
