@@ -107,7 +107,7 @@ const EXTRA_MODELS: MetadataEntry[] = [
   { match: "kimi-k2", contextLimit: 131_072, ...KIMI },
   { match: "moonshot-v1", contextLimit: 131_072, ...KIMI },
   { match: "doubao", contextLimit: 131_072, ...DOUBAO },
-  { match: "minimax", contextLimit: 1_048_576, ...MINIMAX },
+  { match: "minimax", contextLimit: 1_000_000, ...MINIMAX },
 ];
 
 const MODEL_METADATA: readonly MetadataEntry[] = [
