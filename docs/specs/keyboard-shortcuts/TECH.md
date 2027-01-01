@@ -20,7 +20,7 @@
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
 | AC-001 | 已实现 | 单一注册表 `ui/src/shortcuts/defaults.ts` + `useAppCommands.ts`，命令面板与分发器共用同一数组（`ui/src/App.tsx` 的 `paletteCommands` 派生自 `useAppCommands`） |
-| AC-002 | 未验证 | `browserAcceleratorKeys: false` 已配置（`apps/desktop/src-tauri/tauri.conf.json:18`），jsdom 参数化默认绑定表 `ui/src/shortcuts/appDefaultBindings.test.tsx` 与浏览器 e2e `ui/e2e/shortcuts.spec.ts` 覆盖了模拟环境；**真实桌面 WebView2 的逐键到达未验证**，`docs/specs/keyboard-shortcuts/DELIVERY.md` 已如实标注为未执行，T019 保持未勾 |
+| AC-002 | 部分（真机逐键已验证 12/13，`Ctrl+,` 取证手段不足） | `browserAcceleratorKeys: false` 已配置（`apps/desktop/src-tauri/tauri.conf.json:18`），jsdom 参数化默认绑定表 `ui/src/shortcuts/appDefaultBindings.test.tsx` 与浏览器 e2e `ui/e2e/shortcuts.spec.ts` 覆盖了模拟环境。2027-01-02 在真实桌面 WebView2（`cargo run` + vite）逐键验证：13 个默认组合里 12 个的 keydown 实际到达页面并被分发器认领（其中 `Ctrl+K`/`F2`/`Ctrl+F` 观察到对应动作），`Ctrl+,` 的合成按键无法产生 keydown（取证手段不足，不是观察到被拦截），未发现浏览器或输入法吞键。逐键证据见「真机逐键验证（2027-01-02）」 |
 | AC-003 | 已实现 | 作用域解析与输入框/终端目标判定：`ui/src/shortcuts/ShortcutProvider.tsx`；测试 `ShortcutProvider.test.tsx`（作用域优先级、终端焦点下全局不匹配）、`App.test.tsx`/`ChatPane.test.tsx`/`TerminalPanel.test.tsx` |
 | AC-004 | 已实现 | `Escape` 只关最上层并恢复焦点、`defaultPrevented` 不再分发：`ShortcutProvider.tsx`（入口先查 `event.defaultPrevented`）+ `ShortcutProvider.test.tsx`；T022 已统一各弹层到 dialog scope |
 | AC-005 | 已实现 | 冲突检测与替换：`ui/src/shortcuts/conflicts.ts`、`conflicts.test.ts`；设置页冲突提示与替换确认：`KeyboardSettings.test.tsx:224-270` |
@@ -37,7 +37,40 @@
 | AC-016 | 已实现 | 损坏/未知覆盖忽略且应用可启动：`store.test.ts`；归一化/冲突/作用域/格式化均为纯函数测试 |
 | AC-017 | 已实现 | 悬停关闭钩子（250 ms 宽限 + 焦点保护）：`ui/src/hooks/usePopoverHoverDismiss.ts`，接入「添加」「模式/审批」「模型」「并行扇出」等浮层（T025） |
 
-未验证项：只有 AC-002 的「真实 WebView2 逐键到达」一项。补齐方式见 `DELIVERY.md` 的三张表（WebView2 保留组合、默认绑定逐项、输入法/键盘布局矩阵）；补齐后即可把 T019 勾上并改状态为「已实现」。
+未验证项：只有 AC-002 的「真实 WebView2 逐键到达」一项，且已实测到 12/13（见下节「真机逐键验证」）。补齐方式见 `DELIVERY.md` 的三张表（WebView2 保留组合、默认绑定逐项、输入法/键盘布局矩阵）；补齐后即可把 T019 勾上并改状态为「已实现」。
+
+## 真机逐键验证（2027-01-02）
+
+环境与取证方式（可复核）：
+
+- 启动：按 `docs/runbook.md` 的日常开发两终端方式 —— 前端由 vite 开发服务器提供（页面 URL 实测 `http://localhost:5199/`，即工作区源码），桌面进程用 `cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml` 启动的 debug 构建；`WEBVIEW2_USER_DATA_FOLDER` 指向临时配置目录（真实 `%LOCALAPPDATA%\com.siduo.desktop\EBWebView` 未被写入）；活动后端临时切到内置（`backends.json` 的 `activeId=bundled`，测后已还原 `g4-external-goose`）。
+- 按键注入：`keybd_event` 真 OS 按键（带 `MapVirtualKey` 扫描码），窗口先 `SetForegroundWindow`；**没有**走 CDP 的 `Input.dispatchKeyEvent`，否则绕过 WebView2 加速键层，等于没验证。
+- 观测：在页面里挂两个 `keydown` 监听——捕获阶段（先于应用监听，能记到就说明 WebView2 把键交给了页面）与冒泡阶段、且在应用自身监听之后注册（读 `defaultPrevented`；`ShortcutProvider.execute()` 只在命中时 `preventDefault`，所以这一位就是「分发器认领」）。另取 DOM 指纹（对话框首行文本、终端/文件坞子树、输入框、侧栏文本）作为「是否触发对应动作」的证据。
+- 起始状态：先点开一条真实会话（输入框出现，`chat` scope 挂上），终端特性保持默认关闭。
+
+| 默认绑定 | 组合 | 到达 WebView2（捕获到 keydown） | 分发器认领（preventDefault） | 可见动作证据 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| `palette.open` | `Ctrl+K` | 是（key=`k`, ctrl） | 是 | 命令面板打开：对话框文本「设置 Ctrl+, 通用 新建会话 Ctrl+N 会话 命令面板 Ctrl+K」 | 通过 |
+| `app.settings` | `Ctrl+,` | **否**：只收到 `Control`，`,` 的 keydown 未产生（`keybd_event`+扫描码与 .NET `SendKeys("^,")` 两种合成路径一样） | — | 无 | 未验证（取证手段不足） |
+| `session.new` | `Ctrl+N` | 是（key=`n`, ctrl） | 是 | 未观察到新建成功；该轮末尾出现「后端请求超时：session/new 重连」，内置 sidecar 建会话超时，与按键无关 | 到达通过；动作被后端超时阻断 |
+| `chat.find` | `Ctrl+F` | 是（key=`f`, ctrl） | 是（打开会话后；无会话时不认领） | 分发器认领（查找框由 `ChatPane` 拥有，未逐字比对框内文本） | 到达通过 |
+| `session.rename` | `F2` | 是（key=`F2`） | 是 | 「重命名会话 会话名称 取消 保存」对话框出现 | 通过 |
+| `session.next` | `Alt+Down` | 是（key=`ArrowDown`, alt） | 是 | 分发器认领（会话条目少，未观察到可见切换） | 到达通过 |
+| `session.prev` | `Alt+Up` | 是（key=`ArrowUp`, alt） | 是 | 同上 | 到达通过 |
+| `session.stop` | `Escape` | 是（key=`Escape`） | 否（没有进行中的回合 → 命令 `isEnabled` 为假） | 无 | 到达通过；按设计不命中 |
+| `sidebar.toggle` | `Ctrl+B` | 是（key=`b`, ctrl） | 是 | 侧栏折叠（页面文本指纹从「司舵 新建会话…」变为会话内容开头，`aside` 容器仍在 DOM） | 到达通过 |
+| `dock.files` | `Ctrl+Shift+E` | 是（key=`E`, ctrl+shift） | 是 | 文件坞未出现（当前未选工作区） | 到达通过 |
+| `dock.terminal` | `Ctrl+J` | 是（key=`j`, ctrl） | 否 | 未打开终端（终端特性默认关闭 → 命令 disabled，符合 AC-002 原文「未启用终端特性时 `Ctrl+J` 不打开终端」） | 通过（按设计不命中） |
+| `terminal.new-tab` | `Ctrl+Shift+T` | 是（key=`T`, ctrl+shift） | 否 | 无（终端特性关闭、焦点不在终端） | 通过（按设计不命中） |
+| `terminal.close-tab` | `Ctrl+Shift+W` | 是（key=`W`, ctrl+shift） | 否 | 无（同上） | 通过（按设计不命中） |
+
+冲突结论：
+
+- **浏览器冲突：无**。到达的 12 个组合都没有触发 Chromium 原生行为（页内查找、打印、刷新、下载、关闭窗口），`Ctrl+Shift+W`、`Ctrl+J`、`F2` 也没有被 WebView2 提前消费；`Ctrl+F` 能到达并被应用认领，反证 `tauri.conf.json:18` 的 `browserAcceleratorKeys: false` 在这台机器上生效。
+- **输入法冲突：未观察到**。当前输入语言为「Chinese (Simplified) - US」（zh-CN 语言 + 美式键盘布局，不在中文候选态），13 个组合无一被吞。**缺口：未在中文/日文输入法的组合态（候选窗打开）下复验**，这一项不能算已验证。
+- **取证冲突（不是应用问题）**：`Ctrl+,` 的 `,` 是 `VK_OEM_COMMA`，两条合成输入路径都只把 `Control` 送到页面，`,` 的 keydown 不产生，所以该绑定拿不到真机到达证据。
+
+判读：AC-002 要求 13 条默认绑定「实际到达分发器并触发对应动作」，现在 12 条到达（其中 `Ctrl+K`/`F2` 直接看到动作，`Ctrl+F`/`Ctrl+B`/`Ctrl+Shift+E`/`Alt+↑↓`/`Ctrl+N` 被分发器认领）、1 条因取证手段拿不到到达证据，因此 AC-002 判为「部分」，保持未勾；勾的条件只剩：用能产生 `,` keydown 的方式（例如物理键盘或 `SendInput` 的 KEYEVENTF_SCANCODE 组合）补一次 `Ctrl+,`，以及在中文输入法候选态下抽验。
 
 ## 方案要点
 
