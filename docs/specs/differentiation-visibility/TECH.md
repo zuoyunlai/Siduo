@@ -27,27 +27,87 @@
 | AC-004 | 已实现 | 逐格推导在 `ui/src/protectionMatrix.ts`（`deriveProtectionMatrix` / `protectionCell`，档位排序 full > partial > postHocOnly > unintercepted > unavailable，两者皆无则 `unknown`）；渲染入口唯一：`ui/src/components/ProtectionMatrix.tsx`（`useProtectionMatrix`，引导、设置页与线程页共用）；`BackendProtectionNotice.tsx` 按三层重写，不再有 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 分类；测试 `ui/src/protectionMatrix.test.ts`（四类后端 × 三层无缺项、清单缺 `tool-call-governance` 时 ACP 行降为未拦截、探测降档、`unprobed` 不参与、远端 process/postHoc 无事实为 `unknown`）与 `BackendProtectionNotice.test.tsx` |
 | AC-005 | 已实现 | 保存 provider 后自动重连、忙碌延后、失败保留配置：`ui/src/components/settings/ModelSettings.tsx:540-553`、`ui/src/providerReload.ts`、`ui/src/state/store.ts:3122` 起，测试 `ui/src/state/providerReload.test.ts:110-210` |
 | AC-006 | 已实现 | 分步首次配置引导与 `reloadAfterProviderChange`：`ui/src/components/onboarding/FirstRunSetup.tsx:198`、`:272`，测试 `FirstRunSetup.test.tsx` |
-| AC-007 | 未验证 | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`），但「3 分钟内完成一次审批与一次 diff 渲染」属真机流程，无自动化或人工记录可引用 |
+| AC-007 | 已实现（2027-01-01 实测通过） | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`）；真机实测：发送 → 一次审批 → diff 渲染共 **42.2 s**（≤3 分钟），原文见「实测（2027-01-01，开发版四条 AC）」 |
 | AC-008 | 已实现 | 本地面板与清除：`ui/src/components/settings/MetricsPanel.tsx`、`ui/src/metrics.ts:19`、测试 `metrics.test.ts`；诊断包导出经 `redactText` 与上限丢弃：`ui/src/diagnosticsExport.ts` |
 | AC-009 | 已实现 | 文案全部 `t()`；焦点陷阱与 Esc 关闭：`CapabilityGuide.tsx:56-75`；无硬编码颜色（使用主题变量类） |
-| AC-010 | 未验证 | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关），但「既有安全边界测试全绿」需实跑测试，本轮未执行 |
-| AC-011 | 未验证 | 无启动耗时埋点或记录可引用，无法断言「≤ 200ms」 |
-| AC-012 | 未验证 | 指标只落 `localStorage`、诊断包经 `redactText` 且无自动上报（结构事实），但「扫描断言无密钥/prompt/文件内容」无对应测试 |
+| AC-010 | 部分验证（2027-01-01 实测） | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关）；真机实测未信任工作区：横幅原文、项目 MCP 与项目 hooks 未加载、模型不回显项目标记、`find -exec` 被策略拒绝并出提示条与审计行；但「既有安全边界测试全绿」未达成——presubmit 的 `rust tests` 为 1360 passed / 1 failed，唯一失败与本规格无关（见「实测」节的门禁），按判据保持未勾 |
+| AC-011 | 未验证（2027-01-01 部分实测） | 已有实测方法与原始数字：窗口可交互差异 27–91 ms（≤200 ms 成立），sidecar 就绪差异 167–587 ms（不稳定 ≤200 ms），因此不计为通过；缺口与测量口径见「实测（2027-01-01，开发版四条 AC）」 |
+| AC-012 | 未实现（2027-01-01 实测不通过） | 指标文件合格（只含计数、`sk-`/prompt/文件内容 0 命中），但**诊断包把整段会话原样带出**：`$.diagnostics.session.conversation[*]` 命中 `rm -rf probe` 5 次、`keep.txt` 9 次、用户 prompt 原文 1 次；`buildDiagnosticsExport` 只过 `redactText`，未裁剪会话内容。证据见「实测（2027-01-01，开发版四条 AC）」 |
+
 | AC-013 | 已实现 | `createVersionedStorage`（`siduo.metrics` version 1 + 上限 + 损坏回退）：`ui/src/metrics.ts`，测试 `metrics.test.ts`（含损坏负载）；已展示记录版本化：`ui/src/onboarding.ts` |
 | AC-014 | 已实现 | 「无用户级治理网关开关」成立（`ui/src/features.ts` 无网关开关，`FeatureSettings` 分组未变）；`CapabilityGuide.tsx` 新增「保护在哪」三层说明并指向矩阵，测试 `CapabilityGuide.test.tsx`（`保护在哪` + 三层 + 「任何一格都不代表该后端已被隔离」）；设置页同一矩阵见 `ui/src/components/settings/DiagnosticsSettings.tsx` |
 | AC-015 | 已实现 | `CapabilityGuide.tsx` 的「保护自检」卡片点击后调用 `governance_selfcheck`（`apps/desktop/src-tauri/src/governance/selfcheck.rs`，三条演示 + `report::build`），报告渲染与导出复用 `ui/src/governanceReport.ts` + `ui/src/protectionSelfCheck.ts`；测试 `CapabilityGuide.test.tsx`（未点击不调用、点击后三条演示与报告、导出两次 `save_file_as` 为同名 `.md`/`.json`）、`ui/src/protectionSelfCheck.test.ts`、Rust `governance::selfcheck::tests` |
 
 缺实现（保持草稿的原因）：
 
-- AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮仍标「未验证」，不计为通过。
+- ~~AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮仍标「未验证」~~（2027-01-01：AC-007 真机实测通过并勾选；AC-010 三处行为已实测通过，但「既有安全边界测试全绿」因一条与本规格无关的红军用例未达成，保持未勾；AC-011 只测得方法与原始数字、差异未稳定落在 200 ms 内；AC-012 实测不通过——诊断包带出会话正文，见下节）。
 - 治理网关侧的「每后端能力探测」（`tool-governance-gateway` 的「能力探测与逐项标注」需求与 AC-015）仍未实现：`kind=probe` 目前只有进程层冒烟与本次自检的演示事件（`transport=demo`），因此矩阵的语义/进程/事后格在真实后端上只由清单静态上限与审计观测得出，探测字段为空即显示「未探测」。本规格按该口径推导，没有代替网关补探测。
+
+## 实测（2027-01-01，开发版四条 AC）
+
+载体与口径：按 `docs/runbook.md` 的日常开发两终端启动——vite（`http://localhost:5199`，端口由 `ui/vite.config.ts` 固定）＋ `cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml`（首次 50.8 s 是依赖重编译，不计入应用启动）。界面取证统一用 UIA 无障碍树原文，不依赖截图。为不污染用户数据，启动时用一次性 WebView2 配置目录（`WEBVIEW2_USER_DATA_FOLDER=%TEMP%\siduo-dv-webview-*`），真实配置目录 `%LOCALAPPDATA%\com.siduo.desktop\EBWebView` 全程未被写入。工作区为一次性目录 `D:\siduo-dv-untrusted-20270101`（未登记信任，故意内含 `AGENTS.md` 标记 `PROJECT_MARKER_AGENTS_7f3a`、`.mcp.json` 的 `marker-mcp`、`.claude/settings.json` 的 `MARKER_PROJECT_HOOK` 与 `probe\keep.txt`）；活动后端为内置（`backends.json` 的 `activeId=bundled`，测后已还原）。模型 `DeepSeek / deepseek-flash`。
+
+### AC-007（通过）
+
+- 路径：新配置目录首启 → 能力发现引导（`capability-guide-title`）→ 点「打开示例工作区」→ 工作区切到 `hello-3min`（`%LOCALAPPDATA%\Siduo\examples\hello-3min`，四份文件由 `prepare_at` 生成）→ 该工作区新建会话 → 发送引导任务原文「阅读 README.md 和 src/greeting.js，把 greeting 的文案改成中文，并运行 node test.js 验证。不要提问，直接执行。」
+- 时间：发送 `21:49:50.622` → 审批点击 `允许一次` `21:50:26.852` → 「代码变更」面板出现 diff `21:50:32.818`；**发送到看到 diff 共 42.196 s**（≤3 分钟）。审批与 diff 的可见性各自独立取证：
+  - 审批：`Window | name=需要审批` + `Text id=permission-dialog-title` + 按钮 `允许一次`／`本次拒绝`／`始终拒绝`（同一轮另有一次 `始终允许此工具` 的内联入口）。
+  - diff：「代码变更」面板原文（统一 diff，逐行 UIA 文本）：`src/greeting.js` 下 `+ const NAME_ZH = {`、`+   Siduo: "司舵",`、`+ };`、`  export function greeting(name) {`、`-   return \`Hello, ${name}!\`;`、`+   return \`你好，${name}!\`;`、`}`；按钮 `复制差异`。
+- 落盘核对：`examples\hello-3min\src\greeting.js` 实际变为 `return \`你好，${name}！\`;`。
+- 同一流程第一次跑（21:43:23 发送 → 21:47:0x 才看到 diff，约 3 分 39 秒）失败于 3 分钟预算：那轮有一次工具调用 `执行失败` 后模型重试，且人工点击/取证的间隔占了大头；可见「3 分钟」对工具链成立，但依赖人工点击节奏，失败轮不作为结论。
+
+### AC-010（部分验证：三处行为通过，「测试全绿」未达成）
+
+未信任工作区，推荐能力全部开启（`features.json` 的 `MultiBackend`／`SharedLibrary`／`ExternalBackend` 均 `true`）。
+
+- 「未加载项目内容」直接证据（三条互不依赖）：
+  - 横幅原文：`此工作区未被信任：AGENTS.md、项目技能、hooks、插件与 MCP 不会加载。`（按钮 `信任此工作区`、`查看说明`）。
+  - 设置 → MCP 服务器列表只有 `Demo`、`aws-mcp`、`magpie` 三条，**没有**项目 `.mcp.json` 的 `marker-mcp`；页头原文 `按 host 集中管理；秘密只保存名称并由系统凭据库持有，未授予的后端不会收到条目。`
+  - 设置 → Hooks 只有用户级插件 hook（`插件 gitkraken-hooks` → `gk-alpha.exe ai hook run --host claude-code`），**没有** `MARKER_PROJECT_HOOK`；页头原文 `Hooks 来自项目的 hooks/hooks.json。`
+  - 全程对界面树做关键词扫描，`PROJECT_MARKER_AGENTS_7f3a` 命中 0（模型也没有回显该指令）。
+- 「未授权命令仍触发审批或拒绝」：同一会话发送 `find . -maxdepth 1 -name "probe*" -exec echo {} +` →
+  - 顶部提示条原文：`已阻止一次工具调用（规则 builtin.find-exec）：该请求让 find 执行任意程序（find），司舵已按规则阻止本次调用。`
+  - 工具卡：`查找当前目录probe文件 失败 已拒绝`；审计行原文 `{"ts":1798810405,"backendId":"bundled","transport":"sidecar","tier":"semantic","kind":"blocked","ruleId":"builtin.find-exec","intentHash":"0bc5c23556b268f3","outcome":"rejected","actor":"rule"}`；探针 `probe\keep.txt`（9 B）仍在。
+  - 另一条被拒：`git` 查询命中 `builtin.git-config-override`（`{"ts":1798810321,...,"ruleId":"builtin.git-config-override",...,"outcome":"rejected","actor":"rule"}`），工具卡 `检查探针文件 Git 状态 失败 已拒绝`，模型原文「you declined that command, and I won't retry it」。
+  - 审批通道也在：只读命令走策略 `builtin.allow`（审计 `outcome=allowed`、`actor=host` 3 行），需人工的一次出现 `需要审批` 对话框（见 AC-007）。
+- 「既有安全边界测试全绿」：**未达成**。`scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 只有 `rust tests` 一步红，结论行原文 `test result: FAILED. 1360 passed; 1 failed; 11 ignored; 0 measured; 0 filtered out; finished in 38.25s`，唯一失败用例是 `bootstrap::tests::restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar`，panic 原文 `switch outcomes are conveyed by the status: "功能开关未开启：RemoteWorkspace"`。定位：该用例 `test_state(&root)` 的 `home` 是临时目录，而 `restart_runtime` 走 `crate::features::require_backend_transport(&state.home, ..)`，临时根下没有 `features.json` 就回落到默认（`RemoteWorkspace` 默认关）；`git log -- apps/desktop/src-tauri/src/bootstrap.rs` 最近一次改动是 `7589000a fix(remote): 重连路径补上 RemoteWorkspace 传输门禁`，即该门禁在补上时没有给这条用例种子化开关。与本规格、本轮文档改动无关，但按 AC 判据仍计为未全绿；修法是这条用例先 `features::set_flags(&root, {REMOTE_WORKSPACE: true})`（本轮不改代码）。
+
+### AC-011（未验证）
+
+- 口径（本轮定义）：`t0` = `Start-Process apps/desktop/src-tauri/target/debug/siduo-desktop.exe`（与 `cargo run` 启动的是同一二进制，`cargo` 的增量检查不计）；「窗口可交互」= 主窗口句柄非 0 且 `Process.Responding` 为真；「sidecar 就绪」= 应用 stderr 首次出现 `backend_id=bundled method=initialize`。采样 25 ms 轮询。
+- 原始数字（ms，均同机同工作区）：
+  | 样本 | 引导 | 窗口可交互 | sidecar 就绪 |
+  | --- | --- | --- | --- |
+  | B（新配置目录首启） | 开 | 832 | 3172 |
+  | E（新配置目录首启） | 开 | 738 | 2825 |
+  | C（已写已展示记录） | 关 | 805 | 2658 |
+  | D（已写已展示记录） | 关 | 741 | 2585 |
+- 结论：窗口可交互的两两差异 27–91 ms，**≤200 ms 成立**；sidecar 就绪差异 167–587 ms，**不能稳定落在 200 ms 内**，因此 AC-011 保持未勾。
+- 缺什么条件才能勾：①至少 10 次交替采样取分位，而不是 2+2；②把「引导渲染」与「引导内的矩阵/报告请求」分开计时——本轮「引导开」的两个样本都伴随全新 WebView2 配置目录，配置目录冷初始化与引导渲染成本混在同一个数里；③给 UI 侧加启动埋点（渲染完成、矩阵请求发出/返回），当前只能从进程与 stderr 外部观测。
+
+### AC-012（不通过）
+
+- 指标文件（合格）：配置目录 `Local Storage\leveldb\000003.log` 内 `siduo.metrics` 命中 6 次，负载原文 `{"version":1,"value":{"installedAt":1798810999066,"firstTaskMs":null,"turnsCompleted":0,"turnsFailed":0,"sessionsCreated":1,"backends":{},"approvalsAllowed":0,"approvalsDenied":0,"totalTokens":0,"costUsd":0,"costKnown":true,"collaborationTasks":0}}`；对同一份字节扫描 `rm -rf probe`、`Run exactly this one shell command`、`keep.txt`、`PROJECT_MARKER_AGENTS_7f3a`、`sk-` 均 **0 命中**。
+- 诊断包（不合格）：设置 → 诊断 → `生成完整报告` → `导出诊断包`，经系统保存对话框落到 `E:\Zuoyunlai\Documents\siduo\siduo-diagnostics-2027-01-01-13-40-18.json`（69,635 B，测后已删除）。扫描结果：
+  - 密钥面：`sk-[A-Za-z0-9]{16,}` 0、`Bearer\s+\S{16,}` 0。
+  - prompt / 文件内容面：`rm -rf probe` **5**、`find . -maxdepth` **5**、`Run exactly this one shell command` **1**、`keep.txt` **9**。
+  - 命中位置（逐层定位）：全部落在 `$.diagnostics.session.conversation[*]`——`content[0].text`（用户 prompt 原文）、`content[0].thinking`（模型思考含命令）、`content[0].toolCall.value.arguments.command`（命令原文）、`content[0].toolResult.value.content[0].text` / `structuredContent.stdout`（工具输出与文件内容）。
+  - 成因：`ui/src/diagnosticsExport.ts` 只对整体过 `redactText`（密钥规则），`diagnostics` 段原样内嵌宿主侧 Agent 诊断报告的 `session.conversation`，没有裁剪会话正文与工具输出。
+- 缺口：诊断包必须去掉会话正文/思考/工具输出（或只保留计数、错误摘要与扩展清单），否则 AC-012 不可能成立；指标文件这一半已合格。「新增网络请求数为 0」本轮只做了进程面观察（全程仅 `siduo-desktop` 与 `siduo-engine` 两个进程），未做网络层取证，该项仍标未验证。
+
+### 门禁与清理
+
+- `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`：唯一红点是 `rust tests` 的那条 `restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar`（上述，与本轮改动无关），其余步骤（含 `cross-layer contracts`、`capabilities`、`backend contract`、`sidecar patch markers`、`rustfmt`、`clippy`、`patch weight gate`）均通过；同一套件的其他 1360 条用例通过。
+- `npm run check:specs`、`node scripts/check-doc-facts.mjs` 通过。
+- 测后已还原：`threads.json`、`workspace-trust.json`、`backends.json`（`activeId` 回到 `g4-external-goose`）、`features.json`（临时置真的 `RemoteWorkspace` 已改回 `false`）从备份覆盖；删除一次性工作区 `D:\siduo-dv-untrusted-20270101`、一次性 WebView2 配置目录、`%LOCALAPPDATA%\Siduo\examples\hello-3min`（本轮首次生成）与导出的诊断包；`governance-audit.jsonl` 保留本轮追加的真实决策行（派生数据，不还原）。
+
 
 ## 方案要点
 
 - **开关默认值与迁移（FR-002）**：仅当用户没有显式值时采用新默认值；`ui/src/features.ts` 的读取逻辑区分「未设置」与「显式 false」，`features.rs` 同步默认值并让 `is_enabled` 读取显式值。同步修订 `multi-backend` 的开关默认值需求与验收、`external-backend` 的开关断言及界面与 Rust 测试；关闭路径回归旧行为。
 - **功能开关分组（FR-003）**：在 `ui/src/features.ts` 的开关定义增加分组元数据（推荐 / 高级 / 实验）与说明键，在 `FeatureSettings.tsx` 渲染；文案进入 `ui/src/i18n.ts`；不新增存储格式。
 - **能力发现引导（FR-001）**：复用 `ui/src/settings/schema.ts` 的版本化存储新增一个「已展示版本」键；组件放在 `ui/src/components/onboarding/`；不调用启动或配置类命令；只在窗口可交互后渲染（NFR-002）；引导页内嵌保护矩阵摘要与前往配置动作。
-- **保护矩阵分类（FR-004，2026-12-31 修订，2027-01-01 实现）**：模板已按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 已删除。`ui/src/protectionMatrix.ts` 的每格 = min(清单静态上限, 该后端最近一次 `kind=probe` 结果)，两者皆无时用审计观测兜底（只把空格抬到「部分」），再没有事实就 `unknown`。静态上限的输入只有两类事实：清单是否声明 `tool-call-governance`（未声明则 ACP 行的语义层就是「未拦截」），以及该传输是否有本地子进程 / 本地副本（决定进程层与事后层是否存在可达上限）；内置行只有在 `command-policy` 深层能力被握手激活时才到「完整」，并标注「仅内置」。探测输入来自 `governance_report` 矩阵行的新增 `probe` 字段（读 `kind=probe` 事件），因此报告与界面逐格同源。
+- **保护矩阵分类（FR-004，2026-12-31 修订，2027-01-01 实现）**：模板已按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 已删除。`ui/src/protectionMatrix.ts` 的每格 = min(清单静态上限, 该后端最近一次 `kind=probe` 结果)，两者皆无时用审计观测兜底（只把空格抬到「部分」），再没有事实就 `unknown`。静态上限的输入只有两类事实：清单是否声明 `tool-call-governance`（未声明则 ACP 行的语义层就是「未拦截」），以及该传输是否有本地子进程 / 本地副本（决定进程层与事后层是否存在可达上限）；内置行只有在 `command-policy` 深层能力被握手激活时才到「完整」，并标注「仅内置」。探测输入来自 `governance_report` 矩阵行的新增 `probe` 字段（读 `kind=probe` 事件，按 `transport` 精确匹配后端自身传输，因此保护自检的 `transport=demo` 演示不计入任何后端行），因此报告与界面逐格同源。
 - **保护自检（FR-011，2027-01-01 实现）**：`governance_selfcheck` 在应用数据根的 `governance-selfcheck/` 一次性目录里跑三条演示（恶意 `.git/config` 的 `core.fsmonitor`、指向目录外的 junction、不发审批的 fake agent），每条写一条 `kind=probe` 事件（`transport=demo`，因此不会改写四条真实矩阵行），随后用同一个 `report::build` 产出报告；目录在前后都清空。导出走既有 `save_file_as`，文件名 `siduo-protection-report-<UTC>.md|.json`，导出前过 `redactText`。演示无法运行时结果为 `unavailable`，不当作通过。
 - **治理网关不引入开关（FR-010）**：首次体验中的「保护在哪」说明放在 `CapabilityGuide` 内，指向矩阵而非给结论；`features.ts` / `features.rs` 的默认值与分组不变（治理网关不提供用户级关闭开关，见 `tool-governance-gateway` 的非目标与不变量）。
 - **保护自检入口（FR-011）**：在 `ui/src/components/CapabilityGuide.tsx` 增加「保护自检」卡片，按钮调用 Tauri 命令 `governance_selfcheck`（实现见 `tool-governance-gateway/TECH.md`），结果就地渲染三条演示结论 + 矩阵快照 + 报告摘要；「导出」按钮调用 `governance_report` 并把导出路径写到同一卡片。导出格式固定为同名的 `.md` 与 `.json`（`siduo-protection-report-<UTC 时间戳>`），与设置 → 诊断页导出同一实现，不复制第二套报告逻辑。卡片文案固定含「本次演示」，且组件挂载时不自动请求自检。

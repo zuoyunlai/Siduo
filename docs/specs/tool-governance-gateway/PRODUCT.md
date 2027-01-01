@@ -2,7 +2,7 @@
 
 - ID：`tool-governance-gateway`
 - 状态：草稿
-- 关联决策：`docs/adr/0011-tool-invocation-governance-gateway.md`（提议；取代 ADR 0008/0009 关于「桥层不得裁决」与「深度能力只能在 goose 进程内」的部分结论）
+- 关联决策：`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳；取代 ADR 0008/0009 关于「桥层不得裁决」与「深度能力只能在 goose 进程内」的部分结论）
 - 关联计划：`docs/superpowers/plans/2026-12-30-tool-invocation-governance-gateway.md`
 - 关联规格：`docs/specs/command-policy/PRODUCT.md`、`docs/specs/workspace-trust/PRODUCT.md`、`docs/specs/backend-contract/PRODUCT.md`、`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/external-backend/PRODUCT.md`、`docs/specs/integrated-terminal/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`、`docs/specs/remote-workspace/PRODUCT.md`、`docs/specs/backend-credential-broker/PRODUCT.md`（新增）
 
@@ -70,8 +70,8 @@
 - **AC-012**（FR-012）：一次禁止类决策产生一条含 `ruleId`、`intentHash` 与 `actor` 的事件；同一台机器上「宿主自动放行」「人工审批」「规则拒绝」三类决策在审计中各带自己的 `actor` 值；外部 stdio 后端的 `allow` 请求即使 `outcome` 同为 `allowed` 也必须记 `actor=human`，只有内置 sidecar 的自动应答记 `host`；用命令原文、文件内容或密钥关键字扫描审计文件命中数为 0；把审计文件写坏后应用仍能启动并继续记录新事件。
 - **AC-013**（FR-013）：从设置 → 诊断导出保护报告，包含六项内容（含按 `actor` 聚合的裁决来源）且扫描不到密钥、路径明文与正文；报告中的矩阵与界面矩阵逐格一致；报告的拦截样本为空而决策统计存在 `blocked`/`rejected` 行时，样本小节必须写明「仅本次进程、重启后清空」，不得出现「没有被阻止的调用」这类与统计矛盾的结论；「裁决来源」不得把转交人工的请求表述为「人工批准」；报告不含现场执行攻击样本的痕迹。G5 追加：矩阵 `process` 列在本进程内该传输的子进程已入 Job、或该传输存在 `tier=process` 审计事件时为 `observed`，否则 `unknown`；`post_hoc` 列在存在快照/回滚事件时为本地传输标 `observed`（远端恒 `unknown`）；快照/回滚次数与审计中同族 `kind` 的行数一致，无事件时为 0 且不被写成「已覆盖」；脱敏命中分别给出显示面、日志面、导出面三个数；攻击样本基线为三条固定引用，缺任何一条即视为缺陷。
 - **AC-014**（FR-014）：已知 `reasonKey` 在中文与英文界面都显示对应文案；未知 `reasonKey` 显示通用兜底文案而不是空白或原始 key；旧 `_meta.siduo.bridgePolicy` 仍可被读取且不覆盖新键；审批弹窗选项顺序为「始终允许」在首位时，打开后的默认焦点仍落在「允许一次」；只提供 `allow_always` 与 `reject_once` 时焦点落在「本次拒绝」。
-- **AC-015**（FR-015）：依次接入内置 goose、fake stdio agent 与终端托管后，各产生一条 `kind=probe` 审计事件；fake agent 的「不发审批」模式在矩阵标「未拦截」，「发审批但不含 `reject_*`」模式标「部分」，「收到拒绝即停止」模式标「完整」，内置后端标「完整」；后端版本升级或设置变更后触发重新探测并更新标注；新加但尚未探测的后端显示「未探测」而不是沿用默认值。
-- **AC-022**（FR-016）：从首次引导点击「保护自检」，一次点击内出现三条攻击演示结果与一页报告；导出得到 `.md` 与 `.json` 两个文件，扫描其中密钥、prompt 正文与文件内容命中数为 0；不点击时启动过程不产生自检请求与报告文件；界面把结果标注为「本次演示」。
+- **AC-015**（FR-015）：依次接入内置 goose、fake stdio agent 与终端托管后，各产生一条 `kind=probe` 审计事件；fake agent 的「不发审批」模式在矩阵标「未拦截」，「发审批但不含 `reject_*`」模式标「部分」，「收到拒绝即停止」模式标「完整」，内置后端标「完整」；后端版本升级或设置变更后触发重新探测并更新标注；新加但尚未探测的后端显示「未探测」而不是沿用默认值。**档位依据只取真实会话的探测事件（2027-01-01 定稿）**：只有真实会话产生、且 `transport` 等于该后端自身传输的 `kind=probe` 事件才参与该后端行的档位推导；保护自检（`governance_selfcheck`）的三条演示单独记 `transport=demo`，只用于「本次演示」的展示与报告，不计入任何真实后端行的档位——否则一次演示就会把用户真实后端的档位永久改写。
+- [x] **AC-022**（FR-016）：从首次引导点击「保护自检」，一次点击内出现三条攻击演示结果与一页报告；导出得到 `.md` 与 `.json` 两个文件，扫描其中密钥、prompt 正文与文件内容命中数为 0；不点击时启动过程不产生自检请求与报告文件；界面把结果标注为「本次演示」。（2027-01-01 核对：`governance_selfcheck` 命令已注册于 `main.rs:541`；`governance/selfcheck.rs` 现场跑三条演示并从审计流建报告，detail 只输出稳定代码、测试断言不含路径；`ui/src/protectionSelfCheck.ts` + `CapabilityGuide.tsx` 的「运行保护自检」按钮与 `.md`/`.json` 导出接线完成，非桌面端走浏览器下载兜底。）
 - **AC-023**（FR-017）：`PreToolUse` 返回 `deny` 时界面出现与桥层 `forbidden` 同一条顶部提示条——文案含规则 ID 与 `reasonKey` 对应原因、不含命令原文（在提示条文本里检索命令原文命中数为 0）；未知 `reasonKey` 落到与桥层相同的兜底句；票据失效导致的拒绝同样出提示条（`ruleId=governance.hook-ticket-invalid`）；后台会话的 hook 拒绝不改变当前会话的提示条。
 - **AC-016**（NFR-001）：审批裁决基准测试 1000 次采样 p95 ≤ 5 ms；纯文本帧路径的分配次数与改造前相同。
 - **AC-017**（NFR-002）：启动进程列表与监听端口集合与改造前一致；仅内置后端路径的启动耗时相对基线增幅 ≤ 20%。
@@ -119,4 +119,5 @@
 - 2026-12-31（报告口径修正）：报告章节与标签从「放行来源」改为「裁决来源」、`human` 标签从「人工审批」改为「转交人工裁决」（含 Esc 取消，不能写成已批准）；拦截样本小节改为「本次进程，最多 5 条」并说明样本只存内存、重启清空，消除与审计决策统计的矛盾（FR-013、AC-013）。
 - 2027-01-01（G5 报告 v1）：矩阵 `process` / `post_hoc` 两列改由真实观察事实推导（Job 挂接、`tier=process` 事件、快照/回滚事件），脱敏命中按显示面/日志面/导出面分列，快照与回滚次数改读审计事件，攻击样本基线改为三条固定引用（FR-013、AC-013）。
 - 2027-01-01（G5 远端裁决）：远端 `wss` 后端的 `forbidden` 不再只注解——桥把应答写进与客户端泵共享的远端写端（纯文本）或客户端字节队列（TLS），真正回 `reject_*`；`allow` 仍保留人工审批（FR-007、FR-008、AC-007）。
+- 2027-01-01（AC-015 与保护自检口径对齐）：AC-015 原文要求「各产生一条 `kind=probe` 审计事件」而未区分探测来源，与 `governance_selfcheck` 的保护自检演示（有意写 `transport=demo`）冲突。现明确档位依据只取真实会话产生、`transport` 为该后端自身传输的探测事件；自检演示单独记 `transport=demo`，不计入任何后端行。理由：自检是用户点一次就跑的攻击演示，若参与档位推导，一次演示就把一个未被探测的真实后端按演示结果定档（把用户真实后端的档位永久压低或抬高），与 FR-015「按该后端自身探测结果逐项标注、未探测标未探测」相悖；`differentiation-visibility` 的 AC-004 同步加同一句限定。
 - 2027-01-01（界面呈现统一）：新增 FR-017/AC-023——`PreToolUse` 的 `deny` 与桥层 `forbidden` 出同一条顶部提示条、同一 `reasonKey` 文案、同样不含命令原文；因 hook 拒绝发生在桥之前，该通知由宿主在 hook 裁决处发出，不依赖桥。
