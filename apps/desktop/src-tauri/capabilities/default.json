@@ -253,6 +253,7 @@
     "allow-library-global-skill-copy-to-workspace",
     "allow-workspace-git-worktree-create",
     "allow-workspace-git-worktree-remove",
+    "allow-workspace-git-worktree-commit",
     "allow-terminal-backend-capabilities",
     "allow-terminal-backend-start",
     "allow-terminal-backend-list",

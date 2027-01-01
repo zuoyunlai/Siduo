@@ -294,6 +294,7 @@ const GATED_COMMANDS: &[&str] = &[
     "library_global_skill_copy_to_workspace",
     "workspace_git_worktree_create",
     "workspace_git_worktree_remove",
+    "workspace_git_worktree_commit",
     "terminal_backend_capabilities",
     "terminal_backend_start",
     "terminal_backend_start_saved",
