@@ -35,7 +35,7 @@
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
-| AC-001 | 未满足 | 任一阶段未选后端时「开始协作」按钮只按 `busy` 禁用，未选后端是**点击后报错**而非禁用：`ui/src/components/CollaborationDialog.tsx:406-413`、`ui/src/components/CollaborationDialog.test.tsx:101-115`。可用后端过滤（已信任 + 结构化 ACP + 非 SSH）已实现：`ui/src/App.tsx:367-377`、`CollaborationDialog.tsx:101-115` |
+| AC-001 | 未满足 | 任一阶段未选后端时「开始协作」按钮只按 `busy` 禁用，未选后端是**点击后报错**而非禁用：`ui/src/components/CollaborationDialog.tsx:406-413`、`ui/src/components/CollaborationDialog.test.tsx:101-115`。按 2027-01-01 口径（见修订记录），实现侧要补的是「禁用态 + 禁用原因提示」，代码另派。可用后端过滤（已信任 + 结构化 ACP + 非 SSH）已实现：`ui/src/App.tsx:367-377`、`CollaborationDialog.tsx:101-115` |
 | AC-002 | 已实现 | 父线程 upsert 与阶段线程/worktree：`ui/src/state/store.ts:2596-2613`；阶段失败保留已完成阶段、后续保持 pending：`ui/src/state/collaborationRun.test.ts:369-427`；共享工作区风险提示：`CollaborationDialog.tsx:349-353` |
 | AC-003 | 已实现（2027-01-01 收窄） | `MAX_HANDOFF_CHARS = 2000` 与来源标注引用块：`ui/src/collaboration.ts:77`、`:231-259`；截断断言：`ui/src/collaboration.test.ts:35-43`、`:135-145`。**原条中的「审查阶段收到执行 diff/审查包引用」经核实未实现**（见下方「第 2 轮」与 AC-017），已从 AC-003 移出并由 FR-013 / AC-017 跟踪 |
 | AC-004 | 部分 | 停止/取消整次运行并级联把 running+pending 标 cancelled 已实现（`store.ts:2516-2546`、`:3651-3668`；`collaborationRun.test.ts:567-652`）；**「取消单个阶段」无入口**：`ui/src/components/settings/CollaborationSettings.tsx:89-92` 只有「取消当前协作」 |
@@ -53,7 +53,7 @@
 
 缺实现（保持草稿的原因）：
 
-- FR-001 / AC-001：未选后端时创建按钮未禁用。
+- FR-001 / AC-001：未选后端时创建按钮未禁用（现为点击后报错）；按 2027-01-01 口径应改为禁用态并给出禁用原因提示。
 - FR-004 / AC-004：缺「取消单个阶段」入口（只能取消整次运行）。
 - FR-005 的「重命名模板」无界面入口（`CollaborationDialog.tsx` 只有「保存为模板」与「删除模板」，`saveCustomTemplate` 支持按 id 覆盖但 UI 不暴露）。
 - AC-007 / AC-010 无对应实现或测试，按代码无法判定为通过。
@@ -175,3 +175,7 @@
 - 关闭多后端或本功能开关隐藏入口，既有新建会话路径不变。
 - 删除模板存储文件与协作结果文件即可清除状态；不加 goose 补丁、无需重建 sidecar。
 - **阶段交付批次回滚**：改动全部落在「阶段结果新增可选字段」与「删除前判定」两处，回滚方式是撤销判定逻辑、恢复原有无条件删除行为；`create_worktree_in` 的 `start_from` 为可选参数，撤销后既有 delegation 与 fan-out 调用不受影响。老运行记录缺 `changes` 字段时降级读取，不需要数据迁移。
+
+## 修订记录（2027-01-01）
+
+- 创建入口缺省态口径（AC-001）：产品口径定为「任一阶段未选后端时按钮为禁用态」，而不是「点击后报错」。AC 措辞补上禁用原因提示与可访问性要求（`aria-describedby`/可访问名称覆盖原因），与 `ui/src/components/CollaborationDialog.tsx:406-413` 现状（只按 `busy` 禁用、未选后端点击才报错）的差集仍记为缺口，代码另派；本轮只改规格，未删除或放宽任何 AC。

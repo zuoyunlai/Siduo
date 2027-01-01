@@ -59,20 +59,20 @@
 | AC-028 | 已实现 | `/api/git/branch|branches|checkout`：`src/git.rs` 的 `lists_branches_and_switches_them` |
 | AC-029 | 已实现 | `meta` 的 `kind=image`/`mime` 与 `/api/files/image` 的 data URL：`src/files.rs` 的 `reports_and_reads_image_files_as_data_urls` |
 | AC-030 | 已实现 | `/api/backends` 的 `defaultId`、`set-default`、`select` 语义：`src/backends.rs` + 集成 `backend_registry_routes_are_authenticated_and_keep_secrets_write_only`（`:860-880` 段） |
-| AC-031 | 未满足（口径冲突） | 当前浏览器可用分区由 `SERVER_SETTINGS_SECTIONS` 给出，共 25 项（`SettingsDialog.tsx:292-318`），AC 写的是 11 项；「不列出模型/远程配对」成立。计数不一致来自后续里程碑逐步开放，需产品口径决定更新 AC 计数还是收敛实现 |
+| AC-031 | 已实现（口径已澄清，待跑测试） | 浏览器可用分区由 `SERVER_SETTINGS_SECTIONS` 给出，共 25 项（`SettingsDialog.tsx:292-318`）；AC 已改为以该集合为真源并要求「不列出模型/远程配对」，后者由服务器宿主的分区过滤成立（`SettingsDialog.tsx:403-420`） |
 | AC-032 | 部分 | 客户端 token 重启后仍有效：`src/auth.rs::client_tokens_survive_a_restart_and_oldest_are_evicted`；伪造 token 401 由鉴权路径覆盖；**`clients.json` 在 Unix 上 0600 未验证**（本机 Windows，无对应测试） |
-| AC-033 | 未满足（口径冲突） | `/api/logs/list|read|clear` 与非法名拒绝：`src/logs.rs`（`lists_reads_and_clears_logs`、`missing_logs_directory_is_empty`）、`src/http.rs:680-688`；但 AC 写「18 个分区、不显示定时计划」，当前实现为 25 个分区，计数不符 |
+| AC-033 | 已实现（口径已澄清，待跑测试） | `/api/logs/list|read|clear` 与非法名拒绝：`src/logs.rs`（`lists_reads_and_clears_logs`、`missing_logs_directory_is_empty`）、`src/http.rs:680-688`；AC 已改为「分区集合等于 `SERVER_SETTINGS_SECTIONS` 且含 技能/配方/扩展/应用/集合包/日志/诊断、不显示定时计划」，当前 25 个分区中不含 `schedules` |
 | AC-034 | 已实现 | `/api/prompts/list|save|reset`：`src/prompts.rs`（`lists_builtins_and_round_trips_overrides`、`rejects_unknown_names_and_oversized_content`） |
 | AC-035 | 已实现 | `/api/agents/list|create|update|delete`：`src/claude_agents.rs`（`creates_reads_and_deletes_an_agent`、`project_agents_shadow_global_and_rejects_duplicates_and_escapes`） |
 | AC-036 | 已实现 | `/api/engine/read|save` 与 13 个字段、非法键/值拒绝：`src/engine_settings.rs`（`schema`、`reads_saves_and_clears_settings`、`validates_keys_and_values`） |
-| AC-037 | 未满足（口径冲突） | MCP 页与浏览器本地 MCP 配置存在（`SERVER_SETTINGS_SECTIONS` 含 `mcp`），但 AC 写「23 个分区」，当前为 25 个；计数不符 |
+| AC-037 | 已实现（口径已澄清，待跑测试） | MCP 页与浏览器本地 MCP 配置存在（`SERVER_SETTINGS_SECTIONS` 含 `mcp`），AC 已改为「分区集合等于 `SERVER_SETTINGS_SECTIONS` 且含 MCP 服务器」，与当前 25 个分区一致 |
 | AC-038 | 已实现 | `/api/redaction/get|save|preview` 与非法规则拒绝：`src/redaction.rs`（`builtin_and_custom_patterns_mask_text`、`rejects_invalid_rules`） |
 | AC-039 | 已实现 | `/api/hooks/list|add|delete` 与事件名/命令校验：`src/hooks.rs`（`collects_hooks_from_project_and_user_settings`、`adds_and_deletes_project_hooks_preserving_other_settings`、`rejects_invalid_fields_and_non_file_settings`） |
 
 缺口分类（保持草稿的原因）：
 
 - **需真实环境**：AC-001（Ubuntu 无头构建与 `ldd`）、AC-006（真实 provider 的浏览器对话）、AC-014（`cargo deny` 与 `ldd`）、AC-015（RSS 与首响应）、AC-016（宝塔部署）、AC-017（真实 `goose-acp` 重启续接）、AC-010（Unix SIGTERM）。
-- **口径冲突待产品决定**：AC-031 / AC-033 / AC-037 的分区计数（11 / 18 / 23）与当前实现（25）不一致。按用户要求不替用户决定：可以改 AC 文本使其反映当前里程碑，也可以收敛 `SERVER_SETTINGS_SECTIONS` 回到旧计数。
+- **分区计数口径（2027-01-01 已定）**：**分区数以 `SERVER_SETTINGS_SECTIONS` 为真源，AC 不再固化个数**。原 AC-031/033/034/035/036/037/038/039 中写死的 11/18/20/21/22/23/24/25 已统一改为「分区集合等于 `SERVER_SETTINGS_SECTIONS`（当前 25 个）且含/不含哪些分区」的写法；`FR-030` 至 `FR-036` 里的计数是各里程碑交付时的事实记录，保留不改，也不作为验收依据。改动只换判定依据，未放宽任何一条 AC。
 - **未验证**：AC-032 的 `clients.json` 0600 权限。
 
 ## 方案要点
@@ -368,3 +368,7 @@
 | M2 第一切片在 `siduo-serve` 内重写最小后端注册表（而非先抽共享 crate），并以 `backend-secrets.json`（0600）代替系统凭据库 | 先把认证、持久化、stdio 路由与网页端入口跑通；桌面/服务器凭据存储机制不同 | 直接抽桌面 `backend.rs` 会连带 Tauri 状态、keyring、SSH/terminal 等大量依赖；共享 crate 留待后续切片在接口稳定后抽取 |
 | 服务端 provider/API Key 只从环境变量/后端配置文件读，不做网页端密钥管理 | Linux keyring 仅 keyutils（重启清空），网页端配密钥涉及持久凭据存储安全决策 | 做网页端 key 管理需引入服务器侧持久凭据方案与相应安全规格，超出首版范围 |
 | 服务端 CLI/HTTP 错误文案不走前端 `t()` | 服务端没有前端 i18n 上下文 | 为少量服务端错误建 i18n 层不划算；网页端文案仍走既有 `t()` |
+
+## 修订记录（2027-01-01）
+
+- 分区计数不再作为验收依据：`SERVER_SETTINGS_SECTIONS`（`ui/src/components/SettingsDialog.tsx:292-318`，当前 25 项）是网页端可用设置分区的唯一真源；上一轮核实把 AC-031/033/037 判为「口径冲突」的原因是 AC 里写死的 11/18/23 与实现不一致，属计数失真而非行为缺失。现按产品口径改 AC 措辞（写明集合真源 + 当前个数 + 必须含/不得含的分区），并把 AC-034/035/036/038/039 里同样过期的 20/21/22/24/25 一并纠正为同一写法。没有删除或放宽任何 AC，判定强度与不变量不变。

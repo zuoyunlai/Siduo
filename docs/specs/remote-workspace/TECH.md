@@ -37,12 +37,12 @@
 | AC-013 | 已实现 | 无 `-L/-R/-D`，`-F none` + `ClearAllForwardings=yes`：同 AC-003 的 argv 断言 |
 | AC-014 | 已实现 | `ssh.exe` 探测与「未找到 OpenSSH」错误：`platform.rs`/`remote_ssh.rs`（T019）与对应单测 |
 | AC-015 | 未验证 | 需局域网物理测试主机记录 p95；T018 保持未勾，`docs/evaluation/remote-workspace-sftp-timing-2026-12-12.md` 明确不得据此宣布达标 |
-| AC-016 | 部分 | 审批裁决与治理审计成立：ACP 桥统一求值并写 `tier=semantic`（`apps/desktop/src-tauri/src/governance/bridge.rs:40`、`governance/audit.rs:320`）；**「矩阵显示远端进程层与事后层『不可用』/『仅审批裁决与审计』」未实现**：`apps/desktop/src-tauri/src/governance/report.rs:111-159` 只输出 `observed`/`unknown` 且无远端专属文案，`ui/src/governanceReport.ts:181-194` 直接渲染该矩阵，`ui/src` 内检索不到「仅审批裁决与审计」 |
+| AC-016 | 部分（口径已对齐，仍缺静态上限与探测事实） | 审批裁决与治理审计成立：ACP 桥统一求值并写 `tier=semantic`（`apps/desktop/src-tauri/src/governance/bridge.rs:40`、`governance/audit.rs:320`）。矩阵侧：`governance/report.rs:111-159` 已按四类传输 × 三层输出 `observed`/`unknown`（远端行 `remote`，无事实时落 `unknown`），`ui/src/governanceReport.ts:181-194` 直接渲染该矩阵——按 2027-01-01 定稿口径（探测态如实呈现）这部分方向正确；**仍缺**的是「能力清单静态上限」参与推导与 `kind=probe` 探测事实（`tool-governance-gateway` 的「能力探测与逐项标注」需求），因此本轮不能判为通过 |
 | AC-017 | 已实现 | 凭据按 `host_id` 隔离、远端 host 需显式确认才投递：`apps/desktop/src-tauri/src/acp_bridge/credential_pipeline.rs:8-13`、`:336`（`host != context.host_id` 时拒绝），界面确认文案 `ui/src/components/settings/McpRegistrySettings.tsx:1321` |
 
 缺实现 / 未验证（保持草稿的原因）：
 
-- FR-012 / AC-016：保护矩阵没有远端一行的「仅审批裁决与审计 / 进程层与事后层不可用」表述；矩阵数据源仍只有 `observed`/`unknown` 两态。该条与 `docs/specs/tool-governance-gateway/` 的矩阵实现耦合，本轮不动那份规格，只按代码事实记录缺口。
+- FR-012 / AC-016：矩阵已有远端一行并按事实输出 `observed`/`unknown`，但「能力清单静态上限」尚未参与推导、也没有 `kind=probe` 的探测事实（口径见 `tool-governance-gateway` 的「能力探测与逐项标注」需求，该条是矩阵档位的唯一来源）；本轮不动那份规格，只把本规格的 AC 措辞对齐到该口径。
 - NFR-008 / AC-015：局域网连接、终端首字节与 500 条目目录列取的 p95 需真实测试主机，T018 保持未勾。
 - AC-004：真实远端主机端到端（远端建文件/CWD）无可引用记录。
 
@@ -199,7 +199,7 @@ enum Upstream {
 - **归档集合的命名空间与归一化作用域（E15，已裁决并实现）**：按 §5「归档集合命名空间与归一化」执行——local 用活动 `backendId`、remote 优先用 `remoteProfileId` 否则活动 `backendId`；读写、去重与比较统一按当前 `workspaceScope` 归一化，写入前归一化；本地与远程、不同后端/配置的归档集合互不共享。
 - **remote scope 下归档/删除守卫的语义（E16，已裁决）**：保持逐字节比较，不改行为。`canonicalWorkspaceKey` 在 remote 下原样返回（§5：不转小写、不替换斜杠、不做尾部斜杠折叠），因为客户端无法得知远端文件系统是否大小写敏感；折叠会把 `/srv/Proj` 与 `/srv/proj` 误判为同一目录，而逐字节比较最多在大小写不敏感的远端文件系统上允许通过不同拼写归档/删除当前工作区的等价路径。这是已知取舍，不是缺陷；本地 scope 仍按 Windows 折叠规则比较。
 - **SSH 终端 stderr 脱敏（E17，已修复）**：NFR-005 同样约束 SSH 终端 stderr。`start_ssh_pump` 对 stdout 原样转发；stderr 按行缓冲并逐行调用 `remote_ssh::sanitize_stderr` 后写入 ring 与 `terminal://output`，EOF/退出时冲刷未换行的尾行。`ssh_terminal_stderr_is_sanitized_before_the_ring_and_stream` 覆盖敏感行丢弃与普通行保留。
-- **治理边界（E18，2026-12-31 修订）**：远程 scope 的审批请求同样经 `acp_bridge` 转发并在宿主求值（`tier=semantic`），因此本地策略、`reasonKey` 与治理审计对远端后端一致生效；进程层（Job 限额/受限令牌）与事后层（快照/diff/回滚）在本地无副本，矩阵固定标「不可用」，不因接入网关而宣称可回滚。凭据侧：`secret_broker` 票据、子进程 env 与回环代理都只面向本机后端，远端 host 需要凭据时必须用户显式确认或远端自持（与 `multi-backend` FR-011 的 `hostId` 绑定一致）。
+- **治理边界（E18，2026-12-31 修订，2027-01-01 矩阵口径对齐）**：远程 scope 的审批请求同样经 `acp_bridge` 转发并在宿主求值（`tier=semantic`），因此本地策略、`reasonKey` 与治理审计对远端后端一致生效；进程层（Job 限额/受限令牌）与事后层（快照/diff/回滚）在本地无副本，矩阵按「清单静态上限 + 探测结果取较保守者」推导，无事实时为 `unknown`（不再固定写死「不可用」），也不因接入网关而宣称可回滚。凭据侧：`secret_broker` 票据、子进程 env 与回环代理都只面向本机后端，远端 host 需要凭据时必须用户显式确认或远端自持（与 `multi-backend` FR-011 的 `hostId` 绑定一致）。
 
 ## 测试
 
@@ -235,3 +235,7 @@ enum Upstream {
 | 新增 `ssh` 子进程与 stdio 桥（第三类后台进程） | 远程执行必须由远端智能体完成，本地 sidecar 无法代表远程工具权限与文件系统 | 仅做 SSH 端口转发需要远端监听端口、分发 token 并维护 `-L` 生命周期；仅做远程文件 provider 仍让工具在本地执行，违背“远程工作区” |
 | 阶段 B 新增 SFTP 协议层 | 需要只读目录、文本与 stat，且不能读取私钥或重做 SSH 认证 | 用 `ssh host -- find/cat` 解析输出在空格/换行路径上不可靠且注入面更大；`russh` 自行读取私钥，违反 NFR-001 |
 | 远程工作区 scope 与本地 key 分叉 | 同一路径字符串在本地 Windows 与远程 POSIX 上语义不同，必须隔离会话与最近工作区 | 继续用 `canonicalWorkspaceKey` 会把 `/home/a` 与 `C:\home\a` 合并，导致会话串线 |
+
+## 修订记录（2027-01-01，保护矩阵档位口径）
+
+- 矩阵档位不新增「仅审批裁决与审计」「不可用」等按后端类型写死的专属档位：FR-012 / AC-016 改为「清单静态上限 + 该后端最近一次能力探测结果取较保守者，两者皆无则 `unknown`」，与 `tool-governance-gateway` 的「能力探测与逐项标注」需求（矩阵档位的唯一来源）一致。改动只涉及措辞与判定依据，AC 未删除、未放宽，结论仍为「部分」，实现另派。

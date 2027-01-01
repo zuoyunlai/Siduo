@@ -23,7 +23,7 @@
 | AC-001 | 已实现 | 首次启动打开引导并写入已展示记录：`ui/src/App.tsx:422-433`、`markCapabilityGuideShown`（`ui/src/onboarding.ts`）；引导自身只读写功能开关，不启动进程、不写 `backends.json`（`ui/src/components/onboarding/CapabilityGuide.tsx:82-95`）；组件测试 `CapabilityGuide.test.tsx` |
 | AC-002 | 已实现 | 三个开关默认开启：`ui/src/features.ts:79-104`；版本 2 迁移把旧版本的隐式默认重设为开启、之后的显式关闭保留：`features.ts:145-157`；`ui/src/features.test.ts` |
 | AC-003 | 已实现 | 三组分组与说明：`ui/src/components/settings/FeatureSettings.tsx:23-31`、`:139-158`；`SiduoMcp`/`TerminalBackend`/`RemoteWorkspace` 默认 `false`（`features.ts:40`、`:75`、`:89`） |
-| AC-004 | 未满足 | 保护矩阵仍是「桥基线 / 完整（内置 goose 进程内）/ 不继承」三分类、只有三类后端（内置 / 外部 / 终端，**无远端**）：`ui/src/components/BackendProtectionNotice.tsx:26-30`、`:32-50`。FR-004 明确要求按「后端 × 三层深度」重写模板并要求远端显示「仅审批裁决与审计」，仓库内检索不到该文案与按层结构；`CapabilityGuide.tsx:167-185` 复用同一 `PROTECTION_MATRIX_KINDS`，因此引导页同样缺远端一行 |
+| AC-004 | 未满足 | 保护矩阵仍是「桥基线 / 完整（内置 goose 进程内）/ 不继承」三分类、只有三类后端（内置 / 外部 / 终端，**无远端**）：`ui/src/components/BackendProtectionNotice.tsx:26-30`、`:32-50`。FR-004 要求按「后端 × 三层深度」重写模板；其中「远端固定显示『仅审批裁决与审计』」的原文已在 2027-01-01 按矩阵档位唯一来源（`tool-governance-gateway` 的「能力探测与逐项标注」需求）改为按探测态呈现，因此缺口只余「按层结构 + 远端一行 + 逐格按静态上限与探测推导」；`CapabilityGuide.tsx:167-185` 复用同一 `PROTECTION_MATRIX_KINDS`，引导页同样缺远端一行 |
 | AC-005 | 已实现 | 保存 provider 后自动重连、忙碌延后、失败保留配置：`ui/src/components/settings/ModelSettings.tsx:540-553`、`ui/src/providerReload.ts`、`ui/src/state/store.ts:3122` 起，测试 `ui/src/state/providerReload.test.ts:110-210` |
 | AC-006 | 已实现 | 分步首次配置引导与 `reloadAfterProviderChange`：`ui/src/components/onboarding/FirstRunSetup.tsx:198`、`:272`，测试 `FirstRunSetup.test.tsx` |
 | AC-007 | 未验证 | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`），但「3 分钟内完成一次审批与一次 diff 渲染」属真机流程，无自动化或人工记录可引用 |
@@ -38,7 +38,7 @@
 
 缺实现（保持草稿的原因）：
 
-- FR-004 / AC-004：`BackendProtectionNotice` 的三个模板未按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 仍缺远端一类，界面无「仅审批裁决与审计」。
+- FR-004 / AC-004：`BackendProtectionNotice` 的三个模板未按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 仍缺远端一类；每格也还没有接「能力清单静态上限 + 探测结果」的推导（档位口径以 `tool-governance-gateway` 的「能力探测与逐项标注」需求 为唯一来源，本规格不再按后端类型写死结论）。
 - FR-010 / AC-014：首次引导缺三层「保护在哪」说明。
 - FR-011 / AC-015：首次引导缺「保护自检」卡片与双格式导出。
 - AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮标「未验证」，不计为通过。
@@ -48,7 +48,7 @@
 - **开关默认值与迁移（FR-002）**：仅当用户没有显式值时采用新默认值；`ui/src/features.ts` 的读取逻辑区分「未设置」与「显式 false」，`features.rs` 同步默认值并让 `is_enabled` 读取显式值。同步修订 `multi-backend` 的开关默认值需求与验收、`external-backend` 的开关断言及界面与 Rust 测试；关闭路径回归旧行为。
 - **功能开关分组（FR-003）**：在 `ui/src/features.ts` 的开关定义增加分组元数据（推荐 / 高级 / 实验）与说明键，在 `FeatureSettings.tsx` 渲染；文案进入 `ui/src/i18n.ts`；不新增存储格式。
 - **能力发现引导（FR-001）**：复用 `ui/src/settings/schema.ts` 的版本化存储新增一个「已展示版本」键；组件放在 `ui/src/components/onboarding/`；不调用启动或配置类命令；只在窗口可交互后渲染（NFR-002）；引导页内嵌保护矩阵摘要与前往配置动作。
-- **保护矩阵分类（FR-004，2026-12-31 修订）**：`BackendProtectionNotice.tsx` 的 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板按层重写为「语义 / 进程 / 事后」三组，数据源改为 `tool-governance-gateway` 的「后端 × 三层」矩阵；`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类。只改文案不算完成——模板结构必须能表达「同一后端在不同层深浅不同」。与 `docs/compatibility/acp-backends.md` 事实基线同步。
+- **保护矩阵分类（FR-004，2026-12-31 修订，2027-01-01 档位口径对齐）**：`BackendProtectionNotice.tsx` 的 `BRIDGE_TEMPLATE` / `FULL_TEMPLATE` / `PARTIAL_TEMPLATE` 三个模板按层重写为「语义 / 进程 / 事后」三组，数据源改为 `tool-governance-gateway` 的「后端 × 三层」矩阵；`PROTECTION_MATRIX_KINDS` 的后端种类标签保留，但不再决定保障分类。每格取值由「能力清单静态上限」与「该后端最近一次能力探测结果」取较保守者推导，两者皆无时为 `unknown`；不得按后端类型写死「完整」「不可用」等结论，也不新增「仅审批裁决与审计」这类专属档位。只改文案不算完成——模板结构必须能表达「同一后端在不同层深浅不同」。与 `docs/compatibility/acp-backends.md` 事实基线同步。
 - **治理网关不引入开关（FR-010）**：首次体验中的「保护在哪」说明放在 `CapabilityGuide` 内，指向矩阵而非给结论；`features.ts` / `features.rs` 的默认值与分组不变（治理网关不提供用户级关闭开关，见 `tool-governance-gateway` 的非目标与不变量）。
 - **保护自检入口（FR-011）**：在 `ui/src/components/CapabilityGuide.tsx` 增加「保护自检」卡片，按钮调用 Tauri 命令 `governance_selfcheck`（实现见 `tool-governance-gateway/TECH.md`），结果就地渲染三条演示结论 + 矩阵快照 + 报告摘要；「导出」按钮调用 `governance_report` 并把导出路径写到同一卡片。导出格式固定为同名的 `.md` 与 `.json`（`siduo-protection-report-<UTC 时间戳>`），与设置 → 诊断页导出同一实现，不复制第二套报告逻辑。卡片文案固定含「本次演示」，且组件挂载时不自动请求自检。
 - **Provider 热生效（FR-005）**：保存成功后，若无活动生成回合，自动调用现有侧车重启或重连路径并显示重连状态；若存在活动回合，先提示并等待用户确认或回合结束；重连失败时恢复保存前的配置备份并显示错误。不新增常驻服务；依赖现有会话恢复（`session/load`）保留界面状态，草稿与待审批沿用现有持久化。
@@ -102,3 +102,7 @@
 ## 复杂度跟踪
 
 无。新增引导、面板与指标模块复用现有设置存储与组件模式，不新增依赖、补丁或后台服务；示例资源为随包静态文件。
+
+## 修订记录（2027-01-01，保护矩阵档位口径）
+
+- 矩阵档位改为按探测态如实呈现：FR-004 / AC-004 与方案要点同步为「能力清单静态上限 + 该后端最近一次能力探测结果取较保守者，两者皆无则 `unknown`」，不再按后端类型写死「完整」「不可用」「语义层不可用」，也不新增「仅审批裁决与审计」这类专属档位；唯一来源是 `tool-governance-gateway` 的「能力探测与逐项标注」需求。缺实现结论不变（三层模板、远端一行、逐格推导均未落地），未删除或放宽任何 AC。

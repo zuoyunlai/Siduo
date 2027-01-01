@@ -21,12 +21,12 @@
 | AC-002 | 已实现 | 计划逐项 added/replaced/conflict/skipped + 冲突默认保留用户文件 + 替换前备份：测试 `conflicts_keep_user_files_until_confirmed_and_back_up_replacements`；写入限定 `.siduo/`：`ensure_within_siduo`（同文件） |
 | AC-003 | 已实现 | 导出只保留 `${secret:name}` 引用（脱敏经 `redaction::redact`，见上方现状节）；导入只按 `serverId` 合并注册表条目、不写凭据与 grant |
 | AC-004 | 已实现 | 版本/路径/大小/校验和拒绝：测试 `rejects_bad_versions_paths_sizes_and_checksums`；部分失败不破坏已写入项由逐项写入路径保证 |
-| AC-005 | 未验证 | 依赖/网络/后台服务增量 = 0 可由 `Cargo.toml` 与实现结构核对，但「既有技能投影与导入安全测试全部通过」需要实跑测试，本轮未执行 |
-| AC-006 | 未验证 | `i18n.test.ts` 与对话框键盘测试存在于仓库，但本轮未执行 UI 测试，不能声称「通过」 |
+| AC-005 | 待跑（本批不执行构建/测试） | 依赖/网络/后台服务增量 = 0 可由 `Cargo.toml` 与实现结构核对，但「既有技能投影与导入安全测试全部通过」只能由测试运行结果证明；本轮未执行 `cargo test`，AC 留空待跑，不代判通过 |
+| AC-006 | 待跑（本批不执行构建/测试） | `i18n.test.ts` 与导入/导出对话框的键盘焦点测试存在于仓库，但本轮未执行 UI 测试（构建锁被并行任务占用），不能声称「通过」，AC 留空待跑 |
 | AC-007 | 已实现 | 损坏 JSON 走 `parse` 失败分支不崩溃（`load` 的错误路径与本文件既有单测）；导出/导入均在命令内同步完成，大文件经 `read_capped` 上限限制 |
 | AC-008 | 已实现 | `.siduo` 自身与 `.siduo/library`、`.siduo/.team-assets-backup` 为 junction 时 plan/apply 返回错误：测试 `rejects_junction_under_siduo_for_plan_and_apply`、`rejects_junction_in_backup_path`、`rejects_junction_as_siduo_root`、`export_rejects_junction_in_supported_asset_dirs` |
 
-本轮无「缺实现」项；之所以没有把状态改成「已实现」，是因为 AC-005 / AC-006 是命令与测试运行结果型验收，本轮按约束未执行构建与测试，不能替用户判定为通过。补齐方式：在未占用构建锁时跑 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets` 与 `npm --prefix ui test -- --run`，把结果补进本表后即可改状态。
+本轮无「缺实现」项；AC-005 / AC-006 按 2027-01-01 口径标为**待跑**并保持未勾选——它们只能由测试运行结果证明，本批不跑构建与测试（构建锁被并行任务占用），因此不替用户判定为通过、也不升状态。补齐方式：在未占用构建锁时跑 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets` 与 `npm --prefix ui test -- --run`，把结果补进本表后即可改状态。
 
 ## 方案要点
 
@@ -70,3 +70,7 @@
 
 - 隐藏 UI 入口并移除新命令即可回到旧行为；不修改 MCP 注册表或技能投影既有格式。
 - 导入产生备份目录，可手动恢复；删除团队资产包不删除项目文件。
+
+## 修订记录（2027-01-01）
+
+- AC-005 / AC-006 标为**待跑**：这两条只能由测试运行结果证明（既有技能投影与导入安全测试、`i18n.test.ts` 与对话框键盘焦点测试），本批按约束不执行构建与测试（构建锁可能被并行任务占用），因此 AC 保持未勾选、规格状态维持「草稿」，不代判通过。除标注外未改动任何 AC 措辞与判定依据。
