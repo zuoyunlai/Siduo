@@ -89,6 +89,8 @@ powershell -File scripts/check-patch-compat.ps1 -Pinned
 
 不要直接改 `.build/goose`；补丁冲突时修 `patches/goose/` 下的 patch，再重跑构建。不要覆盖正在运行的二进制。
 
+**产物与补丁一致性（防漂移）**：`presubmit.ps1` 的 `sidecar patch markers` 一步会读 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，断言里面能找到 `SIDUO_GOVERNANCE_SEAM`（补丁 `0081` 的缝隙开关）。源码树打了补丁但产物没重编时，这条会直接失败并提示重跑 `build-goose.ps1` —— 2027-01-01 就是这么发现「`.build/goose` 有 0081、二进制是补丁之前编的」的；当时缺口的表现是：`auto` 模式下 `prompt` 决策只写审计、界面不弹审批卡。新增依赖「产物里必须存在」的补丁时，把它的无歧义特征串加进这一步 `$markers` 数组。
+
 **产物体积与构建 profile**：2026-12-17 实测把 sidecar 切到上游 goose `Cargo.toml` 的 `[profile.lean]`（`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`）：`target\lean\goose.exe` 为 `54,242,816` 字节（约 51.7 MiB），比 `--release` 的 `147,096,576` 字节（约 140.3 MiB）减少 `92,853,760` 字节，降幅 63.1%；7 次 `--version` 热启动中位数 `44.6 ms`，`--release` 为 `54.1 ms`。首次 lean 构建（含剩余依赖下载）耗时 25m46s，补丁兼容 73/73 与完整 presubmit 通过。`scripts/build-goose.ps1` 已改为 `--profile lean` 并安装 `target\lean\goose.exe`。前端 Shiki 已按语言懒加载，33 种语言块仍随安装包分发；裁剪语言集合需先评估离线预览范围，暂不调整。
 
 **镜像与离线边界**：`check-patch-compat.ps1 -Pinned` 默认从 `https://github.com/aaif-goose/goose` 拉取（可用 `-RepoUrl` 覆盖），`build-goose.ps1` 则把 origin 硬编码为同一地址（`scripts/build-goose.ps1:56`，无 `-RepoUrl` 参数）。本机不改 remote、用 git 的 `insteadOf` 把上游地址重写到本地镜像（仅对继承该环境变量的 git 子进程生效，不落盘）：

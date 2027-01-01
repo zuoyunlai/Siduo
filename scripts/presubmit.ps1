@@ -69,6 +69,21 @@ Step 'patch weight gate' {
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy
 }
 Step 'backend contract' { & node scripts/check-backend-contract.mjs }
+Step 'sidecar patch markers' {
+    # 源码打了补丁、产物没重编时补丁会静默失效（0081 缝隙缺失 ⇒ auto 模式下
+    # prompt 只写审计、不弹审批卡）。产物里的补丁特征串是唯一诚实的判据。
+    $binary = Get-ChildItem apps/desktop/src-tauri/binaries/siduo-engine-*.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $binary) { throw 'sidecar binary missing; run scripts/build-goose.ps1' }
+    $bytes = [System.IO.File]::ReadAllBytes($binary.FullName)
+    $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+    $markers = @('SIDUO_GOVERNANCE_SEAM')
+    foreach ($marker in $markers) {
+        if (-not $text.Contains($marker)) {
+            throw "$($binary.Name) is missing patch marker $marker (patches applied in source but the artifact was not rebuilt); run scripts/build-goose.ps1"
+        }
+    }
+}
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
