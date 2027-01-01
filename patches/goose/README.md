@@ -9,7 +9,7 @@
 重构后的子目录 hints 链路适配（`hint_files_for_tool_call_with_snapshot`），其余
 补丁顺序应用通过；2026-12-26 基线由 v1.63.0 升至 v1.64.0：11 个补丁按 v1.64.0 上下文重生成，新增 `0079-v164-build-fixes.patch`（补 v1.64.0 新增的 `DeclarativeProviderConfig` 初始化字段），52/52 顺序应用通过；所有补丁文件统一为 LF（CRLF 补丁在 LF 检出上会被 `git apply` 拒绝）。
 
-补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 42 个补丁）。
+补丁分类、迁移/上游/回滚台账见 [`LEDGER.md`](LEDGER.md)（覆盖当前全部 40 个补丁）。
 
 2026-12-25 减负（一）：曾新增 `0078-deep-contract-handshake.patch`（2026-12-28 批次 13 已下沉桥层并删除：桥在转发内置 sidecar 的 `initialize` 响应时按 `ui/src/backendContract.json` 注入 `agentCapabilities._meta.siduo.deepContract`，外部后端不注入），并外移 `0005-acp-tauri-origin.patch` 与
 `0040-authenticated-ready-endpoint.patch`（详见 LEDGER 文末「外移 0040 与 0005」）。

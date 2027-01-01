@@ -49,7 +49,7 @@
     },
     "0012-available-extensions.patch": {
       "capabilityId": "acp-extensions",
-      "maintenance": "upstream-candidate",
+      "maintenance": null,
       "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14678",
       "upstreamNote": "2027-01-01 已提交上游 issue #14678（session/config/extensions 暴露 available 未配置扩展）；等 Ready 后提 PR。ACP 协议层通用 gap。"
@@ -84,7 +84,7 @@
     },
     "0034-redact-tool-secrets.patch": {
       "capabilityId": "secret-hygiene",
-      "maintenance": "upstream-candidate",
+      "maintenance": null,
       "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14675",
       "upstreamNote": "2027-01-01 已提交上游 issue #14675（工具结果进入模型上下文前自动掩码环境中的密钥值）；等 maintainer 定 placeholder 是否等长、structured_content 是否扫描后再提 PR。通用安全能力，归上游候选。"
@@ -98,10 +98,10 @@
     },
     "0037-tool-outcome-meta.patch": {
       "capabilityId": "acp-extensions",
-      "maintenance": "upstream-candidate",
+      "maintenance": null,
       "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14677",
-      "upstreamNote": "2027-01-01 已提交上游 issue #14677（结构化工具失败 outcome：code/source/retryable）；与 0039 同簇。等 maintainer 定 code 词表后提 PR。"
+      "upstreamNote": "2027-01-01 已提交上游 issue #14677（结构化工具失败 outcome：code/source/retryable）；与 0039 同簇。等 maintainer 定 code 词表后提 PR。补丁本体仍属私有 acp-extensions 能力，计私有进程内预算。"
     },
     "0038-plugin-move-efs-fallback.patch": {
       "capabilityId": null,
@@ -112,10 +112,10 @@
     },
     "0039-tool-outcome-coverage.patch": {
       "capabilityId": "acp-extensions",
-      "maintenance": "upstream-candidate",
+      "maintenance": null,
       "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14677",
-      "upstreamNote": "2027-01-01 已提交上游 issue #14677（结构化工具失败 outcome 覆盖全部失败路径）；与 0037 同簇。"
+      "upstreamNote": "2027-01-01 已提交上游 issue #14677（结构化工具失败 outcome 覆盖全部失败路径）；与 0037 同簇。补丁本体仍属私有 acp-extensions 能力，计私有进程内预算。"
     },
     "0041-secret-env-scrub.patch": {
       "capabilityId": "secret-hygiene",
@@ -124,7 +124,7 @@
     },
     "0043-windows-image-path-detection.patch": {
       "capabilityId": "model-reliability",
-      "maintenance": "upstream-candidate",
+      "maintenance": null,
       "upstreamStatus": "submitted",
       "upstreamIssue": "aaif-goose/goose#14673",
       "upstreamNote": "2027-01-01 已提交上游 issue #14673（Windows 反斜杠图片路径检测 + clean_path dot 处理）；同时关联上游 #13003（路径隐式上传方向未定），等上游在 #13003 定 keep vs remove 后再提 PR。通用修复，归上游候选。"
@@ -147,9 +147,9 @@
     "0047-session-fork-branch.patch": {
       "capabilityId": "acp-extensions",
       "maintenance": null,
-      "upstreamStatus": "by-design-private",
+      "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#14464",
-      "upstreamNote": "上游 #14464 为同能力域；司舵 fork 分支是协作模板语义（执行→审查接力），属私有差异化，不适用上游化，故 not-submitted 标注为 by-design-private。"
+      "upstreamNote": "上游 #14464 为同能力域，2026-12-30 已以「duplicate / 暂不做」关闭（见 docs/goose/upstream-triage.md）；司舵 fork 分支是协作模板语义（执行→审查接力），属私有差异化（by-design-private），不投入上游 PR，故 patch 级 upstreamStatus 记 not-submitted。"
     },
     "0048-secret-hygiene-bundle.patch": {
       "capabilityId": "secret-hygiene",
@@ -171,10 +171,10 @@
     },
     "0053-skill-frontmatter-execution.patch": {
       "capabilityId": "skill-agent-semantics",
-      "maintenance": "upstream-candidate",
-      "upstreamStatus": "partial-submitted",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#14676",
-      "upstreamNote": "2027-01-01：frontmatter 未知字段丢弃属通用缺陷，已提上游 issue #14676（#[serde(flatten)] catch-all）；补丁内其余部分（memory 文件加载、skills/frontmatter 执行语义）为司舵私有，不上游化。"
+      "upstreamNote": "2027-01-01：frontmatter 未知字段丢弃属通用缺陷，已提上游 issue #14676（#[serde(flatten)] catch-all）；补丁内其余部分（memory 文件加载、skills/frontmatter 执行语义）为司舵私有，不上游化。patch 级 upstreamStatus 记 not-submitted：提的只是其中一个通用缺陷，补丁整体未上游化。"
     },
     "0055-auto-effort-test-expectations.patch": {
       "capabilityId": null,
@@ -223,10 +223,10 @@
     },
     "0073-acp-extensions-bundle.patch": {
       "capabilityId": "acp-extensions",
-      "maintenance": "upstream-candidate",
-      "upstreamStatus": "partial-submitted",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#14674",
-      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0073-session-suggest.patch + 0075-tool-call-label-language.patch + 0080-pending-approval-reconnect-routing.patch（成员注记：0073-session-suggest.patch: ；0075-tool-call-label-language.patch: ；0080-pending-approval-reconnect-routing.patch: 2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接。2027-01-01：0080 重连路由已单提上游 issue #14674（session/load 重发 pending permission），等 maintainer 确认 reconnect 契约后提独立 PR；0073/0075 仍属司舵 UI 专用协议，私有差异化。历史关联：#11684 已以评论贡献回归用例。）"
+      "upstreamNote": "2026-12-29 批次 15 按子系统合并且最终树不变：0073-session-suggest.patch + 0075-tool-call-label-language.patch + 0080-pending-approval-reconnect-routing.patch（成员注记：0073-session-suggest.patch: ；0075-tool-call-label-language.patch: ；0080-pending-approval-reconnect-routing.patch: 2026-12-26 真实模型 e2e 修复 0008 外移后的重连重放：旧 run 仍 active 时新连接 session/load 也重发待审批，并把 forward_agent_stream/完成通知路由到最近激活该会话的连接。2027-01-01：0080 重连路由已单提上游 issue #14674（session/load 重发 pending permission），等 maintainer 确认 reconnect 契约后提独立 PR；0073/0075 仍属司舵 UI 专用协议，私有差异化。历史关联：#11684 已以评论贡献回归用例。patch 级 upstreamStatus 记 not-submitted：只有 bundle 成员 0080 提了 issue，bundle 整体未上游化。）"
     },
     "0077-mcp-env-user-declared.patch": {
       "capabilityId": "secret-hygiene",
@@ -240,10 +240,10 @@
     },
     "0081-always-report-tool-approval.patch": {
       "capabilityId": "command-policy",
-      "maintenance": "comment-contributed",
-      "upstreamStatus": "comment-contributed",
+      "maintenance": null,
+      "upstreamStatus": "not-submitted",
       "upstreamIssue": "aaif-goose/goose#11399",
-      "upstreamNote": "治理网关接管求值后的缝隙补丁：已注册的 `developer__shell` 在 auto 模式下也一律上报审批（RequireApproval），由宿主求值器裁决 allow_once / 拒绝 / 人工审批。补丁内不含任何规则匹配或决策逻辑，只保留上报；未注册或 `!` 直执行的调用不拦截。上游 #11399 讨论的是求值语义，本方 2026-12-25 已以评论贡献测试向量（[issuecomment-8057529472](https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472)），不再贡献实现。",
+      "upstreamNote": "治理网关接管求值后的缝隙补丁：已注册的 `developer__shell` 在 auto 模式下也一律上报审批（RequireApproval），由宿主求值器裁决 allow_once / 拒绝 / 人工审批。补丁内不含任何规则匹配或决策逻辑，只保留上报；未注册或 `!` 直执行的调用不拦截。上游 #11399 讨论的是求值语义，本方 2026-12-25 已以评论贡献测试向量（[issuecomment-8057529472](https://github.com/aaif-goose/goose/issues/11399#issuecomment-8057529472)），不再贡献实现；patch 级 upstreamStatus 记 not-submitted（仅评论贡献，未提交实现）。",
       "behaviorTests": ["crates/goose/src/permission/permission_inspector.rs tests::siduo_seam_tests::shell_calls_require_approval_in_every_mode"]
     }
   }

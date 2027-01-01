@@ -83,9 +83,9 @@
 |---|---|---|---|
 | 0043-windows-image-path-detection | **新提 issue** | [#14673](https://github.com/aaif-goose/goose/issues/14673) | 此前 capability-map 只关联 #13003 但从未发言；本次单开 issue 说明 Windows 反斜杠路径检测 + clean_path dot 处理，注明等 #13003 定 keep vs remove 后再提 PR |
 | 0073 bundle 内 0080 重连路由 | **新提 issue** | [#14674](https://github.com/aaif-goose/goose/issues/14674) | 此前只在 #11684 评论、未单提；本次单开 issue 聚焦 session/load 重发 pending permission 的 reconnect 契约，等 maintainer 确认后提取独立 PR |
-| 0047-session-fork-branch | 状态修正 | 引用 #14464 | `upstreamStatus` 由 `not-submitted` 改为 `by-design-private`——fork 分支是协作模板语义，私有差异化，不适用上游化 |
-| 0043 | 状态修正 | #14673 | `upstreamStatus` 由 `not-submitted` 改为 `submitted`，`maintenance` 改为 `upstream-candidate` |
-| 0073-bundle | 状态修正 | #14674 | `upstreamStatus` 由 `not-submitted` 改为 `partial-submitted`（0080 已提，0073/0075 私有） |
+| 0047-session-fork-branch | 状态修正 | 引用 #14464 | `upstreamStatus` 保持 `not-submitted`：fork 分支是协作模板语义，私有差异化（by-design-private），不投入上游 PR；#14464 仅作同域引用（2026-12-30 已以 duplicate 关闭） |
+| 0043 | 状态修正 | #14673 | `upstreamStatus` 由 `not-submitted` 改为 `submitted`；能力归属仍是私有 `model-reliability`（见「2026-12-28 批次 13（E1）」），`maintenance` 保持 `null` |
+| 0073-bundle | 状态修正 | #14674 | `upstreamStatus` 保持 `not-submitted`：bundle 成员 0080 已单提 issue，但 0073/0075 私有、bundle 整体未上游化，patch 级不记「部分已提」 |
 
 至此「可提上游」清单全部清零：已提 issue 共 8 条（#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674），另两条已以评论贡献（#11399 测试向量、#11684 回归用例）。剩余 30 个补丁为私有差异化或 C 类测试维护，不适用上游化。
 
@@ -134,17 +134,35 @@
 | upstreamStatus | 数量 | 补丁 | 对应 issue |
 |---|---|---|---|
 | submitted | 14 | 0001、0002、0003、0010、0011、0012、0033、0034、0036、0037、0038、0039、0043、0070 | #14540、#14541、#14542、#14534(×4)、#14556、#14678、#14675、#14677(×2)、#14673、#14557 |
-| partial-submitted | 2 | 0053、0073 | #14676、#14674 |
-| comment-contributed | 1 | 0081 | #11399（评论） |
-| by-design-private | 1 | 0047 | #14464（引用，不适用） |
-| not-submitted | 22 | 0004、0009、0013、0025、0026、0029、0041、0044、0045、0046、0048、0049、0052、0055、0057、0063、0068、0069、0071、0072、0077、0079 | 私有差异化 / C 类测试维护 |
+| not-submitted | 26 | 0004、0009、0013、0025、0026、0029、0041、0044、0045、0046、0047、0048、0049、0052、0053、0055、0057、0063、0068、0069、0071、0072、0073、0077、0079、0081 | 私有差异化 / C 类测试维护；其中 0047（#14464 同域引用）、0053（#14676 部分通用缺陷）、0073（成员 0080 → #14674）、0081（#11399 评论贡献测试向量）的线程写在 `upstreamIssue`/`upstreamNote` |
 
 对账修正（本轮补）：
 
-- **0073-bundle**：`upstreamIssue` 由 `#11684` 改为 `#14674`（0080 已单提），`#11684` 降级为历史评论贡献；`maintenance` 补 `upstream-candidate`。
-- **0081**：`upstreamStatus` 由 `not-submitted` 改为 `comment-contributed`（2026-12-25 已在 #11399 评论贡献测试向量）；`maintenance` 同步。
+- **0073-bundle**：`upstreamIssue` 由 `#11684` 改为 `#14674`（0080 已单提），`#11684` 降级为历史评论贡献；`maintenance` 保持 `null`（bundle 仍是私有 `acp-extensions` 能力）。
+- **0081**：`upstreamStatus` 保持 `not-submitted`（2026-12-25 已在 #11399 评论贡献测试向量；按 `check-backend-contract.mjs` 的口径「只评论不提交补丁」记 `not-submitted`，评论贡献写在 `upstreamNote`）；`maintenance` 保持 `null`。
 
 issue 去重口径：14 个 submitted 补丁对应 12 条独立 issue（#14534 一条覆盖 EFS 簇 4 个补丁）。「能提上游的都提」到此闭环。
+
+## 2027-01-02 upstreamStatus / maintenance 字段口径回正（只改字段，不改补丁）
+
+`de348e36` 在补提 issue 时给 8 个补丁同时写了 `capabilityId` 与 `maintenance`，并引入了三个脚本枚举里没有的状态值（`by-design-private`、`partial-submitted`、`comment-contributed`），`check-patch-weight.ps1` 的 capability-map 校验与 `check-backend-contract.mjs` 的「必须且只能登记一个」随即报错（`result=FAIL` / `backend-contract` 12 条错误）。本轮只回正字段，**不改任何 `.patch`、不重建 sidecar**。
+
+口径（以脚本枚举为准，不放宽校验）：
+
+- `capabilityId` 与 `maintenance` **二选一**。补丁本体仍是私有进程内能力的，一律保留 `capabilityId`、`maintenance` 置 `null`；提升上游 issue 不改变归属——改归属会缩小私有预算读数，等于用记账让门禁变绿。
+- `upstreamStatus` ∈ {`not-submitted`, `submitted`, `accepted`, `merged`}（本节口径与「能力归属与私有增量预算（2026-12-25）」一致）。**patch 级**语义是「这个补丁整体是否已提交上游」：只提了补丁内某个通用缺陷（0053）、只提了 bundle 某个成员（0073）、或只在该线程留评论/测试向量（0081、0047 引用），一律记 `not-submitted`；具体线程与「部分」「评论」的事实写在 `upstreamIssue`/`upstreamNote`，不另造状态值。
+
+回正明细：
+
+| 补丁 | 原值 | 现取值 | 依据 |
+|---|---|---|---|
+| 0012 / 0034 / 0037 / 0039 / 0043 | `capabilityId` + `maintenance: upstream-candidate` | `capabilityId` 保留（`acp-extensions`/`secret-hygiene`/`acp-extensions`/`acp-extensions`/`model-reliability`）+ `maintenance: null`，`upstreamStatus: submitted` 不变 | 2026-12-28 批次 13（E1）与「能力归属与私有增量预算」把 0034/0037/0039/0012/0043 列为私有进程内能力；补提 issue 不改变归属 |
+| 0053 | `maintenance: upstream-candidate` + `partial-submitted` | `capabilityId: skill-agent-semantics` + `maintenance: null` + `not-submitted` | 本节「二轮补提」：只有「frontmatter 未知字段丢弃」这一通用缺陷提了 #14676，memory 加载与执行语义仍私有 |
+| 0073 | `maintenance: upstream-candidate` + `partial-submitted` | `capabilityId: acp-extensions` + `maintenance: null` + `not-submitted` | 「三轮补提」：只有成员 0080 提了 #14674，0073/0075 属司舵 UI 专用协议 |
+| 0047 | `by-design-private` | `capabilityId: acp-extensions` + `maintenance: null` + `not-submitted` | 「77/77 分类」D 类 + `docs/goose/upstream-triage.md`：#14464 已于 2026-12-30 duplicate 关闭，fork 分支为私有语义，不投入上游 PR |
+| 0081 | `maintenance: comment-contributed` + `comment-contributed` | `capabilityId: command-policy` + `maintenance: null` + `not-submitted` | `check-backend-contract.mjs` 头注：只留评论/测试向量的接触记 `not-submitted`；#11399 评论链接保留在 `upstreamNote` |
+
+读数（`check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy`）：补丁 40、私有进程内 25（不变）、私有 `+13,815` / 生产 `+8,840`（不变）、维护类 `test-format=6` / `upstream-candidate=9` / `bridge-candidate=0`；`result=PASS`。`check-backend-contract.mjs`：`40 patches attributed (25 private in-process)`。
 
 ## 2026-12-28 跨后端资产归属修订（ADR 0010）
 
