@@ -56,7 +56,32 @@
 | `ep-xxxxxxxx` | 131072 | 豆包预置里是推理接入点占位 ID，实际上限取决于用户部署的模型 | 来源缺失 |
 | `MiniMax-M4`、`MiniMax-M3.1-Flash`、`MiniMax-M3` | 1000000 | MiniMax 模型概览：MiniMax-M3 上下文窗口 1,000,000（<https://platform.minimaxi.com/docs/guides/text-generation>）；MiniMax-M3.1-Flash 输入上下文 1,000,000（<https://build.nvidia.com/minimaxai/minimax-m3.1-flash/modelcard>）；MiniMax-M4 为 1M 上下文（<https://arxiv.org/pdf/2612.11484>） | 已确证 |
 
-`ui/src/modelMetadata.ts` 的 `EXTRA_MODELS` 是自定义供应商模型 ID 前缀的本地建议表，不属于内置预置清单；本批只把与预置同源的 `minimax` 建议值与之对齐，其余条目未逐条复核。
+`ui/src/modelMetadata.ts` 的 `EXTRA_MODELS` 是自定义供应商模型 ID 前缀的本地建议表，不属于内置预置清单；`minimax` 已与预置同源对齐。
+
+### 自定义供应商建议值（`EXTRA_MODELS`）
+
+逐条复核于 2027-01-01。前缀匹配同一值覆盖一整族模型，所以「官方有更大的数」不自动等于「该改」：一族里混着不同上限时取保守值，宁可少给也不要给超。
+
+| 前缀 | `contextLimit` | 依据 | 状态 |
+| --- | --- | --- | --- |
+| `glm-4.6` | 200000（原 131072） | 智谱 GLM-4.6 模型页：上下文窗口由 128K 扩到 200K（<https://docs.bigmodel.cn/cn/guide/models/text/glm-4.6>）；阿里云百炼同模型标 202752（<https://help.aliyun.com/zh/model-studio/glm-4-6>），取厂商标称的 200K | 已确证，本次校正 |
+| `glm-4` | 131072 | GLM-4 系列为 128K；`glm-4-plus` 官方页仍无精确数值（见上表） | 沿用，来源缺失 |
+| `kimi-k2.5` | 262144（原 131072） | Kimi 定价页 `kimi-k2.5` 上下文窗口 262,144 tokens（<https://platform.kimi.com/docs/guide/kimi-k2-5-quickstart>） | 已确证，本次校正 |
+| `kimi-k2` | 131072 | K2 系列当前为 256K（<https://platform.kimi.com/docs/api/models-overview>），但该前缀同时匹配官方标 128K 的 `kimi-k2-0711-preview`（见上表），改成 256K 会高估它 | 沿用，故意保守 |
+| `moonshot-v1` | 131072 | `moonshot-v1-128k` 为 128K，是同族里最大档（见上表） | 已确证 |
+| `qwen3` | 131072 | `qwen3-max` 官方为 262,144（<https://help.aliyun.com/zh/model-studio/model-qwen3-max>），但同前缀的开源 qwen3 多为 128K | 沿用，故意保守 |
+| `doubao` | 131072 | 火山方舟当前 doubao-seed 系列标 256K（<https://docs.volcengine.com/docs/82379/1330310>），但该前缀同样匹配 32K / 128K 的旧模型，单值无法覆盖 | 沿用，故意保守 |
+| `deepseek-chat`、`deepseek-reasoner` | 131072 | DeepSeek 定价页仍列这两个 ID，上下文 128K；官方未给精确 token 数（<https://api-docs.deepseek.com/zh-cn/quick_start/pricing/>） | 沿用，未确证 |
+| `claude-3-5-sonnet` | 200000 | Claude 3.5 Sonnet 标称 200K | 沿用，已确证 |
+| `claude-opus-5`、`claude-sonnet-5`、`claude-haiku-5` | 200000 | 未取得可引用的官方页面 | 沿用，来源缺失 |
+| `gpt-4.1` | 1047576 | OpenAI 模型页 1,047,576 | 沿用，已确证 |
+| `gpt-4o` | 128000 | OpenAI 模型页 128,000 | 沿用，已确证 |
+| `gpt-5` | 400000 | 未在本轮取得可引用的官方页面 | 沿用，来源缺失 |
+| `o3` | 200000 | o3 模型页 200,000 上下文（已于 2026-12-11 退役，保留为历史 ID 的建议值） | 沿用，已确证 |
+| `gemini-2.5-pro`、`gemini-2.5-flash` | 1048576 | Gemini 2.5 Pro 上下文窗口 1,048,576（<https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/2-5-pro>） | 沿用，已确证 |
+| `minimax` | 1000000 | 与预置清单同源，见上表 | 已确证 |
+
+改动落在 `ui/src/modelMetadata.ts` 与 `ui/src/modelMetadata.test.ts`：只动了两条有官方依据的（`glm-4.6`、`kimi-k2.5`），其余保留原值并标注来源状态，避免把「没查到」写成「已核对」。
 
 ## 宪法检查
 
