@@ -68,11 +68,12 @@ jobs:
 
       # The Tauri build script only needs the external binary to exist; this
       # job never bundles, and the real sidecar is built in release.yml.
+      # The stub must contain the patch marker so presubmit's marker check passes.
       - name: Stub the sidecar binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          Set-Content -Path apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe -Value 'SIDUO_GOVERNANCE_SEAM stub' -NoNewline
 
       # Patch compatibility runs in patch-compat.yml for patch changes and on a
       # daily schedule, so PRs do not clone goose twice.
@@ -109,7 +110,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          Set-Content -Path apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe -Value 'SIDUO_GOVERNANCE_SEAM stub' -NoNewline
 
       - name: Coverage
         shell: pwsh

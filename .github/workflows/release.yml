@@ -69,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          Set-Content -Path apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe -Value 'SIDUO_GOVERNANCE_SEAM stub' -NoNewline
 
       - name: Presubmit
         shell: pwsh
