@@ -153,11 +153,13 @@ import {
   latestArtifactByName,
   loadCollaborationRuns,
   saveCollaborationRun,
+  describeStageChange,
   truncateForHandoff,
   validateCollaborationStages,
   type CollaborationArtifact,
   type CollaborationIsolation,
   type CollaborationRun,
+  type CollaborationStageChange,
   type CollaborationTemplate,
 } from "../collaboration";
 import type { BackendProfile } from "../backendProfiles";
@@ -630,6 +632,8 @@ interface ActiveCollaborationStageTask {
 interface ActiveCollaborationWorktree {
   baseWorkspace: string;
   path: string;
+  /** HEAD of the base workspace when this worktree branched (FR-012 baseline). */
+  baseCommit: string | null;
   removed: boolean;
 }
 
@@ -2597,6 +2601,67 @@ function createState(
       entry.removed = true;
     }
 
+    /**
+     * Capture what a stage left in its worktree (FR-012). Runs BEFORE the
+     * worktree is removed. `none` means genuinely no change; `unavailable`
+     * carries the reason instead of fabricating numbers.
+     */
+    async function captureStageChange(
+      entry: ActiveCollaborationWorktree,
+    ): Promise<CollaborationStageChange> {
+      if (!entry.baseCommit) {
+        return {
+          kind: "unavailable",
+          reason: translate("未捕获基线提交，无法统计改动"),
+        };
+      }
+      try {
+        if (
+          normalizeWorkspacePath(get().workspace) !==
+          normalizeWorkspacePath(entry.baseWorkspace)
+        ) {
+          await setActiveWorkspace(entry.baseWorkspace);
+        }
+      } catch (error) {
+        logError("collaboration-change-workspace", error);
+      }
+      try {
+        const stat = await core.invoke<{
+          files: { path: string; added: number; removed: number; untracked: boolean }[];
+          changed_files: number;
+          added: number;
+          removed: number;
+        }>("workspace_git_worktree_diff_stat", {
+          workspace: entry.baseWorkspace,
+          path: entry.path,
+          base: entry.baseCommit,
+        });
+        if (!stat.files.length) {
+          return { kind: "none" };
+        }
+        return {
+          kind: "captured",
+          base: entry.baseCommit,
+          files: stat.files.map((f) => ({
+            path: f.path,
+            added: f.added,
+            removed: f.removed,
+            untracked: f.untracked,
+          })),
+          changedFiles: stat.changed_files,
+          added: stat.added,
+          removed: stat.removed,
+          // The backend marks a capped diff with a synthetic entry whose path
+          // starts with "…（差异过大已截断）"; keying off the prefix keeps the
+          // check independent of that marker's wording.
+          truncated: stat.files.some((f) => f.path.startsWith("…")),
+          worktreePath: entry.path,
+        };
+      } catch (error) {
+        return { kind: "unavailable", reason: errorMessage(error) };
+      }
+    }
+
     async function finishStageTask(
       tracked: ActiveCollaborationStageTask,
       outcome: "succeeded" | "failed",
@@ -2672,6 +2737,10 @@ function createState(
           }
           if (input.isolation === "worktree") {
             const name = `collab-${code.slice(-10)}-${index}`;
+            // FR-012: the diff baseline is the HEAD this worktree branches
+            // from, read before `git worktree add` runs (same contract as
+            // fan-out AC-005). Without it the change stat would drift.
+            const baseCommit = await workspaceHeadCommit(baseWorkspace);
             stageWorkspace = await core.invoke<string>(
               "workspace_git_worktree_create",
               { workspace: baseWorkspace, name },
@@ -2679,6 +2748,7 @@ function createState(
             stageWorktree = {
               baseWorkspace,
               path: stageWorkspace,
+              baseCommit,
               removed: false,
             };
             activeTrack.worktrees.push(stageWorktree);
@@ -2740,10 +2810,18 @@ function createState(
               })
             : [];
           const sourceArtifact = visibleArtifacts[0];
+          // FR-013: the review stage must see the execute stage's REAL change
+          // (files + line counts + untracked), not only its prose output. The
+          // change summary is appended as an untrusted reference block.
+          const previousChange =
+            index > 0 ? run.stages[index - 1]?.change : undefined;
+          const changeSummary = previousChange
+            ? `\n\n${describeStageChange(previousChange)}`
+            : "";
           const prompt = buildStagePrompt(
             stage,
             input.task,
-            previousOutput,
+            previousOutput + changeSummary,
             sourceArtifact
               ? {
                   role: sourceArtifact.producer.role,
@@ -2859,7 +2937,12 @@ function createState(
           saveCollaborationRun(run);
           break;
         } finally {
-          if (stageWorktree) await removeStageWorktree(stageWorktree);
+          // FR-012: capture the stage's change BEFORE removing the worktree.
+          if (stageWorktree) {
+            result.change = await captureStageChange(stageWorktree);
+            saveCollaborationRun(run);
+            await removeStageWorktree(stageWorktree);
+          }
         }
       }
       return topError ? { run, error: topError } : { run };

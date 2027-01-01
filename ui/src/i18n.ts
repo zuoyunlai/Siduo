@@ -3453,6 +3453,16 @@ const EN: Record<string, string> = {
   "豆包（火山方舟）": "Doubao (Volcengine Ark)",
   "MiniMax（编程套餐）": "MiniMax (Coding Plan)",
   "计划 → 执行 → 审查": "Plan → Execute → Review",
+  "（本阶段未捕获改动信息）": "(no change information was captured for this stage)",
+  "无改动：执行阶段未修改任何文件。":
+    "No change: this stage modified no files.",
+  "改动不可用：{reason}": "Change unavailable: {reason}",
+  "（未跟踪）": "(untracked)",
+  "[差异过大，已截断]": "[diff too large, truncated]",
+  "改动统计（{files} 个文件，+{added} -{removed}）：":
+    "Change summary ({files} files, +{added} -{removed}):",
+  "未捕获基线提交，无法统计改动":
+    "No baseline commit was captured, so change stats are unavailable",
   "扩展管理": "Extension management",
   "能力层级": "Capability tier",
   "链接没有指向 Ztheme 主题": "The link does not point to a Ztheme theme",

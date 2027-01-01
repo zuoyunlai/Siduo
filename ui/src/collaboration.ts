@@ -18,6 +18,36 @@ export interface CollaborationStage {
   prompt: string;
 }
 
+export interface CollaborationChangeFile {
+  /** Workspace-relative path; always inside the stage worktree. */
+  path: string;
+  added: number;
+  removed: number;
+  /** Newly created files that `git diff` would not list on their own. */
+  untracked: boolean;
+}
+
+/**
+ * Change captured for one stage (FR-012). `none` means the stage left no
+ * tracked or untracked change and the UI must say so honestly instead of
+ * showing an empty table or inventing numbers; `unavailable` carries the
+ * reason (non-git worktree, untrusted, or the diff command failed).
+ */
+export type CollaborationStageChange =
+  | { kind: "none" }
+  | { kind: "unavailable"; reason: string }
+  | {
+      kind: "captured";
+      base: string;
+      files: CollaborationChangeFile[];
+      changedFiles: number;
+      added: number;
+      removed: number;
+      truncated: boolean;
+      /** Absolute path of the worktree these changes live in (FR-013/014). */
+      worktreePath: string;
+    };
+
 export interface CollaborationTemplate {
   id: string;
   name: string;
@@ -39,6 +69,8 @@ export interface CollaborationStageResult {
   output?: string;
   error?: string;
   artifacts?: CollaborationArtifact[];
+  /** Change this stage left in its worktree (FR-012); absent while running. */
+  change?: CollaborationStageChange;
 }
 
 export interface CollaborationArtifactProducer {
@@ -153,6 +185,32 @@ export function quoteUntrusted(text: string): string {
     .split(/\r?\n/)
     .map((line) => `> ${line}`)
     .join("\n");
+}
+
+/**
+ * Human-readable summary of a stage's captured change (FR-012). Used both in
+ * the stage result view and as the review stage's "不可信参考" block. Never
+ * fabricates numbers: `none` says "无改动", `unavailable` carries the reason.
+ */
+export function describeStageChange(
+  change: CollaborationStageChange | undefined,
+): string {
+  if (!change) return translate("（本阶段未捕获改动信息）");
+  if (change.kind === "none")
+    return translate("无改动：执行阶段未修改任何文件。");
+  if (change.kind === "unavailable")
+    return translate("改动不可用：{reason}", { reason: change.reason });
+  const lines = change.files.map((f) => {
+    const tag = f.untracked ? translate("（未跟踪）") : "";
+    return `  ${f.path}${tag}  +${f.added} -${f.removed}`;
+  });
+  const truncated = change.truncated ? translate("[差异过大，已截断]") : "";
+  const summary = translate("改动统计（{files} 个文件，+{added} -{removed}）：", {
+    files: change.changedFiles,
+    added: change.added,
+    removed: change.removed,
+  });
+  return [summary, lines.join("\n"), truncated].filter(Boolean).join("\n");
 }
 
 export interface ArtifactAttribution {
