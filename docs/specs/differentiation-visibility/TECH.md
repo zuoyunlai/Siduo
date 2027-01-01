@@ -14,6 +14,35 @@
 - 已实现（2026-12-24）：`ui/src/components/onboarding/CapabilityGuide.tsx`、`FirstRunSetup.tsx`、`ui/src/examples.ts`、`apps/desktop/src-tauri/src/example_workspace.rs`（`prepare_example_workspace`，只创建缺失文件）、`ui/src/providerReload.ts` 与 `state/store.ts::reloadAfterProviderChange`（含 `softReconnectAfterRestart` 与忙碌延后）；`BackendProtectionNotice.tsx` 导出三类保障分类；`features.ts` / `features.rs` 版本 2 迁移。
 - 已实现（2026-12-24，R2）：`ui/src/metrics.ts`（`siduo.metrics` 版本 1 本地指标，store 在回合完成/失败、新会话、审批回答与并行扇出处记录）、`ui/src/components/settings/MetricsPanel.tsx`（设置 → 本地指标）、`ui/src/diagnosticsExport.ts` + `DiagnosticsSettings` 的「导出诊断包」（复用 `save_file_as`，已扩展可选 `extension` 参数并保存 `.json`）；`.github/ISSUE_TEMPLATE/` 与关于页「反馈问题」链接；`docs/evaluation/strategy-metrics.md` 指标定义与访谈提纲。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑测试（构建锁被并行任务占用）。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 已实现 | 首次启动打开引导并写入已展示记录：`ui/src/App.tsx:422-433`、`markCapabilityGuideShown`（`ui/src/onboarding.ts`）；引导自身只读写功能开关，不启动进程、不写 `backends.json`（`ui/src/components/onboarding/CapabilityGuide.tsx:82-95`）；组件测试 `CapabilityGuide.test.tsx` |
+| AC-002 | 已实现 | 三个开关默认开启：`ui/src/features.ts:79-104`；版本 2 迁移把旧版本的隐式默认重设为开启、之后的显式关闭保留：`features.ts:145-157`；`ui/src/features.test.ts` |
+| AC-003 | 已实现 | 三组分组与说明：`ui/src/components/settings/FeatureSettings.tsx:23-31`、`:139-158`；`SiduoMcp`/`TerminalBackend`/`RemoteWorkspace` 默认 `false`（`features.ts:40`、`:75`、`:89`） |
+| AC-004 | 未满足 | 保护矩阵仍是「桥基线 / 完整（内置 goose 进程内）/ 不继承」三分类、只有三类后端（内置 / 外部 / 终端，**无远端**）：`ui/src/components/BackendProtectionNotice.tsx:26-30`、`:32-50`。FR-004 明确要求按「后端 × 三层深度」重写模板并要求远端显示「仅审批裁决与审计」，仓库内检索不到该文案与按层结构；`CapabilityGuide.tsx:167-185` 复用同一 `PROTECTION_MATRIX_KINDS`，因此引导页同样缺远端一行 |
+| AC-005 | 已实现 | 保存 provider 后自动重连、忙碌延后、失败保留配置：`ui/src/components/settings/ModelSettings.tsx:540-553`、`ui/src/providerReload.ts`、`ui/src/state/store.ts:3122` 起，测试 `ui/src/state/providerReload.test.ts:110-210` |
+| AC-006 | 已实现 | 分步首次配置引导与 `reloadAfterProviderChange`：`ui/src/components/onboarding/FirstRunSetup.tsx:198`、`:272`，测试 `FirstRunSetup.test.tsx` |
+| AC-007 | 未验证 | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`），但「3 分钟内完成一次审批与一次 diff 渲染」属真机流程，无自动化或人工记录可引用 |
+| AC-008 | 已实现 | 本地面板与清除：`ui/src/components/settings/MetricsPanel.tsx`、`ui/src/metrics.ts:19`、测试 `metrics.test.ts`；诊断包导出经 `redactText` 与上限丢弃：`ui/src/diagnosticsExport.ts` |
+| AC-009 | 已实现 | 文案全部 `t()`；焦点陷阱与 Esc 关闭：`CapabilityGuide.tsx:56-75`；无硬编码颜色（使用主题变量类） |
+| AC-010 | 未验证 | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关），但「既有安全边界测试全绿」需实跑测试，本轮未执行 |
+| AC-011 | 未验证 | 无启动耗时埋点或记录可引用，无法断言「≤ 200ms」 |
+| AC-012 | 未验证 | 指标只落 `localStorage`、诊断包经 `redactText` 且无自动上报（结构事实），但「扫描断言无密钥/prompt/文件内容」无对应测试 |
+| AC-013 | 已实现 | `createVersionedStorage`（`siduo.metrics` version 1 + 上限 + 损坏回退）：`ui/src/metrics.ts`，测试 `metrics.test.ts`（含损坏负载）；已展示记录版本化：`ui/src/onboarding.ts` |
+| AC-014 | 部分 | 「无用户级治理网关开关」成立（`ui/src/features.ts` 无网关开关，`FeatureSettings` 分组未变）；**但首次体验缺「保护在哪」三层说明**：`CapabilityGuide.tsx:152-162` 只有一句「下方矩阵列出三类后端的保障范围」 |
+| AC-015 | 未满足 | `CapabilityGuide.tsx` 内无「保护自检」卡片、无 `governance_selfcheck` 调用、无 `.md`/`.json` 双导出入口（全文 `:97-232`） |
+
+缺实现（保持草稿的原因）：
+
+- FR-004 / AC-004：`BackendProtectionNotice` 的三个模板未按「语义 / 进程 / 事后」三层重写，`PROTECTION_MATRIX_KINDS` 仍缺远端一类，界面无「仅审批裁决与审计」。
+- FR-010 / AC-014：首次引导缺三层「保护在哪」说明。
+- FR-011 / AC-015：首次引导缺「保护自检」卡片与双格式导出。
+- AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮标「未验证」，不计为通过。
+
 ## 方案要点
 
 - **开关默认值与迁移（FR-002）**：仅当用户没有显式值时采用新默认值；`ui/src/features.ts` 的读取逻辑区分「未设置」与「显式 false」，`features.rs` 同步默认值并让 `is_enabled` 读取显式值。同步修订 `multi-backend` 的开关默认值需求与验收、`external-backend` 的开关断言及界面与 Rust 测试；关闭路径回归旧行为。

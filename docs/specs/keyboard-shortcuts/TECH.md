@@ -13,6 +13,32 @@
 - `ui/src/i18n.ts`：全部文案入口；`i18n.test.ts` 扫描源码漏译。
 - 现有快捷键没有注册表、冲突检测、自定义、提示或 `aria-keyshortcuts`；同一个组合键可能被多个监听同时处理。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**除 AC-002 的真机 WebView2 逐键验证外均已实现**，状态维持「草稿」（缺的是真实桌面环境，不是实现）。本轮只做静态核对并定位既有断言，未重跑 UI 测试与构建（构建锁被并行任务占用）。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 已实现 | 单一注册表 `ui/src/shortcuts/defaults.ts` + `useAppCommands.ts`，命令面板与分发器共用同一数组（`ui/src/App.tsx` 的 `paletteCommands` 派生自 `useAppCommands`） |
+| AC-002 | 未验证 | `browserAcceleratorKeys: false` 已配置（`apps/desktop/src-tauri/tauri.conf.json:18`），jsdom 参数化默认绑定表 `ui/src/shortcuts/appDefaultBindings.test.tsx` 与浏览器 e2e `ui/e2e/shortcuts.spec.ts` 覆盖了模拟环境；**真实桌面 WebView2 的逐键到达未验证**，`docs/specs/keyboard-shortcuts/DELIVERY.md` 已如实标注为未执行，T019 保持未勾 |
+| AC-003 | 已实现 | 作用域解析与输入框/终端目标判定：`ui/src/shortcuts/ShortcutProvider.tsx`；测试 `ShortcutProvider.test.tsx`（作用域优先级、终端焦点下全局不匹配）、`App.test.tsx`/`ChatPane.test.tsx`/`TerminalPanel.test.tsx` |
+| AC-004 | 已实现 | `Escape` 只关最上层并恢复焦点、`defaultPrevented` 不再分发：`ShortcutProvider.tsx`（入口先查 `event.defaultPrevented`）+ `ShortcutProvider.test.tsx`；T022 已统一各弹层到 dialog scope |
+| AC-005 | 已实现 | 冲突检测与替换：`ui/src/shortcuts/conflicts.ts`、`conflicts.test.ts`；设置页冲突提示与替换确认：`KeyboardSettings.test.tsx:224-270` |
+| AC-006 | 已实现 | 版本化覆盖存储、未知 id 忽略、单条/全部恢复：`ui/src/shortcuts/store.ts`、`store.test.ts`；重启保持由 localStorage 持久化保证 |
+| AC-007 | 已实现 | Windows 只显示 `Ctrl`、`aria-keyshortcuts`：`ui/src/shortcuts/format.ts`、`format.test.ts`；T023 补齐可访问名称含快捷键说明 |
+| AC-008 | 已实现 | 面板 `<kbd>` 提示与快捷键文本搜索：`ui/src/components/CommandPalette.tsx`、`CommandPalette.test.tsx` |
+| AC-009 | 已实现 | 未绑定显示「未绑定」、设置页可搜索：`KeyboardSettings.tsx`、`KeyboardSettings.test.tsx:273-282` |
+| AC-010 | 已实现 | `isComposing`/`altGraph` 忽略、原生编辑键不被抢占、未匹配不 `preventDefault`：`ui/src/shortcuts/normalize.ts`、`normalize.test.ts`、`ShortcutProvider.test.tsx`、`dispatchTiming.test.tsx:91-105` |
+| AC-011 | 已实现 | 终端焦点下普通字符与 `Ctrl+C` 交给 xterm、只有 terminal 作用域命令拦截：`TerminalPanel` 的 terminal scope contribution + `ShortcutProvider.test.tsx` |
+| AC-012 | 已实现 | `isEnabled` 接入只读/无会话/特性关闭，面板同步过滤：`useAppCommands.ts`、`ShortcutProvider.tsx`；T011 |
+| AC-013 | 已实现 | 旧窗口监听已删除、迁移后只触发一次：`App.tsx` 无遗留 `keydown`，`appDefaultBindings.test.tsx` 参数化断言每键只触发一次 |
+| AC-014 | 已实现 | 1000 次分发 p95 < 50ms 且未匹配零 `preventDefault`：`ui/src/shortcuts/dispatchTiming.test.tsx:63-105`；窗口级监听数为 1：`ShortcutProvider.test.tsx:65-75` |
+| AC-015 | 已实现 | 中英文搜索/重绑/冲突提示与键盘操作：`KeyboardSettings.test.tsx:341-395` |
+| AC-016 | 已实现 | 损坏/未知覆盖忽略且应用可启动：`store.test.ts`；归一化/冲突/作用域/格式化均为纯函数测试 |
+| AC-017 | 已实现 | 悬停关闭钩子（250 ms 宽限 + 焦点保护）：`ui/src/hooks/usePopoverHoverDismiss.ts`，接入「添加」「模式/审批」「模型」「并行扇出」等浮层（T025） |
+
+未验证项：只有 AC-002 的「真实 WebView2 逐键到达」一项。补齐方式见 `DELIVERY.md` 的三张表（WebView2 保留组合、默认绑定逐项、输入法/键盘布局矩阵）；补齐后即可把 T019 勾上并改状态为「已实现」。
+
 ## 方案要点
 
 - 悬停关闭由共享钩子 `ui/src/hooks/usePopoverHoverDismiss.ts` 提供：`onMouseLeave` 启动 250 ms 宽限计时器，`onMouseEnter` 取消；计时器到期时若 `document.activeElement` 仍在包裹元素内（浮层中的搜索框、按钮等）则放弃关闭。包裹元素需要同时容纳触发按钮与浮层，因此各组件把 ref 挂在「按钮 + 浮层」的外层容器上。

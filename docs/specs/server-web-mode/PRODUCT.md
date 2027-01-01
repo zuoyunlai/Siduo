@@ -2,6 +2,7 @@
 
 - ID：`server-web-mode`
 - 状态：草稿
+- 收敛核实：逐条 AC 结论与缺口见 `docs/specs/server-web-mode/TECH.md` 的「收敛核实（2027-01-01）」（勾选项 = 已按代码事实核对通过，未勾 = 未实现或未验证）。
 - 关联计划：无
 - 关联任务：`docs/specs/server-web-mode/TASKS.md`
 
@@ -73,45 +74,45 @@
 
 ## 验收标准
 
-- **AC-001**（FR-001、NFR-002）：在无显示器的 Ubuntu 上构建并启动 `siduo serve` 成功；`ldd` 结果不含 `webkit2gtk`/`gtk`；Windows 桌面端 `cargo check --all-targets` 与 `cargo test` 通过；桌面 crate 的 `compile_error!` 闸门仍在。
-- **AC-002**（FR-002）：不传 `--host` 时只监听 `127.0.0.1`；`--host 0.0.0.0` 被拒绝并给出错误；`--port 0` 在 stdout 打印的实际端口的 URL，形如 `http://127.0.0.1:<port>/#acp=ws://127.0.0.1:<port>/acp&token=<token>&cwd=<workspace>`。
-- **AC-003**（FR-003、FR-007）：无 token 或错误 token 的 `POST /pair`、`GET /acp` WS 升级返回 401/403；未带 Bearer 的 `GET /config.json` 不含 `workspace`；携带 `/pair` 换来的 token 时 `/config.json` 返回 200 且含 `version`、`readOnly`、`branding`。
-- **AC-004**（FR-004）：`/acp` 连接后浏览器发出的 `initialize` 被转发给 `goose-acp` 并收到 `protocolVersion: 1` 与能力表；关闭 WS 后 `goose-acp` 子进程在 2 秒内退出，`ps` 中无残留。
-- **AC-005**（FR-005）：`--workspace` 决定 `/config.json` 的 `workspace` 与 `/acp` 子进程 `cwd`；`--backend` 指定可执行文件后实际使用该路径；`--dist` 指定目录后 `GET /` 返回该目录的 `index.html`；`--data-dir` 决定日志/数据位置。
-- **AC-006**（FR-006）：在已配置 provider 的 Ubuntu 环境，浏览器加载页面后新建会话并发送一条消息，页面收到流式更新与最终回复；未配置 provider 时页面显示后端错误原文（含 `GOOSE_PROVIDER` 字样）且不白屏。
-- **AC-007**（FR-008、NFR-001）：`Origin` 为陌生域名或 `Host` 不在受信任列表的 `/pair`/`/acp`/`/config.json` 请求被拒绝；经宝塔 nginx 反代（HTTPS + WebSocket 升级）访问成功。
-- **AC-008**（FR-009）：`/config.json` 字段缺失/类型非法时服务端回退默认配置并记录告警，客户端仍能完成配对并建立 `/acp` 连接；`readOnly` 以服务端返回为准。
-- **AC-009**（FR-010）：浏览器页面中文件树/终端/预览/原生对话框等入口为禁用或隐藏，不发起对应 HTTP 调用；服务器不暴露桌面命令端点（无 `/rpc` 或 Tauri 命令映射）。
-- **AC-010**（FR-011）：向 `siduo serve` 发送 SIGTERM 后 2 秒内进程退出，已打开的 WS 收到关闭；`ps` 中无残留 `goose-acp` 子进程。
-- **AC-011**（FR-012）：端口被占用、`--backend` 指向不存在的文件、`--workspace` 指向不存在目录、`--dist` 缺少 `index.html` 时，启动以非零码退出并在 stderr 打印对应错误。
-- **AC-012**（FR-013、FR-014）：启动 URL 之外的日志中不出现 API Key、客户端 token；`/config.json` 与网页 localStorage 中不含 API Key；token 在日志中以脱敏形式出现；服务器数据目录下不出现 Windows 凭据管理器路径。
-- **AC-013**（NFR-001）：用 10 个随机错误 token 尝试 `/pair` 与 `/acp` 全部被拒绝（拒绝率 100%）；启动 token 随机长度 ≥ 32 字节；静态与配置响应带 `X-Content-Type-Options: nosniff`、`Cache-Control: no-store`。
-- **AC-014**（NFR-002、NFR-003）：`THIRD_PARTY_NOTICES` 记录 `goose-acp` 的版本与许可证；`cargo deny check` 通过；Ubuntu 上 `ldd` 不出现 webkit2gtk/gtk；`Cargo.lock` 中无新增补丁、无新增异步运行时。
-- **AC-015**（NFR-004）：在 2 核 4 GB 的 Ubuntu 上，空载 RSS ≤ 100 MB；从进程启动到 `GET /` 返回 200 ≤ 3 秒。
-- **AC-016**（NFR-005）：按部署文档在 Ubuntu 24.04 + 宝塔面板用「进程守护管理器」或 systemd 启动，并在宝塔站点开启反向代理、HTTPS 与 WebSocket 后，通过域名完成一轮对话。
-- **AC-017**（NFR-006）：重启 `siduo serve` 后，网页端 `session/list` 仍能看到重启前创建的会话，`session/load` 可加载其历史。
-- **AC-018**（FR-015）：`GET /config.json` 返回 `capabilities`，其中 `settings=true`、`desktop=false`、`workspaceFiles=false`、`voice=true`；`parseRuntimeConfig` 能解析并在 `applyRuntimeConfig` 时把声明的能力写入平台能力覆盖；能力值类型非法时该配置整体解析失败并回退。
-- **AC-019**（FR-016）：带 Bearer 的 `/config.json` 含 `server.backend`（后端文件名）与已设置的 `GOOSE_PROVIDER`/`GOOSE_MODEL`；无 Bearer 或 token 错误时不带 `server`。
-- **AC-020**（FR-017）：无 token 的 `POST /api/settings` 返回 401 且 `readOnly` 不变；带 token 提交 `{"readOnly":true}` 返回 200，内存与 `<data-dir>/config.json` 均更新，重启服务后仍为 true，并可再次提交 `{"readOnly":false}`；非法 JSON、未知键、未知 feature、错误类型、空对象与无变更补丁均返回 400 且状态不变。
-- **AC-021**（FR-018）：服务器模式下设置按钮可见，设置对话框只有「服务器」分区并展示版本/工作区/后端/provider/model/只读开关/能力列表；组件测试验证切换只读的保存提示与失败回显；桌面端隐藏「服务器」分区、现有设置对话框测试保持通过。
-- **AC-022**（FR-019）：服务器数据目录生成并可重新加载 `backends.json`；后端列表/保存/删除/设为默认/选择等接口未鉴权返回 401、带有效客户端 token 成功；保存 stdio 后端返回列表且 `trusted:true`；终端/SSH 类型保存返回 400，`ws://` WebSocket 后端可保存与选择（`wss://` 可保存但选择返回 400）；切换后 `/config.json` 的 `activeId` 与 `/acp` 实际连接的后端一致；`?backend=` 指向不存在的后端在升级前返回 400；两个不同后端的 WebSocket（active 与 `?backend=ext-a`）可同时运行并各自回复互不干扰（假后端验证）；选择 `ws://` 后端后经 `/acp` 发送 `initialize` 可收到上游 WebSocket ACP 服务的应答；凭据只返回 present 布尔值，响应与 `/config.json` 中不出现明文；`POST /api/backends/test` 对已确认指纹的 stdio 后端返回 `live{agentName,agentVersion,protocolVersion}` 与 `elapsedMs`（未确认指纹只做静态检查）；`POST /api/backends/discover` 返回 9 个预设及 `group/available/dependencies`，`presets/probe` 返回各依赖 token 的可用性与解析路径，`presets/resolve` 依赖齐备时返回 `{command,args}`、缺依赖返回 400。
-- **AC-023**（FR-020）：`capabilities.backends=true` 的浏览器端显示后端选择器与设置「后端」分区，可在网页端配置一个外部 stdio 后端、在其中完成一次对话、用选择器切回内置后端后重新连接；`capabilities.backends=false` 时入口隐藏；桌面端既有后端管理与相关测试不回归。
-- **AC-024**（FR-021）：未带或带错误 token 的 `POST /api/workspace` / `POST /api/workspace/active` 返回 401 且不创建目录/不改变状态；带 token 在根目录内创建嵌套目录返回 200、目录存在、响应 `path` 为规范路径、随后 `/config.json.workspace` 等于该路径，新建的 `/acp` 连接 cwd 为该目录；根目录外、相对路径、含 `..` 与符号链接逃逸均返回 400 且不创建；切换到不存在的目录返回 400，切换已有目录返回 200 并更新 `/config.json.workspace`；`capabilities.workspaceCreate=true`；前端单测验证浏览器 `createWorkspace`/`setActiveWorkspace` 走 HTTP 且桌面端仍走 invoke；浏览器实测在页面中新建工作区后可在其中新建会话。
-- **AC-025**（FR-022）：未带或带错误 token 的 `/api/git/*` 返回 401；在含未提交变更的 git 仓库中，`status` 返回分支与该文件状态、`log` 返回最近提交、`diff` 返回含新增行的补丁；`path` 为 `../x`、绝对路径或 `-` 时 `diff` 返回 400；`capabilities.git=true`；前端单测验证浏览器 `gitStatus/gitLog/gitDiff` 走 HTTP 且桌面端仍走 invoke；浏览器中 Git 面板显示分支、变更文件与 diff。
-- **AC-026**（FR-023）：未带或带错误 token 的 `/api/files/*` 返回 401；`list` 返回当前工作区目录条目并忽略 `node_modules` 等；`read`/`meta` 读取文本与 Markdown 成功，超过 200 KB 返回 400「文件超过 200 KB」；`../secret`、绝对路径、`/etc/passwd` 均返回 400 且不读任意文件；`search` 按文件名命中且不返回忽略目录；`capabilities.workspaceFiles=true`、`fileSearch=true`；浏览器实测文件树可展开/打开 `git-demo.txt` 并显示只读预览（含行号与内容），只读提示出现，新建/重命名/删除与「编辑」按钮禁用。
-- **AC-027**（FR-024）：`/api/files/create|write|rename|delete` 未鉴权返回 401；带 token 依次创建 `web-new.txt`、写入内容、读回、重命名为 `web-renamed.txt`、删除全部成功；`create` 与 `write` 对 `../escape.txt` 返回 400；浏览器中打开 `git-demo.txt` 点击「编辑」进入编辑态、修改内容并点「保存」后磁盘文件包含新增行；`capabilities.workspaceWrite=true`。
-- **AC-028**（FR-025）：`/api/git/branch` 返回当前分支、`/api/git/branches` 返回 `{current, branches}`（含新建的 `web-branch`）、`/api/git/checkout {"branch":"web-branch"}` 后 `branch` 返回 `web-branch` 并可切回；`checkout` 对 `--force` 返回 400「分支名不合法」；未鉴权返回 401；浏览器打开会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，切换后控件显示 `web-branch` 并能切回 `master`。
-- **AC-029**（FR-026）：`meta` 对 `demo.png` 返回 `kind=image`、`mime=image/png`；`/api/files/image` 返回以 `data:image/png;base64,` 开头的字符串，对 `.md` 或越界路径返回 400；浏览器打开工作区中的 `demo.png` 后页面出现 `alt="demo.png"` 且 `src` 以 `data:image/png;base64,` 开头的 `<img>`，无报错。
-- **AC-030**（FR-027）：`GET /api/backends` 返回 `defaultId`（初始等于 `activeId`）；`set-default goose-ext` 返回 `activeId=bundled, defaultId=goose-ext`；再 `set-default bundled` 返回两者均为 `bundled`；`select` 仅改 `activeId`；重启后 `activeId` 等于 `defaultId`；网页端切换后端重载后工作区仍为切换前工作区（`sessionStorage["siduo.bootstrap"].cwd` 被更新）。
-- **AC-031**（FR-028）：浏览器界面在服务器模式打开设置对话框时列出 服务器/通用/主题/快捷键/后端/功能开关/聊天/协作模板/工具权限/工作流/本地指标，不列出 模型/远程配对（FR-030 追加的分区见 AC-033）；点击主题、通用、聊天、功能开关、工具权限、工作流、本地指标均能显示内容且无报错；命令面板包含相同的设置分区；桌面端设置分区列表保持不变。
-- **AC-032**（FR-029）：`POST /pair` 配对成功并获得客户端 token C；重启服务（启动 token 改变）后，携带 C 的 `GET /api/backends` 仍返回 200 且 profiles/activeId 正常，伪造 token 返回 401；`clients.json` 在 Unix 上权限为 0600；浏览器在同一标签页以不带 token 的地址重新打开后仍能连接并加载后端列表；401 的 API 调用显示「访问令牌已失效，请重新打开服务器启动时打印的访问链接」。
-- **AC-033**（FR-030）：`/api/logs/list` 未鉴权返回 401；带 token 返回 `siduo-serve.log`；`/api/logs/read` 返回日志尾部，非法名（如 `../etc/passwd.log`）返回 400「无效的日志文件名」；浏览器设置显示 18 个分区、不显示「定时计划」；逐个打开 技能/配方/扩展/应用/集合包/日志/诊断 无报错；诊断点击「生成摘要」产出含模型/系统/扩展/错误字段的报告。
-- **AC-034**（FR-031）：`/api/prompts/list` 未鉴权 401；带 token 返回 10 个模板且初始 `customized` 为空；`/api/prompts/save {"name":"session_name.md","content":"..."}` 后该模板 `customized=true` 且内容为覆盖值，`/api/prompts/reset` 后恢复 `customized=false`；保存 `evil.md` 返回 400「不支持的提示词」；浏览器设置显示 20 个分区（含提示词、关于），提示词页显示 10 个模板并能打开编辑框，关于页显示服务端版本 0.6.1 且无报错。
-- **AC-035**（FR-032）：`/api/agents/list` 未鉴权 401、带 token 初始 200 空数组；`/api/agents/create` 创建 `Demo Reviewer`（tools `["Read","Grep"]`）返回 200 且文件落在 `<workspace>/.claude/agents/demo-reviewer.md`；重复创建返回 400「同名代理定义已存在：Demo Reviewer」；update 200、list 能看到、delete 200 后列表为空、文件已删除；浏览器设置显示 21 个分区（含子代理），子代理页点「新建代理」填写并保存后卡片出现，删除确认后卡片消失并显示「已删除代理“Browser Test Agent”」，无报错。
-- **AC-036**（FR-033）：`/api/engine/read` 未鉴权 401；带 token 返回 13 个字段（`maxTurns` 等）；保存 `GOOSE_MAX_TURNS=25` 与 `GOOSE_AUTO_COMPACT_THRESHOLD=0.35` 后读取到 `25`/`0.35`；保存未知键返回 400「不支持的设置项」，保存 `GOOSE_AUTO_COMPACT_THRESHOLD=2` 返回 400「设置值无效：…」；清空后读回空值且 `config.yaml` 恢复原样；浏览器设置显示 22 个分区（含 Agent），Agent 页显示「Agent 循环」与 13 项设置、可保存、无报错。
-- **AC-037**（FR-034）：浏览器设置显示 23 个分区（含 MCP 服务器）；MCP 页显示本地列表与「网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。」，不显示「MCP 注册与后端授权」共享库块；在页面表单添加 `demo-mcp`（npx，args 含 server-filesystem）后卡片出现、提示「已添加，新建或重新打开会话后生效」、`localStorage["siduo.mcpServers"]` 含该条目；移除后列表为空；全程无报错。
-- **AC-038**（FR-035）：`/api/redaction/get` 未鉴权 401；带 token 返回 `patterns:[]`、`builtin` 10 条与 `~/.config/goose/redaction.yaml` 路径；保存 `["("]` 返回 400「第 1 条规则无效」；保存 `siduo-demo-[0-9]+`、`secret-[a-z]+` 后 preview `hello secret-abc siduo-demo-42 key <AIza 令牌>` 输出掩码且不含原文；恢复空规则后文件为 `patterns: []`；浏览器设置显示 24 个分区，隐私页显示规则路径、网页端说明与「内置规则（10）」，无「重启后端以生效」按钮、无报错。
-- **AC-039**（FR-036）：`/api/hooks/list` 未鉴权 401、带 token 初始返回 `[]`；`/api/hooks/add` 对 `bad event` 返回 400「Hook 事件名无效」、空命令返回 400「Hook 命令无效」；添加 `PreToolUse`/`Bash`/`echo siduo-demo` 返回 200，list 含 `source:"项目", event:"PreToolUse", matcher:"Bash", detail:"echo siduo-demo"`；delete 返回 `true` 后列表为空；浏览器设置显示 25 个分区，Hooks 页显示「添加项目 Hook」与 36 个事件/32 个触发的统计，不出现「Hooks 列表仅桌面端可用」，无报错。
+- [ ] **AC-001**（FR-001、NFR-002）：在无显示器的 Ubuntu 上构建并启动 `siduo serve` 成功；`ldd` 结果不含 `webkit2gtk`/`gtk`；Windows 桌面端 `cargo check --all-targets` 与 `cargo test` 通过；桌面 crate 的 `compile_error!` 闸门仍在。
+- [x] **AC-002**（FR-002）：不传 `--host` 时只监听 `127.0.0.1`；`--host 0.0.0.0` 被拒绝并给出错误；`--port 0` 在 stdout 打印的实际端口的 URL，形如 `http://127.0.0.1:<port>/#acp=ws://127.0.0.1:<port>/acp&token=<token>&cwd=<workspace>`。
+- [x] **AC-003**（FR-003、FR-007）：无 token 或错误 token 的 `POST /pair`、`GET /acp` WS 升级返回 401/403；未带 Bearer 的 `GET /config.json` 不含 `workspace`；携带 `/pair` 换来的 token 时 `/config.json` 返回 200 且含 `version`、`readOnly`、`branding`。
+- [x] **AC-004**（FR-004）：`/acp` 连接后浏览器发出的 `initialize` 被转发给 `goose-acp` 并收到 `protocolVersion: 1` 与能力表；关闭 WS 后 `goose-acp` 子进程在 2 秒内退出，`ps` 中无残留。
+- [x] **AC-005**（FR-005）：`--workspace` 决定 `/config.json` 的 `workspace` 与 `/acp` 子进程 `cwd`；`--backend` 指定可执行文件后实际使用该路径；`--dist` 指定目录后 `GET /` 返回该目录的 `index.html`；`--data-dir` 决定日志/数据位置。
+- [ ] **AC-006**（FR-006）：在已配置 provider 的 Ubuntu 环境，浏览器加载页面后新建会话并发送一条消息，页面收到流式更新与最终回复；未配置 provider 时页面显示后端错误原文（含 `GOOSE_PROVIDER` 字样）且不白屏。
+- [ ] **AC-007**（FR-008、NFR-001）：`Origin` 为陌生域名或 `Host` 不在受信任列表的 `/pair`/`/acp`/`/config.json` 请求被拒绝；经宝塔 nginx 反代（HTTPS + WebSocket 升级）访问成功。
+- [x] **AC-008**（FR-009）：`/config.json` 字段缺失/类型非法时服务端回退默认配置并记录告警，客户端仍能完成配对并建立 `/acp` 连接；`readOnly` 以服务端返回为准。
+- [x] **AC-009**（FR-010）：浏览器页面中文件树/终端/预览/原生对话框等入口为禁用或隐藏，不发起对应 HTTP 调用；服务器不暴露桌面命令端点（无 `/rpc` 或 Tauri 命令映射）。
+- [ ] **AC-010**（FR-011）：向 `siduo serve` 发送 SIGTERM 后 2 秒内进程退出，已打开的 WS 收到关闭；`ps` 中无残留 `goose-acp` 子进程。
+- [x] **AC-011**（FR-012）：端口被占用、`--backend` 指向不存在的文件、`--workspace` 指向不存在目录、`--dist` 缺少 `index.html` 时，启动以非零码退出并在 stderr 打印对应错误。
+- [x] **AC-012**（FR-013、FR-014）：启动 URL 之外的日志中不出现 API Key、客户端 token；`/config.json` 与网页 localStorage 中不含 API Key；token 在日志中以脱敏形式出现；服务器数据目录下不出现 Windows 凭据管理器路径。
+- [x] **AC-013**（NFR-001）：用 10 个随机错误 token 尝试 `/pair` 与 `/acp` 全部被拒绝（拒绝率 100%）；启动 token 随机长度 ≥ 32 字节；静态与配置响应带 `X-Content-Type-Options: nosniff`、`Cache-Control: no-store`。
+- [ ] **AC-014**（NFR-002、NFR-003）：`THIRD_PARTY_NOTICES` 记录 `goose-acp` 的版本与许可证；`cargo deny check` 通过；Ubuntu 上 `ldd` 不出现 webkit2gtk/gtk；`Cargo.lock` 中无新增补丁、无新增异步运行时。
+- [ ] **AC-015**（NFR-004）：在 2 核 4 GB 的 Ubuntu 上，空载 RSS ≤ 100 MB；从进程启动到 `GET /` 返回 200 ≤ 3 秒。
+- [ ] **AC-016**（NFR-005）：按部署文档在 Ubuntu 24.04 + 宝塔面板用「进程守护管理器」或 systemd 启动，并在宝塔站点开启反向代理、HTTPS 与 WebSocket 后，通过域名完成一轮对话。
+- [ ] **AC-017**（NFR-006）：重启 `siduo serve` 后，网页端 `session/list` 仍能看到重启前创建的会话，`session/load` 可加载其历史。
+- [x] **AC-018**（FR-015）：`GET /config.json` 返回 `capabilities`，其中 `settings=true`、`desktop=false`、`workspaceFiles=false`、`voice=true`；`parseRuntimeConfig` 能解析并在 `applyRuntimeConfig` 时把声明的能力写入平台能力覆盖；能力值类型非法时该配置整体解析失败并回退。
+- [x] **AC-019**（FR-016）：带 Bearer 的 `/config.json` 含 `server.backend`（后端文件名）与已设置的 `GOOSE_PROVIDER`/`GOOSE_MODEL`；无 Bearer 或 token 错误时不带 `server`。
+- [x] **AC-020**（FR-017）：无 token 的 `POST /api/settings` 返回 401 且 `readOnly` 不变；带 token 提交 `{"readOnly":true}` 返回 200，内存与 `<data-dir>/config.json` 均更新，重启服务后仍为 true，并可再次提交 `{"readOnly":false}`；非法 JSON、未知键、未知 feature、错误类型、空对象与无变更补丁均返回 400 且状态不变。
+- [x] **AC-021**（FR-018）：服务器模式下设置按钮可见，设置对话框只有「服务器」分区并展示版本/工作区/后端/provider/model/只读开关/能力列表；组件测试验证切换只读的保存提示与失败回显；桌面端隐藏「服务器」分区、现有设置对话框测试保持通过。
+- [x] **AC-022**（FR-019）：服务器数据目录生成并可重新加载 `backends.json`；后端列表/保存/删除/设为默认/选择等接口未鉴权返回 401、带有效客户端 token 成功；保存 stdio 后端返回列表且 `trusted:true`；终端/SSH 类型保存返回 400，`ws://` WebSocket 后端可保存与选择（`wss://` 可保存但选择返回 400）；切换后 `/config.json` 的 `activeId` 与 `/acp` 实际连接的后端一致；`?backend=` 指向不存在的后端在升级前返回 400；两个不同后端的 WebSocket（active 与 `?backend=ext-a`）可同时运行并各自回复互不干扰（假后端验证）；选择 `ws://` 后端后经 `/acp` 发送 `initialize` 可收到上游 WebSocket ACP 服务的应答；凭据只返回 present 布尔值，响应与 `/config.json` 中不出现明文；`POST /api/backends/test` 对已确认指纹的 stdio 后端返回 `live{agentName,agentVersion,protocolVersion}` 与 `elapsedMs`（未确认指纹只做静态检查）；`POST /api/backends/discover` 返回 9 个预设及 `group/available/dependencies`，`presets/probe` 返回各依赖 token 的可用性与解析路径，`presets/resolve` 依赖齐备时返回 `{command,args}`、缺依赖返回 400。
+- [x] **AC-023**（FR-020）：`capabilities.backends=true` 的浏览器端显示后端选择器与设置「后端」分区，可在网页端配置一个外部 stdio 后端、在其中完成一次对话、用选择器切回内置后端后重新连接；`capabilities.backends=false` 时入口隐藏；桌面端既有后端管理与相关测试不回归。
+- [x] **AC-024**（FR-021）：未带或带错误 token 的 `POST /api/workspace` / `POST /api/workspace/active` 返回 401 且不创建目录/不改变状态；带 token 在根目录内创建嵌套目录返回 200、目录存在、响应 `path` 为规范路径、随后 `/config.json.workspace` 等于该路径，新建的 `/acp` 连接 cwd 为该目录；根目录外、相对路径、含 `..` 与符号链接逃逸均返回 400 且不创建；切换到不存在的目录返回 400，切换已有目录返回 200 并更新 `/config.json.workspace`；`capabilities.workspaceCreate=true`；前端单测验证浏览器 `createWorkspace`/`setActiveWorkspace` 走 HTTP 且桌面端仍走 invoke；浏览器实测在页面中新建工作区后可在其中新建会话。
+- [x] **AC-025**（FR-022）：未带或带错误 token 的 `/api/git/*` 返回 401；在含未提交变更的 git 仓库中，`status` 返回分支与该文件状态、`log` 返回最近提交、`diff` 返回含新增行的补丁；`path` 为 `../x`、绝对路径或 `-` 时 `diff` 返回 400；`capabilities.git=true`；前端单测验证浏览器 `gitStatus/gitLog/gitDiff` 走 HTTP 且桌面端仍走 invoke；浏览器中 Git 面板显示分支、变更文件与 diff。
+- [x] **AC-026**（FR-023）：未带或带错误 token 的 `/api/files/*` 返回 401；`list` 返回当前工作区目录条目并忽略 `node_modules` 等；`read`/`meta` 读取文本与 Markdown 成功，超过 200 KB 返回 400「文件超过 200 KB」；`../secret`、绝对路径、`/etc/passwd` 均返回 400 且不读任意文件；`search` 按文件名命中且不返回忽略目录；`capabilities.workspaceFiles=true`、`fileSearch=true`；浏览器实测文件树可展开/打开 `git-demo.txt` 并显示只读预览（含行号与内容），只读提示出现，新建/重命名/删除与「编辑」按钮禁用。
+- [x] **AC-027**（FR-024）：`/api/files/create|write|rename|delete` 未鉴权返回 401；带 token 依次创建 `web-new.txt`、写入内容、读回、重命名为 `web-renamed.txt`、删除全部成功；`create` 与 `write` 对 `../escape.txt` 返回 400；浏览器中打开 `git-demo.txt` 点击「编辑」进入编辑态、修改内容并点「保存」后磁盘文件包含新增行；`capabilities.workspaceWrite=true`。
+- [x] **AC-028**（FR-025）：`/api/git/branch` 返回当前分支、`/api/git/branches` 返回 `{current, branches}`（含新建的 `web-branch`）、`/api/git/checkout {"branch":"web-branch"}` 后 `branch` 返回 `web-branch` 并可切回；`checkout` 对 `--force` 返回 400「分支名不合法」；未鉴权返回 401；浏览器打开会话后分支控件显示 `master`，点击列出 `master`/`web-branch`，切换后控件显示 `web-branch` 并能切回 `master`。
+- [x] **AC-029**（FR-026）：`meta` 对 `demo.png` 返回 `kind=image`、`mime=image/png`；`/api/files/image` 返回以 `data:image/png;base64,` 开头的字符串，对 `.md` 或越界路径返回 400；浏览器打开工作区中的 `demo.png` 后页面出现 `alt="demo.png"` 且 `src` 以 `data:image/png;base64,` 开头的 `<img>`，无报错。
+- [x] **AC-030**（FR-027）：`GET /api/backends` 返回 `defaultId`（初始等于 `activeId`）；`set-default goose-ext` 返回 `activeId=bundled, defaultId=goose-ext`；再 `set-default bundled` 返回两者均为 `bundled`；`select` 仅改 `activeId`；重启后 `activeId` 等于 `defaultId`；网页端切换后端重载后工作区仍为切换前工作区（`sessionStorage["siduo.bootstrap"].cwd` 被更新）。
+- [ ] **AC-031**（FR-028）：浏览器界面在服务器模式打开设置对话框时列出 服务器/通用/主题/快捷键/后端/功能开关/聊天/协作模板/工具权限/工作流/本地指标，不列出 模型/远程配对（FR-030 追加的分区见 AC-033）；点击主题、通用、聊天、功能开关、工具权限、工作流、本地指标均能显示内容且无报错；命令面板包含相同的设置分区；桌面端设置分区列表保持不变。
+- [ ] **AC-032**（FR-029）：`POST /pair` 配对成功并获得客户端 token C；重启服务（启动 token 改变）后，携带 C 的 `GET /api/backends` 仍返回 200 且 profiles/activeId 正常，伪造 token 返回 401；`clients.json` 在 Unix 上权限为 0600；浏览器在同一标签页以不带 token 的地址重新打开后仍能连接并加载后端列表；401 的 API 调用显示「访问令牌已失效，请重新打开服务器启动时打印的访问链接」。
+- [ ] **AC-033**（FR-030）：`/api/logs/list` 未鉴权返回 401；带 token 返回 `siduo-serve.log`；`/api/logs/read` 返回日志尾部，非法名（如 `../etc/passwd.log`）返回 400「无效的日志文件名」；浏览器设置显示 18 个分区、不显示「定时计划」；逐个打开 技能/配方/扩展/应用/集合包/日志/诊断 无报错；诊断点击「生成摘要」产出含模型/系统/扩展/错误字段的报告。
+- [x] **AC-034**（FR-031）：`/api/prompts/list` 未鉴权 401；带 token 返回 10 个模板且初始 `customized` 为空；`/api/prompts/save {"name":"session_name.md","content":"..."}` 后该模板 `customized=true` 且内容为覆盖值，`/api/prompts/reset` 后恢复 `customized=false`；保存 `evil.md` 返回 400「不支持的提示词」；浏览器设置显示 20 个分区（含提示词、关于），提示词页显示 10 个模板并能打开编辑框，关于页显示服务端版本 0.6.1 且无报错。
+- [x] **AC-035**（FR-032）：`/api/agents/list` 未鉴权 401、带 token 初始 200 空数组；`/api/agents/create` 创建 `Demo Reviewer`（tools `["Read","Grep"]`）返回 200 且文件落在 `<workspace>/.claude/agents/demo-reviewer.md`；重复创建返回 400「同名代理定义已存在：Demo Reviewer」；update 200、list 能看到、delete 200 后列表为空、文件已删除；浏览器设置显示 21 个分区（含子代理），子代理页点「新建代理」填写并保存后卡片出现，删除确认后卡片消失并显示「已删除代理“Browser Test Agent”」，无报错。
+- [x] **AC-036**（FR-033）：`/api/engine/read` 未鉴权 401；带 token 返回 13 个字段（`maxTurns` 等）；保存 `GOOSE_MAX_TURNS=25` 与 `GOOSE_AUTO_COMPACT_THRESHOLD=0.35` 后读取到 `25`/`0.35`；保存未知键返回 400「不支持的设置项」，保存 `GOOSE_AUTO_COMPACT_THRESHOLD=2` 返回 400「设置值无效：…」；清空后读回空值且 `config.yaml` 恢复原样；浏览器设置显示 22 个分区（含 Agent），Agent 页显示「Agent 循环」与 13 项设置、可保存、无报错。
+- [ ] **AC-037**（FR-034）：浏览器设置显示 23 个分区（含 MCP 服务器）；MCP 页显示本地列表与「网页模式：这里的 MCP 配置保存在当前浏览器中，仅对内置 goose 后端生效。」，不显示「MCP 注册与后端授权」共享库块；在页面表单添加 `demo-mcp`（npx，args 含 server-filesystem）后卡片出现、提示「已添加，新建或重新打开会话后生效」、`localStorage["siduo.mcpServers"]` 含该条目；移除后列表为空；全程无报错。
+- [x] **AC-038**（FR-035）：`/api/redaction/get` 未鉴权 401；带 token 返回 `patterns:[]`、`builtin` 10 条与 `~/.config/goose/redaction.yaml` 路径；保存 `["("]` 返回 400「第 1 条规则无效」；保存 `siduo-demo-[0-9]+`、`secret-[a-z]+` 后 preview `hello secret-abc siduo-demo-42 key <AIza 令牌>` 输出掩码且不含原文；恢复空规则后文件为 `patterns: []`；浏览器设置显示 24 个分区，隐私页显示规则路径、网页端说明与「内置规则（10）」，无「重启后端以生效」按钮、无报错。
+- [x] **AC-039**（FR-036）：`/api/hooks/list` 未鉴权 401、带 token 初始返回 `[]`；`/api/hooks/add` 对 `bad event` 返回 400「Hook 事件名无效」、空命令返回 400「Hook 命令无效」；添加 `PreToolUse`/`Bash`/`echo siduo-demo` 返回 200，list 含 `source:"项目", event:"PreToolUse", matcher:"Bash", detail:"echo siduo-demo"`；delete 返回 `true` 后列表为空；浏览器设置显示 25 个分区，Hooks 页显示「添加项目 Hook」与 36 个事件/32 个触发的统计，不出现「Hooks 列表仅桌面端可用」，无报错。
 
 ## 成功标准
 

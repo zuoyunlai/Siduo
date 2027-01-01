@@ -16,6 +16,36 @@
 - `ui/src/workspace.ts:23`：`canonicalWorkspaceKey` 统一转反斜杠并转小写，这是 Windows 本地路径假设；远程 POSIX 路径会因此被错误合并。
 - 历史设计：`docs/superpowers/specs/2026-12-07-remote-workspace-design.md` 已论证“SSH 隧道 + 远程 sidecar”与“本地 sidecar + 远程文件 provider”的取舍；本规格保留其安全边界，但把传输改为 SSH stdio，避免远程监听端口与 token 分发。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。缺的是一条未实现的界面要求（AC-016 的矩阵文案）与两条必须真实环境才能验证的指标（AC-004 真实远端主机、AC-015 局域网时延）。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑 Rust/UI 测试（构建锁被并行任务占用）。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 已实现 | SSH profile 结构、字段白名单校验与 `backends.json` 原子写：`apps/desktop/src-tauri/src/backend_profile.rs`、`backend.rs`；单测见 `remote_ssh.rs` 的校验用例；无密码字段（`BackendTransport::Ssh` 只有 `identityFile` 路径） |
+| AC-002 | 已实现 | `remote_test`/`remote_connect`/`remote_disconnect`/`remote_status` 与可取消 cancel slot（T017c）：`apps/desktop/src-tauri/src/bootstrap/remote.rs`；状态经 `remote://changed` 事件推送；重试上限 3 次（`remote_ssh.rs`） |
+| AC-003 | 已实现 | argv 数组构造（`-T`/`-F none`/`BatchMode=yes`/`StrictHostKeyChecking=yes`/`ClearAllForwardings=yes`/`PermitLocalCommand=no`/`ProxyCommand=none`/`ProxyJump=none`）：`remote_ssh.rs::build_ssh_session_command` 及源码/argv 断言；`host=-oProxyCommand=…` 由 `validate_profile` 拒绝 |
+| AC-004 | 未验证 | stdio 桥与 `initialize`/`session/new` 转发有替身测试（`bootstrap.rs::stand_in_ssh`、`SshSupervisor::start_command`），但「连远端 `goose acp` 后新建会话 cwd 等于远程目录、文件出现在远端」需要真实 Linux 主机，本轮无可引用记录 |
+| AC-005 | 已实现 | 活动 scope 强制切换与本地命令拒绝：`apps/desktop/src-tauri/src/workspace_scope.rs` 的 `require_local_scope`/`require_remote_scope`，各本地命令入口（`workspace.rs`/`media.rs`/`html_preview.rs`/`workspace_watch.rs`/`symbol_index.rs`/`lsp.rs`/`snapshots.rs`/`preview_proxy.rs`）调用；界面禁用原因见 `WorkspaceTree`/`FilePreview`/`GitPanel` |
+| AC-006 | 已实现 | `terminal_start_ssh`/`terminal_restart` 的门禁顺序与根内约束：`apps/desktop/src-tauri/src/terminal.rs:340`（`ssh_terminal_command_line`）、`:2867-2990` 的 4 条锁定测试（双特性门禁、已连接 profile、先门禁后解析、根内约束） |
+| AC-007 | 已实现 | SFTP 只读子集 + OPEN/OPENDIR 后 REALPATH 复核：`apps/desktop/src-tauri/src/remote_fs.rs`，测试 `verify_after_open_accepts_same_target_and_refuses_changes`、`read_dir_rechecks_realpath_after_opendir_and_closes_on_change`；残余竞态已在 §7 记录 |
+| AC-008 | 已实现 | 四类错误分类与 stderr 脱敏：`remote_ssh.rs::sanitize_stderr` 与分类器；`ConnectionBanner` 展示 `errorType`/`errorDetails`（T017b） |
+| AC-009 | 已实现 | 特性门禁覆盖保存/选择/设默认/冷启动/重连/池化复用：`features::require_backend_transport` + `gate_restart_transport`，锁定测试 `restart_gate_refuses_ssh_while_remote_workspace_is_off`、`startup_plan_with_features_keeps_a_disabled_ssh_backend_inert`、`ssh_transport_requires_both_external_backend_and_remote_workspace` |
+| AC-010 | 已实现 | 文案全部 `t()`；`RemoteWorkspaceSettings` 焦点返回（T025 与 keyboard-shortcuts T022 共用修复）；中英文案由 `i18n.test.ts` 扫描 |
+| AC-011 | 已实现 | scope 隔离的 workspace/lastSession/archived 键、切回本地恢复：`ui/src/workspace.ts` 的 `scopedKey`/`canonicalWorkspaceKey(scope)`，`store.ts` 切换时取消运行；E15/E16 裁决见「已知限制与裁决记录」 |
+| AC-012 | 已实现 | 只保存 `identityFile` 路径、认证只用系统 OpenSSH/agent、SFTP 走 `ssh -s sftp`：`remote_ssh.rs` 环境白名单与 `remote_fs.rs` 通道建立 |
+| AC-013 | 已实现 | 无 `-L/-R/-D`，`-F none` + `ClearAllForwardings=yes`：同 AC-003 的 argv 断言 |
+| AC-014 | 已实现 | `ssh.exe` 探测与「未找到 OpenSSH」错误：`platform.rs`/`remote_ssh.rs`（T019）与对应单测 |
+| AC-015 | 未验证 | 需局域网物理测试主机记录 p95；T018 保持未勾，`docs/evaluation/remote-workspace-sftp-timing-2026-12-12.md` 明确不得据此宣布达标 |
+| AC-016 | 部分 | 审批裁决与治理审计成立：ACP 桥统一求值并写 `tier=semantic`（`apps/desktop/src-tauri/src/governance/bridge.rs:40`、`governance/audit.rs:320`）；**「矩阵显示远端进程层与事后层『不可用』/『仅审批裁决与审计』」未实现**：`apps/desktop/src-tauri/src/governance/report.rs:111-159` 只输出 `observed`/`unknown` 且无远端专属文案，`ui/src/governanceReport.ts:181-194` 直接渲染该矩阵，`ui/src` 内检索不到「仅审批裁决与审计」 |
+| AC-017 | 已实现 | 凭据按 `host_id` 隔离、远端 host 需显式确认才投递：`apps/desktop/src-tauri/src/acp_bridge/credential_pipeline.rs:8-13`、`:336`（`host != context.host_id` 时拒绝），界面确认文案 `ui/src/components/settings/McpRegistrySettings.tsx:1321` |
+
+缺实现 / 未验证（保持草稿的原因）：
+
+- FR-012 / AC-016：保护矩阵没有远端一行的「仅审批裁决与审计 / 进程层与事后层不可用」表述；矩阵数据源仍只有 `observed`/`unknown` 两态。该条与 `docs/specs/tool-governance-gateway/` 的矩阵实现耦合，本轮不动那份规格，只按代码事实记录缺口。
+- NFR-008 / AC-015：局域网连接、终端首字节与 500 条目目录列取的 p95 需真实测试主机，T018 保持未勾。
+- AC-004：真实远端主机端到端（远端建文件/CWD）无可引用记录。
+
 ## 方案要点
 
 ### 1. 传输复用统一后端抽象（FR-003、NFR-003）

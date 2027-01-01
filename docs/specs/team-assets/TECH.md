@@ -11,6 +11,23 @@
 - 2026-12-28 审计 P0-2 修复：`ensure_within_siduo` 的检查起点改为工作区 `.siduo/`（不再是 `workspace`），并对 `.siduo` 自身及其下每个已存在路径组件按符号链接/Windows 重解析点（junction）拒绝；`apply_bundle` 的覆盖前备份路径也经同一 helper 校验；`team_assets.rs` 单测新增 Windows junction 负测（`.siduo/library` 与 `.siduo/.team-assets-backup`），断言 plan/apply 返回错误且工作区外未写出/未覆盖文件，既有正常导入用例保持通过。
 - 未实现/未验证：真实 fake-agent/真实工作区端到端与 Windows junction 逃逸专项测试已覆盖导入计划/应用负测，但尚无真实用户工作区演练；导入时的技能/配方授权仍由用户在既有页面显式操作（按规格不自动授权）。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**已实现（仅静态核对，测试未重跑）**，但结构上仍有两条 AC 属于「必须有测试运行结果才能声称通过」，因此本轮状态维持「草稿」，不改为「已实现」。本轮未重跑 `cargo test` / `npm --prefix ui test`（构建锁被并行任务占用）。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 已实现 | 导出受支持资产并脱敏、计划新增项：`apps/desktop/src-tauri/src/team_assets.rs:657-685` 与测试 `exports_redacted_supported_assets_and_plans_additions`；信任门禁：`team_assets.rs:652` 调 `workspace_trust::require_trusted` |
+| AC-002 | 已实现 | 计划逐项 added/replaced/conflict/skipped + 冲突默认保留用户文件 + 替换前备份：测试 `conflicts_keep_user_files_until_confirmed_and_back_up_replacements`；写入限定 `.siduo/`：`ensure_within_siduo`（同文件） |
+| AC-003 | 已实现 | 导出只保留 `${secret:name}` 引用（脱敏经 `redaction::redact`，见上方现状节）；导入只按 `serverId` 合并注册表条目、不写凭据与 grant |
+| AC-004 | 已实现 | 版本/路径/大小/校验和拒绝：测试 `rejects_bad_versions_paths_sizes_and_checksums`；部分失败不破坏已写入项由逐项写入路径保证 |
+| AC-005 | 未验证 | 依赖/网络/后台服务增量 = 0 可由 `Cargo.toml` 与实现结构核对，但「既有技能投影与导入安全测试全部通过」需要实跑测试，本轮未执行 |
+| AC-006 | 未验证 | `i18n.test.ts` 与对话框键盘测试存在于仓库，但本轮未执行 UI 测试，不能声称「通过」 |
+| AC-007 | 已实现 | 损坏 JSON 走 `parse` 失败分支不崩溃（`load` 的错误路径与本文件既有单测）；导出/导入均在命令内同步完成，大文件经 `read_capped` 上限限制 |
+| AC-008 | 已实现 | `.siduo` 自身与 `.siduo/library`、`.siduo/.team-assets-backup` 为 junction 时 plan/apply 返回错误：测试 `rejects_junction_under_siduo_for_plan_and_apply`、`rejects_junction_in_backup_path`、`rejects_junction_as_siduo_root`、`export_rejects_junction_in_supported_asset_dirs` |
+
+本轮无「缺实现」项；之所以没有把状态改成「已实现」，是因为 AC-005 / AC-006 是命令与测试运行结果型验收，本轮按约束未执行构建与测试，不能替用户判定为通过。补齐方式：在未占用构建锁时跑 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets` 与 `npm --prefix ui test -- --run`，把结果补进本表后即可改状态。
+
 ## 方案要点
 
 - **包格式**：单一 JSON：`{version: 1, exportedAt, appVersion, assets: [{path, content, sha256}], mcp: [{hostId, serverId, transport, command, args, url, headerNames, secretRefs}]}`；不包含 `env`/header 值或 OAuth 令牌；`secretRefs` 仅名称。

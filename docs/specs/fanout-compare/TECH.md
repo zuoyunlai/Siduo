@@ -12,6 +12,28 @@
 - 工作树隔离：`apps/desktop/src-tauri/src/workspace.rs::create_worktree_in`（分支 `siduo/<name>`）、`worktree_remove_target`（只允许 `<workspace>/.worktrees/<名称>` 的路径校验）。
 - 跨阶段内容传递：`ui/src/collaboration.ts::buildStagePrompt`（带来源标注的引用块 + 截断）。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑测试（构建锁被并行任务占用）。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 已实现 | 扇出成功后写记录并置 `fanoutCompareRunId`（`ui/src/state/store.ts:3936-3949`）；聊天区提示条上的「对比结果」入口（`ui/src/App.tsx:2422-2442`）；关闭面板不清空 run id，入口可再次打开（`App.tsx:2652-2656`）；保留最近 10 次：`ui/src/fanoutRuns.ts:34`、`:120-140`，`ui/src/fanoutRuns.test.ts:61-68` |
+| AC-002 | 部分 | 每路一列、后端名、token、耗时、"运行中"标签均已实现（`ui/src/components/FanoutCompareDialog.tsx:198-228`）；**「未结束的路不展示任何未经确认的内容」未满足**：正文区不判断 `running`，流式中的部分回答照常渲染（`FanoutCompareDialog.tsx:229-244`）。「只看最终回答 / 看完整转录」切换已实现（`:174-180`） |
+| AC-003 | 部分 | 「看完整转录」是**全局切换**，没有逐路展开（`FanoutCompareDialog.tsx:45`、`:174-180`、`:230-243`）；「打开线程」已实现（`:246-252`、`store.ts:3635-3645`） |
+| AC-004 | 已实现 | 引用块带来源标注与截断：`ui/src/fanoutRuns.ts:179-233`；目标后端新建线程承载汇总、不改写各路原线程、提示去哪里看结果：`store.ts:3554-3633`；测试：`ui/src/state/fanoutCompare.test.ts` |
+| AC-005 | 部分 | 改动文件数与增删行、非 git 显示「改动统计不可用」已实现（`FanoutCompareDialog.tsx:253-278`、`apps/desktop/src-tauri/src/workspace.rs:3457-3473`）；**基线不是「建工作树时的提交」**：面板固定传 `base: null`（`FanoutCompareDialog.tsx:128-135`），Rust 端缺省取 `HEAD`（`workspace.rs:3351-3355`），因此只统计未提交改动、漏掉该路已提交的变更；**读取失败不显示原因**：错误被丢弃只置 `unavailable`（`FanoutCompareDialog.tsx:140-146`），与 FR-005「如实显示原因」不符 |
+| AC-006 | 已实现 | 面板读取只走 `readFanoutLaneView` → `takeSnapshot`（非破坏读取，`ui/src/state/sessionSnapshots.ts:43-48`、`state/store.ts:3540-3552`），不为展示重新加载会话；无写工作区路径 |
+| AC-007 | 已实现 | diff 只读且路径限定 `.worktrees`：`workspace.rs:3457-3473` 经 `worktree_child_target` + `require_local_scope` + `require_active_workspace_or_worktree`；测试 `worktree_diff_stat_rejects_non_git_directories_and_foreign_paths`、`worktree_diff_stat_rejects_option_like_or_malformed_base_refs`（`workspace.rs:2503-2550`）；引用块逐路标注来源与截断，且置于「不可信参考内容」段落而非系统指令位置（`fanoutRuns.ts:213-233`） |
+| AC-008 | 未满足 | 面板正文未应用 2000 字符上限（`MAX_FANOUT_LANE_CHARS` 只在汇总引用块里用，`fanoutRuns.ts:161-165`、`:189`；面板直接渲染 `finalAnswer`，`FanoutCompareDialog.tsx:229-244`）；持久化超限时**丢弃的是最新一条记录的 lanes**（`fanoutRuns.ts:126-131`），与 NFR-002「优先丢弃旧记录的输出内容」相反 |
+
+缺实现（保持草稿的原因）：
+
+- FR-002 / AC-002：运行中的路仍渲染流式内容，未做到「运行中不展示未经确认的内容」。
+- FR-003 / AC-003：无逐路展开，只有全局视图切换。
+- FR-005 / AC-005：基线固定 `HEAD`、未记录建工作树时的提交；读取失败不显示原因。
+- NFR-002 / AC-008：面板未截断到 2000 字符；超限淘汰顺序与规格相反。
+
 ## 方案要点
 
 - 2026-12-29 批次 39（FR-001～FR-005 实现）：`ui/src/fanoutRuns.ts` 落扇出记录与引用块构造；`ui/src/state/store.ts` 增加 `fanoutCompareRunId` 与 `setFanoutCompareRun`/`readFanoutLaneView`/`runFanoutSummary`/`openFanoutLaneThread`，`submitFanout` 成功后写记录（并在 `workspace_git_worktree_create` 失败时把该路回退为共享工作区，不再整体报错）；`ui/src/components/FanoutCompareDialog.tsx` 为并排面板；`apps/desktop/src-tauri/src/workspace.rs` 新增只读 `workspace_git_worktree_diff_stat`（`worktree_child_target` 复用 `.worktrees` 归属校验，活动工作区放宽为「基线工作区或其 `.worktrees` 子目录」）。测试：Rust `worktree_diff_stat_counts_changed_and_untracked_files`/`worktree_diff_stat_rejects_non_git_directories_and_foreign_paths`；UI `fanoutRuns.test.ts`（10 条）、`state/fanoutCompare.test.ts`（3 条）、`components/FanoutCompareDialog.test.tsx`（3 条）；e2e `multi-backend.spec.ts` 的 `fan-out comparison panel lists every lane after a parallel run`。

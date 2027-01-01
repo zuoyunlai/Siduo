@@ -21,6 +21,60 @@
   - 临时 Node 壳（`~/goose-spike/shell.mjs`，不提交）实测：浏览器加载 `ui/dist` 后 `/pair` → `/config.json` → `/acp` WS → `initialize`/`session/list`/`_goose/unstable/config/extensions/list` 全部通，点「新建会话」显示后端的 `GOOSE_PROVIDER` 错误。
 - **多后端是桌面端既有能力，网页端尚未覆盖（M2 的对等缺口）**：桌面端 `apps/desktop/src-tauri/src/bootstrap.rs` 提供 `backend_list`/`backend_save`/`backend_delete`/`backend_select`/`backend_set_default`/`backend_status`/`backend_test`/`backend_env_*`/`backend_token_*`/`backend_runtime_ensure`/`backend_runtime_stop` 等命令，`backend_discovery.rs` 提供只读发现，`backend.rs`/`backend_profile.rs` 管理 `backends.json` 与内置/外部 ACP（stdio/WebSocket/SSH）后端；前端 `ui/src/backendAdmin.ts` 全部走 Tauri `invoke`，`ui/src/app/useBackendList.ts` 在 `!isTauri()` 时直接 return，因此浏览器模式下后端列表为空、输入框「后端」选择器与设置「后端」分区不显示。`siduo-serve` 目前只接受一个 `--backend`，每个 `/acp` 连接只 spawn 一个 `goose-acp`。`MultiBackend`/`ExternalBackend`/`SharedLibrary` 在 `ui/src/features.ts` 中默认 `true`。
 
+## 收敛核实（2027-01-01）
+
+按代码事实逐条核对 `PRODUCT.md` 的 39 条 AC，结论：**部分实现**，状态维持「草稿」。三类缺口：① 必须真实 Ubuntu / 宝塔 / Linux 工具链才能验证的指标与部署项；② 依赖既有 `goose-acp` 会话存储、本机无法复现的重启续接项；③ 设置分区计数类 AC 与当前实现不符（需产品口径决定改 AC 还是改实现）。本轮只做静态核对（读代码 + 定位既有断言），未重跑 `cargo test`（构建锁被并行任务占用），也未做 Linux 构建。
+
+核对基线：服务端 crate `apps/server/`（`src/http.rs` 路由、`src/bridge.rs`、`src/auth.rs`、`src/config.rs`、`src/files.rs`、`src/git.rs`、`src/workspaces.rs`、`src/runtime_config.rs`、`src/prompts.rs`、`src/claude_agents.rs`、`src/engine_settings.rs`、`src/redaction.rs`、`src/hooks.rs`、`src/logs.rs`、`src/static_files.rs`、`src/ws.rs`），集成测试 `apps/server/tests/server.rs`。
+
+| AC | 结论 | 代码 / 测试证据 |
+| --- | --- | --- |
+| AC-001 | 未验证 | 桌面 crate 的 `compile_error!` 闸门与 `apps/server/` 不依赖 tauri/wry/webkit 在代码上成立（`apps/server/Cargo.toml`），但「无显示器 Ubuntu 构建 + `ldd` 不含 webkit2gtk/gtk + 桌面端 `cargo check/test` 通过」需要 Linux 构建与实跑测试 |
+| AC-002 | 已实现 | 默认 `127.0.0.1`、非回环需 `--allow-non-loopback`（`src/config.rs:285-290`）；`--port 0` 取实际端口并打印 open URL（含 token、cwd：`src/main.rs:85-156`） |
+| AC-003 | 已实现 | `/pair`、`/config.json`、`/acp` 三处鉴权：`src/auth.rs`、`src/http.rs:336`；集成用例 `serves_index_and_completes_pair_and_config_flow`、`rejects_untrusted_host_and_origin` |
+| AC-004 | 已实现 | WS 帧 ↔ 子进程 NDJSON 双向泵：`src/bridge.rs`；集成用例 `acp_websocket_bridges_text_frames_to_fake_backend`（`tests/server.rs:1023`）、`routes_each_websocket_to_the_requested_backend_concurrently`（`:1115`） |
+| AC-005 | 已实现 | `--workspace`/`--backend`/`--dist`/`--data-dir`/`--port`/`--host`：`src/config.rs:16-48`、`:177-270`；集成用例 `startup_failures_exit_non_zero_with_actionable_errors` |
+| AC-006 | 未验证 | 需已配置 provider 的 Ubuntu 环境做浏览器对话；本机无该环境，也无人工记录可引用 |
+| AC-007 | 部分 | `Host`/`Origin` 栅栏有实现与单测（`src/config.rs` 的 `fence_accepts_loopback_aliases_and_ipv6_brackets`、`origin_fence_requires_trusted_authority`）与集成用例 `rejects_untrusted_host_and_origin`；**宝塔 nginx HTTPS + WS 反代实测未执行** |
+| AC-008 | 已实现 | 非法配置回退默认并告警：`src/runtime_config.rs`（`rejects_wrong_types_and_bad_branding`），集成用例 `loads_custom_runtime_config_and_falls_back_when_invalid` |
+| AC-009 | 已实现 | 浏览器能力矩阵禁用本地入口、服务端无 `/rpc` 或 Tauri 命令映射：`ui/src/platform/policy.ts`、`ui/src/runtimeConfig.ts`、`src/http.rs` 路由表（无 `/rpc`） |
+| AC-010 | 未验证 | 退出信号处理存在（`src/signals.rs`、`src/main.rs:193`），但仓库内无 SIGTERM 用例，且 Windows 本机无法验证 Unix 信号语义 |
+| AC-011 | 已实现 | 端口占用/后端不存在/工作区不存在/dist 缺 index 均非零退出并打印错误：`startup_failures_exit_non_zero_with_actionable_errors` |
+| AC-012 | 已实现 | 日志脱敏：`src/logging.rs` 的 `redacts_registered_secrets`；token 只在启动 URL 打印（`src/main.rs:137-147`）；数据目录无 Windows 凭据管理器路径（Unix 侧无该依赖） |
+| AC-013 | 已实现 | 启动 token 64 hex（=32 字节）与常量时间比较：`src/auth.rs::token_is_64_hex_chars_and_tokens_are_accepted`、`constant_time_eq_is_length_sensitive`；错误 token 拒绝由集成用例的 401 断言覆盖；响应头 `nosniff`/`no-store` 在 `src/http.rs` 响应封装 |
+| AC-014 | 未验证 | `THIRD_PARTY_NOTICES`、`Cargo.lock` 无新增异步运行时可静态核对，但 `cargo deny check` 与 `ldd` 需 Linux 环境 |
+| AC-015 | 未验证 | 需 2 核 4 GB Ubuntu 上测空载 RSS 与 `GET /` 首响应时间 |
+| AC-016 | 未验证 | 需 Ubuntu 24.04 + 宝塔面板的守护进程/反代/HTTPS 实测 |
+| AC-017 | 未验证 | 需真实 `goose-acp` 会话存储验证重启后 `session/list` 与 `session/load`；本地集成用的是假后端 |
+| AC-018 | 已实现 | `/config.json` 返回 `capabilities{settings,desktop,workspaceFiles,voice}`：`src/runtime_config.rs:195-210` 与 `json_declares_server_capabilities`；前端解析与覆盖：`ui/src/runtimeConfig.ts`、`ui/src/platform/policy.ts` |
+| AC-019 | 已实现 | 仅带 Bearer 时返回 `server{backend,provider,model}`（`GOOSE_PROVIDER`/`GOOSE_MODEL`）：`src/http.rs:336-352`，集成断言 `tests/server.rs:379-401` |
+| AC-020 | 已实现 | `/api/settings` 鉴权 + 落盘 + 重启保持：集成用例 `settings_update_persists_across_restart`、`config_declares_server_capabilities_and_settings_require_auth` |
+| AC-021 | 已实现 | 服务器模式下设置只有「服务器」分区、桌面端隐藏该分区：`ui/src/components/SettingsDialog.tsx:403-420`、`ui/src/components/settings/ServerSettings.tsx`，测试 `ServerSettings.test.tsx`（3 例） |
+| AC-022 | 已实现 | `/api/backends` 列表/保存/删除/设默认/选择与 stdio 信任、终端/SSH 拒绝、`ws://` 可保存可选中：`src/backends.rs`（5 个单测）+ 集成用例 `backend_registry_routes_are_authenticated_and_keep_secrets_write_only` |
+| AC-023 | 已实现 | 浏览器端在 `capabilities.backends` 为真时读取后端列表并显示选择器：`ui/src/app/useBackendList.ts:26-40`；设置侧 `backends` 分区在 `SERVER_SETTINGS_SECTIONS` 内（`SettingsDialog.tsx:292-318`） |
+| AC-024 | 已实现 | `/api/workspace`、`/api/workspace/active` 鉴权与根内创建：`src/workspaces.rs`（4 个单测：嵌套创建、越界/相对/父目录拒绝、符号链接逃逸、只激活已存在目录）+ 集成用例 `workspace_routes_are_authenticated_and_confined_to_the_root` |
+| AC-025 | 已实现 | `/api/git/status|log|diff` 与 `path` 拒绝：`src/git.rs`（`status_log_and_diff_describe_a_local_repo`、`rejects_untrusted_diff_paths`、`read_capped_bounds_output_and_flags_truncation`） |
+| AC-026 | 已实现 | `/api/files/list|read|meta` 与 200 KB/越界拒绝：`src/files.rs` 的 `lists_and_reads_inside_the_workspace`、`rejects_escapes_and_oversized_files` |
+| AC-027 | 已实现 | `/api/files/create|write|rename|delete`：`src/files.rs` 的 `creates_renames_writes_and_deletes_inside_the_workspace`；只读模式拒绝：集成 `read_only_mode_rejects_file_workspace_and_checkout_writes` |
+| AC-028 | 已实现 | `/api/git/branch|branches|checkout`：`src/git.rs` 的 `lists_branches_and_switches_them` |
+| AC-029 | 已实现 | `meta` 的 `kind=image`/`mime` 与 `/api/files/image` 的 data URL：`src/files.rs` 的 `reports_and_reads_image_files_as_data_urls` |
+| AC-030 | 已实现 | `/api/backends` 的 `defaultId`、`set-default`、`select` 语义：`src/backends.rs` + 集成 `backend_registry_routes_are_authenticated_and_keep_secrets_write_only`（`:860-880` 段） |
+| AC-031 | 未满足（口径冲突） | 当前浏览器可用分区由 `SERVER_SETTINGS_SECTIONS` 给出，共 25 项（`SettingsDialog.tsx:292-318`），AC 写的是 11 项；「不列出模型/远程配对」成立。计数不一致来自后续里程碑逐步开放，需产品口径决定更新 AC 计数还是收敛实现 |
+| AC-032 | 部分 | 客户端 token 重启后仍有效：`src/auth.rs::client_tokens_survive_a_restart_and_oldest_are_evicted`；伪造 token 401 由鉴权路径覆盖；**`clients.json` 在 Unix 上 0600 未验证**（本机 Windows，无对应测试） |
+| AC-033 | 未满足（口径冲突） | `/api/logs/list|read|clear` 与非法名拒绝：`src/logs.rs`（`lists_reads_and_clears_logs`、`missing_logs_directory_is_empty`）、`src/http.rs:680-688`；但 AC 写「18 个分区、不显示定时计划」，当前实现为 25 个分区，计数不符 |
+| AC-034 | 已实现 | `/api/prompts/list|save|reset`：`src/prompts.rs`（`lists_builtins_and_round_trips_overrides`、`rejects_unknown_names_and_oversized_content`） |
+| AC-035 | 已实现 | `/api/agents/list|create|update|delete`：`src/claude_agents.rs`（`creates_reads_and_deletes_an_agent`、`project_agents_shadow_global_and_rejects_duplicates_and_escapes`） |
+| AC-036 | 已实现 | `/api/engine/read|save` 与 13 个字段、非法键/值拒绝：`src/engine_settings.rs`（`schema`、`reads_saves_and_clears_settings`、`validates_keys_and_values`） |
+| AC-037 | 未满足（口径冲突） | MCP 页与浏览器本地 MCP 配置存在（`SERVER_SETTINGS_SECTIONS` 含 `mcp`），但 AC 写「23 个分区」，当前为 25 个；计数不符 |
+| AC-038 | 已实现 | `/api/redaction/get|save|preview` 与非法规则拒绝：`src/redaction.rs`（`builtin_and_custom_patterns_mask_text`、`rejects_invalid_rules`） |
+| AC-039 | 已实现 | `/api/hooks/list|add|delete` 与事件名/命令校验：`src/hooks.rs`（`collects_hooks_from_project_and_user_settings`、`adds_and_deletes_project_hooks_preserving_other_settings`、`rejects_invalid_fields_and_non_file_settings`） |
+
+缺口分类（保持草稿的原因）：
+
+- **需真实环境**：AC-001（Ubuntu 无头构建与 `ldd`）、AC-006（真实 provider 的浏览器对话）、AC-014（`cargo deny` 与 `ldd`）、AC-015（RSS 与首响应）、AC-016（宝塔部署）、AC-017（真实 `goose-acp` 重启续接）、AC-010（Unix SIGTERM）。
+- **口径冲突待产品决定**：AC-031 / AC-033 / AC-037 的分区计数（11 / 18 / 23）与当前实现（25）不一致。按用户要求不替用户决定：可以改 AC 文本使其反映当前里程碑，也可以收敛 `SERVER_SETTINGS_SECTIONS` 回到旧计数。
+- **未验证**：AC-032 的 `clients.json` 0600 权限。
+
 ## 方案要点
 
 ### 1. 新增独立 crate（不依赖 Tauri）

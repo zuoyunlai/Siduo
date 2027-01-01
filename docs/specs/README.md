@@ -76,7 +76,7 @@
 | `multi-backend/` | 已实现 | 多后端运行时、共享资产（Library/MCP）、司舵 MCP 协作与后端发现向导 |
 | `backend-contract/` | 已实现 | 后端契约分层、深度能力三态协商与补丁归属/预算 |
 | `differentiation-visibility/` | 草稿 | 差异化能力可见与首次体验（开关默认与分组、能力发现引导、保护矩阵、热生效、示例、本地指标） |
-| `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果） |
+| `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果、阶段真实改动交付与删除前保留） |
 | `fanout-compare/` | 草稿 | 并行扇出结果并排对比面板、一键模型汇总与各路改动统计 |
 | `team-assets/` | 草稿 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
