@@ -31,7 +31,8 @@
 
 - `apps/desktop/src-tauri/src/workspace.rs` 新增 `workspace_git_worktree_diff_stat(workspace, path, base)`：
   - 守卫：`require_local_scope` + `require_trusted_workspace` + `require_active_workspace`；`path` 必须通过既有 `worktree_remove_target` 的 `.worktrees` 归属校验（不删除路径，只做归属判定）。
-  - 在 `path` 目录内执行 `git diff --numstat --no-ext-diff --no-textconv <base>`（`base` 为扇出建工作树时的提交；缺省时用 `HEAD`）与 `git ls-files --others --exclude-standard`，输出 `GitDiffStat { files: [{path, added, removed, untracked}], changedFiles, added, removed }`；未跟踪文件只计文件数不计行数，并以 `untracked: true` 标注。
+  - 在 `path` 目录内执行 `git diff --numstat --no-ext-diff --no-textconv --end-of-options <commit> --`（`base` 为扇出建工作树时的提交；缺省时用 `HEAD`）与 `git ls-files --others --exclude-standard`，输出 `GitDiffStat { files: [{path, added, removed, untracked}], changedFiles, added, removed }`；未跟踪文件只计文件数不计行数，并以 `untracked: true` 标注。
+  - `base` 来自渲染端，因此先过专用 `valid_git_revision`（拒绝空串、首尾空白、`-` 开头、空白/控制字符、`..` 范围与 `:` 路径形式），再用 `git rev-parse --verify --quiet --end-of-options <base>^{commit}` 解析成对象 id，`git diff` 只接收该 id 且落在 `--end-of-options` 之后（2026-12-30 审计 W-02）：渲染端字符串不进入选项位置，`--ext-diff`/`--output=…`/`-O…` 一类值无法被 git 当作选项解析。锁定测试 `worktree_diff_stat_rejects_option_like_or_malformed_base_refs`。
   - git 调用统一走 `platform::git_command`，不触发仓库配置的外部程序；非 git 目录返回明确错误而不是 panic。
 
 ### 面板

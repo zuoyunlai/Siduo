@@ -118,6 +118,7 @@ enum Upstream {
 - 新增 `terminal_start_ssh(profileId, workspace)`：校验 profile 和远程工作目录后，用 ConPTY 启动：
   - `ssh.exe -t -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -p <port> [-i <key>] -- <user>@<host> <remoteShellCommand>`
   - `remoteShellCommand` 由固定模板生成：`cd -- <quoted-workspace> && exec "${SHELL:-/bin/sh}" -l`；`quoted-workspace` 用 POSIX 单引号转义（单引号内 `'` → `'\''`）。工作目录经过绝对路径校验，禁止换行和 NUL。
+  - 门禁顺序（2026-12-30 审计 W-01）：`terminal_start_ssh` 与 `terminal_restart` 的 SSH 分支先 `require_terminal_features`（`Terminal` + `RemoteWorkspace`），再 `require_ssh_terminal_scope`（`require_remote_scope` + `require_connected_profile`），最后才解析 profile；`ssh_terminal_command_line` 用 `remote_fs::resolve_within(profile.remote_workspace, workspace)` 做词法规范化与根内约束，`cd` 使用规范化后的目录，越界/兄弟前缀/相对路径/Windows 路径一律拒绝。锁定测试：`ssh_terminal_commands_gate_before_resolving_the_profile`、`ssh_terminal_features_require_terminal_and_remote_workspace`、`ssh_terminal_scope_requires_a_connected_matching_profile`、`ssh_terminal_command_line_confines_the_workspace_to_the_profile_root`。
 - `TerminalInfo` 增加 `kind: "local" | "ssh"` 与 `profileId`；前端标签显示 `SSH: <name>`。
 - 终端与 ACP 连接独立：ACP 断开不应杀死终端；终端退出只更新该标签。
 - 终端输出仍只进入 xterm 环形缓冲，不进入 ACP transcript（FR-006）。
@@ -136,6 +137,7 @@ enum Upstream {
 ### 8. 与外部后端、快捷键的衔接
 
 - `docs/specs/external-backend/` 提供 `BackendTransport`、子进程管理、回环桥和 profile 存储；本规格只增加 `Ssh` 变体、远程工作区语义、远程终端和阶段 B 文件层。
+- SSH 传输门禁（2026-12-30 审计 W-03）：`features::require_backend_transport` 对 `BackendTransport::Ssh` 同时要求 `ExternalBackend` 与 `RemoteWorkspace`；`backend_save`、`backend_select`、`backend_set_default`、`ensure_pooled_runtime` 与冷启动 `startup_plan_with_features` 都走该门禁，特性关闭时选中项保持惰性并回退 bundled。重连/重启是独立入口，由 `restart_runtime` 在解析目标之后、`switch_runtime` 之前经 `gate_restart_transport` 拦截（2027-01-01 补齐），因此关闭特性后即便 `active` 仍指向 SSH 配置也不会 spawn `ssh.exe`；锁定测试 `restart_gate_refuses_ssh_while_remote_workspace_is_off`、`restart_gates_the_transport_before_switching`、`startup_plan_with_features_keeps_a_disabled_ssh_backend_inert`、`ssh_transport_requires_both_external_backend_and_remote_workspace`。
 - 远程终端标签的快捷键遵循 `docs/specs/keyboard-shortcuts/` 的 terminal scope，不在 `TerminalPanel` 内新增独立 `keydown` 监听。
 - 实现顺序建议：先完成 external-backend 的传输与 profile 基础，再实现本规格阶段 A；快捷键可独立并行。
 
