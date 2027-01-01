@@ -382,6 +382,25 @@ pub fn start_bundled(state: &BackendState) -> Result<(), String> {
     start_bundled_bridge(state)
 }
 
+/// FR-009: a restart spawns the same external child a select would, so it
+/// carries the same transport gate. Split out from [`restart_runtime`] so the
+/// refusal can be tested against a temp root — the restart itself reads the real
+/// data directory, which a unit test cannot redirect.
+///
+/// Without this gate, turning `RemoteWorkspace` off while an SSH profile is the
+/// active backend leaves `active` naming that profile (the feature teardown only
+/// stops the runtimes), and one 重连/`restart_backend` would spawn `ssh.exe`
+/// again — the "feature off must not start `ssh`" invariant (AC-009) would hold
+/// for the cold start and the select path but not for the retry path.
+fn gate_restart_transport(root: &std::path::Path, target: &SwitchTarget) -> Result<(), String> {
+    match target {
+        SwitchTarget::External(profile) => {
+            crate::features::require_backend_transport(root, &profile.transport)
+        }
+        SwitchTarget::Bundled => Ok(()),
+    }
+}
+
 /// Restarts whatever backend is active. External targets reuse the switch
 /// path (stop old runtime, start/redial, publish status, bump both epochs);
 /// bundled keeps the historical sidecar-only restart (FR-002).
@@ -433,6 +452,10 @@ fn restart_runtime(
     if matches!(target, SwitchTarget::Bundled) {
         return Err("活动后端配置不是外部传输".to_string());
     }
+    // FR-009: the retry path is a start path. Checked after resolution (so an
+    // invalid profile is still reported as such) and before the switch stops or
+    // bumps anything, so a refused restart changes nothing.
+    gate_restart_transport(&crate::data_root()?, &target)?;
     // The switch already redials a WebSocket or spawns a stdio child (and turns
     // SSH into a visible placeholder error); it needs no kind-specific arm here.
     if let Err(error) = switch_runtime(state, &target) {
@@ -5000,6 +5023,68 @@ mod tests {
         assert!(!state.runtimes.has_sidecar_child(), "a sidecar was started");
 
         std::fs::remove_dir_all(root).ok();
+    }
+
+    /// FR-009 / AC-009: the retry path must not spawn `ssh.exe` once
+    /// `RemoteWorkspace` is off. Turning the feature off stops the remote
+    /// runtimes but leaves the SSH profile as the active backend, so without this
+    /// gate one 重连 would start the child again.
+    #[test]
+    fn restart_gate_refuses_ssh_while_remote_workspace_is_off() {
+        use crate::features::{EXTERNAL_BACKEND, REMOTE_WORKSPACE};
+        let root = temp_root("restart-ssh-gate");
+        let ssh = profile(
+            "ssh-dev",
+            BackendTransport::Ssh {
+                host: "dev.example.com".to_string(),
+                user: "siduo".to_string(),
+                port: 2222,
+                identity_file: None,
+                remote_command: "goose acp".to_string(),
+                remote_workspace: "/srv/app".to_string(),
+                connect_timeout_ms: 10_000,
+            },
+        );
+        let target = SwitchTarget::External(Box::new(ssh));
+        let flags = |remote: bool| {
+            std::collections::BTreeMap::from([
+                (EXTERNAL_BACKEND.to_string(), true),
+                (REMOTE_WORKSPACE.to_string(), remote),
+            ])
+        };
+
+        crate::features::set_flags(&root, flags(false)).unwrap();
+        let error = gate_restart_transport(&root, &target)
+            .expect_err("a restart must not start ssh with RemoteWorkspace off");
+        assert!(error.contains(REMOTE_WORKSPACE), "{error}");
+
+        crate::features::set_flags(&root, flags(true)).unwrap();
+        assert!(gate_restart_transport(&root, &target).is_ok());
+
+        // The gate is the shared transport gate, not an SSH special case: a
+        // bundled target never needs a feature to restart.
+        assert!(gate_restart_transport(&root, &SwitchTarget::Bundled).is_ok());
+
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    /// Pins the ORDER, not just the presence: a gate placed after
+    /// `switch_runtime` would let the switch stop the old runtime and spawn the
+    /// SSH child before anything refused it.
+    #[test]
+    fn restart_gates_the_transport_before_switching() {
+        let source = include_str!("bootstrap.rs").replace("\r\n", "\n");
+        let body = body_of(&production_source(&source), "fn restart_runtime(");
+        let gate = body
+            .find("gate_restart_transport(&crate::data_root()?, &target)?")
+            .unwrap_or_else(|| panic!("restart_runtime lost its transport gate: {body}"));
+        let switch = body
+            .find("switch_runtime(state, &target)")
+            .expect("restart_runtime no longer switches the runtime");
+        assert!(
+            gate < switch,
+            "restart_runtime switches the runtime before checking the feature gate"
+        );
     }
 
     /// A bundled restart that failed at its first check bumps no epoch and tears
