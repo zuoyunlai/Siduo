@@ -1606,6 +1606,10 @@
       "count": 1
     },
     {
+      "fingerprint": "ui/src/state/store.ts|ts-literal|${}：${}",
+      "count": 1
+    },
+    {
       "fingerprint": "ui/src/state/store.ts|ts-literal|不在选项",
       "count": 1
     }
