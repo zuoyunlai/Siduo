@@ -225,6 +225,13 @@
   - 回合 2（先 `end_turn` 作废票据，并故意保留 settings 里的条目模拟「残留副本」）：`cmd /c echo siduo_stale_probe > stale-probe.txt` 被拒——模型原文含 `governance.hook-ticket-invalid:governance.reason.hook-ticket-invalid`，`stale-probe.txt` **不存在**；审计行（原文）：`{"ts":1798770855,"backendId":"unknown","transport":"hook","tier":"semantic","kind":"blocked","ruleId":"governance.hook-ticket-invalid","intentHash":"","outcome":"denied","actor":"rule"}`。这条正是 AC-009 要求的「失效票据回拒绝而不是放行」。
   - 用例结果：`1 passed`，56.35s（两次真实模型回合）。
   - 开发版就绪判据（同日，`SIDUO_WORKSPACE` 指向一次性临时目录）：vite 已在 `http://localhost:5199`；`cargo run` 起 `siduo-desktop` 且主窗口标题非空；`siduo-engine` 子进程在跑；日志出现 `backend_id=bundled method=initialize / session/load`，即 `acpUrl` 有效、sidecar 就绪。验完已关闭，`siduo-desktop` / `siduo-engine` 均无残留。
-- 仍未覆盖（不得写成已通过）：①界面工具卡与 `blocked` 提示的实际渲染（本次为非交互环境，未在 GUI 里发消息；该渲染由 `ui/src` 单测覆盖）；②「回合开始时由 UI 调用 `governance_turn_hooks` 写条目」这条链路只有单测 + 启动检查，没有 GUI 内实测；③同回合「多条命令都放行」只验了两条（一条拒一条放）。
+- 界面实测（2027-01-01 10:49–10:59，开发版：vite 5199 + `cargo run`；界面原文用 UIA 无障碍树取，非截图）：
+  - 就绪判据：`siduo-desktop` 主窗口存在、`siduo-engine` 子进程在跑、日志有 `backend_id=bundled method=initialize / session/list / session/load`；工作区经「切换工作区」切到一次性目录 `C:\Users\Zuoyunlai\AppData\Local\Temp\siduo-gui-e2e-1798771685215`（该路径已先写进 `workspace-trust.json` 为 `trusted`）。
+  - ① 回合边界确实写条目：400 ms 采样器盯 `<ws>/.claude/settings.json`，状态翻转原文（票据首尾各 4 位，其余打码）：`02:54:43.758 present ticket=685a***0df4 len=378` → `02:55:19.581 present-without-host-entry` → `02:56:29.877 present ticket=5b07***ee5a` → `02:56:56.826` 移除 → `02:57:22.621 present ticket=5c8a***ef94` → `02:57:37.594` 移除 → `02:58:10.890 present ticket=7396***b125` → `02:58:35.877` 移除。回合一枚新票据、回合结束条目即回收；回合结束后文件留下 `{"hooks":{"PreToolUse":[]}}`（41 字节）。
+  - ② 命中 `forbidden` 的命令：让它跑 `rm -rf <ws>/probe` → 工具卡标题「删除临时probe目录并检查」、状态「失败」、标记「策略拒绝」，展开「原始调用」就是那条命令；错误原文 `Tool call denied by policy hook \`claude\`: builtin.rm-recursive:governance.reason.rm-recursive. Do not retry; this is a policy denial, not a transient failure.`；助手正文「命令被策略钩子拦截，因此未能执行。」；探针 `probe/keep.txt` 仍在（未被删除）。审计行原文：`{"ts":1798772101,"backendId":"bundled","transport":"sidecar","tier":"semantic","kind":"blocked","ruleId":"builtin.rm-recursive","intentHash":"b114f4ab4a33c368","outcome":"rejected","actor":"rule"}`。
+  - ③ 同回合两条普通命令：`echo a` 与 `echo b` 的两张工具卡都是「已完成」，没有审批卡、没有拒绝标记；审计里两条意图各两行 `outcome=allowed`（hook 层 `actor=human` + 桥层 `actor=host`），`intentHash` 分别为 `8d750dcea0df480d` 与 `8d7f0dcea0e79c92`。
+  - 发现的不一致（待决，本轮不改）：hook 层的拒绝**不触发**「已阻止一次工具调用」提示条——该提示条只由桥的 `_siduo/governance/blocked` 通知驱动（`ui/src/state/connectionNotifications.ts:635`），而 `PreToolUse` deny 在桥之前就把调用拦下了；整轮（两回合 + 全树关键词扫描）都没出现该提示条，用户看到的是工具卡上的「失败 / 策略拒绝 + 错误原文」。提示条文案本身只用 `reason`/`ruleId`（`ui/src/governanceBlocked.ts:25`），不含命令原文——这是代码级证据，不是界面级。
+- 仍未覆盖（不得写成已通过）：①「已阻止一次工具调用」提示条在 hook 拒绝路径上的渲染（现状是不渲染，见上，需产品口径决定是否补宿主通知）；②外部 stdio / 远端后端上的条目写入与回调（只验了内置 sidecar）；③同回合「多条命令全部命中 forbidden」只验了一条命中。
+
 
 
