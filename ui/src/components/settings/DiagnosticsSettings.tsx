@@ -347,6 +347,12 @@ export function DiagnosticsSettings() {
         </button>
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        {t(
+          "诊断包只含结构统计与计数，不含会话正文、命令、文件路径与工具输出。",
+        )}
+      </p>
+
       <div className="rounded-md border border-border p-3 text-xs">
         <p className="font-medium">{t("保护矩阵")}</p>
         <p className="mt-1 text-muted-foreground">

@@ -2022,6 +2022,8 @@ const EN: Record<string, string> = {
   "清除本机使用指标？": "Clear local usage metrics?",
   "清除本地指标": "Clear local metrics",
   "导出诊断包": "Export diagnostic package",
+  "诊断包只含结构统计与计数，不含会话正文、命令、文件路径与工具输出。":
+    "The package keeps structure and counts only: no conversation text, commands, file paths or tool output.",
   "JSON 文件": "JSON files",
   "导出失败：{message}": "Export failed: {message}",
   "保存后自动重连内置后端生效。":

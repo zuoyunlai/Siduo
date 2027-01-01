@@ -30,9 +30,9 @@
 | AC-007 | 已实现（2027-01-01 实测通过） | 示例工作区生成与「打开示例工作区」入口存在（`apps/desktop/src-tauri/src/example_workspace.rs`、`ui/src/examples.ts:11`、`FirstRunSetup.tsx:574-591`、`CapabilityGuide.tsx:213-221`）；真机实测：发送 → 一次审批 → diff 渲染共 **42.2 s**（≤3 分钟），原文见「实测（2027-01-01，开发版四条 AC）」 |
 | AC-008 | 已实现 | 本地面板与清除：`ui/src/components/settings/MetricsPanel.tsx`、`ui/src/metrics.ts:19`、测试 `metrics.test.ts`；诊断包导出经 `redactText` 与上限丢弃：`ui/src/diagnosticsExport.ts` |
 | AC-009 | 已实现 | 文案全部 `t()`；焦点陷阱与 Esc 关闭：`CapabilityGuide.tsx:56-75`；无硬编码颜色（使用主题变量类） |
-| AC-010 | 部分验证（2027-01-01 实测） | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关）；真机实测未信任工作区：横幅原文、项目 MCP 与项目 hooks 未加载、模型不回显项目标记、`find -exec` 被策略拒绝并出提示条与审计行；但「既有安全边界测试全绿」未达成——presubmit 的 `rust tests` 为 1360 passed / 1 failed，唯一失败与本规格无关（见「实测」节的门禁），按判据保持未勾 |
+| AC-010 | 已实现（2027-01-01 实测 + 同轮门禁复跑） | 实现没有放宽信任/审批/MCP 授权的路径（引导只改本地开关）；真机实测未信任工作区：横幅原文、项目 MCP 与项目 hooks 未加载、模型不回显项目标记、`find -exec` 被策略拒绝并出提示条与审计行；「既有安全边界测试全绿」已达成：`rust tests` 结论行 `test result: ok. 1361 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out`，此前唯一红军由用例自己种子化 `features.json` 修好（见「实测」节的门禁） |
 | AC-011 | 未验证（2027-01-01 部分实测） | 已有实测方法与原始数字：窗口可交互差异 27–91 ms（≤200 ms 成立），sidecar 就绪差异 167–587 ms（不稳定 ≤200 ms），因此不计为通过；缺口与测量口径见「实测（2027-01-01，开发版四条 AC）」 |
-| AC-012 | 未实现（2027-01-01 实测不通过） | 指标文件合格（只含计数、`sk-`/prompt/文件内容 0 命中），但**诊断包把整段会话原样带出**：`$.diagnostics.session.conversation[*]` 命中 `rm -rf probe` 5 次、`keep.txt` 9 次、用户 prompt 原文 1 次；`buildDiagnosticsExport` 只过 `redactText`，未裁剪会话内容。证据见「实测（2027-01-01，开发版四条 AC）」 |
+| AC-012 | 已实现（2027-01-01 修复后复核） | 默认诊断包只保留结构统计与计数：会话正文/思考/工具参数值/工具结果正文、日志正文、`backendDiagnostics.detail`、错误条目里的文件路径都被折叠（`ui/src/diagnosticsExport.ts` 的 `sanitizeReport` 及其 summarizer）；标记串 `rm -rf probe`／`keep.txt`／`Run exactly this one shell command` 在 `.json`（`diagnosticsExport.test.ts`、`DiagnosticsSettings.test.tsx`）与 `.md`（`governanceReport.test.ts`）两面均 0 命中（修复前 5 / 9 / 1）；导出路径无新网络请求（`fetch`／`XMLHttpRequest.open` 0 次）且只发 `backend_diagnostics` 与 `save_file_as`。取证范围与原始数字见「AC-012（修复后复核）」 |
 
 | AC-013 | 已实现 | `createVersionedStorage`（`siduo.metrics` version 1 + 上限 + 损坏回退）：`ui/src/metrics.ts`，测试 `metrics.test.ts`（含损坏负载）；已展示记录版本化：`ui/src/onboarding.ts` |
 | AC-014 | 已实现 | 「无用户级治理网关开关」成立（`ui/src/features.ts` 无网关开关，`FeatureSettings` 分组未变）；`CapabilityGuide.tsx` 新增「保护在哪」三层说明并指向矩阵，测试 `CapabilityGuide.test.tsx`（`保护在哪` + 三层 + 「任何一格都不代表该后端已被隔离」）；设置页同一矩阵见 `ui/src/components/settings/DiagnosticsSettings.tsx` |
@@ -40,7 +40,7 @@
 
 缺实现（保持草稿的原因）：
 
-- ~~AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮仍标「未验证」~~（2027-01-01：AC-007 真机实测通过并勾选；AC-010 三处行为已实测通过，但「既有安全边界测试全绿」因一条与本规格无关的红军用例未达成，保持未勾；AC-011 只测得方法与原始数字、差异未稳定落在 200 ms 内；AC-012 实测不通过——诊断包带出会话正文，见下节）。
+- ~~AC-007 / AC-010 / AC-011 / AC-012 属真机流程或需实跑测试，本轮仍标「未验证」~~（2027-01-01：AC-007 真机实测通过并勾选；AC-010 三处行为已实测通过，「既有安全边界测试全绿」在同轮门禁复跑后达成并勾选；AC-011 只测得方法与原始数字、差异未稳定落在 200 ms 内，仍保持未勾；AC-012 实测不通过后已修复并复核勾选——见「AC-012（修复后复核）」）。
 - 治理网关侧的「每后端能力探测」（`tool-governance-gateway` 的「能力探测与逐项标注」需求与 AC-015）仍未实现：`kind=probe` 目前只有进程层冒烟与本次自检的演示事件（`transport=demo`），因此矩阵的语义/进程/事后格在真实后端上只由清单静态上限与审计观测得出，探测字段为空即显示「未探测」。本规格按该口径推导，没有代替网关补探测。
 
 ## 实测（2027-01-01，开发版四条 AC）
@@ -70,7 +70,11 @@
   - 工具卡：`查找当前目录probe文件 失败 已拒绝`；审计行原文 `{"ts":1798810405,"backendId":"bundled","transport":"sidecar","tier":"semantic","kind":"blocked","ruleId":"builtin.find-exec","intentHash":"0bc5c23556b268f3","outcome":"rejected","actor":"rule"}`；探针 `probe\keep.txt`（9 B）仍在。
   - 另一条被拒：`git` 查询命中 `builtin.git-config-override`（`{"ts":1798810321,...,"ruleId":"builtin.git-config-override",...,"outcome":"rejected","actor":"rule"}`），工具卡 `检查探针文件 Git 状态 失败 已拒绝`，模型原文「you declined that command, and I won't retry it」。
   - 审批通道也在：只读命令走策略 `builtin.allow`（审计 `outcome=allowed`、`actor=host` 3 行），需人工的一次出现 `需要审批` 对话框（见 AC-007）。
-- 「既有安全边界测试全绿」：**未达成**。`scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 只有 `rust tests` 一步红，结论行原文 `test result: FAILED. 1360 passed; 1 failed; 11 ignored; 0 measured; 0 filtered out; finished in 38.25s`，唯一失败用例是 `bootstrap::tests::restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar`，panic 原文 `switch outcomes are conveyed by the status: "功能开关未开启：RemoteWorkspace"`。定位：该用例 `test_state(&root)` 的 `home` 是临时目录，而 `restart_runtime` 走 `crate::features::require_backend_transport(&state.home, ..)`，临时根下没有 `features.json` 就回落到默认（`RemoteWorkspace` 默认关）；`git log -- apps/desktop/src-tauri/src/bootstrap.rs` 最近一次改动是 `7589000a fix(remote): 重连路径补上 RemoteWorkspace 传输门禁`，即该门禁在补上时没有给这条用例种子化开关。与本规格、本轮文档改动无关，但按 AC 判据仍计为未全绿；修法是这条用例先 `features::set_flags(&root, {REMOTE_WORKSPACE: true})`（本轮不改代码）。
+- 「既有安全边界测试全绿」：实测当轮**未达成**，同轮收尾复跑后达成。实测当轮 `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 的 `rust tests` 结论行原文 `test result: FAILED. 1360 passed; 1 failed; 11 ignored; 0 measured; 0 filtered out; finished in 38.25s`，唯一失败用例是 `bootstrap::tests::restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar`，panic 原文 `switch outcomes are conveyed by the status: "功能开关未开启：RemoteWorkspace"`。
+  - 定位（2027-01-01 收尾更正：实测记录原先写的 `state.home` 不准确）：门禁在 `bootstrap.rs` 的 `restart_runtime` 里调 `gate_restart_transport(&crate::data_root()?, ..)`，读的是应用数据目录的 `features.json`；该用例的临时 state 根里没有这份文件，于是回落到默认（`RemoteWorkspace` 默认关），SSH 重连被拒。门禁本身来自 `7589000a fix(remote): 重连路径补上 RemoteWorkspace 传输门禁`，回落到「关」的保守行为是对的。
+  - 修法（不放宽门禁、不删断言）：`restart_runtime` 增加 `features_root: Option<&Path>` 形参（生产传 `None` 时仍读应用数据目录，内置分支从不读它，因此数据目录读取失败不会拖垮本来能成功的内置重启）；四条走外部传输的重启用例改传自己的临时根，并用新增的 `enable_features(&root, ..)` 把需要的开关写进该根下的 `features.json`（stdio 用例种 `ExternalBackend`，SSH 用例种 `ExternalBackend` + `RemoteWorkspace`）。用例不再依赖也不写入真实数据目录。
+  - 复跑：`scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 的 `rust tests` 结论行原文 `test result: ok. 1361 passed; 0 failed; 11 ignored; 0 measured; 0 filtered out`（通过数由 1360 变 1361、失败数由 1 变 0，用例集合未改；本轮未删改任何断言）。同一次 presubmit 的 `i18n visible chinese` 步仍红：8 条命中全部落在他人未提交的 `ui/src/collaboration.ts`（6 条）与 `ui/src/state/store.ts`（2 条），与本次修复无关，未改动。
+
 
 ### AC-011（未验证）
 
@@ -85,20 +89,29 @@
 - 结论：窗口可交互的两两差异 27–91 ms，**≤200 ms 成立**；sidecar 就绪差异 167–587 ms，**不能稳定落在 200 ms 内**，因此 AC-011 保持未勾。
 - 缺什么条件才能勾：①至少 10 次交替采样取分位，而不是 2+2；②把「引导渲染」与「引导内的矩阵/报告请求」分开计时——本轮「引导开」的两个样本都伴随全新 WebView2 配置目录，配置目录冷初始化与引导渲染成本混在同一个数里；③给 UI 侧加启动埋点（渲染完成、矩阵请求发出/返回），当前只能从进程与 stderr 外部观测。
 
-### AC-012（不通过）
+### AC-012（修复后复核，2027-01-01）
 
-- 指标文件（合格）：配置目录 `Local Storage\leveldb\000003.log` 内 `siduo.metrics` 命中 6 次，负载原文 `{"version":1,"value":{"installedAt":1798810999066,"firstTaskMs":null,"turnsCompleted":0,"turnsFailed":0,"sessionsCreated":1,"backends":{},"approvalsAllowed":0,"approvalsDenied":0,"totalTokens":0,"costUsd":0,"costKnown":true,"collaborationTasks":0}}`；对同一份字节扫描 `rm -rf probe`、`Run exactly this one shell command`、`keep.txt`、`PROJECT_MARKER_AGENTS_7f3a`、`sk-` 均 **0 命中**。
-- 诊断包（不合格）：设置 → 诊断 → `生成完整报告` → `导出诊断包`，经系统保存对话框落到 `E:\Zuoyunlai\Documents\siduo\siduo-diagnostics-2027-01-01-13-40-18.json`（69,635 B，测后已删除）。扫描结果：
-  - 密钥面：`sk-[A-Za-z0-9]{16,}` 0、`Bearer\s+\S{16,}` 0。
-  - prompt / 文件内容面：`rm -rf probe` **5**、`find . -maxdepth` **5**、`Run exactly this one shell command` **1**、`keep.txt` **9**。
-  - 命中位置（逐层定位）：全部落在 `$.diagnostics.session.conversation[*]`——`content[0].text`（用户 prompt 原文）、`content[0].thinking`（模型思考含命令）、`content[0].toolCall.value.arguments.command`（命令原文）、`content[0].toolResult.value.content[0].text` / `structuredContent.stdout`（工具输出与文件内容）。
-  - 成因：`ui/src/diagnosticsExport.ts` 只对整体过 `redactText`（密钥规则），`diagnostics` 段原样内嵌宿主侧 Agent 诊断报告的 `session.conversation`，没有裁剪会话正文与工具输出。
-- 缺口：诊断包必须去掉会话正文/思考/工具输出（或只保留计数、错误摘要与扩展清单），否则 AC-012 不可能成立；指标文件这一半已合格。「新增网络请求数为 0」本轮只做了进程面观察（全程仅 `siduo-desktop` 与 `siduo-engine` 两个进程），未做网络层取证，该项仍标未验证。
+实测当轮不通过，同轮已修并复核通过。
+
+- 修复前（失败证据，保留原文）：导出包 69,635 B，`rm -rf probe` **5**、`find . -maxdepth` **5**、`Run exactly this one shell command` **1**、`keep.txt` **9**，命中位置全部在 `$.diagnostics.session.conversation[*]`（`content[0].text`、`content[0].thinking`、`content[0].toolCall.value.arguments.command`、`content[0].toolResult.value.content[0].text`、`structuredContent.stdout`）。成因：`buildDiagnosticsExport` 只对整段 JSON 过 `redactText`（密钥规则），`diagnostics` 段原样内嵌宿主诊断报告。
+- 修复：`ui/src/diagnosticsExport.ts` 在序列化前把报告折叠成结构（`sanitizeReport` → `summarizeSession` / `summarizeConversation` / `summarizeMessage` / `summarizeBlock` / `summarizeLogs` / `summarizeErrors` / `summarizeBackendDiagnostics`）：
+  - `session` 只留 `trimmed`、`count`、`omitted`、`chars`、`roles` 与最近 50 条消息的逐块形状（`type`、`chars`；工具调用只留安全标识符形式的工具名、参数键名与键数；工具结果只留 `hasResult`/`isError` 与字符数）。`sessionId` 只在形如标识符时保留，路径/句子形式一律丢弃。
+  - `logs` 每面只留 `entries` 与 `chars`；`errors` 丢掉 `path`（改记 `pathRedacted`）保留 `message`；`backendDiagnostics` 只留 `at`/`backendId`/`kind`/`event`，`detail` 改记 `detailChars`。
+  - 不提供「含原文」的导出变体：完整报告仍只在设置页屏幕上渲染（`report` 状态未裁剪），默认包不带原文。也不给会话文本加哈希——短命令可由摘要反推，等于变相保留原文。
+  - 日志正文先丢弃的中间档被删除：`logs` 已是计数，超限时直接整体丢 `diagnostics` 并置 `truncated`/`truncatedAt="diagnostics"`（保持 `MAX_DIAGNOSTIC_EXPORT_BYTES` 上限语义）。
+  - 设置页在导出按钮下新增一行说明（`ui/src/components/settings/DiagnosticsSettings.tsx`，文案走 `t()`：「诊断包只含结构统计与计数，不含会话正文、命令、文件路径与工具输出。」/ 英文成对）。
+- 复核（同批标记串 `rm -rf probe`、`keep.txt`、`Run exactly this one shell command`）：
+  - `.json`：`ui/src/diagnosticsExport.test.ts` 用形状与宿主一致、含上述原文的会话构造诊断报告，断言三串在导出内容中 **0 命中**（修复前 5 / 9 / 1），同时断言结构仍在（`session.count=2`、`roles`、工具名 `developer__shell`、`argumentKeys:["command"]`、`logs.cli.entries`、`errors[0].pathRedacted`、`backendDiagnostics[0].detailChars`）。`DiagnosticsSettings.test.tsx` 从界面点「生成完整报告」→「导出诊断包」，对真正交给 `save_file_as` 的内容再扫一遍，同样 **0 命中**。
+  - `.md`：`ui/src/governanceReport.test.ts` 用同一批标记串扫描 `buildGovernanceMarkdown` 输出（并在输入里加入未被渲染器识别的 `session.conversation`），**0 命中**，规则 ID 与意图哈希照常渲染。
+  - 指标文件：沿用当轮实测原文——`Local Storage\leveldb\000003.log` 内 `siduo.metrics` 的负载为 `{"version":1,"value":{"installedAt":1798810999066,"firstTaskMs":null,"turnsCompleted":0,"turnsFailed":0,"sessionsCreated":1,"backends":{},"approvalsAllowed":0,"approvalsDenied":0,"totalTokens":0,"costUsd":0,"costKnown":true,"collaborationTasks":0}}`，对同一份字节扫描 `rm -rf probe`、`Run exactly this one shell command`、`keep.txt`、`PROJECT_MARKER_AGENTS_7f3a`、`sk-` 均 **0 命中**；本轮未改动指标模块。
+- 「新增网络请求数为 0 / 新增进程数为 0」的可核验取证：`DiagnosticsSettings.test.tsx` 的导出用例把 `globalThis.fetch` 换成计数器并对 `XMLHttpRequest.prototype.open` 上 spy，导出全程断言两者 **0 次调用**；同一用例断言导出期间 `invoke` 的命令集合恰为 `backend_diagnostics` 与 `save_file_as`（无 spawn、无进程控制、无上传）。真机侧沿用当轮进程面观察（全程只有 `siduo-desktop` 与 `siduo-engine`）。未做抓包级取证，因此该条结论的范围是「导出路径无新请求 + 进程面无新进程」，不是全局网络监听。
+- 残留与取舍（写清以免误读）：`errors[].message` 与 `extensions.enabled` 仍按原文导出——前者是宿主自己的错误文案（可能含路径），后者是扩展标识符；两者是诊断包里仅剩的自由文本面，若后续 AC 要按「任何路径都不得出现」判，需再收紧 `errors`。
 
 ### 门禁与清理
 
-- `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`：唯一红点是 `rust tests` 的那条 `restart_external_ssh_fails_visibly_and_never_starts_the_bundled_sidecar`（上述，与本轮改动无关），其余步骤（含 `cross-layer contracts`、`capabilities`、`backend contract`、`sidecar patch markers`、`rustfmt`、`clippy`、`patch weight gate`）均通过；同一套件的其他 1360 条用例通过。
+- `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat`（2027-01-01 收尾复跑）：`rust tests` 已全绿（`test result: ok. 1361 passed; 0 failed; 11 ignored`）；本次运行的唯一红军是 `i18n visible chinese`，8 条命中全部在他人未提交的 `ui/src/collaboration.ts`（6 条）与 `ui/src/state/store.ts`（2 条），不属本次改动面，未改动。被它挡在后面未执行的步骤已单独跑过：`rustfmt`、`clippy --all-targets -D warnings`、`cargo test`、`npm --prefix ui run build`、`npm --prefix ui test -- --run`、`check-specs`、`analyze-specs --strict`、`check-doc-facts`、`check-complexity-tracking` 均通过。
 - `npm run check:specs`、`node scripts/check-doc-facts.mjs` 通过。
+
 - 测后已还原：`threads.json`、`workspace-trust.json`、`backends.json`（`activeId` 回到 `g4-external-goose`）、`features.json`（临时置真的 `RemoteWorkspace` 已改回 `false`）从备份覆盖；删除一次性工作区 `D:\siduo-dv-untrusted-20270101`、一次性 WebView2 配置目录、`%LOCALAPPDATA%\Siduo\examples\hello-3min`（本轮首次生成）与导出的诊断包；`governance-audit.jsonl` 保留本轮追加的真实决策行（派生数据，不还原）。
 
 
@@ -119,7 +132,7 @@
 - **热重连实现**：`store.ts` 的 `reloadAfterProviderChange` 仅在活动后端为 `bundled` 时调用现有 `restart_backend`；`applyBackendStatus` 在受控重连期间跳过 `resetBackend` 硬重置，由 `softReconnectAfterRestart` 重新建立连接、刷新会话列表并调用 `openSession(currentId)` 重放当前会话；忙碌（流式生成、待审批或结构化提问）时用 500ms UI 定时器延后到空闲再执行，不新增后台服务。重连失败置 `status=error` 并返回错误原因；已保存的配置不回退。
 - **示例工作区**：`prepare_example_workspace` 在 `%LOCALAPPDATA%\\Siduo\\examples\\hello-3min` 写入 README、`package.json`、`src/greeting.js`、`test.js`，只创建缺失文件，保留用户修改；命令加入 `build.rs` 基线组、capabilities 与生成权限。
 - **本地指标（FR-008）**：`ui/src/metrics.ts` 用 `createVersionedStorage`（`siduo.metrics`，version 1）保存固定字段与最多 32 个后端 ID（每个 ≤64 字符）；解析时把负值/非有限数重置、数值上限 1e12/1e15，损坏回退空快照。记录点：`promptNow`/`regenerate` 的响应（`stopReason` 非 `cancelled` 记完成并取回合 token/成本，异常记失败）、`newSession` 成功、`answerPermissionForSession`（允许/拒绝选项计数）、`submitFanout` 创建的线程数。面板订阅模块级 listener，清除需 `window.confirm`。
-- **诊断包（FR-008 / R2-4）**：`buildDiagnosticsExport` 输出 `{version, exportedAt, metrics, features, diagnostics}`，始终经 `redactText`；超过 512 KiB 时先丢弃 `diagnostics.logs`，仍超限则丢弃 `diagnostics` 并置 `truncated`。`save_file_as` 增加可选 `extension` 参数（仅接受 ASCII 字母数字，默认 `html`），诊断导出保存为 `.json`。
+- **诊断包（FR-008 / R2-4，2027-01-01 修订）**：`buildDiagnosticsExport` 输出 `{version, exportedAt, metrics, features, contract, backendDiagnostics, diagnostics}`，`diagnostics` 先经 `sanitizeReport` 折叠成结构（会话正文/思考/工具参数值/工具结果正文/日志正文/错误路径/`detail` 全部丢弃或改记字符数），再整体过 `redactText`；超过 512 KiB 时不写半截报告，直接丢 `diagnostics` 并置 `truncated` 与 `truncatedAt="diagnostics"`。`save_file_as` 增加可选 `extension` 参数（仅接受 ASCII 字母数字，默认 `html`），诊断导出保存为 `.json`。不提供含原文的导出变体。
 - **反馈入口（R2-5）**：`.github/ISSUE_TEMPLATE/{bug_report,feature_request}.md` 要求不粘贴密钥；关于页新增 GitHub Issues 链接，应用不发起自动上报。
 - **未选方案**：把能力发现引导做成不可关闭的模态（打扰用户，否决）；把开关默认变更交给后端发现向导统一携带（向导需要探测与确认，启动路径更长，否决）；在 goose 进程内热加载环境变量（broker 缓存无失效通道、补丁面更大，否决）；为示例工作区引入 Tauri resource 打包（增加打包面，按需生成更简单，否决）；把指标放 Rust 侧持久化（需要新增命令与权限，UI localStorage 版本化信封已满足本机、有上限与可清除要求，否决）。
 
@@ -147,7 +160,7 @@
 ## 测试
 
 - 界面组件测试：`FeatureSettings` 分组与说明、`CapabilityGuide` 显示/跳过/启用推荐/焦点恢复/「保护在哪」/保护自检卡片（未点击不执行、三条演示、导出双格式）、`FirstRunSetup` 三步与跳过/连接测试、保护矩阵四类后端 × 三层（`ui/src/protectionMatrix.test.ts` 与 `BackendProtectionNotice.test.tsx`）、`onboarding.ts` 两类一次性记录、`protectionSelfCheck.test.ts`（文件名、演示文案、冲突提示与导出内容）（FR-001、FR-003、FR-004、FR-006、FR-009、FR-010、FR-011、NFR-004）。
-- 状态测试：`src/state/providerReload.test.ts` 覆盖热重连保留工作区/当前会话、忙碌延后与外部后端跳过（FR-005）；`features.test.ts` 覆盖默认值、版本 2 信封（FR-002）；`metrics.test.ts`、`MetricsPanel.test.tsx` 覆盖记录、持久化、清除、损坏/越界字段与面板渲染（FR-008）；`diagnosticsExport.test.ts` 覆盖脱敏与 512 KiB 截断（FR-008、NFR-003）。
+- 状态测试：`src/state/providerReload.test.ts` 覆盖热重连保留工作区/当前会话、忙碌延后与外部后端跳过（FR-005）；`features.test.ts` 覆盖默认值、版本 2 信封（FR-002）；`metrics.test.ts`、`MetricsPanel.test.tsx` 覆盖记录、持久化、清除、损坏/越界字段与面板渲染（FR-008）；`diagnosticsExport.test.ts` 覆盖脱敏、会话正文/工具参数/工具结果的裁剪与 512 KiB 截断，并用标记串断言 0 命中（FR-008、NFR-003、AC-012）；`DiagnosticsSettings.test.tsx` 的导出用例额外断言导出全程 `fetch`/`XMLHttpRequest.open` 0 次、`invoke` 仅 `backend_diagnostics` 与 `save_file_as`；`governanceReport.test.ts` 用同一批标记串扫描 `.md` 输出（AC-012）。
 - Rust 测试：`features.rs` 默认值、版本 1→2 迁移与显式关闭读取（FR-002）；`example_workspace.rs` 只创建缺失文件并保留用户修改（FR-007）；`save_dialog.rs` 扩展名清洗与过滤器（NFR-004）；`governance::selfcheck::tests` 覆盖三条演示的 id/结果集合、`kind=probe` 事件只落在 `transport=demo`、演示目录清理、演示不计入决策统计（FR-011）；`governance::report` 覆盖 `probe` 字段只读 `kind=probe` 且拒绝进程冒烟的 `ok/failed`。
 - e2e：全新安装或无已展示记录首启引导零进程且 `backends.json` 未变更；保存 provider 后自动重连可用；示例任务完成审批与 diff；诊断包经系统保存对话框导出（FR-001、FR-005、FR-007、FR-008）待 e2e 补齐。
 - 手工与真机：真实 provider 下热重连与成本估算；签名与升级路径（SC-001 样本访谈记录在 `docs/evaluation/`）。
