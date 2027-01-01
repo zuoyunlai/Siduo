@@ -58,6 +58,18 @@ describe("fan-out run records", () => {
     expect(stored[0].lanes[0].isolation).toBe("worktree");
   });
 
+  it("keeps each lane's baseline commit across a reload", () => {
+    saveFanoutRun({ ...run(), lanes: [lane({ base: "0123456789abcdef" })] });
+    expect(loadFanoutRuns()[0].lanes[0].base).toBe("0123456789abcdef");
+  });
+
+  it("leaves records written before the baseline existed without one", () => {
+    // Older records have no `base`; they must load as "no baseline" so the
+    // panel reports it as unavailable instead of measuring against HEAD.
+    saveFanoutRun(run());
+    expect(loadFanoutRuns()[0].lanes[0].base).toBeUndefined();
+  });
+
   it("keeps only the newest runs", () => {
     for (let index = 0; index < MAX_FANOUT_RUNS + 3; index += 1) {
       saveFanoutRun(run({ id: `fanout-${index}` }));

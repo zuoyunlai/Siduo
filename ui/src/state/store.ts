@@ -1573,6 +1573,28 @@ function createState(
     return backendKindFor(backendId) === "ssh" ? "remote" : "local";
   }
 
+  /**
+   * The workspace `HEAD` commit at the moment a fan-out lane's worktree is
+   * created. `git worktree add` branches from exactly this commit, so it is
+   * the lane's diff baseline (FR-005/AC-005): storing it keeps the change
+   * size stable after the main workspace moves on. A read failure is not an
+   * error here; the lane simply has no baseline and the panel says so.
+   */
+  async function workspaceHeadCommit(workspace: string): Promise<string | null> {
+    if (!isTauri()) return null;
+    try {
+      const core = await import("@tauri-apps/api/core");
+      const commits = await core.invoke<Array<{ hash?: string }>>(
+        "workspace_git_log",
+        { workspace, limit: 1 },
+      );
+      const hash = commits?.[0]?.hash?.trim();
+      return hash ? hash : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function ensureBackendKinds(): Promise<void> {
     if (!isTauri()) return;
     try {
@@ -3734,9 +3756,13 @@ function createState(
             let workspacePath = lane.workspace;
             let isolationKind: "worktree" | "shared" = lane.isolation.kind;
             let worktreeName: string | undefined;
+            let baseCommit: string | null = null;
             if (lane.isolation.kind === "worktree") {
               const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
               worktreeName = name;
+              // AC-005: the baseline is the HEAD this worktree branches from,
+              // read before `git worktree add` runs.
+              baseCommit = await workspaceHeadCommit(get().workspace);
               try {
                 workspacePath = await core.invoke<string>(
                   "workspace_git_worktree_create",
@@ -3807,6 +3833,9 @@ function createState(
                 isolationKind === "worktree"
                   ? `siduo/${worktreeName}`
                   : undefined,
+              ...(isolationKind === "worktree" && baseCommit
+                ? { base: baseCommit }
+                : {}),
               isolation: isolationKind,
               startedAt: Date.now(),
             });

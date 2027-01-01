@@ -2053,6 +2053,8 @@ const EN: Record<string, string> = {
   "模板已删除": "Template deleted",
   "请输入协作任务": "Enter a collaboration task",
   "请为每个阶段选择后端": "Choose a backend for every stage",
+  "还需为这些阶段选择后端：{stages}":
+    "Still need a backend for these stages: {stages}",
   "开启多后端并发后可使用协作模板。":
     "Enable concurrent backends to use collaboration templates.",
   "计划 → 执行 → 审查三阶段协作：每阶段显式选择后端，阶段间产出以不可信引用传递，审批仍由你回答。":
@@ -3330,7 +3332,9 @@ const EN: Record<string, string> = {
   "{count} 秒": "{count}s",
   "改动统计读取中…": "Reading change stats…",
   "{files} 个文件 +{added} -{removed}": "{files} files +{added} -{removed}",
-  "改动统计不可用": "Change stats unavailable",
+  "改动统计不可用：{reason}": "Change stats unavailable: {reason}",
+  "该路记录缺少基线提交": "this lane's record has no baseline commit",
+  "该路记录缺少工作树路径": "this lane's record has no worktree path",
   "查看改动规模": "Show change size",
   "共享工作区，无独立改动": "Shared workspace: no separate change set",
   "交给后端汇总": "Hand to a backend to summarize",

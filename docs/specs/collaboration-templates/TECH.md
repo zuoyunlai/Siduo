@@ -31,11 +31,11 @@
 
 ## 收敛核实（2027-01-01）
 
-按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑 `cargo test` / `npm --prefix ui test`（构建锁被并行任务占用），因此下表的「测试证据」是**仓库内已存在的断言**，不是本轮重跑结果。
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑 `cargo test` / `npm --prefix ui test`（构建锁被并行任务占用），因此下表的「测试证据」是**仓库内已存在的断言**，不是本轮重跑结果。其中 AC-001 已于同日按新口径实现并实跑（`CollaborationDialog.test.tsx` 4 项通过），结论改为「已实现」。
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
-| AC-001 | 未满足 | 任一阶段未选后端时「开始协作」按钮只按 `busy` 禁用，未选后端是**点击后报错**而非禁用：`ui/src/components/CollaborationDialog.tsx:406-413`、`ui/src/components/CollaborationDialog.test.tsx:101-115`。按 2027-01-01 口径（见修订记录），实现侧要补的是「禁用态 + 禁用原因提示」，代码另派。可用后端过滤（已信任 + 结构化 ACP + 非 SSH）已实现：`ui/src/App.tsx:367-377`、`CollaborationDialog.tsx:101-115` |
+| AC-001 | 已实现（2027-01-01） | 未选后端时「开始协作」为禁用态并在按钮旁给出缺失阶段原因（`ui/src/components/CollaborationDialog.tsx` 的 `missingBackendsReason` / `aria-describedby="collaboration-missing-backends"`）；原「点击后报错」分支已删除；测试 `CollaborationDialog.test.tsx` 的 `disables start and names the stages missing a backend`（禁用态 + 原因文本 `计划 / 执行 / 审查` + 选满后解除禁用）。可用后端过滤（已信任 + 结构化 ACP + 非 SSH）保持原实现：`ui/src/App.tsx:367-377`、`CollaborationDialog.tsx:101-115` |
 | AC-002 | 已实现 | 父线程 upsert 与阶段线程/worktree：`ui/src/state/store.ts:2596-2613`；阶段失败保留已完成阶段、后续保持 pending：`ui/src/state/collaborationRun.test.ts:369-427`；共享工作区风险提示：`CollaborationDialog.tsx:349-353` |
 | AC-003 | 已实现（2027-01-01 收窄） | `MAX_HANDOFF_CHARS = 2000` 与来源标注引用块：`ui/src/collaboration.ts:77`、`:231-259`；截断断言：`ui/src/collaboration.test.ts:35-43`、`:135-145`。**原条中的「审查阶段收到执行 diff/审查包引用」经核实未实现**（见下方「第 2 轮」与 AC-017），已从 AC-003 移出并由 FR-013 / AC-017 跟踪 |
 | AC-004 | 部分 | 停止/取消整次运行并级联把 running+pending 标 cancelled 已实现（`store.ts:2516-2546`、`:3651-3668`；`collaborationRun.test.ts:567-652`）；**「取消单个阶段」无入口**：`ui/src/components/settings/CollaborationSettings.tsx:89-92` 只有「取消当前协作」 |
@@ -53,7 +53,6 @@
 
 缺实现（保持草稿的原因）：
 
-- FR-001 / AC-001：未选后端时创建按钮未禁用（现为点击后报错）；按 2027-01-01 口径应改为禁用态并给出禁用原因提示。
 - FR-004 / AC-004：缺「取消单个阶段」入口（只能取消整次运行）。
 - FR-005 的「重命名模板」无界面入口（`CollaborationDialog.tsx` 只有「保存为模板」与「删除模板」，`saveCustomTemplate` 支持按 id 覆盖但 UI 不暴露）。
 - AC-007 / AC-010 无对应实现或测试，按代码无法判定为通过。

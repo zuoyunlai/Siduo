@@ -13,7 +13,14 @@
 
 ## 收敛核实（2027-01-01）
 
-按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**已实现（仅静态核对，测试未重跑）**，但结构上仍有两条 AC 属于「必须有测试运行结果才能声称通过」，因此本轮状态维持「草稿」，不改为「已实现」。本轮未重跑 `cargo test` / `npm --prefix ui test`（构建锁被并行任务占用）。
+按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**已实现**。AC-005 / AC-006 只能由测试运行结果证明，已在本批实跑并补入表格，因此状态由「草稿」改为「已实现」。
+
+实跑命令与结果（本机，工作区未占用构建锁时段）：
+
+- `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets` → `test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 1359 filtered out`。
+- `npm --prefix ui test -- --run` → `Test Files 309 passed | 1 skipped (310)`、`Tests 2692 passed | 3 skipped (2695)`（全量，含 `src/i18n.test.ts`）。
+- 定向补跑 `npm --prefix ui test -- --run src/i18n.test.ts src/components/settings/TeamAssetsSettings.test.tsx src/components/ConfirmDialog.test.tsx` → `3 passed`、`26 passed`（i18n 11、团队资产 4、确认对话框 11）。
+- `scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat` 内的全量 `cargo test`（含技能投影与导入安全用例）同样通过，输出见该次门禁记录。
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
@@ -21,12 +28,12 @@
 | AC-002 | 已实现 | 计划逐项 added/replaced/conflict/skipped + 冲突默认保留用户文件 + 替换前备份：测试 `conflicts_keep_user_files_until_confirmed_and_back_up_replacements`；写入限定 `.siduo/`：`ensure_within_siduo`（同文件） |
 | AC-003 | 已实现 | 导出只保留 `${secret:name}` 引用（脱敏经 `redaction::redact`，见上方现状节）；导入只按 `serverId` 合并注册表条目、不写凭据与 grant |
 | AC-004 | 已实现 | 版本/路径/大小/校验和拒绝：测试 `rejects_bad_versions_paths_sizes_and_checksums`；部分失败不破坏已写入项由逐项写入路径保证 |
-| AC-005 | 待跑（本批不执行构建/测试） | 依赖/网络/后台服务增量 = 0 可由 `Cargo.toml` 与实现结构核对，但「既有技能投影与导入安全测试全部通过」只能由测试运行结果证明；本轮未执行 `cargo test`，AC 留空待跑，不代判通过 |
-| AC-006 | 待跑（本批不执行构建/测试） | `i18n.test.ts` 与导入/导出对话框的键盘焦点测试存在于仓库，但本轮未执行 UI 测试（构建锁被并行任务占用），不能声称「通过」，AC 留空待跑 |
+| AC-005 | 已实现（已跑） | 依赖/网络/后台服务增量 = 0 由 `Cargo.toml` 与实现结构核对（本功能未加依赖、未起服务）；「既有导入/投影相关测试全部通过」由实跑证明：`cargo test … team_assets` 10/10 通过（含 `exports_redacted_supported_assets_and_plans_additions`、`conflicts_keep_user_files_until_confirmed_and_back_up_replacements`、`rejects_bad_versions_paths_sizes_and_checksums`、`risky_skill_frontmatter_requires_explicit_opt_in`、`preview_digest_binds_apply_to_the_reviewed_bundle`、`backup_stamps_are_unique_within_the_same_second`、4 个 junction 负测），presubmit 内的全量 `cargo test` 亦通过 |
+| AC-006 | 已实现（已跑） | `src/i18n.test.ts` 11/11 通过（含「每个字面量 `t()` 键都有英文条目」「store 错误/提示中文串均有英文条目」）；团队资产对话框 4/4 通过（`TeamAssetsSettings.test.tsx`：导出、可执行 frontmatter 确认、文本变化后计划失效、逐项勾选覆盖并应用）；导入确认框的键盘与焦点由共享 `ConfirmDialog` 承担并有独立用例 11/11 通过（`ConfirmDialog.test.tsx` 的 `cancels with Escape`、`focuses cancel on open and restores focus to the opener on close`、`traps Tab inside the dialog and wraps in both directions`） |
 | AC-007 | 已实现 | 损坏 JSON 走 `parse` 失败分支不崩溃（`load` 的错误路径与本文件既有单测）；导出/导入均在命令内同步完成，大文件经 `read_capped` 上限限制 |
 | AC-008 | 已实现 | `.siduo` 自身与 `.siduo/library`、`.siduo/.team-assets-backup` 为 junction 时 plan/apply 返回错误：测试 `rejects_junction_under_siduo_for_plan_and_apply`、`rejects_junction_in_backup_path`、`rejects_junction_as_siduo_root`、`export_rejects_junction_in_supported_asset_dirs` |
 
-本轮无「缺实现」项；AC-005 / AC-006 按 2027-01-01 口径标为**待跑**并保持未勾选——它们只能由测试运行结果证明，本批不跑构建与测试（构建锁被并行任务占用），因此不替用户判定为通过、也不升状态。补齐方式：在未占用构建锁时跑 `cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml team_assets` 与 `npm --prefix ui test -- --run`，把结果补进本表后即可改状态。
+本轮无「缺实现」项；AC-005 / AC-006 已由实跑结果证明通过，规格状态相应由「草稿」改为「已实现」（`PRODUCT.md` 与 `docs/specs/README.md` 索引同步）。
 
 ## 方案要点
 
@@ -74,3 +81,4 @@
 ## 修订记录（2027-01-01）
 
 - AC-005 / AC-006 标为**待跑**：这两条只能由测试运行结果证明（既有技能投影与导入安全测试、`i18n.test.ts` 与对话框键盘焦点测试），本批按约束不执行构建与测试（构建锁可能被并行任务占用），因此 AC 保持未勾选、规格状态维持「草稿」，不代判通过。除标注外未改动任何 AC 措辞与判定依据。
+- 2027-01-01 二次核实（补测试证据）：在工作区未占用构建锁的时段实跑了 `cargo test … team_assets`（10 passed / 0 failed）与 `npm --prefix ui test -- --run`（2692 passed / 3 skipped），并定向补跑 `i18n.test.ts`、`TeamAssetsSettings.test.tsx`、`ConfirmDialog.test.tsx`（26 passed）。AC-005 / AC-006 据此勾选，状态改为「已实现」；`PRODUCT.md` 的 AC 勾选与 `docs/specs/README.md` 索引同步更新，条例措辞未改动。

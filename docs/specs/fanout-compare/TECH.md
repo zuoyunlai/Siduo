@@ -22,7 +22,7 @@
 | AC-002 | 部分 | 每路一列、后端名、token、耗时、"运行中"标签均已实现（`ui/src/components/FanoutCompareDialog.tsx:198-228`）；**「未结束的路不展示任何未经确认的内容」未满足**：正文区不判断 `running`，流式中的部分回答照常渲染（`FanoutCompareDialog.tsx:229-244`）。「只看最终回答 / 看完整转录」切换已实现（`:174-180`） |
 | AC-003 | 部分 | 「看完整转录」是**全局切换**，没有逐路展开（`FanoutCompareDialog.tsx:45`、`:174-180`、`:230-243`）；「打开线程」已实现（`:246-252`、`store.ts:3635-3645`） |
 | AC-004 | 已实现 | 引用块带来源标注与截断：`ui/src/fanoutRuns.ts:179-233`；目标后端新建线程承载汇总、不改写各路原线程、提示去哪里看结果：`store.ts:3554-3633`；测试：`ui/src/state/fanoutCompare.test.ts` |
-| AC-005 | 未满足 | 改动文件数与增删行、非 git 显示「改动统计不可用」已实现（`FanoutCompareDialog.tsx:253-278`、`apps/desktop/src-tauri/src/workspace.rs:3457-3473`）；**基线不是「建工作树时的提交」**：面板固定传 `base: null`（`FanoutCompareDialog.tsx:128-135`），Rust 端缺省取 `HEAD`（`workspace.rs:3351-3355`），因此只统计未提交改动、漏掉该路已提交的变更，且主仓后续提交会让数字漂移；`FanoutLaneRecord` 也没有 `base` 字段可落基线（`ui/src/fanoutRuns.ts:9-20`）。**读取失败不显示原因**：错误被丢弃只置 `unavailable`（`FanoutCompareDialog.tsx:140-146`）。按 2027-01-01 口径（基线随 lane 持久化、不随 `HEAD` 漂移）代码另派 |
+| AC-005 | 已实现（2027-01-01） | 改动文件数与增删行：`ui/src/components/FanoutCompareDialog.tsx` + `workspace.rs:3457-3473`。基线改为随 lane 持久化：`FanoutLaneRecord.base`（`ui/src/fanoutRuns.ts`）在 `submitFanout` 建工作树前由 `workspace_git_log(limit=1)` 取得并写入记录（`ui/src/state/store.ts` 的 `workspaceHeadCommit`），面板显式传 `base: lane.base`；缺基线时显示「改动统计不可用：该路记录缺少基线提交」且**不发出统计请求**（不回落到 `HEAD`），读取失败显示具体原因。测试：`FanoutCompareDialog.test.tsx` 的 `measures a lane against its recorded baseline commit` / `reports a lane without a baseline as unavailable instead of using HEAD` / `shows the reason when the change stat fails`；`fanoutRuns.test.ts` 的 `keeps each lane's baseline commit across a reload` / `leaves records written before the baseline existed without one`；`state/multiRuntime.test.ts` 的 `records each lane's baseline commit in the fan-out record` / `records no baseline for lanes that fell back to the shared workspace` |
 | AC-006 | 已实现 | 面板读取只走 `readFanoutLaneView` → `takeSnapshot`（非破坏读取，`ui/src/state/sessionSnapshots.ts:43-48`、`state/store.ts:3540-3552`），不为展示重新加载会话；无写工作区路径 |
 | AC-007 | 已实现 | diff 只读且路径限定 `.worktrees`：`workspace.rs:3457-3473` 经 `worktree_child_target` + `require_local_scope` + `require_active_workspace_or_worktree`；测试 `worktree_diff_stat_rejects_non_git_directories_and_foreign_paths`、`worktree_diff_stat_rejects_option_like_or_malformed_base_refs`（`workspace.rs:2503-2550`）；引用块逐路标注来源与截断，且置于「不可信参考内容」段落而非系统指令位置（`fanoutRuns.ts:213-233`） |
 | AC-008 | 未满足 | 面板正文未应用 2000 字符上限（`MAX_FANOUT_LANE_CHARS` 只在汇总引用块里用，`fanoutRuns.ts:161-165`、`:189`；面板直接渲染 `finalAnswer`，`FanoutCompareDialog.tsx:229-244`）；持久化超限时**丢弃的是最新一条记录的 lanes**（`fanoutRuns.ts:126-131`），与 NFR-002「优先丢弃旧记录的输出内容」相反 |
@@ -31,8 +31,9 @@
 
 - FR-002 / AC-002：运行中的路仍渲染流式内容，未做到「运行中不展示未经确认的内容」。
 - FR-003 / AC-003：无逐路展开，只有全局视图切换。
-- FR-005 / AC-005：基线固定 `HEAD`、未记录建工作树时的提交（`FanoutLaneRecord` 无 `base` 字段）；按 2027-01-01 口径应把建工作树时的提交 id 落进 lane 记录并显式传给统计，基线不随 `HEAD` 漂移。读取失败也未显示原因。
 - NFR-002 / AC-008：面板未截断到 2000 字符；超限淘汰顺序与规格相反。
+
+（FR-005 / AC-005 已于 2027-01-01 落定，见上表。）
 
 ## 方案要点
 
@@ -53,7 +54,7 @@
 
 - `apps/desktop/src-tauri/src/workspace.rs` 新增 `workspace_git_worktree_diff_stat(workspace, path, base)`：
   - 守卫：`require_local_scope` + `require_trusted_workspace` + `require_active_workspace`；`path` 必须通过既有 `worktree_remove_target` 的 `.worktrees` 归属校验（不删除路径，只做归属判定）。
-  - 在 `path` 目录内执行 `git diff --numstat --no-ext-diff --no-textconv --end-of-options <commit> --`（`base` 必须由调用方给出，语义是「该 lane 建工作树时的提交」；按 2027-01-01 口径，缺省不得回落到 `HEAD`，缺基线时应按不可用呈现，`HEAD` 兜底仅用于老记录缺字段的降级）与 `git ls-files --others --exclude-standard`，输出 `GitDiffStat { files: [{path, added, removed, untracked}], changedFiles, added, removed }`；未跟踪文件只计文件数不计行数，并以 `untracked: true` 标注。
+  - 在 `path` 目录内执行 `git diff --numstat --no-ext-diff --no-textconv --end-of-options <commit> --`（`base` 是必填参数，语义是「该 lane 建工作树时的提交」；2027-01-01 落定后命令签名从 `Option<String>` 改为 `String`，缺基线时渲染端不发出请求、按「不可用」呈现，Rust 侧不再有 `HEAD` 兜底）与 `git ls-files --others --exclude-standard`，输出 `GitDiffStat { files: [{path, added, removed, untracked}], changedFiles, added, removed }`；未跟踪文件只计文件数不计行数，并以 `untracked: true` 标注。
   - `base` 来自渲染端，因此先过专用 `valid_git_revision`（拒绝空串、首尾空白、`-` 开头、空白/控制字符、`..` 范围与 `:` 路径形式），再用 `git rev-parse --verify --quiet --end-of-options <base>^{commit}` 解析成对象 id，`git diff` 只接收该 id 且落在 `--end-of-options` 之后（2026-12-30 审计 W-02）：渲染端字符串不进入选项位置，`--ext-diff`/`--output=…`/`-O…` 一类值无法被 git 当作选项解析。锁定测试 `worktree_diff_stat_rejects_option_like_or_malformed_base_refs`。
   - git 调用统一走 `platform::git_command`，不触发仓库配置的外部程序；非 git 目录返回明确错误而不是 panic。
 
@@ -111,3 +112,4 @@
 ## 修订记录（2027-01-01，改动统计基线口径）
 
 - 基线定为「每条 lane 记录建工作树时的提交」：`FanoutLaneRecord` 需新增 `base` 字段（建工作树那一刻的 `HEAD` 提交 id），`submitFanout` 建工作树成功后写入，`FanoutCompareDialog` 调用 `workspace_git_worktree_diff_stat` 时必须显式传该值，Rust 端「缺省用 `HEAD`」的分支只作为老记录缺字段的降级并必须对外标注为不可用而非静默顶替（FR-005、AC-005）。原实现固定 `base: null` → Rust 缺省 `HEAD` 的口径作废。AC 未删除、未放宽，结论由「部分」改为「未满足」，代码另派。
+- 2027-01-01 实现落定（AC-005）：`FanoutLaneRecord.base` 由 `submitFanout` 在调用 `workspace_git_worktree_create` 之前用 `workspace_git_log(limit=1)` 读取工作区 `HEAD` 写入（`ui/src/state/store.ts` 的 `workspaceHeadCommit`）；面板把 `base: lane.base` 显式传给统计命令，缺 `base` 的老记录直接显示原因且不发请求；`workspace_git_worktree_diff_stat` 的 `base` 由 `Option<String>` 收紧为 `String`，Rust 侧不再有 `HEAD` 兜底分支（`git_worktree_diff_stat` 的锁定测试同步改为显式传 `HEAD`）。实跑结果见「收敛核实（2027-01-01）」AC-005 行；AC-002 / AC-003 / AC-008 仍未实现，状态仍为「草稿」。

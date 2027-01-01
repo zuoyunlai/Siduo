@@ -30,6 +30,7 @@ const run: FanoutRun = {
       sessionId: "codex-session",
       workspace: "C:\\work\\.worktrees\\siduo-codex-1",
       branch: "siduo/siduo-codex-1",
+      base: "abc1234",
       isolation: "worktree",
       startedAt: Date.now() - 5_000,
     },
@@ -103,5 +104,69 @@ describe("FanoutCompareDialog", () => {
     await waitFor(() =>
       expect(summary).toHaveBeenCalledWith("fanout-1", "claude-code"),
     );
+  });
+
+  it("measures a lane against its recorded baseline commit", async () => {
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "backend_list") {
+        return { profiles: [{ id: "codex", displayName: "Codex" }] };
+      }
+      if (command === "workspace_git_worktree_diff_stat") {
+        return { changedFiles: 2, added: 7, removed: 3, files: [] };
+      }
+      return undefined;
+    });
+    render(<FanoutCompareDialog open runId="fanout-1" onClose={() => {}} />);
+    await screen.findByText("Codex");
+    fireEvent.click(screen.getByRole("button", { name: "查看改动规模" }));
+
+    expect(await screen.findByText("2 个文件 +7 -3")).toBeTruthy();
+    const call = invokeMock.mock.calls.find(
+      ([command]) => command === "workspace_git_worktree_diff_stat",
+    );
+    // AC-005: the recorded baseline is passed explicitly; the command never
+    // falls back to the current HEAD.
+    expect(call?.[1]).toMatchObject({
+      workspace: "C:\\work",
+      path: "C:\\work\\.worktrees\\siduo-codex-1",
+      base: "abc1234",
+    });
+  });
+
+  it("reports a lane without a baseline as unavailable instead of using HEAD", async () => {
+    saveFanoutRun({
+      ...run,
+      lanes: [{ ...run.lanes[0], base: undefined }],
+    });
+    render(<FanoutCompareDialog open runId="fanout-1" onClose={() => {}} />);
+    await screen.findByText("Codex");
+    expect(
+      screen.getByText("改动统计不可用：该路记录缺少基线提交"),
+    ).toBeTruthy();
+    expect(
+      invokeMock.mock.calls.some(
+        ([command]) => command === "workspace_git_worktree_diff_stat",
+      ),
+    ).toBe(false);
+  });
+
+  it("shows the reason when the change stat fails", async () => {
+    invokeMock.mockImplementation(async (...callArgs: unknown[]) => {
+      const command = String(callArgs[0]);
+      if (command === "backend_list") {
+        return { profiles: [{ id: "codex", displayName: "Codex" }] };
+      }
+      if (command === "workspace_git_worktree_diff_stat") {
+        throw new Error("无效的基线引用");
+      }
+      return undefined;
+    });
+    render(<FanoutCompareDialog open runId="fanout-1" onClose={() => {}} />);
+    await screen.findByText("Codex");
+    fireEvent.click(screen.getByRole("button", { name: "查看改动规模" }));
+    expect(
+      await screen.findByText("改动统计不可用：无效的基线引用"),
+    ).toBeTruthy();
   });
 });

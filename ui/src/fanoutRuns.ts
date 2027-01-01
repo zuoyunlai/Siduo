@@ -15,6 +15,13 @@ export interface FanoutLaneRecord {
   workspace?: string;
   /** Branch the worktree was created on (`siduo/<name>`). */
   branch?: string;
+  /**
+   * Baseline commit of the lane's change statistics: the workspace `HEAD` at
+   * the moment the worktree was created (FR-005). Records written before the
+   * baseline was captured have no `base`, and their change size is shown as
+   * unavailable instead of silently measured against the current `HEAD`.
+   */
+  base?: string;
   isolation: "worktree" | "shared";
   startedAt: number;
 }
@@ -61,6 +68,9 @@ function laneOf(value: unknown): FanoutLaneRecord | null {
       ? { workspace: raw.workspace.slice(0, 1024) }
       : {}),
     ...(typeof raw.branch === "string" ? { branch: raw.branch.slice(0, 256) } : {}),
+    ...(typeof raw.base === "string" && raw.base.trim()
+      ? { base: raw.base.trim().slice(0, 64) }
+      : {}),
     isolation: raw.isolation === "shared" ? "shared" : "worktree",
     startedAt: raw.startedAt,
   };

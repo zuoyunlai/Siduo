@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT, translate } from "../i18n";
+import { errorText } from "../errors";
 import { useAppStore } from "../state/store";
 import {
   finalAssistantText,
@@ -16,6 +17,13 @@ interface LaneDiffStat {
   added: number;
   removed: number;
 }
+
+/** Why a lane has no change size: missing baseline, or the reason git gave. */
+interface LaneDiffUnavailable {
+  unavailable: string;
+}
+
+type LaneDiffState = "loading" | { stat: LaneDiffStat } | LaneDiffUnavailable;
 
 export interface FanoutCompareDialogProps {
   open: boolean;
@@ -44,7 +52,7 @@ export function FanoutCompareDialog({
   const [run, setRun] = useState<FanoutRun | null>(null);
   const [view, setView] = useState<"final" | "full">("final");
   const [diffStats, setDiffStats] = useState<
-    Record<string, LaneDiffStat | "unavailable" | "loading">
+    Record<string, LaneDiffState>
   >({});
   const [summaryTarget, setSummaryTarget] = useState("");
   const [summaryBusy, setSummaryBusy] = useState(false);
@@ -113,10 +121,18 @@ export function FanoutCompareDialog({
   const loadDiffStat = useCallback(
     async (lane: FanoutLaneRecord) => {
       if (!run) return;
-      if (lane.isolation !== "worktree" || !lane.workspace) {
+      // AC-005: the range is `base..worktree`, where `base` is the commit the
+      // lane branched from. Never fall back to the current `HEAD`: that would
+      // drop the lane's own commits and drift when the main workspace moves.
+      const missing = !lane.workspace
+        ? translate("该路记录缺少工作树路径")
+        : !lane.base
+          ? translate("该路记录缺少基线提交")
+          : null;
+      if (missing) {
         setDiffStats((current) => ({
           ...current,
-          [lane.threadId]: "unavailable",
+          [lane.threadId]: { unavailable: missing },
         }));
         return;
       }
@@ -130,19 +146,18 @@ export function FanoutCompareDialog({
           {
             workspace: run.workspace,
             path: lane.workspace,
-            base: null,
+            base: lane.base,
           },
         );
         setDiffStats((current) => ({
           ...current,
-          [lane.threadId]: stat,
+          [lane.threadId]: { stat },
         }));
       } catch (error) {
         setDiffStats((current) => ({
           ...current,
-          [lane.threadId]: "unavailable",
+          [lane.threadId]: { unavailable: errorText(error) },
         }));
-        void error;
       }
     },
     [run],
@@ -255,17 +270,27 @@ export function FanoutCompareDialog({
                           <span className="text-muted-foreground">
                             {t("改动统计读取中…")}
                           </span>
-                        ) : diff && diff !== "unavailable" ? (
+                        ) : diff && typeof diff !== "string" && "stat" in diff ? (
                           <span className="text-muted-foreground">
                             {t("{files} 个文件 +{added} -{removed}", {
-                              files: diff.changedFiles,
-                              added: diff.added,
-                              removed: diff.removed,
+                              files: diff.stat.changedFiles,
+                              added: diff.stat.added,
+                              removed: diff.stat.removed,
                             })}
                           </span>
-                        ) : diff === "unavailable" ? (
+                        ) : diff && typeof diff !== "string" ? (
                           <span className="text-muted-foreground">
-                            {t("改动统计不可用")}
+                            {t("改动统计不可用：{reason}", {
+                              reason: diff.unavailable,
+                            })}
+                          </span>
+                        ) : !lane.base ? (
+                          // AC-005: a record without a baseline cannot claim a
+                          // change size, and the current `HEAD` is not a stand-in.
+                          <span className="text-muted-foreground">
+                            {t("改动统计不可用：{reason}", {
+                              reason: t("该路记录缺少基线提交"),
+                            })}
                           </span>
                         ) : (
                           <button

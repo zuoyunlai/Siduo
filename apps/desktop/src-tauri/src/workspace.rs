@@ -2476,7 +2476,7 @@ mod tests {
         fs::write(Path::new(&worktree).join("base.txt"), "base\nmore\n").unwrap();
         fs::write(Path::new(&worktree).join("new.txt"), "x\ny\n").unwrap();
 
-        let stat = git_worktree_diff_stat(Path::new(&worktree), None).unwrap();
+        let stat = git_worktree_diff_stat(Path::new(&worktree), "HEAD").unwrap();
         assert_eq!(stat.changed_files, 2);
         assert_eq!(stat.added, 1);
         assert_eq!(stat.removed, 0);
@@ -2504,9 +2504,9 @@ mod tests {
     fn worktree_diff_stat_rejects_option_like_or_malformed_base_refs() {
         let root = temp_workspace_tagged("base-ref");
         init_git_workspace(&root);
-        // A real revision must keep working, including the implicit HEAD default
-        // (covered by the listing test above).
-        assert!(git_worktree_diff_stat(&root, Some("HEAD")).is_ok());
+        // A real revision must keep working (the default `HEAD` baseline is
+        // covered by the listing test above).
+        assert!(git_worktree_diff_stat(&root, "HEAD").is_ok());
 
         // The renderer supplies `base`; none of these may reach git's option
         // parser. `--ext-diff` would re-enable an external diff driver,
@@ -2521,7 +2521,7 @@ mod tests {
             "",
         ] {
             assert!(
-                git_worktree_diff_stat(&root, Some(bad)).is_err(),
+                git_worktree_diff_stat(&root, bad).is_err(),
                 "base ref {bad:?} must be rejected before git runs"
             );
         }
@@ -2537,7 +2537,7 @@ mod tests {
     fn worktree_diff_stat_rejects_non_git_directories_and_foreign_paths() {
         let root = temp_workspace_tagged("reject");
         // A plain directory is not a repository: the error must be explicit.
-        assert!(git_worktree_diff_stat(&root, None).is_err());
+        assert!(git_worktree_diff_stat(&root, "HEAD").is_err());
 
         init_git_workspace(&root);
         let outside = root.join("base.txt");
@@ -3345,11 +3345,13 @@ fn parse_numstat(output: &str) -> Vec<GitDiffFile> {
     files
 }
 
-/// Change size of `target` relative to `base_ref` (default `HEAD`). Read-only:
-/// the diff driver and textconv are disabled so repository configuration can
-/// not run external programs (workspace-trust FR-015).
-fn git_worktree_diff_stat(target: &Path, base_ref: Option<&str>) -> Result<GitDiffStat, String> {
-    let base = base_ref.unwrap_or("HEAD");
+/// Change size of `target` relative to the caller-supplied `base` commit.
+/// Read-only: the diff driver and textconv are disabled so repository
+/// configuration can not run external programs (workspace-trust FR-015).
+/// `base` is required on purpose (fan-out FR-005): falling back to `HEAD` would
+/// drop the lane's own commits and make the number drift as the main
+/// workspace moves, so a caller without a baseline must not get numbers.
+fn git_worktree_diff_stat(target: &Path, base: &str) -> Result<GitDiffStat, String> {
     if !valid_git_revision(base) {
         return Err("无效的基线引用".to_string());
     }
@@ -3453,20 +3455,21 @@ fn require_active_workspace_or_worktree(
 }
 
 /// Read-only change size of one app-managed worktree. The path must live
-/// under `<workspace>/.worktrees`; nothing outside it is ever read (FR-005).
+/// under `<workspace>/.worktrees`; nothing outside it is ever read, and the
+/// baseline commit is always supplied by the caller (FR-005).
 #[tauri::command]
 pub async fn workspace_git_worktree_diff_stat(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     path: String,
-    base: Option<String>,
+    base: String,
 ) -> Result<GitDiffStat, String> {
     crate::workspace_scope::require_local_scope(&state)?;
     require_active_workspace_or_worktree(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = Path::new(&workspace);
         let target = worktree_child_target(root, &path, "读取")?;
-        git_worktree_diff_stat(&target, base.as_deref())
+        git_worktree_diff_stat(&target, &base)
     })
     .await
     .map_err(|error| error.to_string())?

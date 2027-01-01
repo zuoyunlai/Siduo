@@ -78,7 +78,7 @@
 | `differentiation-visibility/` | 草稿 | 差异化能力可见与首次体验（开关默认与分组、能力发现引导、保护矩阵、热生效、示例、本地指标） |
 | `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果、阶段真实改动交付与删除前保留） |
 | `fanout-compare/` | 草稿 | 并行扇出结果并排对比面板、一键模型汇总与各路改动统计 |
-| `team-assets/` | 草稿 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
+| `team-assets/` | 已实现 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 | `themed-confirm-dialog/` | 已实现 | ui/src 全部确认交互改用跟随主题的应用内模态框（ConfirmDialog + ConfirmHost 队列） |
 | `native-control-theming/` | 已实现 | 复选框强调色、文件选择入口与窗口标题栏跟随应用主题 |
