@@ -64,6 +64,7 @@ Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
 Step 'siduoctl events tests' { & node --test scripts/siduoctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
+Step 'updater manifest tests' { & node --test scripts/updater-manifest.test.mjs }
 Step 'patch weight gate' {
     & node --test scripts/check-patch-weight.test.mjs
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy

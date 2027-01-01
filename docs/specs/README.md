@@ -101,6 +101,7 @@
 | `chat-session-ruler/` | 已实现 | 聊天主栏左侧的会话位置刻度条：等距消息刻度、当前定位刻度、悬停摘要与键盘跳转 |
 | `tool-governance-gateway/` | 草稿 | 工具调用治理网关：三层拦截、后端 × 三层保护矩阵、策略求值语义、fail-closed、治理审计与保护报告 |
 | `backend-credential-broker/` | 草稿 | 后端凭据代理：短期票据 / 子进程环境变量 / 回环代理三模式与按后端投放矩阵 |
+| `release-trust/` | 已实现 | 安装包签名脚手架与未签名显式状态、updater 清单生成与产物一致性校验 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

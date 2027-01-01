@@ -258,13 +258,15 @@ powershell -File scripts/build-installer.ps1
 
 `apps/desktop/src-tauri/target/release/bundle/nsis/Siduo_<version>_x64-setup.exe`
 
-如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包默认未签名；提供以下环境变量即可启用 Windows 代码签名：
+如果仓库不在 C 盘，脚本会把 `TEMP`/`TMP` 指向 `.build/tmp`，避免 Tauri 跨盘移动 NSIS 工具失败。安装包默认要求签名：没有签名凭据时脚本直接失败并说明缺什么，只有显式 `-Unsigned` 才产出未签名包（日志打印 `signing: unsigned`，该包不可发布）。签名变量：
 
 - `SIDUO_WINDOWS_CERT_THUMBPRINT`：证书指纹；
 - `SIDUO_WINDOWS_TIMESTAMP_URL`：时间戳服务（可选）；
 - `SIDUO_WINDOWS_SIGN_COMMAND`：自定义签名命令（与指纹二选一）。
 
-自动更新使用 Tauri updater：应用通过签名 manifest 检查版本，发现新版本可直接下载并安装。发布时需要 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Secrets；`release.yml` 会生成并上传 `latest.json`、安装包与签名。
+手工重签、`signtool verify` 与「需要证书才能验的步骤」见 [`docs/signing.md`](docs/signing.md) 与 [`docs/runbook.md`](docs/runbook.md) 第 5 节。
+
+自动更新使用 Tauri updater：应用通过签名 manifest 检查版本，发现新版本可直接下载并安装。发布时需要 `TAURI_SIGNING_PRIVATE_KEY` 与 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` Secrets；`release.yml` 依次构建安装包、用 `scripts/build-updater-manifest.ps1` 生成 `latest.json`、用 `scripts/check-updater-manifest.mjs` 断言清单与安装包/签名一致，然后与安装包、签名、SBOM 一起上传。缺签名凭据时 release 默认失败，只有 `allow_unsigned`（且非 stable 通道）才允许未签名构建，并打印 `SIGNING: UNSIGNED` 警告。
 
 ## 浏览器/手机配对
 

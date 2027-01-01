@@ -15,6 +15,11 @@ on:
         options:
           - stable
           - preview
+      allow_unsigned:
+        description: 'Build an installer without Authenticode signing (preview only; stable is rejected)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -91,6 +96,32 @@ jobs:
         shell: pwsh
         run: python -I scripts/generate-notices.py
 
+      # An unsigned installer is a state this workflow has to choose on
+      # purpose: SmartScreen blocks first install, so the default stays "sign"
+      # and a missing certificate fails here instead of at the user's machine.
+      - name: Resolve signing mode
+        shell: pwsh
+        env:
+          ALLOW_UNSIGNED: ${{ inputs.allow_unsigned }}
+          CHANNEL: ${{ inputs.channel }}
+          CERT_THUMBPRINT: ${{ secrets.SIDUO_WINDOWS_CERT_THUMBPRINT }}
+          SIGN_COMMAND: ${{ secrets.SIDUO_WINDOWS_SIGN_COMMAND }}
+        run: |
+          $hasCredentials = (-not [string]::IsNullOrWhiteSpace($env:CERT_THUMBPRINT)) -or (-not [string]::IsNullOrWhiteSpace($env:SIGN_COMMAND))
+          if ($hasCredentials) {
+            "SIDUO_BUILD_SIGNING=signed" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host 'SIGNING: SIGNED (Authenticode credentials present)'
+            exit 0
+          }
+          if ($env:ALLOW_UNSIGNED -ne 'true') {
+            throw 'Release requires Authenticode signing: set SIDUO_WINDOWS_CERT_THUMBPRINT (or SIDUO_WINDOWS_SIGN_COMMAND), or re-run with allow_unsigned=true for a preview-only unsigned build. Unsigned is not the default.'
+          }
+          if ($env:CHANNEL -eq 'stable') {
+            throw 'allow_unsigned=true is rejected on the stable channel; stable releases must be signed'
+          }
+          "SIDUO_BUILD_SIGNING=unsigned" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host '::warning title=SIGNING: UNSIGNED::No Authenticode credentials (allow_unsigned=true). This installer is unsigned and must not be promoted to stable.'
+
       - name: Build installer
         shell: pwsh
         env:
@@ -103,7 +134,12 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
             throw 'TAURI_SIGNING_PRIVATE_KEY is required to sign the updater artifact'
           }
-          ./scripts/build-installer.ps1
+          $buildArgs = @()
+          if ($env:SIDUO_BUILD_SIGNING -eq 'unsigned') {
+            Write-Host '::warning title=SIGNING: UNSIGNED::Building an explicitly unsigned installer (allow_unsigned=true)'
+            $buildArgs = @('-Unsigned')
+          }
+          ./scripts/build-installer.ps1 @buildArgs
           $sig = Get-ChildItem -LiteralPath 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*.sig' -ErrorAction SilentlyContinue
           if (-not $sig) { throw 'updater signature is missing; the installer was not signed' }
 
@@ -124,37 +160,17 @@ jobs:
           if (-not (Test-Path $sbom)) { throw 'SBOM was not generated' }
           Copy-Item $sbom 'apps/desktop/src-tauri/target/release/bundle/nsis/siduo-desktop.cdx.json' -Force
 
+      # Generation and verification live in scripts/ so the same checks run
+      # locally; a manifest that points at a missing or unsigned asset fails
+      # here rather than in the updater.
       - name: Compose updater manifest
         shell: pwsh
         env:
           TAG: ${{ inputs.tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          $dir = 'apps/desktop/src-tauri/target/release/bundle/nsis'
-          $exe = Get-ChildItem -LiteralPath $dir -Filter '*.exe' | Select-Object -First 1
-          $sig = Get-ChildItem -LiteralPath $dir -Filter '*.sig' | Select-Object -First 1
-          if (-not $exe -or -not $sig) { throw 'updater artifacts are missing; check TAURI_SIGNING_PRIVATE_KEY' }
-          if ($exe.Name -notmatch '^[A-Za-z0-9._-]+$') { throw "installer filename is not ASCII: $($exe.Name)" }
-          if ($sig.Name -ne "$($exe.Name).sig") { throw "updater signature does not match installer: $($sig.Name)" }
-          $version = (Get-Content 'apps/desktop/src-tauri/tauri.conf.json' -Raw | ConvertFrom-Json).version
-          $manifest = @{
-            version = $version
-            notes = "Siduo $env:TAG"
-            pub_date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-            platforms = @{
-              'windows-x86_64' = @{
-                signature = (Get-Content -LiteralPath $sig.FullName -Raw).Trim()
-                url = "https://github.com/$env:REPOSITORY/releases/download/$env:TAG/$($exe.Name)"
-              }
-            }
-          }
-          $manifest | ConvertTo-Json -Depth 6 | ForEach-Object {
-            [IO.File]::WriteAllText(
-              (Join-Path $dir 'latest.json'),
-              $_,
-              (New-Object System.Text.UTF8Encoding($false))
-            )
-          }
+          ./scripts/build-updater-manifest.ps1 -Tag $env:TAG -Repository $env:REPOSITORY
+          node scripts/check-updater-manifest.mjs
 
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

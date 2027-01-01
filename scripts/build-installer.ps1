@@ -1,3 +1,10 @@
+param(
+    # Unsigned installers are an explicit local choice, never the default.
+    # Without this switch a missing certificate fails the build instead of
+    # shipping a package SmartScreen blocks on first install.
+    [switch]$Unsigned
+)
+
 $ErrorActionPreference = 'Stop'
 
 $Root = Split-Path -Parent $PSScriptRoot
@@ -6,6 +13,22 @@ $Sidecar = Join-Path $AppDir 'binaries\siduo-engine-x86_64-pc-windows-msvc.exe'
 
 if (-not (Test-Path $Sidecar)) {
     throw "goose sidecar missing; run scripts/build-goose.ps1 first"
+}
+
+$thumbprint = $env:SIDUO_WINDOWS_CERT_THUMBPRINT
+$signCommand = $env:SIDUO_WINDOWS_SIGN_COMMAND
+$hasCredentials =
+    -not [string]::IsNullOrWhiteSpace($thumbprint) -or
+    -not [string]::IsNullOrWhiteSpace($signCommand)
+
+if (-not $hasCredentials -and -not $Unsigned) {
+    throw @'
+Refusing to build an unsigned installer: no Windows code signing credentials.
+  missing: SIDUO_WINDOWS_CERT_THUMBPRINT (certificate store) or SIDUO_WINDOWS_SIGN_COMMAND (external signer)
+  optional: SIDUO_WINDOWS_TIMESTAMP_URL (RFC 3161 timestamp, used with the thumbprint)
+Pass -Unsigned for a local, explicitly unsigned installer (the log then prints
+"signing: unsigned"); such an installer must not be published. See docs/signing.md.
+'@
 }
 
 $running = Get-Process siduo-desktop, Siduo, siduo-engine -ErrorAction SilentlyContinue
@@ -31,13 +54,13 @@ Push-Location $AppDir
 try {
     $tauriArgs = @('build', '--config', 'tauri.conf.json')
     $signing = @{}
-    if ($env:SIDUO_WINDOWS_CERT_THUMBPRINT) {
-        $signing.certificateThumbprint = $env:SIDUO_WINDOWS_CERT_THUMBPRINT
+    if (-not [string]::IsNullOrWhiteSpace($thumbprint)) {
+        $signing.certificateThumbprint = $thumbprint
         if ($env:SIDUO_WINDOWS_TIMESTAMP_URL) {
             $signing.timestampUrl = $env:SIDUO_WINDOWS_TIMESTAMP_URL
         }
     }
-    if ($env:SIDUO_WINDOWS_SIGN_COMMAND) {
+    if (-not [string]::IsNullOrWhiteSpace($signCommand)) {
         $signing.signCommand = $env:SIDUO_WINDOWS_SIGN_COMMAND
     }
     if ($signing.Count -gt 0) {
@@ -73,6 +96,28 @@ try {
         }
     }
     Write-Host "installer artifact: $installerName"
+
+    # Trust the artifact, not the intent: a thumbprint can be configured while
+    # the produced package ends up unsigned, and that must fail the build.
+    $signature = Get-AuthenticodeSignature -LiteralPath $installerPath
+    if ($Unsigned) {
+        if ($signature.Status -ne 'NotSigned') {
+            throw "expected an unsigned installer but Authenticode status is '$($signature.Status)'"
+        }
+        Write-Warning 'signing: unsigned (-Unsigned); do not publish this installer'
+    }
+    else {
+        if ($signature.Status -ne 'Valid') {
+            $detail = $signature.StatusMessage
+            throw "signing: failed; Authenticode status is '$($signature.Status)' ($detail). Check the certificate, the timestamp URL and docs/signing.md"
+        }
+        $stamped = if ($signature.TimeStamperCertificate) { 'timestamped' } else { 'NOT timestamped' }
+        $subject = $signature.SignerCertificate.Subject
+        Write-Host "signing: signed ($stamped; $subject)"
+        if (-not $signature.TimeStamperCertificate) {
+            Write-Warning 'installer is signed but carries no timestamp; signatures expire with the certificate'
+        }
+    }
 }
 finally {
     Pop-Location
