@@ -617,7 +617,7 @@ $payload = [ordered]@{
 if ($Json) {
     $payload | ConvertTo-Json -Depth 8
 } elseif ($Markdown) {
-    Write-Host '| 文件 | 触达层 | + | - |'
+    Write-Host '| File | Layer | + | - |'
     Write-Host '|---|---|---:|---:|'
     foreach ($row in $rows) {
         $markdownLayer = switch ($row.layer) {
