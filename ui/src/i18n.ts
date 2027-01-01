@@ -3403,6 +3403,8 @@ const EN: Record<string, string> = {
   "各路回答：": "Answers from each lane:",
   "看完整转录": "Show full transcript",
   "只看最终回答": "Final answers only",
+  "展开完整转录": "Expand full transcript",
+  "收起完整转录": "Collapse full transcript",
   "已结束": "Finished",
   "转录不可用": "Transcript unavailable",
   "token 未知": "token count unknown",

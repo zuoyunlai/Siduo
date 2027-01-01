@@ -94,7 +94,10 @@ function parseRuns(value: unknown): FanoutRun[] | undefined {
     const lanes = raw.lanes
       .map(laneOf)
       .filter((lane): lane is FanoutLaneRecord => lane !== null);
-    if (lanes.length === 0) continue;
+    // A stored run whose lanes all failed to parse is corrupt and is skipped; an
+    // empty `lanes` array is legitimate — {@link saveFanoutRun} empties the
+    // oldest runs' lanes when the payload exceeds the byte budget (NFR-002).
+    if (raw.lanes.length > 0 && lanes.length === 0) continue;
     runs.push({
       id: raw.id.slice(0, 64),
       createdAt: raw.createdAt,
@@ -133,17 +136,20 @@ export function saveFanoutRun(run: FanoutRun): void {
     ? current.map((item) => (item.id === run.id ? run : item))
     : [run, ...current];
   let bounded = next.slice(0, MAX_FANOUT_RUNS);
-  if (new TextEncoder().encode(JSON.stringify(bounded)).length > MAX_FANOUT_STORAGE_BYTES) {
-    // Drop the newest run's lane detail first: the run itself stays listable.
-    bounded = bounded.map((item, index) =>
-      index === 0 ? { ...item, lanes: [] } : item,
+  const byteSize = (runs: FanoutRun[]) =>
+    new TextEncoder().encode(JSON.stringify(runs)).length;
+  for (
+    let index = bounded.length - 1;
+    index >= 0 && byteSize(bounded) > MAX_FANOUT_STORAGE_BYTES;
+    index -= 1
+  ) {
+    // NFR-002: the oldest records lose their lane detail (the output-bearing
+    // part) first; the newest run keeps its lanes as long as that is enough.
+    bounded = bounded.map((item, position) =>
+      position === index ? { ...item, lanes: [] } : item,
     );
   }
-  while (
-    bounded.length > 1 &&
-    new TextEncoder().encode(JSON.stringify(bounded)).length >
-      MAX_FANOUT_STORAGE_BYTES
-  ) {
+  while (bounded.length > 1 && byteSize(bounded) > MAX_FANOUT_STORAGE_BYTES) {
     bounded = bounded.slice(0, bounded.length - 1);
   }
   runStorage.save(bounded);

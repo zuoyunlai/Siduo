@@ -14,26 +14,26 @@
 
 ## 收敛核实（2027-01-01）
 
-按代码事实逐条核对 `PRODUCT.md` 的 AC，结论：**部分实现**，状态维持「草稿」。本轮只做静态核对（读代码 + 定位既有测试断言），未重跑测试（构建锁被并行任务占用）。
+按代码事实逐条核对 `PRODUCT.md` 的 AC。2027-01-01 首轮结论为**部分实现**（仅静态核对，未重跑测试）；同日第二轮把三条缺口全部改完并实跑测试，现结论：**全部 AC 已实现**，状态由「草稿」改为「已实现」。
 
 | AC | 结论 | 代码 / 测试证据 |
 | --- | --- | --- |
 | AC-001 | 已实现 | 扇出成功后写记录并置 `fanoutCompareRunId`（`ui/src/state/store.ts:3936-3949`）；聊天区提示条上的「对比结果」入口（`ui/src/App.tsx:2422-2442`）；关闭面板不清空 run id，入口可再次打开（`App.tsx:2652-2656`）；保留最近 10 次：`ui/src/fanoutRuns.ts:34`、`:120-140`，`ui/src/fanoutRuns.test.ts:61-68` |
-| AC-002 | 部分 | 每路一列、后端名、token、耗时、"运行中"标签均已实现（`ui/src/components/FanoutCompareDialog.tsx:198-228`）；**「未结束的路不展示任何未经确认的内容」未满足**：正文区不判断 `running`，流式中的部分回答照常渲染（`FanoutCompareDialog.tsx:229-244`）。「只看最终回答 / 看完整转录」切换已实现（`:174-180`） |
-| AC-003 | 部分 | 「看完整转录」是**全局切换**，没有逐路展开（`FanoutCompareDialog.tsx:45`、`:174-180`、`:230-243`）；「打开线程」已实现（`:246-252`、`store.ts:3635-3645`） |
+| AC-002 | 已实现（2027-01-01） | 每路一列、后端名、token、耗时、"运行中"标签：`ui/src/components/FanoutCompareDialog.tsx` 每路 `article`。**运行中不展示未经确认的内容**：正文区第一分支即 `running ? null : …`（`status === "streaming"` 时正文为空，流式片段不渲染）。视图切换：头部按钮在「只看最终回答」与「看完整转录」之间切换全部路（`allExpanded` 派生，`FanoutCompareDialog.tsx` 的 header 按钮）。测试：`FanoutCompareDialog.test.tsx` 的 `shows no content for a lane that is still running (AC-002)`、`switches between final answers and the full transcript` |
+| AC-003 | 已实现（2027-01-01） | 逐路展开：每路 footer 的「展开完整转录 / 收起完整转录」按钮，各自维护 `expanded[threadId]`，`aria-expanded` 同步；展开后正文走整段转录（assistant/thought/user），另一路不受影响（`FanoutCompareDialog.tsx` 的 lane footer 与正文 `isOpen` 分支）。「打开线程」沿用既有 `openFanoutLaneThread`（`store.ts`）。测试：`FanoutCompareDialog.test.tsx` 的 `expands one lane's transcript without switching the others (AC-003)` |
 | AC-004 | 已实现 | 引用块带来源标注与截断：`ui/src/fanoutRuns.ts:179-233`；目标后端新建线程承载汇总、不改写各路原线程、提示去哪里看结果：`store.ts:3554-3633`；测试：`ui/src/state/fanoutCompare.test.ts` |
 | AC-005 | 已实现（2027-01-01） | 改动文件数与增删行：`ui/src/components/FanoutCompareDialog.tsx` + `workspace.rs:3457-3473`。基线改为随 lane 持久化：`FanoutLaneRecord.base`（`ui/src/fanoutRuns.ts`）在 `submitFanout` 建工作树前由 `workspace_git_log(limit=1)` 取得并写入记录（`ui/src/state/store.ts` 的 `workspaceHeadCommit`），面板显式传 `base: lane.base`；缺基线时显示「改动统计不可用：该路记录缺少基线提交」且**不发出统计请求**（不回落到 `HEAD`），读取失败显示具体原因。测试：`FanoutCompareDialog.test.tsx` 的 `measures a lane against its recorded baseline commit` / `reports a lane without a baseline as unavailable instead of using HEAD` / `shows the reason when the change stat fails`；`fanoutRuns.test.ts` 的 `keeps each lane's baseline commit across a reload` / `leaves records written before the baseline existed without one`；`state/multiRuntime.test.ts` 的 `records each lane's baseline commit in the fan-out record` / `records no baseline for lanes that fell back to the shared workspace` |
 | AC-006 | 已实现 | 面板读取只走 `readFanoutLaneView` → `takeSnapshot`（非破坏读取，`ui/src/state/sessionSnapshots.ts:43-48`、`state/store.ts:3540-3552`），不为展示重新加载会话；无写工作区路径 |
 | AC-007 | 已实现 | diff 只读且路径限定 `.worktrees`：`workspace.rs:3457-3473` 经 `worktree_child_target` + `require_local_scope` + `require_active_workspace_or_worktree`；测试 `worktree_diff_stat_rejects_non_git_directories_and_foreign_paths`、`worktree_diff_stat_rejects_option_like_or_malformed_base_refs`（`workspace.rs:2503-2550`）；引用块逐路标注来源与截断，且置于「不可信参考内容」段落而非系统指令位置（`fanoutRuns.ts:213-233`） |
-| AC-008 | 未满足 | 面板正文未应用 2000 字符上限（`MAX_FANOUT_LANE_CHARS` 只在汇总引用块里用，`fanoutRuns.ts:161-165`、`:189`；面板直接渲染 `finalAnswer`，`FanoutCompareDialog.tsx:229-244`）；持久化超限时**丢弃的是最新一条记录的 lanes**（`fanoutRuns.ts:126-131`），与 NFR-002「优先丢弃旧记录的输出内容」相反 |
+| AC-008 | 已实现（2027-01-01） | 面板正文里单路最终回答经 `truncateLaneAnswer` 截到 `MAX_FANOUT_LANE_CHARS`（2000）并加「[已截断]」，展开视图的每条转录文本同样过该上限（`FanoutCompareDialog.tsx` 正文区）。持久化超 `MAX_FANOUT_STORAGE_BYTES` 时按**最旧优先**清空 lane 明细（`fanoutRuns.ts::saveFanoutRun` 的 `index = length - 1 → 0` 循环），清空后仍超限才从尾部丢弃整条旧记录；`parseRuns` 允许 `lanes: []` 的旧记录继续可列出，但整条 lane 解析失败仍视为损坏记录跳过。测试：`FanoutCompareDialog.test.tsx` 的 `caps a lane's final answer at the per-lane budget (AC-008)`；`fanoutRuns.test.ts` 的 `drops the oldest run's lanes before touching the newest (NFR-002)` |
 
-缺实现（保持草稿的原因）：
+缺口已全部关闭（2027-01-01 第二轮，按下表三条 AC 的原文改实现，未改 AC）：
 
-- FR-002 / AC-002：运行中的路仍渲染流式内容，未做到「运行中不展示未经确认的内容」。
-- FR-003 / AC-003：无逐路展开，只有全局视图切换。
-- NFR-002 / AC-008：面板未截断到 2000 字符；超限淘汰顺序与规格相反。
+- FR-002 / AC-002：正文区先判 `running`，运行中的路显示「运行中」且正文为空；流式片段不再渲染。
+- FR-003 / AC-003：面板改为逐路展开（每路自带「展开完整转录 / 收起完整转录」），头部按钮保留为一次性全展开/收起，两者共用同一份逐路状态。
+- NFR-002 / AC-008：面板正文的单路回答截到 2000 字符并标注截断；持久化超体积上限时改为从最旧记录开始清空 lane 明细，再按记录数从旧到新截断。
 
-（FR-005 / AC-005 已于 2027-01-01 落定，见上表。）
+实跑（2027-01-01，本机）：`npm --prefix ui test -- --run src/fanoutRuns.test.ts src/components/FanoutCompareDialog.test.tsx src/state/fanoutCompare.test.ts` → 3 文件 / 26 用例全部通过。
 
 ## 方案要点
 
@@ -60,7 +60,7 @@
 
 ### 面板
 
-- 新增 `ui/src/components/FanoutCompareDialog.tsx`：读取 `loadFanoutRuns()` 中指定 run，每路一列（后端名 + 状态 + 最终回答 + token + 耗时）；"只看最终回答 / 看完整转录"切换；每路可"打开线程"（切到该后端并打开会话）；目标后端下拉 + "交给它汇总"按钮调用 `runFanoutSummary`；git 工作区每路额外一行改动规模（按需调用 diff 统计命令，失败显示原因）。
+- 新增 `ui/src/components/FanoutCompareDialog.tsx`：读取 `loadFanoutRuns()` 中指定 run，每路一列（后端名 + 状态 + 最终回答 + token + 耗时）；运行中的路只显示「运行中」、正文为空；头部「只看最终回答 / 看完整转录」一次性切换全部路，每路 footer 另有「展开完整转录 / 收起完整转录」逐路切换（共用 `expanded[threadId]`）；每路可"打开线程"（切到该后端并打开会话）；目标后端下拉 + "交给它汇总"按钮调用 `runFanoutSummary`；git 工作区每路额外一行改动规模（按需调用 diff 统计命令，失败显示原因）。
 - 入口：`ui/src/App.tsx` 在扇出提示条上渲染"对比结果"按钮（`fanoutCompareRunId` 非空时显示），点击打开面板；面板可关闭并再次打开。
 - 文案全部走 `t()`，中英成对补齐（`ui/src/i18n.ts`）。
 
@@ -89,9 +89,9 @@
 
 ## 测试
 
-- UI 单测（`ui/src/fanoutRuns.test.ts`）：记录上限与体积上限、引用块构造与截断、缺回答路的占位。
-- UI 单测（`ui/src/state/fanoutCompare.test.ts`）：`readFanoutLaneTranscript` 取快照不消费、`runFanoutSummary` 在目标后端新建线程并发送带来源的引用块、原 lane 线程不被写入。
-- UI 组件测试（`ui/src/components/FanoutCompareDialog.test.tsx`）：每路一列、只看最终回答/完整转录切换、不可用状态显示。
+- UI 单测（`ui/src/fanoutRuns.test.ts`）：记录上限与体积上限（含 `drops the oldest run's lanes before touching the newest (NFR-002)`）、引用块构造与截断、缺回答路的占位、baseline 持久化。
+- UI 单测（`ui/src/state/fanoutCompare.test.ts`）：`readFanoutLaneView` 取快照不消费、`runFanoutSummary` 在目标后端新建线程并发送带来源的引用块、原 lane 线程不被写入。
+- UI 组件测试（`ui/src/components/FanoutCompareDialog.test.tsx`）：每路一列、只看最终回答/完整转录切换、不可用状态显示，以及 `shows no content for a lane that is still running (AC-002)`、`expands one lane's transcript without switching the others (AC-003)`、`caps a lane's final answer at the per-lane budget (AC-008)`。
 - Rust 单测（`apps/desktop/src-tauri/src/workspace.rs`）：非 git 目录返回明确错误；正常仓库返回文件与增删行统计；未跟踪文件被标注且不计入行数。
 - e2e（`ui/e2e/multi-backend.spec.ts`）：扇出完成后出现"对比结果"入口，打开面板看到各路，汇总请求发出且引用块带来源标注。
 
@@ -112,4 +112,5 @@
 ## 修订记录（2027-01-01，改动统计基线口径）
 
 - 基线定为「每条 lane 记录建工作树时的提交」：`FanoutLaneRecord` 需新增 `base` 字段（建工作树那一刻的 `HEAD` 提交 id），`submitFanout` 建工作树成功后写入，`FanoutCompareDialog` 调用 `workspace_git_worktree_diff_stat` 时必须显式传该值，Rust 端「缺省用 `HEAD`」的分支只作为老记录缺字段的降级并必须对外标注为不可用而非静默顶替（FR-005、AC-005）。原实现固定 `base: null` → Rust 缺省 `HEAD` 的口径作废。AC 未删除、未放宽，结论由「部分」改为「未满足」，代码另派。
-- 2027-01-01 实现落定（AC-005）：`FanoutLaneRecord.base` 由 `submitFanout` 在调用 `workspace_git_worktree_create` 之前用 `workspace_git_log(limit=1)` 读取工作区 `HEAD` 写入（`ui/src/state/store.ts` 的 `workspaceHeadCommit`）；面板把 `base: lane.base` 显式传给统计命令，缺 `base` 的老记录直接显示原因且不发请求；`workspace_git_worktree_diff_stat` 的 `base` 由 `Option<String>` 收紧为 `String`，Rust 侧不再有 `HEAD` 兜底分支（`git_worktree_diff_stat` 的锁定测试同步改为显式传 `HEAD`）。实跑结果见「收敛核实（2027-01-01）」AC-005 行；AC-002 / AC-003 / AC-008 仍未实现，状态仍为「草稿」。
+- 2027-01-01 实现落定（AC-005）：`FanoutLaneRecord.base` 由 `submitFanout` 在调用 `workspace_git_worktree_create` 之前用 `workspace_git_log(limit=1)` 读取工作区 `HEAD` 写入（`ui/src/state/store.ts` 的 `workspaceHeadCommit`）；面板把 `base: lane.base` 显式传给统计命令，缺 `base` 的老记录直接显示原因且不发请求；`workspace_git_worktree_diff_stat` 的 `base` 由 `Option<String>` 收紧为 `String`，Rust 侧不再有 `HEAD` 兜底分支（`git_worktree_diff_stat` 的锁定测试同步改为显式传 `HEAD`）。实跑结果见「收敛核实（2027-01-01）」AC-005 行。
+- 2027-01-01 第二批落定（AC-002 / AC-003 / AC-008）：面板正文对 `status === "streaming"` 的路不渲染任何内容；视图从「全局单开关」改为「逐路展开 + 头部全展开/收起」共用 `expanded[threadId]`；面板正文与展开视图的每段文本都过 `truncateLaneAnswer`（2000 字符 + 「[已截断]」）；`saveFanoutRun` 的超限淘汰改为从最旧记录开始清空 lane 明细（`parseRuns` 相应允许 `lanes: []` 的旧记录继续可列出，整条 lane 解析失败仍判损坏）。三条 AC 已勾选，状态改为「已实现」。
