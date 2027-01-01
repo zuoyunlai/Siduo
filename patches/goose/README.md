@@ -66,7 +66,7 @@ goose 才按上游行为取消）。补丁数降至 70 个；详见 LEDGER「外
 | 0047 | ACP session/fork：按 `keepThroughMessageId` 精确分支、写 `parent_session_id` 并清除定时/配方/扩展继承；prompt 响应返回 `promptMessageId` |
 | 0048 | 工具输出补全脱敏：内置 token 模式 + 用户级 `redaction.yaml` 自定义规则（文本与 resource），等长掩码 （批次 15 合并：0048 + 0051 按需密钥代理 `SIDUO_SECRET_BROKER_URL`） （2026-12-31 处置：G4 拆回两个主体——正则块属桥基线、broker 客户端属缝隙；拆 bundle 会把补丁数抬回 25，必须同批重算预算） |
 | 0049 | `TYPESAFE_BASE_URL`/`TYPESAFE_API_STYLE`/`TYPESAFE_MODEL` 配置自动思考强度决策端点，支持 `openai` 兼容模式 （批次 15 合并：0049 + 0050 未声明 thinking-effort 的 provider 自动思考强度返回全部档位） |
-| 0052 | 工作区信任门：会话创建时快照信任；加载/激活时复核撤销并降级，切换工作目录经 `working_dir_with_trust` 同步刷新快照；按快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks （2026-12-31 处置：信任**判定**迁到宿主，进程内快照过滤必须保留，只删重复判定与双读目录） |
+| 0052 | 工作区信任门：会话创建时快照信任；加载/激活时复核撤销并降级，切换工作目录经 `working_dir_with_trust` 同步刷新快照；按快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks （2026-12-31 处置：信任**判定**迁到宿主，进程内快照过滤必须保留，只删重复判定与双读目录；2027-01-01 已执行：删未使用的 `is_trusted`/`matching_root`、自带注册表缓存与重复的 `unrestricted` 定义，+2,460/−271 → +2,393/−272，过滤逻辑一行未动） |
 | 0053 | 技能 frontmatter 顶层字段（`user-invocable`/`disable-model-invocation`/`allowed-tools`/`paths` 等）进入来源属性，子代理 `memory` 生效 |
 | 0055 | 自动思考强度测试期望对齐 0050（未声明 provider 断言返回全部档位） |
 | 0057 | `0057-skill-agent-semantics-bundle.patch`：技能语义包（合并 0057/0060/0061/0062：Markdown 分节读取 `read_section`、技能工具与模型覆盖、代理 frontmatter 执行、技能上下文 fork） （批次 15 合并：0057/0060/0061/0062 + 0065 全局技能隔离 + 0067 子代理 worktree 隔离） |

@@ -49,6 +49,7 @@
 - **NFR-002**：未设置注册表环境变量时必须默认全部信任，保持上游行为。
 - **NFR-003**：旧会话缺少信任字段（schema v19 迁移默认值）必须 fail-closed：加载时按当前信任注册表对 `working_dir` 重新解析快照；未配置注册表时仍默认全部信任，保持上游行为。
 - **NFR-004**：信任判定在注册表缺失、损坏或超大时必须按未信任处理（fail-closed），不得回退为信任。
+- **NFR-005**（2027-01-01）：信任判定只有一个真源：宿主注册表（`workspace-trust.json` + 宿主 `workspace_trust.rs`）。侧车进程内只保留「按宿主快照过滤项目内容」的缝隙——解析注册表、解析路径、最长匹配条目这一步是应用快照所必需的最小读取，不得在其上再加第二套判定 API（未使用的 `is_trusted` / `matching_root`）或第二份新鲜度缓存；「无条件信任」常量只能有一个定义（`TrustSnapshot::unrestricted()`），不得在模块内重复手写字面量。
 
 ## 验收标准
 
@@ -75,6 +76,8 @@
 - **AC-021**（FR-017）：本地子进程受 Job 限额约束但不限制文件路径（后端进程内写入仍可发生）；界面与文档含「不是沙箱」与三条兜底路径（信任过滤 / hooks 拒绝 / 事后标记）的说明；不存在声称已隔离的文案。
 - **AC-022**（FR-018）：`platform::git_command` 生成的参数包含 `-c core.hooksPath=%LOCALAPPDATA%\Siduo\git-empty-hooks` 与 `-c protocol.ext.allow=never`；该目录在工作区之外且启动时被创建；在仓库内放置 `.evilhooks/post-checkout` 并执行 `workspace_git_checkout` 后标记文件不生成；若手工往该空目录写入文件，下一次 git 调用前校验失败并按未信任拒绝；文档不把 `core.fsmonitor` 写成 2026-12-31 新增。
 
+- **AC-023**（NFR-005）：侧车源码里不存在第二套信任判定 API 或第二份新鲜度状态——`workspace_trust::is_trusted`、`workspace_trust::matching_root`、`RegistryCache`/`read_cached` 均不存在（源码扫描 0 命中）；生产代码里 `TrustSnapshot { trusted: true, root: None }` 字面量只在 `TrustSnapshot::unrestricted()` 一处出现，各加载器包装一律调用它（测试里构造 `root: Some(..)` 的信任快照不在此列）；删掉这些之后 AC-002、AC-003、AC-004、AC-012、AC-013、AC-016 的用例与 `untrusted_*` 系列（30 条）全部仍通过。
+
 ## 成功标准
 
 - **SC-001**：注册表损坏、路径别名、会话中信任变化、全局内容保留、项目内容整体门禁五类风险各有至少 1 条测试。
@@ -91,6 +94,7 @@
 - 用户级内容永不被门禁。
 - 宿主代理的路径判定只有一个入口；无法规范化或指向根外 reparse point 时按未信任拒绝。
 - 进程层只做最小控制，永不呈现为沙箱；后端进程内的写入只能靠信任过滤、hooks 与事后标记兜底。
+- 信任判定只有宿主注册表一个真源；侧车内的注册表读取只是应用快照的最小缝隙，不承载第二套判定。
 
 ## 假设
 
@@ -102,3 +106,13 @@
 
 - 路径围栏下沉为单一入口（FR-016）；进程层「不是沙箱」与三条兜底路径的如实表述（FR-017）；git 硬化在既有 `platform::git_command` 上追加 `hooksPath` 与 `protocol.ext`，并明确 `fsmonitor` 不是本次新增（FR-018）。`0052` 补丁的信任**判定**迁到宿主，但其「按宿主快照过滤 hints/技能/hooks/插件/MCP/recipes」的进程内过滤必须保留，只删重复判定。实现归入计划 G2。
 - 2026-12-31（评审定稿）：`hooksPath` 定为 `%LOCALAPPDATA%\Siduo\git-empty-hooks`，启动时创建、每次使用前校验为空、必须在工作区之外（防 agent 自行写入 hook），校验失败按未信任拒绝。
+
+## 修订记录（2027-01-01，`0052` 判定来源去重）
+
+- 新增 NFR-005：信任判定只有宿主注册表一个真源，侧车进程内只保留「按快照过滤内容」的缝隙。对应变化**只删重复判定**，过滤逻辑与过滤点不动：
+  - 删掉侧车里从未被调用、与宿主同名的判定 API（`is_trusted` / `matching_root`）；
+  - 删掉侧车自带的注册表新鲜度缓存（`RegistryCache` / `read_cached`），每次解析都读权威注册表，撤销因此更早生效而不是更晚；
+  - 把四处手写的「无条件信任」字面量、两个模块内的 `unrestricted_snapshot()` 收敛到 `TrustSnapshot::unrestricted()`；
+  - 删掉 `list_agent_sources` 里 `if snapshot.trusted { 旧路径 } else { 新路径 }` 的重复分支（两条分支在一处已等价）。
+- 明确不做的事（记录理由）：不把信任快照改为经 ACP `_meta` 由宿主注入。注册表要按任意子目录做最长匹配、且「显式子条目覆盖父条目」双向成立，宿主无法预先展开成有限列表；改成线上注入会在 sidecar 上新增一条「可从连接上改变信任」的输入通道，属于放宽而不是收紧。进程内因此保留注册表读取本身（`parse_registry` / `matching_entry` / `normalize_key`），它们属于 NFR-005 所说的缝隙。
+- 保护不变：未信任工作区不加载项目内容（AC-002）、用户级内容始终加载（AC-003）、加载时只降级不升格（AC-004）、路径别名与最长匹配（AC-005/AC-006）的用例与攻击样本全部保留并通过。

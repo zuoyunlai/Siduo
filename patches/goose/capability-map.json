@@ -158,7 +158,8 @@
     "0052-workspace-trust.patch": {
       "capabilityId": "workspace-trust",
       "maintenance": null,
-      "upstreamStatus": "not-submitted"
+      "upstreamStatus": "not-submitted",
+      "upstreamNote": "2027-01-01 判定来源去重（NFR-005）：只删重复判定面（未使用的 is_trusted/matching_root、自带注册表新鲜度缓存 RegistryCache/read_cached、四处手写 unrestricted 字面量与两个模块内 unrestricted_snapshot、list_agent_sources 的等价 if trusted 分支），进程内过滤与快照持久化不动；仍不可上游化，等上游提供等价的按工作区信任过滤后再说"
     },
     "0053-skill-frontmatter-execution.patch": {
       "capabilityId": "skill-agent-semantics",

@@ -359,7 +359,97 @@
 - **第 3 条剩余收口**：`oi-kit-agent::subprocess` 成为唯一子进程环境策略模块，提供 `apply_siduo_child_environment(_std)`（provider/ACP：还原 `APPDATA` + 移除 Siduo 私有密钥，保留 provider API Key）与 `apply_siduo_tool_environment(_std)`（tool 类：额外移除 `SIDUO_SECRET_ENV_NAMES` 全部名字）；显式 env 优先作为统一语义，0077 的 MCP 声明优先改为直接调用该 helper（删除独立清理循环）。`shell.rs` 删除本地实现，shell/hook/worktree/retry/posthog/flatpak 探测/`sh_available`/`git_command`/provider 全部走共享策略。
 - **第 4 条剩余收口**：`TrustSnapshot::revalidated_on_load` 在会话加载时复核实时注册表（撤销立即降级并打标，`prepare_session_for_activation` 持久化；授予不升格）；新增 `SessionUpdateBuilder::working_dir_with_trust` 统一「切换工作目录 + 重新解析快照」，用于 `prepare_session_for_activation`、`fork_session` 与 `on_update_working_dir`。规格 `docs/specs/workspace-trust/{PRODUCT,TECH}.md` 同步撤销语义。
 
+## 2027-01-01 `0052` 瘦身（workspace-trust 判定来源去重）
+
+背景：补丁预算只达标了「补丁数 / 私有进程内补丁数」维度，新增行维度距 v0.6 阈值仍差约 3,100 行，`0052` 是单补丁新增行最多的一块（+2,460 / −271）。台账既有结论「`0052` 必须保留（进程内信任过滤），不迁桥降保护」不变，本轮只做**判定来源去重**：宿主注册表是唯一真源，进程内只保留「按宿主快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks」这个缝隙。
+
+**先做的量化（决定这一刀能切多深）**：按 `#[cfg(test)] mod tests` 边界统计 `0052` 的构成——新增 2,460 行里 **1,292 行是测试**，另有 66 行在 `crates/goose/tests/acp_fork_session_test.rs`，生产代码只有 **1,102 行**。也就是说，即使把 `0052` 的生产代码全部删掉（不可能，那等于删掉过滤），上限也只有 1,102 行，**3,100 行的缺口无法由 `0052` 单独补齐**。本轮按实际可删的重复判定面做完，差距如实记录。
+
+### 函数级可删清单（删前逐项核对：职责由谁承担）
+
+| 项 | 函数 / 结构 | 预估行数 | 实测（净） | 删掉后由谁承担同一职责 |
+|---|---|---|---|---|
+| D1 | `workspace_trust::is_trusted` | 4 | −5 | 无人需要：全树 0 个调用方（`git grep workspace_trust::is_trusted` 只命中定义）。同一职责由 `TrustSnapshot::for_dir(dir).trusted` 与宿主 `workspace_trust::is_trusted` 承担 |
+| D2 | `workspace_trust::matching_root` | 9 | −14（含 D1 的文档与空行合并计） | 无人需要：全树 0 个调用方。同一职责由宿主 `workspace_trust::matching_root`（有 `matching_root_prefers_longest_trusted_prefix` 用例）承担 |
+| D3 | `workspace_trust::RegistryCache` + `static CACHE` + `read_cached` | 28 | −27 | 宿主：宿主每次判定都读一次注册表，没有第二份新鲜度状态。删后侧车每次解析直接 `parse_registry`，撤销只会更早生效 |
+| D4 | `hooks::unrestricted_snapshot()` + `skills::unrestricted_snapshot()` | 16 | −16 | `TrustSnapshot::unrestricted()`（`workspace_trust.rs` 已提供且语义相同）；8 个调用点改为直接调用 |
+| D5 | `plugins::{discovery,mcp_servers,mod}`、`slash_commands::skill_slash_command` 包装里的手写 `TrustSnapshot { trusted: true, root: None }` 字面量 | 12（4×3 行 → 4×0） | −12 | 同上，`TrustSnapshot::unrestricted()`；消除「无条件信任」的第二个定义点 |
+| D6 | `sources::list_agent_sources` 里 `if snapshot.trusted { list_agent_dirs(..) } else { list_agent_dirs_with_snapshot(..) }` 重复分支（连同只被这条分支使用的 `list_agent_dirs`） | 4 | −14 | `list_agent_dirs_with_snapshot` 单条路径（`list_agent_dirs` 本身就是它的 `unrestricted()` 包装，trusted 时两者等价，`trusted_includes_project_agent_dirs` 用例锁定） |
+| D7 | `hints::load_hint_files` 里的手写 `TrustSnapshot { trusted: true, root: None }` | 4 | −4 | `TrustSnapshot::unrestricted()` |
+| D8 | `acp::server` 测试模块的 `unrestricted_trust()` | 6 | −7 | `TrustSnapshot::unrestricted()`（仅测试辅助，行为相同） |
+| D9 | （新增项，非删除）把信任用例的注册表钉改成线程本地 `#[cfg(test)] registry_pin` | 0 | +38 | 无：它修的是既有测试竞态（见「执行结果」），不改生产语义；`registry_path()` 在生产构建里不编译这段 |
+
+合计：D1–D8 净删 105 行，D9 加回 38 行，`0052` 净 −67 行。
+
+**不入清单（评估后判定不能删，理由随项记录）**：
+
+- `parse_registry` / `matching_entry` / `normalize_key` / `strip_verbatim_prefix` / `TrustSnapshot::for_dir` / `allows`：这是 NFR-005 说的「缝隙」本体。宿主无法把最长匹配预展开成有限列表（要覆盖任意子目录，且「显式子条目覆盖父条目」双向成立），改成宿主经 ACP `_meta` 注入会新增一条「可从连接改变信任」的输入通道，属于放宽。
+- `TrustSnapshot::revalidated_on_load` 与会话内的 `workspace_trusted` / `workspace_trust_root` 列：这是「快照在创建时确定、加载时只降级不升格」（FR-004 / AC-004）的实现。删掉会让会话中授予立即生效，属于放宽。
+- 各加载器的 `*_with_snapshot` 与为无会话调用方保留的包装（`discover_skills`、`list_installed_skills`、`list_local_recipes`、`load_hint_files`、`list_sources` 等）：包装的 `unrestricted()` 语义是上游独立运行时的行为（NFR-002），CLI 与上游测试在用。
+- `crates/goose/src/workspace_trust.rs` 的测试：它们是 AC-005/AC-006/AC-007 的侧车侧证据（最长匹配、未信任子条目、BOM、损坏/未知版本），不因去重删除或放宽。
+
+### 执行结果（`check-patch-weight.ps1` 实测）
+
+- `0052` 本体：**+2,460 / −271 → +2,393 / −272**（新增行 −67、删除行 +1）。其中「重复判定面」本身删掉 **105 行**（+2,460 → +2,355），另 **+38 行**用于修掉一个既有测试竞态（见下条），两者相抵为 −67。
+- 按文件的新增行变化：`sources.rs` 176 → 163（−13，另删除行 10 → 11）、`hooks/mod.rs` 372 → 363（−9）、`skills/mod.rs` 209 → 200（−9）、`plugins/discovery.rs` 101 → 94（−7）、`plugins/mod.rs` 17 → 10（−7）、`acp/server.rs` 24 → 17（−7，测试辅助）、`plugins/mcp_servers.rs` 52 → 46（−6）、`slash_commands/skill_slash_command.rs` 54 → 48（−6）、`hints/load_hints.rs` 174 → 171（−3）、`session_manager.rs` 350 → 347（−3）、`workspace_trust.rs` 366 → 369（去重 −35，测试竞态钉 +38，净 +3）。逐项合计 −67，与实测一致。
+- 全部补丁：**40 个 / +14,396 / −1,073 → 40 个 / +14,327 / −1,074**；私有进程内：**25 个 / +13,884 / −952 → 25 个 / +13,815 / −953**；`internalUnion` 19 不变；top5 9,545（66.6%）。
+- 预算：补丁数维度 25/39（降 35.9%，≤27）通过；新增行维度 13,815（较冻结基线 15,332 降 9.89%，阈值 ≤10,732）**仍差 3,083 行**（本批 −69）。`-FailOnRegression -EnforceBudget -EnforcePolicy` 结果 `PASS`，`budget note` 如实保留行数维度的差距。
+- **为什么这一刀只有 67 行（如实记录，不凑数）**：`0052` 的 2,460 行新增里 1,358 行是测试（`mod tests` 1,292 + `tests/acp_fork_session_test.rs` 66），生产代码只有 1,102 行；其中过滤点、快照解析、会话快照持久化都是必须保留的缝隙，真正重复的判定面只有 D1–D8 共 105 行。要补 3,000+ 行的缺口不可能来自 `0052`，只能来自其它补丁的迁桥/上游化/删除被取代补丁。
+- 顺带修掉一个**既有**测试竞态（不是本批引入，但会让 `-Full` 随机红）：信任用例用 `env_lock::lock_env` 写 `SIDUO_WORKSPACE_TRUST_FILE`，而 `env_lock` 只串行化「同样加锁的写者」，`sources::tests` 等读者不加锁，于是并行时读到别人的注册表，把「项目内容被列出」断言随机打挂（把 `sources::tests + workspace_trust::tests + session_manager::tests` 一起跑可稳定复现 8 个失败）。修法：把信任用例的注册表钉成**线程本地** `#[cfg(test)] registry_pin`（`registry_path()` 在测试下先看钉、再看环境变量），读者落在同一线程之外就仍走环境（未设置 ⇒ `unrestricted()`），结果确定。代价 +38 行，`-Full` 不再随机失败。
+- 测试构成变化：测试行 1,292 → 1,282；减少项是 `acp::server` 测试模块被删的 `unrestricted_trust()` 辅助（7 行）与 `session_manager` 里换掉的 `trust_env` 包装（4 行）；**没有任何测试断言被删除、注释或放宽**——8 个调用点改为 `TrustSnapshot::unrestricted()`，断言内容不变。新增的 38 行钉属测试辅助，不新增断言。
+- 下游补丁上下文同步（机械改动，`+/−` 行数不变）：`0057-skill-agent-semantics-bundle.patch` 1 行上下文、`0071-source-layers.patch` 2 行（1 行上下文 + 1 行新增调用），把 `unrestricted_snapshot()` 的引用改成 `TrustSnapshot::unrestricted()`；否则这两个补丁的上下文会引用已删除的函数。`check-patch-compat.ps1 -Pinned` 40/40。
+- 回滚：恢复旧 `0052` 与 `0057`/`0071` 上下文后执行 `scripts/build-goose.ps1` 重建 sidecar；不涉及数据迁移、不改变注册表格式。
+
+### 保护由谁承担（不是靠删除）
+
+| 保护 | 现在由谁承担 | 证据 |
+|---|---|---|
+| 信任判定的唯一源 | 宿主 `apps/desktop/src-tauri/src/workspace_trust.rs`（注册表读写、`normalize_key`、最长匹配、`require_trusted`） | `workspace_trust.rs` 内联测试（含 `remote_scope_never_writes_the_local_trust_registry`、`explicit_child_entry_wins_over_parent`） |
+| 项目内容不加载（未信任） | 侧车各加载器的 `*_with_snapshot` 过滤点（本轮未动） | `untrusted_*` 系列用例：hints、skills、hooks、plugins、MCP、agents、recipes、checks、slash commands、summon |
+| 用户级内容始终加载 | 同上（global 目录不受 `snapshot.allows` 约束） | `untrusted_keeps_global_*` / `untrusted_still_loads_global_hints` 等 |
+| 加载时只降级不升格 | `TrustSnapshot::revalidated_on_load` + `session_manager` 的 `workspace_trust_downgraded`（未动） | `load_revalidates_revoked_trust`、`working_dir_with_trust_refreshes_snapshot` |
+| 撤销的及时性 | 删掉侧车缓存后每次解析都读权威注册表（比以前更早生效） | `load_revalidates_revoked_trust` 依赖实时读取 |
+| 注册表损坏/缺失 fail-closed | 侧车 `parse_registry`（版本校验 + BOM + 解析失败即 `None`）+ 宿主 `RegistryRead::Corrupt` | `corrupt_or_unknown_version_is_untrusted`、`oversized_registry_is_treated_as_corrupt` |
+| 恶意 `.git/config` / junction 逃逸 | 宿主 `platform::git_command` 硬化与 `governance/fence.rs`（属 0052 之外的宿主改动，本轮未动） | `AC-019`/`AC-020` 相关用例 |
+
+### 门禁（原始结论行，2027-01-01）
+
+```
+# 1) scripts/build-goose.ps1
+    Finished `lean` profile [optimized] target(s) in 7m 05s
+ 1.64.0
+ 1.64.0
+goose fork ready
+
+# 2) scripts/check-patch-compat.ps1 -Pinned（tag v1.64.0）
+[ OK ] 0079-v164-build-fixes.patch
+[ OK ] 0081-always-report-tool-approval.patch
+summary: ok=40 failed=0 skipped=0 (tag v1.64.0)
+
+# 3) scripts/test-goose-patches.ps1 -Full
+test result: FAILED. 2283 passed; 2 failed; 0 ignored; 0 measured; 81 filtered out; finished in 388.63s
+failures:
+    agents::state_machine::tests::compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop
+    agents::state_machine::tests::compaction_lifecycle::proactive_and_manual_compaction_continue_with_replaced_usage
+（两条均为 `Network error — check your network connection` 的压缩/摘要用例，需真实凭据与网络；
+  2026-12-26 的台账已记录在干净 v1.64.0 上复现同样失败，属上游基线/环境限制，与本批改动无关。）
+新增的两步专题门禁（本轮加入脚本）均通过：
+    test result: ok. 9 passed  ← workspace trust decision tests（workspace_trust::tests）
+    test result: ok. 30 passed ← untrusted workspace filtering tests（`untrusted` 过滤：hints/skills/hooks/plugins/MCP/agents/recipes/checks/slash/summon）
+
+# 4) scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy
+budget (v06, target 30%, enforced=True): frozen 2026-12-24 private_patches=25/39 reduced=35.9% threshold<=27; private_added=13815/15332 reduced=9.89% threshold<=10732; passed=True
+budget note (target met by the other dimension): privateInProcessAdded 13815 > threshold 10732 (reduced 9.89% < 30%, frozen baseline 15332)
+result=PASS
+
+# 5) scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat
+presubmit passed
+```
+
+
+
 ## 2026-12-30 审计 P2 建议收口：补丁治理门禁（第 1 条）与结构化审计日志（第 5 条）
+
 
 - **第 1 条（补丁治理）**：
   - 新增 `scripts/patch-weight-policy.json`（每批次硬上限：`maxPatches`、`maxAddedLines`、`requireNewPatchTests`），`check-patch-weight.ps1` 新增 `-EnforcePolicy`：超总补丁数/总新增行数直接失败；`baseline.patchFiles` 中不存在的新补丁必须在 diff 中新增 `#[test]`/`#[tokio::test]` 或在 `capability-map.json` 声明 `behaviorTests`，否则失败。

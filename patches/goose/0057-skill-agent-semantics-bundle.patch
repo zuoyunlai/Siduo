@@ -1581,7 +1581,7 @@ index 4c1b4bd..951f98b 100644
 --- a/crates/goose/src/skills/mod.rs
 +++ b/crates/goose/src/skills/mod.rs
 @@ -405,6 +405,16 @@ fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Ve
-     all_skill_dirs_with_snapshot(working_dir, config, &unrestricted_snapshot())
+     all_skill_dirs_with_snapshot(working_dir, config, &TrustSnapshot::unrestricted())
  }
  
 +fn global_skills_disabled() -> bool {
