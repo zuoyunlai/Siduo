@@ -28,3 +28,22 @@ export function governanceBlockedNotice(params: unknown): string {
       })
     : translate("已阻止一次工具调用：{reason}", { reason });
 }
+
+/**
+ * Whether a denied call belongs to the conversation on screen. A refusal in a
+ * background session must not cover the visible one (FR-017); a payload that
+ * names no session (a ticket that resolved to nothing) is still shown, since it
+ * belongs to no other conversation either.
+ */
+export function governanceBlockedTargetsSession(
+  params: unknown,
+  currentSessionId: string | null | undefined,
+): boolean {
+  const record =
+    params && typeof params === "object" && !Array.isArray(params)
+      ? (params as Record<string, unknown>)
+      : {};
+  const sessionId = text(record.sessionId);
+  if (!sessionId || !currentSessionId) return true;
+  return sessionId === currentSessionId;
+}

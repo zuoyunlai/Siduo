@@ -10,6 +10,7 @@
 //! - [`hooks`]: the `PreToolUse` hook callback and its per-turn ticket.
 //! - [`audit`]: `governance-audit.jsonl` decision events.
 //! - [`report`]: the protection report command.
+//! - [`selfcheck`]: the user-triggered attack demos behind the guide's card.
 //! - [`proc`]: process-layer policy (job caps, restricted-token switch, smoke).
 //! - [`config`]: the config-file (not UI) gray-release switch.
 
@@ -21,3 +22,4 @@ pub(crate) mod intent;
 pub(crate) mod policy;
 pub(crate) mod proc;
 pub(crate) mod report;
+pub(crate) mod selfcheck;

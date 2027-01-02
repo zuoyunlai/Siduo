@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
-import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { useAppStore } from "../../state/store";
 import {
   advanceRun,
@@ -43,6 +43,7 @@ const TYPE_LABELS = {
 
 export function WorkflowSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const send = useAppStore((state) => state.send);
   const status = useAppStore((state) => state.status);
   const currentId = useAppStore((state) => state.currentId);
@@ -110,7 +111,7 @@ export function WorkflowSettings() {
       setSource("");
       setMessage(t("工作流已保存"));
     } catch (parseError) {
-      setError(errorMessage(parseError));
+      setError(errorText(parseError));
     }
   }
 
@@ -124,7 +125,7 @@ export function WorkflowSettings() {
       setRun(next);
       setAutoRun(false);
     } catch (startError) {
-      setError(errorMessage(startError));
+      setError(errorText(startError));
     }
   }
 
@@ -139,7 +140,7 @@ export function WorkflowSettings() {
     try {
       apply(advanceRun(workflow, run, decision));
     } catch (advanceError) {
-      setError(errorMessage(advanceError));
+      setError(errorText(advanceError));
     }
   }
 
@@ -163,7 +164,7 @@ export function WorkflowSettings() {
       setAutoPhase(null);
       setAutoTarget(null);
       setAutoRun(false);
-      setError(errorMessage(sendError));
+      setError(errorText(sendError));
     });
   }
 
@@ -227,7 +228,7 @@ export function WorkflowSettings() {
     } catch (advanceError) {
       setAutoRun(false);
       setAutoTarget(null);
-      setError(errorMessage(advanceError));
+      setError(errorText(advanceError));
       return;
     }
     if (autoRun && next.status === "running") {
@@ -239,7 +240,7 @@ export function WorkflowSettings() {
             setAutoPhase(null);
             setAutoTarget(null);
             setAutoRun(false);
-            setError(errorMessage(sendError));
+            setError(errorText(sendError));
           },
         );
         return;
@@ -254,26 +255,25 @@ export function WorkflowSettings() {
       await navigator.clipboard.writeText(stepText(workflow, run));
       setMessage(t("已复制当前步骤"));
     } catch (copyError) {
-      setError(errorMessage(copyError));
+      setError(errorText(copyError));
     }
   }
 
   async function remove(id: string) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除工作流“{name}”？", { name: id }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    removeWorkflow(id);
-    clearRunsFor(id);
-    const next = loadWorkflows();
-    setWorkflows(next);
-    setSelectedId(next[0]?.id ?? "");
-    setRun(null);
+      },
+      () => {
+        removeWorkflow(id);
+        clearRunsFor(id);
+        const next = loadWorkflows();
+        setWorkflows(next);
+        setSelectedId(next[0]?.id ?? "");
+        setRun(null);
+      },
+    );
   }
 
   function resetRuns() {

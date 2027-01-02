@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useFocusTrap } from "../../useFocusTrap";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { logError } from "../../log";
 import {
   discoverBackends,
@@ -88,7 +88,7 @@ export function BackendDiscoveryWizard() {
       setStep("detect");
     } catch (error) {
       logError("backend-discover", error);
-      setScanError(errorMessage(error));
+      setScanError(errorText(error));
     } finally {
       setScanning(false);
     }
@@ -161,7 +161,7 @@ export function BackendDiscoveryWizard() {
           },
         };
       } catch (error) {
-        next[presetId] = { status: "failed", error: errorMessage(error) };
+        next[presetId] = { status: "failed", error: errorText(error) };
       }
       setCards({ ...next });
     }
@@ -205,7 +205,7 @@ export function BackendDiscoveryWizard() {
       logError("backend-wizard-confirm", error);
       setCards((current) => ({
         ...current,
-        [presetId]: { ...card, status: "failed", error: errorMessage(error) },
+        [presetId]: { ...card, status: "failed", error: errorText(error) },
       }));
     }
   }
@@ -610,7 +610,7 @@ export function BackendDiscoveryWizard() {
                               : view.problems.join("；") || t("连接失败"),
                           );
                         })
-                        .catch((error) => setGuide(errorMessage(error)));
+                        .catch((error) => setGuide(errorText(error)));
                     }}
                     className="rounded-md border border-border px-2 py-1 text-xs"
                   >

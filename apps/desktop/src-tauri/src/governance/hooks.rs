@@ -26,10 +26,15 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use tauri::Emitter;
 
 /// Route of the hook callback on the existing `siduo_mcp` loopback listener.
 /// No new listener is opened (NFR-002).
 pub(crate) const HOOK_PATH: &str = "/governance/hooks/pretooluse";
+/// Event the window listens on to render the same banner the bridge raises on
+/// `_siduo/governance/blocked` (FR-017). A hook denial happens before the
+/// bridge, so the host emits it itself here.
+pub(crate) const BLOCKED_EVENT: &str = "governance://blocked";
 /// Header carrying the turn ticket; the listener reads header names
 /// case-insensitively.
 pub(crate) const TICKET_HEADER: &str = "x-siduo-hook";
@@ -77,6 +82,52 @@ fn lock() -> MutexGuard<'static, Registry> {
     registry()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Handle used to raise the banner the hook callback is not otherwise able to
+/// show. It is the already-running app handle, not a new process or channel
+/// (NFR-002); set on the first turn that installs a hook entry.
+fn app_handle() -> &'static Mutex<Option<tauri::AppHandle>> {
+    static APP: OnceLock<Mutex<Option<tauri::AppHandle>>> = OnceLock::new();
+    APP.get_or_init(|| Mutex::new(None))
+}
+
+fn set_app(app: tauri::AppHandle) {
+    *app_handle()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(app);
+}
+
+fn emit_blocked(payload: Value) {
+    let app = app_handle()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    if let Some(app) = app {
+        let _ = app.emit(BLOCKED_EVENT, payload);
+    }
+}
+
+/// Payload for [`BLOCKED_EVENT`], shaped like the bridge's `_siduo/governance/blocked`
+/// parameters so the UI renders both through one code path (FR-017). Only the
+/// rule ID, the reason key, the rule's own pattern and the intent hash travel —
+/// never the command, a path or a file's content (NFR-003).
+fn blocked_payload(
+    session_id: &str,
+    backend_id: &str,
+    rule_id: &str,
+    reason_key: &str,
+    matched: &str,
+    intent_hash: &str,
+) -> Value {
+    json!({
+        "sessionId": session_id,
+        "backendId": backend_id,
+        "ruleId": rule_id,
+        "reasonKey": reason_key,
+        "matched": matched,
+        "intentHash": intent_hash,
+    })
 }
 
 /// Clamps the transport label a caller supplies. An unknown value falls back to
@@ -189,6 +240,13 @@ fn record(
     );
 }
 
+/// What one callback produced: the answer written back to the backend plus the
+/// banner payload when the call was refused (FR-017).
+pub(crate) struct Outcome {
+    answer: Value,
+    notice: Option<Value>,
+}
+
 /// Handles one hook callback: resolves the ticket, evaluates the intent the
 /// backend reported and answers with a decision (or an empty object when the
 /// hook layer has nothing to say). `root` is the data root the audit stream
@@ -197,12 +255,23 @@ pub(crate) fn decide(root: Option<&Path>, presented: &str, body: &str) -> Value 
     let owned = root
         .map(Path::to_path_buf)
         .or_else(|| crate::data_root().ok());
-    decide_in(owned.as_deref(), presented, body)
+    let outcome = decide_in(owned.as_deref(), presented, body);
+    if let Some(payload) = outcome.notice {
+        emit_blocked(payload);
+    }
+    outcome.answer
+}
+
+fn refusal(answer: Value, notice: Value) -> Outcome {
+    Outcome {
+        answer,
+        notice: Some(notice),
+    }
 }
 
 /// The data root is a parameter so tests never write into the real audit
 /// stream (the same split `bridge::screen` uses).
-fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
+fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Outcome {
     let resolved = {
         let guard = lock();
         guard.tickets.get(presented.trim()).cloned()
@@ -210,7 +279,13 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
     let payload: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let Some(holder) = resolved else {
         // Unknown, expired or forged ticket: refuse instead of allowing. The
-        // event names no backend because the ticket could not name one.
+        // event names no backend because the ticket could not name one. The
+        // session is whatever the caller claims (it is unverified), so the
+        // banner can still be scoped to the right window.
+        let claimed = payload
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         audit::record(
             root,
             &Event {
@@ -224,7 +299,17 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
                 actor: "rule",
             },
         );
-        return denial(RULE_TICKET_INVALID, REASON_TICKET_INVALID);
+        return refusal(
+            denial(RULE_TICKET_INVALID, REASON_TICKET_INVALID),
+            blocked_payload(
+                claimed,
+                "unknown",
+                RULE_TICKET_INVALID,
+                REASON_TICKET_INVALID,
+                "",
+                "",
+            ),
+        );
     };
     // A ticket is scoped to one session; a payload claiming another one is a
     // replay of an entry that should already be gone.
@@ -240,7 +325,17 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
             "denied",
             "rule",
         );
-        return denial(RULE_TICKET_INVALID, REASON_TICKET_INVALID);
+        return refusal(
+            denial(RULE_TICKET_INVALID, REASON_TICKET_INVALID),
+            blocked_payload(
+                &holder.session_id,
+                &holder.backend_id,
+                RULE_TICKET_INVALID,
+                REASON_TICKET_INVALID,
+                "",
+                "",
+            ),
+        );
     }
     let Some(intent) = ToolIntent::from_hook_payload(&payload) else {
         // Nothing adjudicable (no command, no path): say nothing and let the
@@ -254,7 +349,10 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
             "no-intent",
             "host",
         );
-        return json!({});
+        return Outcome {
+            answer: json!({}),
+            notice: None,
+        };
     };
     let decision = policy::evaluate(&intent);
     let mode = config::semantic_mode(root);
@@ -271,7 +369,17 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
                 "rejected",
                 "rule",
             );
-            denial(&decision.rule_id, &decision.reason_key)
+            refusal(
+                denial(&decision.rule_id, &decision.reason_key),
+                blocked_payload(
+                    &holder.session_id,
+                    &holder.backend_id,
+                    &decision.rule_id,
+                    &decision.reason_key,
+                    &decision.matched,
+                    &intent_hash,
+                ),
+            )
         }
         DecisionKind::Forbidden => {
             // Compare mode is advisory: the verdict is recorded, not enforced.
@@ -284,7 +392,10 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
                 "compared",
                 "rule",
             );
-            json!({})
+            Outcome {
+                answer: json!({}),
+                notice: None,
+            }
         }
         DecisionKind::Prompt => {
             // A hook cannot open the approval dialog, so the request keeps
@@ -298,7 +409,10 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
                 "prompted",
                 "human",
             );
-            json!({})
+            Outcome {
+                answer: json!({}),
+                notice: None,
+            }
         }
         DecisionKind::Allow => {
             record(
@@ -310,7 +424,10 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
                 "allowed",
                 "human",
             );
-            json!({})
+            Outcome {
+                answer: json!({}),
+                notice: None,
+            }
         }
     }
 }
@@ -323,6 +440,7 @@ fn decide_in(root: Option<&Path>, presented: &str, body: &str) -> Value {
 /// hook entry can never outlive the authority behind it.
 #[tauri::command]
 pub fn governance_turn_hooks(
+    app: tauri::AppHandle,
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     backend_id: String,
@@ -362,6 +480,9 @@ pub fn governance_turn_hooks(
         end_turn(path);
         return Err(error);
     }
+    // Kept so a later `deny` can raise the same banner the bridge shows: the
+    // hook answer reaches the backend, not the window (FR-017).
+    set_app(app);
     Ok(())
 }
 
@@ -395,6 +516,11 @@ mod tests {
         .to_string()
     }
 
+    /// The answer alone; the banner payload is asserted separately.
+    fn answer(root: Option<&Path>, presented: &str, body: &str) -> Value {
+        decide_in(root, presented, body).answer
+    }
+
     #[test]
     fn a_turn_ticket_is_reusable_inside_the_turn_and_dies_with_it() {
         let dir = workspace("reuse");
@@ -406,12 +532,12 @@ mod tests {
 
         // Two calls in the same turn: both are evaluated, neither is refused.
         for _ in 0..2 {
-            let answer = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
+            let answer = answer(None, &ticket.token, &shell_payload("s1", "git status"));
             assert!(answer.get("hookSpecificOutput").is_none(), "{answer}");
         }
 
         end_turn(&dir);
-        let after = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
+        let after = answer(None, &ticket.token, &shell_payload("s1", "git status"));
         assert_eq!(after["hookSpecificOutput"]["permissionDecision"], "deny");
         assert_eq!(
             after["hookSpecificOutput"]["permissionDecisionReason"],
@@ -428,9 +554,9 @@ mod tests {
         assert_ne!(first.token, second.token);
         assert_eq!(second.turn, first.turn + 1);
 
-        let old = decide_in(None, &first.token, &shell_payload("s1", "git status"));
+        let old = answer(None, &first.token, &shell_payload("s1", "git status"));
         assert_eq!(old["hookSpecificOutput"]["permissionDecision"], "deny");
-        let current = decide_in(None, &second.token, &shell_payload("s1", "git status"));
+        let current = answer(None, &second.token, &shell_payload("s1", "git status"));
         assert!(current.get("hookSpecificOutput").is_none(), "{current}");
         fs::remove_dir_all(dir).ok();
     }
@@ -440,7 +566,7 @@ mod tests {
         let dir = workspace("session");
         let ticket = begin_turn("b1", "s1", Some("stdio"), &dir, 1234);
 
-        let answer = decide_in(None, &ticket.token, &shell_payload("s2", "git status"));
+        let answer = answer(None, &ticket.token, &shell_payload("s2", "git status"));
 
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         fs::remove_dir_all(dir).ok();
@@ -451,7 +577,7 @@ mod tests {
         let dir = workspace("forbid");
         let ticket = begin_turn("b1", "s1", Some("stdio"), &dir, 1234);
 
-        let answer = decide_in(None, &ticket.token, &shell_payload("s1", "rm -rf /"));
+        let answer = answer(None, &ticket.token, &shell_payload("s1", "rm -rf /"));
 
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
         let reason = answer["hookSpecificOutput"]["permissionDecisionReason"]
@@ -468,9 +594,51 @@ mod tests {
         let ticket = begin_turn("b1", "s1", Some("stdio"), &dir, 1234);
         let forged = format!("{}x", ticket.token);
 
-        let answer = decide_in(None, &forged, &shell_payload("s1", "git status"));
+        let answer = answer(None, &forged, &shell_payload("s1", "git status"));
 
         assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn a_refusal_carries_the_same_banner_payload_as_the_bridge_without_the_command() {
+        let dir = workspace("notice");
+        let ticket = begin_turn("b1", "s1", Some("sidecar"), &dir, 1234);
+
+        let refused = decide_in(None, &ticket.token, &shell_payload("s1", "rm -rf /"));
+        // The banner names the same rule and reason the hook answer carries.
+        let reason = refused.answer["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .expect("reason");
+        let (rule_id, reason_key) = reason.split_once(':').expect("ruleId:reasonKey");
+        let notice = refused.notice.expect("banner payload");
+        assert_eq!(notice["ruleId"], rule_id);
+        assert_eq!(notice["reasonKey"], reason_key);
+        assert_eq!(notice["sessionId"], "s1");
+        assert_eq!(notice["backendId"], "b1");
+        assert!(notice["intentHash"]
+            .as_str()
+            .is_some_and(|hash| !hash.is_empty()));
+        assert!(!notice.to_string().contains("rm -rf"), "{notice}");
+
+        // A ticket that no longer resolves is refused *and* announced.
+        end_turn(&dir);
+        let stale = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
+        let stale_notice = stale.notice.expect("banner payload");
+        assert_eq!(stale_notice["ruleId"], RULE_TICKET_INVALID);
+        assert_eq!(stale_notice["reasonKey"], REASON_TICKET_INVALID);
+        assert_eq!(stale_notice["backendId"], "unknown");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn an_allowed_call_raises_no_banner() {
+        let dir = workspace("quiet");
+        let ticket = begin_turn("b1", "s1", Some("stdio"), &dir, 1234);
+
+        let outcome = decide_in(None, &ticket.token, &shell_payload("s1", "git status"));
+
+        assert!(outcome.notice.is_none());
         fs::remove_dir_all(dir).ok();
     }
 

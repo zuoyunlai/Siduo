@@ -5,6 +5,7 @@ import type {
 } from "../../acp/connection";
 import { parseModes } from "../../app/appViewState";
 import { useCapability } from "../../backendCapabilities";
+import { errorText } from "../../errors";
 import { getLanguage, useT } from "../../i18n";
 import { useAppStore } from "../../state/store";
 import { localizedToolDescription } from "../../toolDescriptions";
@@ -86,7 +87,7 @@ export function AutonomySettings() {
       // fail silently while the panel claimed the stricter level. Restore the
       // server-known state and surface the failure.
       setTools(previous);
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(errorText(cause));
     } finally {
       setSaving(false);
     }
@@ -133,11 +134,7 @@ export function AutonomySettings() {
                 setSaving(true);
                 setError(null);
                 void setMode(mode.id)
-                  .catch((cause) =>
-                    setError(
-                      cause instanceof Error ? cause.message : String(cause),
-                    ),
-                  )
+                  .catch((cause) => setError(errorText(cause)))
                   .finally(() => setSaving(false));
               }}
               className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-50 aria-pressed:bg-accent"

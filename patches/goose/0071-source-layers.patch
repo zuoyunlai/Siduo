@@ -89,7 +89,7 @@ index 951f98b..fe78a6e 100644
 +}
 +
  pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
-     list_installed_skills_with_snapshot(working_dir, &unrestricted_snapshot())
+     list_installed_skills_with_snapshot(working_dir, &TrustSnapshot::unrestricted())
  }
 @@ -607,6 +646,7 @@ pub fn list_installed_skills_with_snapshot(
  #[cfg(test)]
@@ -120,7 +120,7 @@ index 951f98b..fe78a6e 100644
 +        let layers = skill_layers_with_config(
 +            Some(project.path()),
 +            Config::global(),
-+            &unrestricted_snapshot(),
++            &TrustSnapshot::unrestricted(),
 +        );
 +        let demo: Vec<_> = layers
 +            .iter()

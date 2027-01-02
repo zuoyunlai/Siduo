@@ -1,7 +1,7 @@
 import type { PromptAttachment } from "../attachments";
 import { translate } from "../i18n";
 import { loadQueued, saveQueued, type QueuedMessage } from "../queued";
-import type { AppState, GetState, SetState } from "./store";
+import type { GetState, SetState } from "./store";
 
 export type PromptQueueKey = "queued";
 
@@ -97,5 +97,3 @@ export function createPromptQueue({
 
   return { queuedBySession, syncQueued, queuedKey, enqueueMessage, takeQueued, drainQueue };
 }
-
-export type PromptQueueState = Pick<AppState, PromptQueueKey>;

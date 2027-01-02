@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Puzzle, SlidersHorizontal } from "lucide-react";
 import { selectBackend } from "../../backendAdmin";
 import { extensionRegistry } from "../../extensionPoints/registry";
@@ -101,7 +101,7 @@ export function FeatureSettings() {
         logError("disable-external-backend", switchError);
         setError(
           t("无法切换到 goose（内置）：{message}；外部后端开关保持开启。", {
-            message: errorMessage(switchError),
+            message: errorText(switchError),
           }),
         );
         return;
@@ -114,7 +114,7 @@ export function FeatureSettings() {
       logError("feature-sync", syncError);
       setError(
         t("无法同步功能开关到后端：{message}", {
-          message: errorMessage(syncError),
+          message: errorText(syncError),
         }),
       );
     }

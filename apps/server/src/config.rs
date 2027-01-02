@@ -21,7 +21,8 @@ pub struct Config {
 }
 
 pub enum Action {
-    Run(Config),
+    // Boxed so the enum stays small: Config dwarfs the unit variants.
+    Run(Box<Config>),
     Help,
     Version,
 }
@@ -271,7 +272,7 @@ pub fn parse<I: IntoIterator<Item = String>>(args: I) -> Result<Action, String> 
         max_ws,
     };
     config.validate()?;
-    Ok(Action::Run(config))
+    Ok(Action::Run(Box::new(config)))
 }
 
 impl Config {

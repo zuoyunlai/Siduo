@@ -76,23 +76,32 @@ test("desktop-only settings explain browser mode without IPC errors", async ({
   await palette.getByLabel("搜索命令").fill("Agent");
   await palette.getByRole("option").first().click();
   const dialog = page.getByRole("dialog", { name: "设置" });
-  const cases: Array<[string, string]> = [
-    ["Agent", "浏览器模式无法编辑引擎设置，请在桌面端操作。"],
-    ["隐私", "浏览器模式无法编辑脱敏规则，请在桌面端操作。"],
-    ["提示词", "浏览器模式无法编辑提示词，请在桌面端操作。"],
-    ["日志", "诊断日志仅在桌面端可用"],
-    ["文件快照", "文件快照仅在桌面端可用"],
-    ["聊天", "语音输入设置仅在桌面端可用"],
-  ];
-  for (const [section, message] of cases) {
-    await dialog
-      .getByRole("button", { name: section, exact: true })
-      .click();
-    await expect(dialog.getByText(message)).toBeVisible();
+  // FR-030..FR-036 opened these pages to the browser, so the old "browser mode
+  // cannot edit this" notices are gone by design: the fields render from the
+  // shared schema and only the desktop-only blocks stay hidden.
+  await dialog.getByRole("button", { name: "Agent", exact: true }).click();
+  await expect(dialog.getByRole("textbox", { name: "最大轮次" })).toBeVisible();
+  await expect(
+    dialog.getByText("浏览器模式无法编辑引擎设置，请在桌面端操作。"),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText("Cannot read properties of undefined (reading 'invoke')"),
+  ).toHaveCount(0);
+
+  // Sections that still need a desktop host are not listed at all (FR-036),
+  // instead of opening a page that can only say "not here".
+  for (const section of ["模型", "工作区信任", "定时计划", "团队资产", "文件快照"]) {
     await expect(
-      page.getByText("Cannot read properties of undefined (reading 'invoke')"),
+      dialog.getByRole("button", { name: section, exact: true }),
     ).toHaveCount(0);
   }
+
+  // What remains desktop-only inside a shared page says so on the page.
+  await dialog.getByRole("button", { name: "聊天", exact: true }).click();
+  await expect(dialog.getByText("语音输入设置仅在桌面端可用")).toBeVisible();
+  await expect(
+    page.getByText("Cannot read properties of undefined (reading 'invoke')"),
+  ).toHaveCount(0);
 });
 
 test("surfaces a child death and retries", async ({ page }) => {
@@ -100,6 +109,7 @@ test("surfaces a child death and retries", async ({ page }) => {
   const composer = page.getByPlaceholder(composerPlaceholder);
   await composer.fill("你好");
   await composer.press("Enter");
+  // The stdio child answers with one chunk, so this turn stays a single bubble.
   await expect(page.getByText("你好完成")).toBeVisible();
 
   // The relay kills its stdio child for this prompt, which closes the socket —

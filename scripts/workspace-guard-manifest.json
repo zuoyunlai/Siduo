@@ -104,6 +104,7 @@
     "workspace_git_status": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_git_worktree_create": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace","require_trusted","require_trusted_workspace"]},
     "workspace_git_worktree_remove": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace","require_trusted","require_trusted_workspace"]},
+    "workspace_git_worktree_commit": {"file":"workspace.rs","requires":["require_local_scope"],"note":"commits inside a worktree; calls require_active_workspace_or_worktree (relaxed to accept the base workspace of the active worktree, same as worktree_diff_stat)"},
     "workspace_git_worktrees": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},
     "workspace_git_worktree_diff_stat": {"file":"workspace.rs","requires":["require_local_scope"],"note":"the active-workspace guard is relaxed to accept the base workspace of the active worktree (fan-out comparison); the read target must still live under <workspace>/.worktrees/<name>"},
     "workspace_set_active": {"file":"workspace.rs","requires":["require_local_scope","require_active_workspace"]},

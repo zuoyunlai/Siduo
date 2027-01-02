@@ -10,7 +10,7 @@ import {
   type BackendProfile,
 } from "../backendProfiles";
 import { BUNDLED_BACKEND_ID } from "../workspace";
-import { errorText as errorMessage } from "../errors";
+import { errorText } from "../errors";
 import { logError } from "../log";
 import {
   terminalBackendList,
@@ -144,7 +144,7 @@ export function TerminalBackendPanel() {
       await refresh();
     } catch (cause) {
       logError("terminal-backend-start", cause);
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -162,7 +162,7 @@ export function TerminalBackendPanel() {
       setRawOutput("");
     } catch (cause) {
       logError("terminal-backend-stop", cause);
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -208,7 +208,7 @@ export function TerminalBackendPanel() {
           void invoke("terminal_input", { id: terminal.id, data: text }).catch(
             (cause) => {
               logError("terminal-backend-input", cause);
-              setError(errorMessage(cause));
+              setError(errorText(cause));
             },
           );
         }}
