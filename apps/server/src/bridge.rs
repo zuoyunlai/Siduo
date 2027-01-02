@@ -652,7 +652,7 @@ fn handle_permission_request(
         .unwrap_or(serde_json::Value::Null);
     let intent = siduo_governance_core::intent::ToolIntent::from_permission_request(message);
 
-    let decision = match &intent {
+    let decision = match intent.as_ref() {
         Some(intent) => siduo_governance_core::policy::evaluate(intent),
         None => {
             // Unparseable permission request: fail-closed (FR-005).
@@ -682,15 +682,26 @@ fn handle_permission_request(
     })
     .to_string();
 
+    let intent_hash = intent.as_ref().map(|i| i.hash()).unwrap_or_default();
     log.info(
         "acp",
         &format!(
             "permission {} (rule={}, intent_hash={})",
             outcome,
             decision.rule_id,
-            intent.map(|i| i.hash()).unwrap_or_default()
+            intent_hash
         ),
     );
+
+    // C3: broadcast the decision to all connected clients.
+    if let Some(hub) = crate::events::event_hub() {
+        hub.broadcast(&crate::events::GovernanceEvent::Decision {
+            rule_id: decision.rule_id.clone(),
+            outcome: outcome.to_string(),
+            intent_hash,
+            ts: crate::events::now_millis(),
+        });
+    }
 
     let response = log.redact(&response);
     send_text(writer, &response).is_ok()

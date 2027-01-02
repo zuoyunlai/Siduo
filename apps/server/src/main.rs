@@ -4,6 +4,7 @@ mod bridge;
 mod claude_agents;
 mod config;
 mod engine_settings;
+mod events;
 mod files;
 mod git;
 mod governance_report;
@@ -80,6 +81,8 @@ fn percent_encode(value: &str) -> String {
 fn run(config: Config) -> Result<(), String> {
     let log = Arc::new(LogSink::new(&config.data_dir));
     log.scrub_env_secrets();
+    // C3: initialize the shared event broadcast hub.
+    events::init_event_hub();
 
     let launch_token = auth::generate_token()?;
     log.add_secret(&launch_token);
