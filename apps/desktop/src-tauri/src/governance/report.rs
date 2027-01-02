@@ -12,6 +12,14 @@ use crate::governance::proc::{self, ProcessState};
 use serde::Serialize;
 use std::path::Path;
 
+#[derive(Clone, Debug, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TierProbe {
+    pub(crate) semantic: Option<String>,
+    pub(crate) process: Option<String>,
+    pub(crate) post_hoc: Option<String>,
+}
+
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct MatrixRow {
@@ -19,6 +27,10 @@ pub(crate) struct MatrixRow {
     pub(crate) semantic: String,
     pub(crate) process: String,
     pub(crate) post_hoc: String,
+    /// Last capability-probe outcome per tier (`kind=probe`, FR-015). A tier
+    /// that was never probed stays `None`, so the UI shows "未探测" instead of
+    /// inheriting a backend-type default.
+    pub(crate) probe: TierProbe,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
@@ -129,6 +141,32 @@ fn tier_seen(events: &[serde_json::Value], transport: &str, tier: &str) -> bool 
     })
 }
 
+/// Probe outcomes a capability probe may report (FR-015). The process-layer
+/// smoke writes `ok`/`failed`, which is not a tier depth and is skipped here.
+const PROBE_OUTCOMES: [&str; 4] = ["complete", "partial", "unintercepted", "unavailable"];
+
+/// The last `kind=probe` outcome for one transport and tier, newest line wins.
+fn latest_probe(events: &[serde_json::Value], transport: &str, tier: &str) -> Option<String> {
+    let mut latest: Option<String> = None;
+    for event in events {
+        let field = |name: &str| event.get(name).and_then(serde_json::Value::as_str);
+        if field("kind") != Some("probe")
+            || field("transport") != Some(transport)
+            || field("tier") != Some(tier)
+        {
+            continue;
+        }
+        let Some(outcome) = field("outcome") else {
+            continue;
+        };
+        if !PROBE_OUTCOMES.contains(&outcome) {
+            continue;
+        }
+        latest = Some(outcome.to_string());
+    }
+    latest
+}
+
 /// Builds the report from the audit stream at `root`, using the job attachments
 /// this process run observed.
 pub(crate) fn build(root: &Path) -> GovernanceReport {
@@ -154,6 +192,11 @@ pub(crate) fn build_with(root: &Path, job_attached: &[String]) -> GovernanceRepo
                 semantic: cell(semantic),
                 process: cell(process),
                 post_hoc: cell(post_hoc),
+                probe: TierProbe {
+                    semantic: latest_probe(&events, transport, "semantic"),
+                    process: latest_probe(&events, transport, "process"),
+                    post_hoc: latest_probe(&events, transport, "post_hoc"),
+                },
             }
         })
         .collect();
@@ -256,7 +299,7 @@ fn attack_baseline() -> Vec<AttackBaselineRow> {
     .collect()
 }
 
-fn utc_now_iso() -> String {
+pub(crate) fn utc_now_iso() -> String {
     let seconds = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_secs())

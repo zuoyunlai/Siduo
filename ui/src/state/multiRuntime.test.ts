@@ -14,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 }));
 
 import { createAppStore } from "./store";
+import { loadFanoutRuns } from "../fanoutRuns";
 
 class PoolConnection implements AcpConnection {
   prompts: Array<{ sessionId: string; text: string }> = [];
@@ -168,6 +169,16 @@ describe("multi-runtime connection pool", () => {
         }
         case "workspace_git_worktree_create":
           return `${String(args?.workspace)}\\.worktrees\\${String(args?.name)}`;
+        case "workspace_git_log":
+          return [
+            {
+              hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              short_hash: "aaaaaaaa",
+              subject: "base",
+              author: "tester",
+              date: "now",
+            },
+          ];
         case "workspace_git_worktrees":
           if (!gitWorkspace) {
             throw new Error(
@@ -266,6 +277,41 @@ describe("multi-runtime connection pool", () => {
     expect(threads.map((thread) => thread.backendId).sort()).toEqual(["alpha", "beta"]);
     expect(threads.every((thread) => Boolean(thread.acpSessionId))).toBe(true);
     expect(commands("workspace_git_worktree_create")).toHaveLength(2);
+  });
+
+  it("records each lane's baseline commit in the fan-out record", async () => {
+    const { store } = harness();
+    await store.getState().init();
+    store.setState({ workspace: "C:\\work", workspaceScope: "local" });
+    await store.getState().submitFanout(
+      [
+        { backendId: "alpha", name: "Alpha" },
+        { backendId: "beta", name: "Beta" },
+      ],
+      "Fix the tests",
+    );
+    // AC-005: `base` is the HEAD the lane's worktree branched from, persisted
+    // so the change stats do not follow later HEAD moves.
+    const stored = loadFanoutRuns();
+    expect(stored).toHaveLength(1);
+    expect(stored[0].lanes.map((lane) => lane.base)).toEqual([
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    ]);
+  });
+
+  it("records no baseline for lanes that fell back to the shared workspace", async () => {
+    const { store } = harness();
+    await store.getState().init();
+    store.setState({ workspace: "C:\\work", workspaceScope: "local" });
+    gitWorkspace = false;
+    await store.getState().submitFanout(
+      [{ backendId: "alpha", name: "Alpha" }],
+      "Fix the tests",
+    );
+    expect(loadFanoutRuns()[0].lanes.map((lane) => lane.base)).toEqual([
+      undefined,
+    ]);
   });
 
   it("fans out in the shared workspace when the project is not a git repository", async () => {
