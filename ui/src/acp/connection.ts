@@ -1,4 +1,5 @@
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
+import { isTauri } from "@tauri-apps/api/core";
 import type {
   ContentBlock,
   CreateElicitationRequest,
@@ -442,7 +443,7 @@ async function openSocket(
  */
 function getClientTier(): "full" | "observer" | "remote" {
   // If we're running in Tauri, it's the full desktop app.
-  if (window.__TAURI_INTERNALS__) {
+  if (isTauri()) {
     return "full";
   }
   // Web mode: check if read-only is set in the bootstrap.
