@@ -92,6 +92,7 @@ mod workspace;
 mod workspace_scope;
 mod workspace_trust;
 mod workspace_watch;
+mod ws_url_policy;
 
 use goose::{prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use tauri::Manager;

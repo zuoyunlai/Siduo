@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use url::Url;
 
 mod payload_policy;
 pub(crate) use payload_policy::*;
@@ -263,17 +262,8 @@ impl AcpBridge {
     ) -> io::Result<Self> {
         let target = validate_remote_ws(url)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        let token = token.filter(|token| !token.is_empty());
-        if let Some(token) = token.as_deref() {
-            // The token is written into a header; a line break in it would be an
-            // injection, and a credential never needs one.
-            if token.contains(['\r', '\n']) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "backend token contains a control character",
-                ));
-            }
-        }
+        let token = sanitize_remote_token(token)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
         let audit = credentials
             .as_deref()
             .map(BridgeAudit::for_credentials)
