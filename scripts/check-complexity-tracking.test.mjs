@@ -189,6 +189,60 @@ test("a new source directory triggers substantive complexity tracking", () => {
   });
 });
 
+test("dependabot branch with only lock files changed is exempt from the gate", () => {
+  withRoot({ alpha: "无。" }, (root) => {
+    const result = checkComplexityTracking(
+      root,
+      ["apps/desktop/src-tauri/Cargo.lock", "ui/package-lock.json"],
+      { branch: "dependabot/cargo/apps/desktop/src-tauri/libc-0.2.192" },
+    );
+    assert.equal(result.dependabotExempt, true);
+    assert.equal(result.requiresSubstantive, false);
+    assert.deepEqual(result.findings, []);
+  });
+});
+
+test("dependabot branch touching source files is NOT exempt", () => {
+  withRoot({ alpha: "无。" }, (root) => {
+    const result = checkComplexityTracking(
+      root,
+      [
+        "apps/desktop/src-tauri/Cargo.lock",
+        "ui/src/components/Example.tsx",
+      ],
+      { branch: "dependabot/npm_and_yarn/ui/some-dep-1.0.0" },
+    );
+    assert.equal(result.dependabotExempt, false);
+    assert.equal(result.requiresSubstantive, true);
+    assert.ok(result.findings.length > 0);
+  });
+});
+
+test("dependabot branch with no dependency files changed is NOT exempt", () => {
+  withRoot({ alpha: "无。" }, (root) => {
+    const result = checkComplexityTracking(
+      root,
+      ["ui/src/components/Example.tsx"],
+      { branch: "dependabot/npm_and_yarn/ui/some-dep-1.0.0" },
+    );
+    assert.equal(result.dependabotExempt, false);
+    assert.equal(result.requiresSubstantive, false);
+  });
+});
+
+test("non-dependabot branch still requires substantive complexity for lock bumps", () => {
+  withRoot({ alpha: "无。" }, (root) => {
+    const result = checkComplexityTracking(
+      root,
+      ["apps/desktop/src-tauri/Cargo.lock"],
+      { branch: "feat/some-feature" },
+    );
+    assert.equal(result.dependabotExempt, false);
+    assert.equal(result.requiresSubstantive, true);
+    assert.ok(result.findings.length > 0);
+  });
+});
+
 test("detectNewSourceDirs compares implied directories with the base ref", () => {
   const root = mkdtempSync(join(tmpdir(), "complexity-dirs-"));
   try {

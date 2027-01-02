@@ -232,14 +232,33 @@ export function detectNewSourceDirs(root, paths, base) {
 /**
  * @param {string} root repository root
  * @param {string[]} paths changed paths (working tree + diff vs base)
- * @param {{ newSpecs?: string[] }} [options]
+ * @param {{ newSpecs?: string[], newSourceDirs?: string[],
+ *           branch?: string, allowDependabot?: boolean }} [options]
  * @returns {{ requiresSubstantive: boolean, dependencyChanges: string[],
  *             newSpecs: string[], specs: Array<object>, substantive: string[],
- *             findings: string[] }}
+ *             findings: string[], dependabotExempt?: boolean }}
  */
 export function checkComplexityTracking(root = process.cwd(), paths = [], options = {}) {
   const changed = paths.map(normalize);
   const dependencyChanges = changed.filter(isDependencyFile);
+
+  // Dependabot branches only bump version numbers in lock files; they do not
+  // introduce new abstractions, specs, or source directories. The complexity
+  // gate exists to force a written justification for *new* dependencies, not
+  // for routine version bumps. Detect the branch by name (dependabot/*) and
+  // skip the gate entirely when the diff is limited to dependency files plus
+  // the files dependabot normally touches.
+  const branch =
+    options.branch ??
+    options.dependabotBranch ??
+    process.env.GITHUB_HEAD_REF ??
+    gitQuiet(root, ["rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+  const isDependabotBranch = typeof branch === "string" && /^dependabot\//.test(branch);
+  const nonDependencyChanged = changed.filter(
+    (p) => !isDependencyFile(p) && !p.startsWith(".github/workflows/"),
+  );
+  const dependabotExempt =
+    isDependabotBranch && dependencyChanges.length > 0 && nonDependencyChanged.length === 0;
 
   const specFlags = new Map();
   for (const path of changed) {
@@ -274,13 +293,20 @@ export function checkComplexityTracking(root = process.cwd(), paths = [], option
   const newSourceDirs =
     options.newSourceDirs ?? detectNewSourceDirs(root, changed, options.base);
   const requiresSubstantive =
-    dependencyChanges.length > 0 ||
-    newSpecChanged.length > 0 ||
-    newSourceDirs.length > 0;
+    !dependabotExempt &&
+    (dependencyChanges.length > 0 ||
+      newSpecChanged.length > 0 ||
+      newSourceDirs.length > 0);
   const substantive = specs.filter((spec) => spec.substantive).map((spec) => spec.id);
 
   const findings = [];
-  if (requiresSubstantive && substantive.length === 0) {
+  if (dependabotExempt) {
+    // Dependabot-only lock bump: skip the gate but still surface a debug line
+    // so the presubmit log shows why it was bypassed.
+    findings.push(
+      `dependabot branch (${branch}): only dependency files changed (${dependencyChanges.join(", ")}); complexity gate exempt`,
+    );
+  } else if (requiresSubstantive && substantive.length === 0) {
     for (const spec of specs) {
       if (spec.placeholder) {
         findings.push(
@@ -325,7 +351,8 @@ export function checkComplexityTracking(root = process.cwd(), paths = [], option
     newSourceDirs,
     specs,
     substantive,
-    findings,
+    findings: dependabotExempt ? [] : findings,
+    dependabotExempt,
   };
 }
 
@@ -344,7 +371,11 @@ if (invokedDirectly) {
     }
     process.exit(1);
   }
-  if (result.requiresSubstantive) {
+  if (result.dependabotExempt) {
+    console.log(
+      `complexity tracking ok (dependabot branch, ${result.dependencyChanges.length} lock file(s) bumped; no new abstractions)`,
+    );
+  } else if (result.requiresSubstantive) {
     console.log(
       `complexity tracking ok (substantive: ${result.substantive.join(", ")})`,
     );
