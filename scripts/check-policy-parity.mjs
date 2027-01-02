@@ -18,8 +18,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const VECTORS_FILE = "docs/goose/backport-candidates/vectors-host.json";
 export const UPSTREAM_DIR = "docs/goose/backport-candidates/vectors-11399";
-export const BUILTIN_RULES_FILE = "apps/desktop/src-tauri/src/governance/builtin_rules.json";
-const POLICY_FILE = "apps/desktop/src-tauri/src/governance/policy.rs";
+export const BUILTIN_RULES_FILE = "apps/governance-core/src/builtin_rules.json";
+const POLICY_FILE = "apps/governance-core/src/policy.rs";
 const BRIDGE_POLICY_FILE = "apps/desktop/src-tauri/src/bridge_policy.rs";
 const SRC_DIR = "apps/desktop/src-tauri/src";
 const PATCH_DIR = "patches/goose";
