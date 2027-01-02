@@ -61,62 +61,47 @@ impl RemoteWsTarget {
 /// The URL policy for a remote backend: `wss://` anywhere, `ws://` on loopback
 /// only. There is no confirmation or override: a plaintext connection to a
 /// remote host would put the token on the wire, so it is refused outright.
+///
+/// The verdict comes from [`crate::ws_url_policy`], the same module the profile
+/// editor consults, so a URL that can be saved is a URL that can be dialed.
 pub(crate) fn validate_remote_ws(url: &str) -> Result<RemoteWsTarget, String> {
-    let parsed = Url::parse(url).map_err(|error| format!("invalid WebSocket URL: {error}"))?;
-    let tls = match parsed.scheme() {
-        "ws" => false,
-        "wss" => true,
-        scheme => {
-            return Err(format!(
-                "unsupported backend URL scheme '{scheme}'; use ws:// or wss://"
-            ))
+    let parts = crate::ws_url_policy::check_ws_url(url).map_err(|violations| {
+        match violations
+            .into_iter()
+            .next()
+            .expect("a refused URL always has at least one violation")
+        {
+            crate::ws_url_policy::WsUrlViolation::Unparseable(reason) => {
+                format!("invalid WebSocket URL: {reason}")
+            }
+            crate::ws_url_policy::WsUrlViolation::UnsupportedScheme(scheme) => {
+                format!("unsupported backend URL scheme '{scheme}'; use ws:// or wss://")
+            }
+            crate::ws_url_policy::WsUrlViolation::UserInfo => {
+                "backend URL must not contain a username or password".to_string()
+            }
+            crate::ws_url_policy::WsUrlViolation::Fragment => {
+                "backend URL must not contain a fragment".to_string()
+            }
+            crate::ws_url_policy::WsUrlViolation::MissingHost => {
+                "backend URL has no host".to_string()
+            }
+            crate::ws_url_policy::WsUrlViolation::TokenInQuery => {
+                "backend URL must not carry the token in a query parameter; the token is stored as a credential"
+                    .to_string()
+            }
+            crate::ws_url_policy::WsUrlViolation::PlaintextRemote => {
+                "plaintext WebSocket is only allowed on loopback; use wss:// for remote hosts"
+                    .to_string()
+            }
         }
-    };
-    if !parsed.username().is_empty() || parsed.password().is_some() {
-        return Err("backend URL must not contain a username or password".to_string());
-    }
-    if parsed.fragment().is_some() {
-        return Err("backend URL must not contain a fragment".to_string());
-    }
-    let host = parsed
-        .host_str()
-        .filter(|host| !host.is_empty())
-        .ok_or_else(|| "backend URL has no host".to_string())?;
-    // Parsed hosts are lowercase already; the bracket trimming is what turns an
-    // IPv6 literal back into the `::1` the loopback policy and dialing expect.
-    let connect_host = host.trim_start_matches('[').trim_end_matches(']');
-    if parsed
-        .query_pairs()
-        .any(|(key, _)| crate::backend_profile::is_token_query_key(&key))
-    {
-        return Err(
-            "backend URL must not carry the token in a query parameter; the token is stored as a credential"
-                .to_string(),
-        );
-    }
-    if !tls && !matches!(connect_host, "127.0.0.1" | "localhost" | "::1") {
-        return Err(
-            "plaintext WebSocket is only allowed on loopback; use wss:// for remote hosts"
-                .to_string(),
-        );
-    }
-    let port = parsed
-        .port_or_known_default()
-        .ok_or_else(|| "backend URL has no port".to_string())?;
-    let path = match parsed.path() {
-        "" | "/" => "/acp",
-        path => path,
-    };
-    let path_and_query = match parsed.query() {
-        Some(query) => format!("{path}?{query}"),
-        None => path.to_string(),
-    };
+    })?;
     Ok(RemoteWsTarget {
-        tls,
-        connect_host: connect_host.to_string(),
-        header_host: host.to_string(),
-        port,
-        path_and_query,
+        tls: parts.tls,
+        connect_host: parts.connect_host,
+        header_host: parts.header_host,
+        port: parts.port,
+        path_and_query: parts.path_and_query,
     })
 }
 
@@ -160,18 +145,29 @@ pub(crate) fn remote_tls_config() -> io::Result<Arc<rustls::ClientConfig>> {
     Ok(Arc::new(builder.with_no_client_auth()))
 }
 
+/// Rejects a backend token that would inject a header line.
+///
+/// The token is written into a request header; a line break in it would be an
+/// injection, and a credential never needs one. Empty tokens are dropped: the
+/// caller treats "no token" as "no credential", not as an empty one.
+pub(crate) fn sanitize_remote_token(token: Option<String>) -> Result<Option<String>, String> {
+    let token = token.filter(|token| !token.is_empty());
+    if let Some(token) = token.as_deref() {
+        if token.contains(['\r', '\n']) {
+            return Err("backend token contains a control character".to_string());
+        }
+    }
+    Ok(token)
+}
+
 /// Performs one WebSocket upgrade against the remote target and closes it.
 /// Used at backend start (`apply_external`) so an unreachable endpoint or a
 /// rejected handshake surfaces as `error` with a reason instead of a permanent
 /// `ready` whose first WebView connection silently gets a 502.
 pub(crate) fn probe_remote_ws(url: &str, token: Option<&str>) -> Result<(), String> {
     let target = validate_remote_ws(url)?;
-    let token = token.filter(|token| !token.is_empty());
-    if let Some(token) = token {
-        if token.contains(['\r', '\n']) {
-            return Err("backend token contains a control character".to_string());
-        }
-    }
+    let token = sanitize_remote_token(token.map(str::to_string))?;
+    let token = token.as_deref();
     let socket = dial_remote(&target).map_err(|error| format!("{error}"))?;
     if target.tls {
         let config = remote_tls_config().map_err(|error| format!("{error}"))?;

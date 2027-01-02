@@ -6,6 +6,8 @@ import {
   type HookInfo,
 } from "../../hooksAdmin";
 import { logError } from "../../log";
+import { errorText } from "../../errors";
+import { useSettingsAction } from "../../settings/useSettingsAction";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import {
@@ -21,12 +23,12 @@ export function HooksSettings() {
   const workspace = useAppStore((state) => state.workspace);
   const [hooks, setHooks] = useState<HookInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState<string | null>(null);
   const [event, setEvent] = useState("PreToolUse");
   const [matcher, setMatcher] = useState("");
   const [command, setCommand] = useState("");
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const action = useSettingsAction();
+  const { saving, error, setError } = action;
 
   const reloadHooks = () => {
     if (!workspace) {
@@ -42,9 +44,7 @@ export function HooksSettings() {
       .catch((loadError) => {
         logError("list-hooks", loadError);
         setHooks([]);
-        setError(
-          loadError instanceof Error ? loadError.message : String(loadError),
-        );
+        setError(errorText(loadError));
       })
       .finally(() => {
         setLoaded(true);
@@ -64,13 +64,11 @@ export function HooksSettings() {
   async function addHook() {
     if (!workspace) return;
     if (!command.trim()) {
-      setError(t("Hook 命令不能为空"));
+      setError(t("Hook 命令不能为空") ?? null);
       return;
     }
-    setSaving(true);
-    setError(null);
     setMessage(null);
-    try {
+    await action.run(async () => {
       await addHookRequest(
         workspace,
         event,
@@ -80,31 +78,23 @@ export function HooksSettings() {
       setMessage(t("已添加 Hook"));
       setCommand("");
       reloadHooks();
-    } catch (addError) {
-      setError(addError instanceof Error ? addError.message : String(addError));
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
   async function removeHook(hook: HookInfo) {
-    if (!workspace || !hook.command) return;
-    setError(null);
+    const command = hook.command;
+    if (!workspace || !command) return;
     setMessage(null);
-    try {
+    await action.run(async () => {
       await deleteHookRequest(
         workspace,
         hook.event,
         hook.matcher?.trim() ? hook.matcher.trim() : null,
-        hook.command,
+        command,
       );
       setMessage(t("已删除 Hook"));
       reloadHooks();
-    } catch (deleteError) {
-      setError(
-        deleteError instanceof Error ? deleteError.message : String(deleteError),
-      );
-    }
+    });
   }
 
 

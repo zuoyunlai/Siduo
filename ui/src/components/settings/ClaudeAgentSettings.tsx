@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import {
   createClaudeAgent,
   deleteClaudeAgent,
@@ -81,7 +81,7 @@ export function ClaudeAgentSettings() {
       .catch((loadError) => {
         logError("list-claude-agents", loadError);
         setAgents([]);
-        setError(errorMessage(loadError));
+        setError(errorText(loadError));
         setLoaded(true);
       });
   };
@@ -158,7 +158,7 @@ export function ClaudeAgentSettings() {
       setEditor(null);
       reloadAgents();
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -181,7 +181,7 @@ export function ClaudeAgentSettings() {
       setMessage(t("已删除代理“{name}”", { name: agent.name }));
       reloadAgents();
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     }
   }
 

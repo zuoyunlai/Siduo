@@ -17,7 +17,7 @@ const CLAUDE_INFO: InitializeResponse = {
   agentCapabilities: {},
 };
 
-const { storeState, listBackendsMock, getAuditStatsMock, processStateMock, setRestrictedMock } =
+const { storeState, listBackendsMock, getAuditStatsMock, processStateMock, setRestrictedMock, invokeCalls } =
   vi.hoisted(() => ({
     storeState: {
       currentId: "s1" as string | null,
@@ -27,6 +27,7 @@ const { storeState, listBackendsMock, getAuditStatsMock, processStateMock, setRe
     },
     listBackendsMock: vi.fn(),
     getAuditStatsMock: vi.fn(async () => []),
+    invokeCalls: [] as Array<{ command: string; args?: unknown }>,
     processStateMock: vi.fn(async () => ({
       restrictedToken: false,
       activeProcesses: 128,
@@ -50,6 +51,7 @@ const { storeState, listBackendsMock, getAuditStatsMock, processStateMock, setRe
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
   invoke: (command: string, args?: { enabled: boolean }) => {
+    invokeCalls.push({ command, args });
     if (command === "governance_process_state") return processStateMock();
     if (command === "governance_set_restricted_token") {
       return setRestrictedMock(args as { enabled: boolean });
@@ -165,6 +167,76 @@ describe("DiagnosticsSettings", () => {
     expect(copied).not.toContain(token);
     expect(copied).toContain("deepseek-chat");
     view.unmount();
+  });
+
+  it("exports a package with no session text and no new network or process calls (AC-012)", async () => {
+    const leaky = {
+      ...report,
+      session: {
+        sessionId: "20270101_1",
+        conversation: [
+          {
+            role: "user",
+            content: [
+              { type: "text", text: "Run exactly this one shell command: rm -rf probe" },
+            ],
+          },
+          {
+            role: "assistant",
+            content: [
+              {
+                type: "toolCall",
+                toolCall: { value: { name: "developer__shell", arguments: { command: "rm -rf probe" } } },
+              },
+              {
+                type: "toolResult",
+                toolResult: { value: { content: [{ type: "text", text: "removed keep.txt" }] } },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    storeState.getDiagnostics.mockResolvedValue(leaky);
+
+    // Nothing in the export path may open a socket: the package is built from
+    // data already in memory, so a request here would be a new network surface
+    // (AC-012 "新增网络请求数为 0").
+    const fetchSpy = vi.fn(async () => new Response(""));
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+    const xhrOpen = vi.spyOn(XMLHttpRequest.prototype, "open");
+
+    try {
+      render(<DiagnosticsSettings />);
+      fireEvent.click(screen.getByRole("button", { name: "生成完整报告" }));
+      await screen.findAllByText(/deepseek-chat/);
+      invokeCalls.length = 0;
+
+      fireEvent.click(screen.getByRole("button", { name: "导出诊断包" }));
+      await waitFor(() =>
+        expect(invokeCalls.map((call) => call.command)).toContain("save_file_as"),
+      );
+
+      const saved = invokeCalls.find((call) => call.command === "save_file_as");
+      const content = String((saved?.args as { content?: string }).content ?? "");
+      for (const mark of ["rm -rf probe", "keep.txt", "Run exactly this one shell command"]) {
+        expect(content.split(mark).length - 1).toBe(0);
+      }
+      expect(JSON.parse(content).diagnostics.session.count).toBe(2);
+
+      // The only commands the export itself issues: read the runtime events and
+      // open the save dialog. No spawn, no process control, no upload.
+      expect(invokeCalls.map((call) => call.command).sort()).toEqual([
+        "backend_diagnostics",
+        "save_file_as",
+      ]);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(xhrOpen).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+      xhrOpen.mockRestore();
+    }
   });
 
   it("passes real backend profile names into the usage and audit panel", async () => {

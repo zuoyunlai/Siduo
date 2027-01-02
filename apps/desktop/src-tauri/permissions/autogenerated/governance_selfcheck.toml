@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-governance-selfcheck"
+description = "Enables the governance_selfcheck command without any pre-configured scope."
+commands.allow = ["governance_selfcheck"]
+
+[[permission]]
+identifier = "deny-governance-selfcheck"
+description = "Denies the governance_selfcheck command without any pre-configured scope."
+commands.deny = ["governance_selfcheck"]

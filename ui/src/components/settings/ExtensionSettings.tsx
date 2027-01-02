@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { getPlatformCapabilities } from "../../platform/policy";
@@ -24,6 +24,7 @@ import {
 } from "../../installSources";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 
 interface PairDraft {
   name: string;
@@ -58,6 +59,7 @@ function entryKey(entry: ExtensionEntry, index: number): string {
 
 export function ExtensionSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const language = useLanguage();
   const listExtensions = useAppStore((state) => state.listExtensions);
   const setExtensionEnabled = useAppStore((state) => state.setExtensionEnabled);
@@ -104,7 +106,7 @@ export function ExtensionSettings() {
       .catch((loadError) => {
         if (cancelled) return;
         setSharedServers([]);
-        setSharedError(errorMessage(loadError));
+        setSharedError(errorText(loadError));
       });
     return () => {
       cancelled = true;
@@ -124,7 +126,7 @@ export function ExtensionSettings() {
       setWarnings(result.warnings);
       setError(null);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -161,33 +163,33 @@ export function ExtensionSettings() {
       }
       await refresh();
     } catch (toggleError) {
-      setError(errorMessage(toggleError));
+      setError(errorText(toggleError));
     } finally {
       setBusyKey(null);
     }
   }
 
   async function remove(entry: ExtensionEntry) {
-    if (!entry.configKey) return;
+    const configKey = entry.configKey;
+    if (!configKey) return;
     const name = extensionName(entry.extension);
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("移除扩展“{name}”？", { name }),
         confirmLabel: t("移除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await removeExtension(entry.configKey);
-      removeInstallSource("extensions", name);
-      setMessage(t("已移除扩展“{name}”", { name }));
-      await refresh();
-    } catch (removeError) {
-      setError(errorMessage(removeError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await removeExtension(configKey);
+          removeInstallSource("extensions", name);
+          setMessage(t("已移除扩展“{name}”", { name }));
+          await refresh();
+        } catch (removeError) {
+          setError(errorText(removeError));
+        }
+      },
+    );
   }
 
   function updatePair(index: number, patch: Partial<PairDraft>) {
@@ -291,7 +293,7 @@ export function ExtensionSettings() {
       setMessage(t("已添加扩展“{name}”", { name }));
       await refresh();
     } catch (addError) {
-      setError(errorMessage(addError));
+      setError(errorText(addError));
     } finally {
       setAdding(false);
     }

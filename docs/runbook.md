@@ -64,7 +64,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat
 ```
 
-完整 `scripts/presubmit.ps1` 当前实测为 **24 步**：22 步无条件（含 2026-12-31 新增的 `policy parity` 与其测试），再加 `ui e2e` 与 `patch compatibility`（`-SkipE2e` / `-SkipPatchCompat` 打开时省略对应步骤）。以后合并主干可能增步，判断是否跑完以脚本实际打印的 `== …` 步骤标题数为准，不要按固定步数判。
+完整 `scripts/presubmit.ps1` 当前实测为 **42 步**：40 步无条件（含 2027-01-01 新增的 `updater manifest tests`），再加 `ui e2e` 与 `patch compatibility`（`-SkipE2e` / `-SkipPatchCompat` 打开时省略对应步骤）。以后合并主干可能增步，判断是否跑完以脚本实际打印的 `== …` 步骤标题数为准，不要按固定步数判。
 
 验证结论只写实际跑过的命令和输出；没跑就不说“已验证”。
 
@@ -78,7 +78,9 @@ powershell -File scripts/test-goose-patches.ps1 -Full
 powershell -File scripts/check-patch-compat.ps1 -Pinned
 ```
 
-`test-goose-patches.ps1` 在 Windows 上若 PATH 中没有可用的 `sh`，会自动查找 Git for Windows 的 `usr\bin`（按当前 git 安装位置及常见目录）并加入当前进程 PATH；找不到时明确报错，避免 hook 测试误报失败。`presubmit.ps1` 已内置 `scripts/check-patch-weight.ps1 -FailOnRegression` 步骤，补丁数、新增行或触内层补丁增长会在预提交阶段被拦下，先更新台账/基线并评审再继续。
+`test-goose-patches.ps1` 在 Windows 上若 PATH 中没有可用的 `sh`，会自动查找 Git for Windows 的 `usr\bin`（按当前 git 安装位置及常见目录）并加入当前进程 PATH；找不到时明确报错，避免 hook 测试误报失败。`presubmit.ps1` 已内置 `scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy` 步骤，补丁数、私有进程内生产行、触内层补丁增长或新增补丁缺行为测试会在预提交阶段被拦下，先更新台账/基线并评审再继续。
+
+**预算门禁口径（2027-01-01 起）**：行数维度只考核 `privateInProcessProductionAdded`（私有进程内**生产代码**新增行），测试行由脚本从补丁文本自动拆分——`tests/`/`*_test.rs`/`*.test.*` 等测试产物路径，以及 `#[cfg(test)] mod tests` 段边界（含 `@@ … @@ mod tests` hunk header）——并在输出里以 `test_added` / `privateInProcessTestAdded` 照常显示，但不参与 `budgetPassed`。阈值按同一拆分方法从冻结基线重算：基线私有新增行 15,332 = 生产 9,720 + 测试 5,610，v0.6 阈值 `floor(9,720×0.7)=6,804`、v0.8 `floor(9,720×0.5)=4,860`；旧的 10,732（总新增行口径）不再有效。不要为了变绿回写基线、放宽 `check-patch-weight.test.mjs` 或删测试断言；补丁数维度与行数维度仍按「任一达标即通过」，未达标维度留在 `budgetShortfalls` / `budget note` 里如实打印。补丁文本里看不到测试段证据的 hunk（例如 `@@ … @@ extensions:` 这类测试载荷行上下文）计为生产行，方向只会更严。
 
 构建脚本会：
 
@@ -88,6 +90,8 @@ powershell -File scripts/check-patch-compat.ps1 -Pinned
 4. 用临时文件 + 原子替换更新 `apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe`。
 
 不要直接改 `.build/goose`；补丁冲突时修 `patches/goose/` 下的 patch，再重跑构建。不要覆盖正在运行的二进制。
+
+**产物与补丁一致性（防漂移）**：`presubmit.ps1` 的 `sidecar patch markers` 一步会读 `apps/desktop/src-tauri/binaries/siduo-engine-*.exe`，断言里面能找到 `SIDUO_GOVERNANCE_SEAM`（补丁 `0081` 的缝隙开关）。源码树打了补丁但产物没重编时，这条会直接失败并提示重跑 `build-goose.ps1` —— 2027-01-01 就是这么发现「`.build/goose` 有 0081、二进制是补丁之前编的」的；当时缺口的表现是：`auto` 模式下 `prompt` 决策只写审计、界面不弹审批卡。新增依赖「产物里必须存在」的补丁时，把它的无歧义特征串加进这一步 `$markers` 数组。
 
 **产物体积与构建 profile**：2026-12-17 实测把 sidecar 切到上游 goose `Cargo.toml` 的 `[profile.lean]`（`opt-level = "z"`、`lto = "fat"`、`codegen-units = 1`、`panic = "abort"`、`strip = "symbols"`）：`target\lean\goose.exe` 为 `54,242,816` 字节（约 51.7 MiB），比 `--release` 的 `147,096,576` 字节（约 140.3 MiB）减少 `92,853,760` 字节，降幅 63.1%；7 次 `--version` 热启动中位数 `44.6 ms`，`--release` 为 `54.1 ms`。首次 lean 构建（含剩余依赖下载）耗时 25m46s，补丁兼容 73/73 与完整 presubmit 通过。`scripts/build-goose.ps1` 已改为 `--profile lean` 并安装 `target\lean\goose.exe`。前端 Shiki 已按语言懒加载，33 种语言块仍随安装包分发；裁剪语言集合需先评估离线预览范围，暂不调整。
 
@@ -118,18 +122,54 @@ powershell -File scripts/check-versions.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/presubmit.ps1
 ```
 
-生成安装包：
+生成安装包（默认要求签名）：
 
 ```powershell
 powershell -File scripts/build-installer.ps1
 ```
 
+缺 `SIDUO_WINDOWS_CERT_THUMBPRINT` / `SIDUO_WINDOWS_SIGN_COMMAND` 时脚本直接失败并打印缺哪一项与豁免开关，不产出未签名包。只有显式 `-Unsigned` 才产出未签名包，日志里会出现 `signing: unsigned`。
+
 输出：`apps/desktop/src-tauri/target/release/bundle/nsis/Siduo_<version>_x64-setup.exe`。
 
-签名与自动更新变量见 [`docs/signing.md`](signing.md) 与 `README.md` 的“打包”小节。发布前确认：
+### 5.1 签名与验证（需要证书）
+
+签名材料需要你提供：Authenticode 代码签名证书（OV 或 EV，含私钥）装到本机证书存储，指纹填 `SIDUO_WINDOWS_CERT_THUMBPRINT`；或把外部签名服务封装成命令交给 `SIDUO_WINDOWS_SIGN_COMMAND`。仓库不含证书，也不生成自签名证书。
+
+```powershell
+$env:SIDUO_WINDOWS_CERT_THUMBPRINT='<证书指纹>'
+$env:SIDUO_WINDOWS_TIMESTAMP_URL='http://timestamp.digicert.com'
+powershell -File scripts/build-installer.ps1
+```
+
+脚本会用 `Get-AuthenticodeSignature` 回落校验：签名模式要求 `Status=Valid` 且带时间戳，否则失败。手工重签与独立验证（需要 Windows SDK 的 `signtool.exe`）：
+
+```powershell
+powershell -File scripts/sign-artifact.ps1 -Path 'apps\desktop\src-tauri\target\release\bundle\nsis\Siduo_0.6.1_x64-setup.exe'
+signtool verify /pa /all 'apps\desktop\src-tauri\target\release\bundle\nsis\Siduo_0.6.1_x64-setup.exe'
+Get-AuthenticodeSignature 'apps\desktop\src-tauri\target\release\bundle\nsis\Siduo_0.6.1_x64-setup.exe' | Format-List Status,StatusMessage,SignerCertificate,TimeStamperCertificate
+```
+
+`scripts/sign-artifact.ps1` 只做 `sign /fd sha256 /td sha256 /tr …` 与 `verify /pa /all`；它不生成证书、不改清单。找不到 `signtool.exe` 时脚本失败并提示安装 Windows SDK 或用 `-SigntoolPath` 指定。
+
+**需要你提供证书才能完成的验证**（本轮未做，不得写成已通过）：真实签名、`signtool verify` 通过、SmartScreen 首次安装不再提示「未知发布者」、从旧签名版本升级到新签名版本、证书轮换。
+
+### 5.2 更新清单 `latest.json`
+
+```powershell
+powershell -File scripts/build-updater-manifest.ps1 -Tag v0.6.1 -Repository zuoyunlai/Siduo
+node scripts/check-updater-manifest.mjs
+```
+
+- 生成：从 `bundle\nsis` 里唯一的 `*.exe` 与同名 `*.sig` 写 `latest.json`（`version`、`notes`、`pub_date`、`platforms."windows-x86_64".{signature,url}`），并断言安装包文件名是 ASCII 的 `Siduo_<version>_x64-setup.exe` 且版本号与 `tauri.conf.json` 一致。
+- 校验：断言清单与产物一致——版本号、URL 的 basename、`signature` 与 `.sig` 内容、`.sig` 与安装包存在且非空、签名形如 minisign、`plugins.updater.pubkey` 可解码。
+- 没有 `TAURI_SIGNING_PRIVATE_KEY` 时生成仍会成功，但 `signature` 为空并打印警告；随后 `check-updater-manifest.mjs` 必然失败，并点名「缺更新私钥导致 `.sig` 缺失」。这就是更新清单指向不存在 `/ 不可验签` 产物的拦截点。
+
+发布前确认：
 
 - `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 可用；
-- `latest.json`、安装包与签名一起上传；
+- `latest.json`、安装包与签名一起上传；stable 不得发布未签名包；
+- release 工作流缺签名凭据时默认失败；只有 `allow_unsigned=true`（且通道不是 stable）才允许未签名构建，此时日志与 GitHub 注解会打印 `SIGNING: UNSIGNED`；
 - preview 通道固定使用 `preview` tag：发布前工作流会删除并重建旧的 preview release，确保同名 `latest.json` 与安装包资产被本次构建替换；stable 仍保持 `overwrite_files: false`，不得复用同名版本资产；
 - 版本号、`ui/src/settings/engine.json` 的 `introduced` 与 `check-versions` 一致；
 - 已退出司舵，避免 `target\release` 文件锁。
@@ -188,6 +228,10 @@ npm run test:engine-settings
 | 远程读取要等好几秒，或断开没有立刻返回 | 每个 SFTP 请求由 `REQUEST_TIMEOUT = 5 s` 兜住，所以最坏情况就是「一个请求超时」，`remote_disconnect` 同样是这个量级，别把它当死锁。通道会被复用（`SftpState::with_channel`），换 profile 或通道被判为不可信后重建，重建要重新拨一次 `ssh.exe`，因此首次列目录比后续慢是结构性的 |
 | 断开或取消后不确定有没有残留 `ssh.exe` | `(Get-Process ssh -ErrorAction SilentlyContinue).Path` 数一下。后端通道由 `SshSupervisor::stop`（kill + wait）收尾并挂在 job object 上，SFTP 通道在 `remote_disconnect` 里走 `SftpState::close_all`。若日志出现 `SSH child is not attached to a job object`，说明 job 没建上，进程树可能活过司舵（见 `remote_ssh.rs` 的 `tree_managed`） |
 | 想看 ssh 到底说了什么 / 连接横幅标签是 `unknown` | `unknown` 保留的就是脱敏后的 stderr 原文（文件树那条路径上它不长成标签，见上面 `subsystem request failed` 那一行）；消息尾部的 `[标签]` 只在识别出具名类别时才追加。日志在 `%LOCALAPPDATA%\Siduo\logs`（设置 → 日志 读的是同一处）；错误摘要可复制但不含密钥与 token（NFR-005）。需要更细的过程就只在系统终端手工跑一次 `ssh -v`，不要把私钥路径或 known_hosts 内容贴进工单；端口类问题（`EACCES`、保留段）交叉引用上面 e2e 端口那一行，同一份 `netsh` 口径不重复列 |
+| `build-installer.ps1` 报「拒绝产出未签名安装包」 | 不是故障，是签名门禁（`release-trust` FR-001）：本机没有 `SIDUO_WINDOWS_CERT_THUMBPRINT` / `SIDUO_WINDOWS_SIGN_COMMAND` 就不签字，也不默认产出未签名包。要正式包就按第 5.1 节配证书；只是本地验证安装流程则加 `-Unsigned`，日志会打印 `signing: unsigned`，这种包不能用于发布 |
+| `build-installer.ps1` 报「签名校验失败」/ `Status=UnknownError` | 说明证书配了但产物没签上，或证书链在本机不被信任：先 `Get-AuthenticodeSignature` 看 `Status` 与 `StatusMessage`，再用 `signtool verify /pa /all` 看具体是哪一环；不要改脚本把校验放宽成「跳过」 |
+| `check-updater-manifest.mjs` 报 `signature` 为空或 `.sig` 缺失 | 构建时没有 `TAURI_SIGNING_PRIVATE_KEY`（或密码错），Tauri 因此没产出 `.sig`，清单只能落空签名。补上私钥重跑 `build-installer.ps1`，再重新生成清单；不要把空签名清单上传 |
+| `check-updater-manifest.mjs` 报 URL / 版本不一致 | 清单与产物不是同一次构建：确认 `latest.json` 用本次 `build-updater-manifest.ps1` 生成，且 `Siduo_<version>_x64-setup.exe` 的版本号与 `tauri.conf.json` 一致；`-Tag` 要与实际上传的 release tag 相同 |
 
 ### 如何复现评估报告里的数字
 

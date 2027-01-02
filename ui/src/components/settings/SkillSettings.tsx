@@ -24,6 +24,7 @@ import {
 import { useNativeSkillScope } from "../../useNativeSkillScope";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import {
   estimateSkillTokens,
   groupSkillHealth,
@@ -77,6 +78,7 @@ import {
 
 export function SkillSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const listSkills = useAppStore((state) => state.listSkills);
   const listSkillLayers = useAppStore((state) => state.listSkillLayers);
   const createSkill = useAppStore((state) => state.createSkill);
@@ -463,38 +465,37 @@ export function SkillSettings() {
             name: entry.name,
           })
       : t("删除技能“{name}”？", { name: entry.name });
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: question,
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteSkill(entry);
-      let lockError: unknown = null;
-      if (workspace && !entry.global && !externalNativeMode) {
+      },
+      async () => {
+        setError(null);
         try {
-          await removeSkillLock(workspace, entry.name);
-        } catch (error) {
-          lockError = error;
+          await deleteSkill(entry);
+          let lockError: unknown = null;
+          if (workspace && !entry.global && !externalNativeMode) {
+            try {
+              await removeSkillLock(workspace, entry.name);
+            } catch (error) {
+              lockError = error;
+            }
+          }
+          await refresh();
+          setMessage(t("已删除技能“{name}”", { name: entry.name }));
+          if (lockError) {
+            setError(
+              t("技能已删除，但技能锁更新失败：{error}", {
+                error: errorText(lockError),
+              }),
+            );
+          }
+        } catch (deleteError) {
+          setError(errorText(deleteError));
         }
-      }
-      await refresh();
-      setMessage(t("已删除技能“{name}”", { name: entry.name }));
-      if (lockError) {
-        setError(
-          t("技能已删除，但技能锁更新失败：{error}", {
-            error: errorText(lockError),
-          }),
-        );
-      }
-    } catch (deleteError) {
-      setError(errorText(deleteError));
-    }
+      },
+    );
   }
 
   async function restoreBundledSkills() {

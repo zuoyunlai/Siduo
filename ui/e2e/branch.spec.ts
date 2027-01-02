@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply, replyBlock } from "./reply";
 
 const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
@@ -13,7 +14,7 @@ test("forks a chat from a user message and switches back", async ({ page }) => {
   await composer.fill("hello");
   await composer.press("Enter");
 
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   const userBubble = page.locator("[data-item-id]", { hasText: "hello" });
   await userBubble.getByRole("button", { name: "分支" }).click();
@@ -23,11 +24,13 @@ test("forks a chat from a user message and switches back", async ({ page }) => {
   await expect(
     page.locator("[data-item-id]", { hasText: "hello" }),
   ).toBeVisible();
-  await expect(page.getByText("你好完成")).toHaveCount(0);
+  await expect(replyBlock(page, "完成")).toHaveCount(0);
 
   await chip.click();
   await page.getByRole("menuitem", { name: "hello", exact: true }).click();
 
+  // Switching back replays the source session through `session/load`, and the
+  // fake stores the whole reply as one message, so here it is a single bubble.
   await expect(page.getByText("你好完成")).toBeVisible();
   await expect(page.getByRole("button", { name: /分支自/ })).toHaveCount(0);
 });

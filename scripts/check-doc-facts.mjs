@@ -23,6 +23,8 @@ const ADR_NUMBER_FIELDS = [
   "privateInProcessPatches",
   "privateInProcessAdded",
   "privateInProcessRemoved",
+  "privateInProcessProductionAdded",
+  "privateInProcessTestAdded",
 ];
 
 function readText(root, rel) {

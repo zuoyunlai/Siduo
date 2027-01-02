@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply } from "./reply";
 
 const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
@@ -12,7 +13,7 @@ test("streams a reply and renders a tool card", async ({ page }) => {
   await page.getByPlaceholder("发送消息，/ 调用指令").fill("你好");
   await page.keyboard.press("Enter");
 
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
   await expect(page.getByText("shell")).toBeVisible();
   await expect(page.getByText("已完成")).toBeVisible();
 });
@@ -35,7 +36,7 @@ test("asks for permission before continuing a dangerous turn", async ({
   await expect(page.getByText("需要审批")).toBeVisible();
   await page.getByRole("button", { name: "允许一次" }).click();
 
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 });
 
 test("applies imported Ztheme variables", async ({ page }) => {
