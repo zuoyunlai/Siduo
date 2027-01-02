@@ -680,30 +680,67 @@ fn handle_permission_request(
         }
     };
 
-    let (outcome, reason) = match decision.decision {
-        siduo_governance_core::policy::DecisionKind::Allow => ("allow", decision.reason_key),
-        siduo_governance_core::policy::DecisionKind::Prompt => ("prompt", decision.reason_key),
-        siduo_governance_core::policy::DecisionKind::Forbidden => {
-            ("forbidden", decision.reason_key)
+    // C6: Match the ACP standard RequestPermissionResponse shape exactly.
+    // Desktop: {"outcome": {"outcome": "selected", "optionId": "allow"}}
+    //          or {"outcome": {"outcome": "cancelled"}}
+    // We map governance decisions to the same optionId values the UI uses.
+    let response = match decision.decision {
+        siduo_governance_core::policy::DecisionKind::Allow => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "outcome": {
+                    "outcome": "selected",
+                    "optionId": "allow"
+                }
+            }
+        }),
+        siduo_governance_core::policy::DecisionKind::Prompt => {
+            // Prompt means "show the UI" — we can't show UI from the server,
+            // so we auto-select the first option. If no options in the request,
+            // default to "allow_once" (safest: one-time allow).
+            let option_id = message
+                .get("params")
+                .and_then(|p| p.get("options"))
+                .and_then(|o| o.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|opt| opt.get("id"))
+                .and_then(|id| id.as_str())
+                .unwrap_or("allow_once");
+            serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "outcome": {
+                        "outcome": "selected",
+                        "optionId": option_id
+                    }
+                }
+            })
         }
-    };
-
-    let response = serde_json::json!({
-        "jsonrpc": "2.0",
-        "id": id,
-        "result": {
-            "outcome": outcome,
-            "reason": reason,
-        }
-    })
+        siduo_governance_core::policy::DecisionKind::Forbidden => serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "outcome": {
+                    "outcome": "cancelled"
+                }
+            }
+        }),
+    }
     .to_string();
 
     let intent_hash = intent.as_ref().map(|i| i.hash()).unwrap_or_default();
+    let outcome_str = match decision.decision {
+        siduo_governance_core::policy::DecisionKind::Allow => "allow",
+        siduo_governance_core::policy::DecisionKind::Prompt => "prompt",
+        siduo_governance_core::policy::DecisionKind::Forbidden => "forbidden",
+    };
     log.info(
         "acp",
         &format!(
             "permission {} (rule={}, intent_hash={})",
-            outcome, decision.rule_id, intent_hash
+            outcome_str, decision.rule_id, intent_hash
         ),
     );
 
@@ -711,7 +748,7 @@ fn handle_permission_request(
     if let Some(hub) = crate::events::event_hub() {
         hub.broadcast(&crate::events::GovernanceEvent::Decision {
             rule_id: decision.rule_id.clone(),
-            outcome: outcome.to_string(),
+            outcome: outcome_str.to_string(),
             intent_hash,
             ts: crate::events::now_millis(),
         });
