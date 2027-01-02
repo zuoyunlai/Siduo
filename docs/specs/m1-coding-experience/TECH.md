@@ -108,3 +108,9 @@
 2026-12-29 批次 16 仅新增测试文件、`docs/evaluation/` 记录与 `ui/package.json` 的 `test:perf` 脚本（无新依赖、无新源码目录），并给既有 `Composer` 外包一层 `memo`、给 `ChatPane` 的 `send`/缺省 `onChange` 稳定引用；未引入虚拟列表或其他新抽象。更重的方案（全量窗口虚拟化）已按基线暂缓，因其会波及查找/滚动/工具卡展开且当前实测为线性、memo 已阻止旧消息重解析；触发条件记录在 `docs/evaluation/long-session-baseline-2026-12-29.md`。基准以 `--mode perf` 单独运行，不进入默认测试集。
 
 2026-12-29 的工具卡动作图标（FR-012）只新增一个映射表组件与一次调用点接入，无新依赖、无新主题令牌、无新抽象层；没有做「用户可自定义图标/颜色映射」，因为没有用户可见需求支撑这类配置项（宪法 VII）。
+
+2027-01-02 依赖升级批次：UI 侧五个既有开发依赖上调补丁/次版本——`vite` 8.4.1→8.4.6、`jsdom` 31.0.1→31.3.0、`shiki` 4.6.1→4.8.2、`lucide-react` 1.87.0→1.96.0、`@playwright/test` 1.65.2→1.66.1。全部是既有依赖的版本推进，没有新增任何依赖项，也没有新增源码目录或抽象层；`ui/package-lock.json` 只在这五个包及其传递依赖上变动。理由是跟随上游修复（vite 与 jsdom 的解析器/打包器缺陷修复、shiki 的语法高亮回归修复），而不是引入新能力。
+
+被拒的更简单方案是钉住旧版本以规避升级带来的行为漂移：代价是测试与打包链继续携带已知缺陷，且 `lucide-react` 跨 9 个次版本后图标集与组件 API 的漂移会持续累积成后续升级的更大风险。折中方案是逐项评估后再决定升级其中一部分，被拒是因为这五个包的改动都落在同一条工具链上（vite 打包、jsdom 承载单测、shiki 供 Markdown 高亮、lucide-react 供图标、playwright 承载 e2e），分批升级反而让中间态的构建与测试组合更难复现。
+
+用户可见行为无变化：图标集未新增或移除组件（`ui/src/components/ToolActionIcon.tsx` 与 `toolTitle` 映射表未改），Markdown 渲染仍由 shiki 提供，单测与 e2e 的运行口径不变；由 `npm --prefix ui test -- --run` 与 `npm --prefix ui run build` 覆盖。
