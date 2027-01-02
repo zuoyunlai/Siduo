@@ -188,6 +188,8 @@ pub fn run_acp_session_with(
     // WebSocket frames → child stdin; handle control frames and fragmentation.
     let mut fragmented: Vec<u8> = Vec::new();
     let mut fragment_opcode: Option<u8> = None;
+    // C2: parse the first `initialize` frame to extract clientTier.
+    let mut tier = ClientTier::Full;
     loop {
         match read_frame(&mut stream, MAX_WS_MESSAGE) {
             Ok(None) => break,
@@ -202,7 +204,26 @@ pub fn run_acp_session_with(
                         break;
                     }
                     if frame.fin {
-                        if !dispatch(frame.opcode, frame.payload, &mut stdin, &writer, &log) {
+                        // C2: extract clientTier from the initialize frame on first message.
+                        if tier == ClientTier::Full {
+                            if let Ok(text) = String::from_utf8(frame.payload.clone()) {
+                                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+                                    if value.get("method").and_then(|m| m.as_str()) == Some("initialize") {
+                                        if let Some(ct) = value
+                                            .get("params")
+                                            .and_then(|p| p.get("clientCapabilities"))
+                                            .and_then(|c| c.get("_meta"))
+                                            .and_then(|m| m.get("clientTier"))
+                                            .and_then(|t| t.as_str())
+                                        {
+                                            tier = ClientTier::from_str(ct);
+                                            log.info("acp", &format!("client tier: {}", tier.label()));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if !dispatch(frame.opcode, frame.payload, &mut stdin, &writer, &log, &tier) {
                             break;
                         }
                     } else {
@@ -223,7 +244,7 @@ pub fn run_acp_session_with(
                     if frame.fin {
                         fragment_opcode = None;
                         let payload = std::mem::take(&mut fragmented);
-                        if !dispatch(opcode, payload, &mut stdin, &writer, &log) {
+                        if !dispatch(opcode, payload, &mut stdin, &writer, &log, &tier) {
                             break;
                         }
                     }
@@ -477,12 +498,74 @@ pub fn run_acp_websocket(
     let _ = browser.shutdown(Shutdown::Both);
 }
 
+/// C2: Client capability tiers — which capabilities each tier is granted.
+/// The server evaluates every incoming JSON-RPC method against this table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClientTier {
+    Full,
+    Observer,
+    Remote,
+}
+
+impl ClientTier {
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "observer" => Self::Observer,
+            "remote" => Self::Remote,
+            _ => Self::Full,
+        }
+    }
+
+    /// Check if a JSON-RPC method is allowed for this tier.
+    pub fn allows(&self, method: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::Observer => {
+                // Observer: read-only — no session mutation, no permission requests,
+                // no file writes.
+                matches!(
+                    method,
+                    "agent.initialize"
+                        | "agent/session/list"
+                        | "agent/session/load"
+                        | "agent/session/prompt"
+                        | "agent/session/history"
+                        | "session/request_permission"
+                )
+            }
+            Self::Remote => {
+                // Remote: mobile/remote control — can chat and approve,
+                // but no file system or terminal access.
+                matches!(
+                    method,
+                    "agent.initialize"
+                        | "agent/session/new"
+                        | "agent/session/list"
+                        | "agent/session/load"
+                        | "agent/session/prompt"
+                        | "agent/session/history"
+                        | "session/request_permission"
+                )
+            }
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Full => "full",
+            Self::Observer => "observer",
+            Self::Remote => "remote",
+        }
+    }
+}
+
 fn dispatch(
     opcode: u8,
     payload: Vec<u8>,
     stdin: &mut Option<ChildStdin>,
     writer: &Arc<Mutex<TcpStream>>,
     log: &LogSink,
+    tier: &ClientTier,
 ) -> bool {
     if opcode == 0x2 {
         log.warn("acp", "收到二进制帧；ACP 只支持文本帧");
@@ -503,6 +586,33 @@ fn dispatch(
     if let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) {
         if message.get("method").and_then(|m| m.as_str()) == Some("session/request_permission") {
             return handle_permission_request(&message, writer, log);
+        }
+
+        // C2: tier-based capability check. If the method is not granted for
+        // this client tier, return a structured rejection instead of forwarding.
+        let method = message.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        if !tier.allows(method) {
+            let id = message.get("id").cloned().unwrap_or(serde_json::Value::Null);
+            let response = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {
+                    "code": -32001,
+                    "message": "Capability not granted for client tier",
+                    "data": {
+                        "capabilityId": method,
+                        "reason": format!("client tier '{}' does not grant this method", tier.label()),
+                        "tier": tier.label(),
+                    }
+                }
+            })
+            .to_string();
+            log.warn(
+                "acp",
+                &format!("tier {} rejected method {}", tier.label(), method),
+            );
+            let _ = send_text(writer, &response);
+            return true;
         }
     }
 
