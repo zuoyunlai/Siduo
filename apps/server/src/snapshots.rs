@@ -124,7 +124,8 @@ fn init_store(store: &Store) -> Result<(), String> {
     if let Some(parent) = store.git_dir.parent() {
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
-    let output = run_git(&store.git_dir, &store.work_tree, &["init"]).map_err(|error| error.to_string())?;
+    let output =
+        run_git(&store.git_dir, &store.work_tree, &["init"]).map_err(|error| error.to_string())?;
     if !output.status.success() {
         return Err(format!(
             "git init 失败：{}",
@@ -267,9 +268,7 @@ pub fn restore_checkpoint(
         &["diff", "--numstat", "HEAD"],
     )
     .map_err(|error| error.to_string())?;
-    let restored = String::from_utf8_lossy(&diff.stdout)
-        .lines()
-        .count() as u32;
+    let restored = String::from_utf8_lossy(&diff.stdout).lines().count() as u32;
     Ok(restored)
 }
 

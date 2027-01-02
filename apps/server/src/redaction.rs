@@ -24,10 +24,9 @@ struct RedactionManifest {
 /// Built-in token patterns from the shared manifest.
 pub fn builtin_patterns() -> Vec<&'static str> {
     static MANIFEST: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        let manifest: RedactionManifest = serde_json::from_str(include_str!(
-            "../../../scripts/redaction_patterns.json"
-        ))
-        .expect("valid redaction patterns manifest");
+        let manifest: RedactionManifest =
+            serde_json::from_str(include_str!("../../../scripts/redaction_patterns.json"))
+                .expect("valid redaction patterns manifest");
         manifest.patterns
     });
     MANIFEST.iter().map(|s| s.as_str()).collect()

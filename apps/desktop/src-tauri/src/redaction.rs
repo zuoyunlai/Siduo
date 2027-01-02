@@ -11,10 +11,9 @@ struct RedactionManifest {
 }
 
 static DEFAULT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    let manifest: RedactionManifest = serde_json::from_str(include_str!(
-        "../../../../scripts/redaction_patterns.json"
-    ))
-    .expect("valid redaction patterns manifest");
+    let manifest: RedactionManifest =
+        serde_json::from_str(include_str!("../../../../scripts/redaction_patterns.json"))
+            .expect("valid redaction patterns manifest");
     manifest
         .patterns
         .iter()

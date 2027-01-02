@@ -165,7 +165,10 @@ pub fn record(root: Option<&Path>, event: &Event<'_>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Err(error) = append_line(&path, &line) {
-        crate::log_warn("governance", &format!("failed to append governance audit event: {error}"));
+        crate::log_warn(
+            "governance",
+            &format!("failed to append governance audit event: {error}"),
+        );
     }
 }
 

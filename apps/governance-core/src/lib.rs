@@ -12,10 +12,10 @@
 //! - [`bridge`]: turns a decision into the approval answer / notice.
 
 pub mod audit;
+pub mod bridge;
 pub mod config;
 pub mod intent;
 pub mod policy;
-pub mod bridge;
 
 /// Logging sink trait — hosts inject their own implementation.
 /// Desktop uses Tauri's logging; server uses its own stderr logger.

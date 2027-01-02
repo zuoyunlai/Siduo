@@ -161,9 +161,10 @@ fn parse_rules(entries: &[Value], layer: RuleLayer) -> Vec<Rule> {
     for (index, entry) in entries.iter().enumerate() {
         match parse_rule(entry, layer, index) {
             Some(rule) => rules.push(rule),
-            None => crate::log_warn("governance", &format!(
-                "skipping malformed policy rule at index {index} of layer {layer:?}"
-            )),
+            None => crate::log_warn(
+                "governance",
+                &format!("skipping malformed policy rule at index {index} of layer {layer:?}"),
+            ),
         }
     }
     rules
@@ -307,9 +308,10 @@ pub fn parse_rule_document(text: &str, layer: RuleLayer) -> Result<Vec<Rule>, &'
     };
     let version = object.get("version").and_then(Value::as_u64).unwrap_or(1);
     if version > 2 {
-        crate::log_warn("governance", &format!(
-            "unknown command rule version {version}; reading it as version 1"
-        ));
+        crate::log_warn(
+            "governance",
+            &format!("unknown command rule version {version}; reading it as version 1"),
+        );
     }
     let mut rules = Vec::new();
     for key in ["rules", "learned"] {
@@ -456,12 +458,18 @@ pub fn evaluate(intent: &ToolIntent) -> Decision {
         .as_deref()
         .or(human.project.error.as_deref())
     {
-        crate::log_warn("governance", &format!("command policy failed to load: {error}"));
+        crate::log_warn(
+            "governance",
+            &format!("command policy failed to load: {error}"),
+        );
         return Decision::fail_closed(REASON_LOAD_ERROR, "policy-load-error");
     }
     let learned = learned_outcome();
     if let Some(error) = learned.error.as_deref() {
-        crate::log_warn("governance", &format!("learned command policy failed to load: {error}"));
+        crate::log_warn(
+            "governance",
+            &format!("learned command policy failed to load: {error}"),
+        );
         return Decision::fail_closed(REASON_LOAD_ERROR, "policy-load-error");
     }
     let rule_set = RuleSet {

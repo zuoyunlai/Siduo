@@ -536,7 +536,10 @@ fn handle_permission_request(
     writer: &Arc<Mutex<TcpStream>>,
     log: &LogSink,
 ) -> bool {
-    let id = message.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    let id = message
+        .get("id")
+        .cloned()
+        .unwrap_or(serde_json::Value::Null);
     let intent = siduo_governance_core::intent::ToolIntent::from_permission_request(message);
 
     let decision = match &intent {
@@ -554,7 +557,9 @@ fn handle_permission_request(
     let (outcome, reason) = match decision.decision {
         siduo_governance_core::policy::DecisionKind::Allow => ("allow", decision.reason_key),
         siduo_governance_core::policy::DecisionKind::Prompt => ("prompt", decision.reason_key),
-        siduo_governance_core::policy::DecisionKind::Forbidden => ("forbidden", decision.reason_key),
+        siduo_governance_core::policy::DecisionKind::Forbidden => {
+            ("forbidden", decision.reason_key)
+        }
     };
 
     let response = serde_json::json!({
