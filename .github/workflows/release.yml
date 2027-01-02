@@ -134,12 +134,12 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
             throw 'TAURI_SIGNING_PRIVATE_KEY is required to sign the updater artifact'
           }
-          $buildArgs = @()
           if ($env:SIDUO_BUILD_SIGNING -eq 'unsigned') {
             Write-Host '::warning title=SIGNING: UNSIGNED::Building an explicitly unsigned installer (allow_unsigned=true)'
-            $buildArgs = @('-Unsigned')
+            ./scripts/build-installer.ps1 -Unsigned
+          } else {
+            ./scripts/build-installer.ps1
           }
-          ./scripts/build-installer.ps1 @buildArgs
           $sig = Get-ChildItem -LiteralPath 'apps/desktop/src-tauri/target/release/bundle/nsis' -Filter '*.sig' -ErrorAction SilentlyContinue
           if (-not $sig) { throw 'updater signature is missing; the installer was not signed' }
 
