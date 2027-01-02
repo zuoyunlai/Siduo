@@ -60,7 +60,7 @@ test("an unsigned installer is an explicit, non-stable choice", () => {
   assert.match(source, /allow_unsigned:[\s\S]*?default: false/);
   // The workflow must pass -Unsigned explicitly instead of letting the build
   // script silently skip signing.
-  assert.match(source, /\$buildArgs = @\('-Unsigned'\)/);
+  assert.match(source, /\.\/scripts\/build-installer\.ps1 -Unsigned/);
 });
 
 test("the build script refuses to skip signing on its own", () => {
