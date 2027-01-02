@@ -26,7 +26,6 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
-use tauri::Emitter;
 
 /// Route of the hook callback on the existing `siduo_mcp` loopback listener.
 /// No new listener is opened (NFR-002).
@@ -84,27 +83,26 @@ fn lock() -> MutexGuard<'static, Registry> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Handle used to raise the banner the hook callback is not otherwise able to
-/// show. It is the already-running app handle, not a new process or channel
-/// (NFR-002); set on the first turn that installs a hook entry.
-fn app_handle() -> &'static Mutex<Option<tauri::AppHandle>> {
-    static APP: OnceLock<Mutex<Option<tauri::AppHandle>>> = OnceLock::new();
-    APP.get_or_init(|| Mutex::new(None))
+/// Event sink trait — hosts inject their own implementation.
+/// Desktop uses Tauri's event system; server uses WebSocket broadcast.
+pub(crate) trait EventSink: Send + Sync + 'static {
+    fn emit(&self, event: &str, payload: Value);
 }
 
-fn set_app(app: tauri::AppHandle) {
-    *app_handle()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(app);
+/// Global event sink, set by the host at startup.
+fn event_sink() -> &'static OnceLock<Box<dyn EventSink>> {
+    static SINK: OnceLock<Box<dyn EventSink>> = OnceLock::new();
+    &SINK
+}
+
+/// Set the global event sink. Must be called once at host startup.
+pub(crate) fn set_event_sink(sink: Box<dyn EventSink>) {
+    let _ = event_sink().set(sink);
 }
 
 fn emit_blocked(payload: Value) {
-    let app = app_handle()
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    if let Some(app) = app {
-        let _ = app.emit(BLOCKED_EVENT, payload);
+    if let Some(sink) = event_sink().get() {
+        sink.emit(BLOCKED_EVENT, payload);
     }
 }
 
@@ -480,9 +478,9 @@ pub fn governance_turn_hooks(
         end_turn(path);
         return Err(error);
     }
-    // Kept so a later `deny` can raise the same banner the bridge shows: the
-    // hook answer reaches the backend, not the window (FR-017).
-    set_app(app);
+    // Event sink is set at app startup, not per-turn. The hook answer reaches
+    // the backend, not the window; the banner is raised through the global sink.
+    let _ = app; // app handle kept for future use if needed
     Ok(())
 }
 

@@ -443,6 +443,17 @@ fn start_exit_watchdog(app: tauri::AppHandle) {
     });
 }
 
+/// Tauri implementation of the governance EventSink trait.
+/// Emits blocked events through Tauri's event system to the frontend.
+struct TauriEventSink(tauri::AppHandle);
+
+impl crate::governance::hooks::EventSink for TauriEventSink {
+    fn emit(&self, event: &str, payload: serde_json::Value) {
+        use tauri::Emitter;
+        let _ = self.0.emit(event, payload);
+    }
+}
+
 fn main() {
     if !platform::ensure_single_instance() {
         return;
@@ -466,6 +477,9 @@ fn main() {
         .setup(|app| {
             crate::native_schedules::spawn_scheduler(app.handle().clone());
             crate::orchestration::register_app_handle(app.handle().clone());
+            // Inject the Tauri event sink into governance hooks (H2: EventSink decoupling).
+            let handle = app.handle().clone();
+            crate::governance::hooks::set_event_sink(Box::new(TauriEventSink(handle.clone())));
             if let Err(message) = initialize_backend(app) {
                 platform::show_error_dialog("司舵启动失败", &message);
                 std::process::exit(1);
