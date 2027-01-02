@@ -76,9 +76,9 @@
    - S-07：统一 `errorText` 命名，HooksSettings 改用 `errorText`
 
 2. **第二批（样板抽取）**：
-   - S-01+S-02：创建 `ui/src/settings/useSettingsAction.ts`，先用 HooksSettings 和 McpSettings 迁移
-   - S-04：创建 `useConfirmDelete` hook
-   - S-05：创建 `useConnectionTest` hook
+   - S-01+S-02：**已完成（2027-01-02）**——创建 `ui/src/settings/useSettingsAction.ts`，迁移 HooksSettings、AgentSettings
+   - S-04：**已完成（2027-01-02）**——创建 `ui/src/settings/useConfirmDelete.ts`（默认 destructive、确认后才执行 action），迁移 12 个面板的删除确认：ModelSettings(4)、McpSettings(1)、BackendSettings(1)、RemoteWorkspaceSettings(1)、WorkflowSettings(1)、SkillSettings(1)、RecipeSettings(1)、ScheduleSettings(2)、ExtensionSettings(1)、AppSettings(1)、GlobalSkillLibrary(1)、LibraryProjection(1)、McpRegistrySettings(1)
+   - S-05：**已完成（2027-01-02）**——创建 `ui/src/settings/useConnectionTest.ts`，两种形态：`useConnectionTest`（单目标）与 `useConnectionTestTable`（按 key 的表）。承载面板自有的结果载荷（泛型 `T`）与失败原文，迁移 ModelSettings、McpSettings、BackendSettings、RemoteWorkspaceSettings
 
 3. **第三批（规则合并）**：**已完成（2027-01-02）**——
    - D-01：抽出 `ws_url_policy` 模块作为唯一判定源，profile 层与拨号层都消费它，各自保留文案分支；补双向守卫测试，断言两层对同一 URL 的结论一致
@@ -98,7 +98,7 @@
    - **U-01 `mcp_secret_present`**：查询"指定 MCP 服务器的指定密钥字段是否已存密钥"。**2027-01-02 复核修正**：原结论「已被 `item.hasSecretValues` 字段取代，是前后端死代码，可删」**有误**——`ui/src/mcp.ts` 的 `migrateLegacyMcpServers` 在旧配置迁移时以 `call("mcp_secret_present", ...)` 直接调用该命令（不走 `backendAdmin.ts` 封装，故「Grep 全仓无 import」的判据漏判），用于判断已存密钥字段是否需要写入以免覆盖用户凭据。**结论改为：保留 Rust 命令，仅前端 TS 封装可删。**
    - **U-02 `mcp_oauth_status`**：查询 MCP 服务器 OAuth 令牌当前状态（未授权/已授权/需刷新/失败）。OAuth 登录全套流程命令（begin/complete/device/paste/signOut）组件全部接入，唯独状态查询未接——组件 `oauthStatus` state 只在登录成功后写入，重启后不恢复，**功能缺口，保留命令、补接 UI**。
 3. **S-03 的文案变体**："已保存"6+ 种变体是产品有意（不同面板不同提示）还是历史遗留。需查 i18n.ts 对应 key 的设计。
-4. **S-05 的测试连接状态机**：RemoteWorkspaceSettings 自写 TestState union 与 McpSettings 的 statuses Record 是不同产品场景（远程工作区 vs MCP 服务器列表），是否应统一需确认。
+4. ~~**S-05 的测试连接状态机**~~：**已核实并统一（2027-01-02）**——RemoteWorkspaceSettings 自写的 TestState union（`running`/`done{view}`/`failed{message}`）与 BackendSettings 的 TestState（多一个 `unconfirmed`）与 McpSettings 的 statuses Record（`checking`/`connected`/`missing`）确实是同一条状态机的不同投影：都是「idle → running → 终态」。已统一到 `useConnectionTestTable`，差异由 hook 的泛型载荷（`done{value}`）与 `skipped` 相位（对应原 `unconfirmed`：命令未确认就不探测）承载，面板只保留渲染。
 
 ---
 
