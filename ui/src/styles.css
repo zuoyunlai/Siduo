@@ -625,3 +625,49 @@
 .dark .shiki-token {
   color: var(--shiki-dark);
 }
+
+/* ========================================================================
+   Mobile responsive layout (≤ 768px / ≤ 480px)
+   The app already switches to drawer-style side panels via
+   useMediaQuery("(min-width: 800px)"), so these overrides only tighten
+   spacing and font sizes inside the main content area for phone screens.
+   ======================================================================== */
+
+@media (max-width: 768px) {
+  /* Chat message list inner content container: tighten spacing */
+  [data-testid="message-list"] > div {
+    padding: 0.75rem !important;
+    gap: 0.75rem !important;
+  }
+
+  /* Top header bar: tighten horizontal padding */
+  header.relative {
+    padding-left: 0.5rem !important;
+    padding-right: 0.5rem !important;
+  }
+
+  /* Inline banners (search / handoff / guardrail): reduce side margins */
+  .mx-4.mt-3 {
+    margin-left: 0.5rem !important;
+    margin-right: 0.5rem !important;
+  }
+
+  /* Tool call card: smaller font for narrow screens */
+  details[data-item-kind="tool"] {
+    font-size: 0.8rem !important;
+  }
+}
+
+@media (max-width: 480px) {
+  /* Extra-tight for small phones */
+  [data-testid="message-list"] > div {
+    padding: 0.5rem !important;
+    gap: 0.5rem !important;
+  }
+
+  /* Status bar footer: smaller text on very small screens */
+  footer.relative {
+    font-size: 0.65rem !important;
+  }
+}
+
