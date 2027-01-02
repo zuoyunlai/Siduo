@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, screen } from "@testing-library/react";
 import { renderWithShortcuts as render } from "../../test-utils";
 
-const { openStageMock, cancelMock } = vi.hoisted(() => ({
+const { openStageMock, cancelMock, cancelStageMock } = vi.hoisted(() => ({
   openStageMock: vi.fn(async () => undefined),
   cancelMock: vi.fn(),
+  cancelStageMock: vi.fn(),
 }));
 
 vi.mock("../../state/store", () => ({
@@ -12,6 +13,7 @@ vi.mock("../../state/store", () => ({
     selector({
       openCollaborationStage: openStageMock,
       cancelCollaboration: cancelMock,
+      cancelCollaborationStage: cancelStageMock,
     }),
 }));
 
@@ -52,6 +54,46 @@ describe("CollaborationSettings (R4-1 FR-006)", () => {
     });
   });
   afterEach(cleanup);
+
+  it("cancels a running stage via per-stage cancel button", () => {
+    saveCollaborationRun({
+      id: "run-cancel",
+      templateName: "计划 → 执行 → 审查",
+      createdAt: "2026-12-24T00:00:00.000Z",
+      baseWorkspace: "C:\\work",
+      isolation: "worktree",
+      parentThreadId: "collab-run-cancel",
+      stages: [
+        {
+          role: "plan",
+          backendId: "bundled",
+          status: "completed",
+          startedAt: 1000,
+          finishedAt: 2000,
+        },
+        {
+          role: "execute",
+          backendId: "claude",
+          status: "running",
+          startedAt: 3000,
+        },
+        {
+          role: "review",
+          backendId: "bundled",
+          status: "pending",
+        },
+      ],
+    });
+    render(<CollaborationSettings />);
+
+    // Click "取消本阶段" on the running execute stage (index 1)
+    const cancelButtons = screen.getAllByRole("button", {
+      name: "取消本阶段",
+    });
+    expect(cancelButtons.length).toBe(2); // running execute + pending review
+    fireEvent.click(cancelButtons[0]);
+    expect(cancelStageMock).toHaveBeenCalledWith(1);
+  });
 
   it("lists runs with stage status, duration, tokens and opens a stage thread", () => {
     render(<CollaborationSettings />);

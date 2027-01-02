@@ -3902,8 +3902,15 @@ function createState(
       if (stageResult.status === "running") {
         stageResult.status = "cancelled";
         stageResult.finishedAt = Date.now();
+        // AC-004: match the tracked task by stage index so we never cancel a
+        // different stage's task when multiple entries are pending in
+        // active.stages.
         const tracked = active.stages.find(
-          (task) => task.started && !task.finished && !task.cancelled,
+          (task) =>
+            task.index === stageIndex &&
+            task.started &&
+            !task.finished &&
+            !task.cancelled,
         );
         if (tracked) {
           tracked.cancelled = true;
