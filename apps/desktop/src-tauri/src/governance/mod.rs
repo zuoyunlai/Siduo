@@ -1,25 +1,23 @@
-//! Tool-call governance gateway (ADR 0011 / `tool-governance-gateway`).
+//! Tool-call governance gateway (ADR 0011 / ADR 0012).
 //!
 //! Host-side, in-process modules only: no new process, service or listening
 //! socket. The gateway decides, the bridge executes the decision (writes the
 //! approval answer) — the evaluator never touches a pipe.
 //!
-//! - [`intent`]: normalizes an ACP permission request into a `ToolIntent`.
-//! - [`policy`]: the single evaluator (rules v1/v2 + built-in set, fail-closed).
-//! - [`bridge`]: turns a decision into the approval answer / notice.
-//! - [`hooks`]: the `PreToolUse` hook callback and its per-turn ticket.
-//! - [`audit`]: `governance-audit.jsonl` decision events.
-//! - [`report`]: the protection report command.
-//! - [`selfcheck`]: the user-triggered attack demos behind the guide's card.
-//! - [`proc`]: process-layer policy (job caps, restricted-token switch, smoke).
-//! - [`config`]: the config-file (not UI) gray-release switch.
+//! Cross-host shared logic (audit, config, intent, policy, bridge) lives in
+//! `siduo_governance_core` and is re-exported here. Desktop-only modules
+//! (hooks with Tauri events, proc with Win32, report/selfcheck commands) stay
+//! in this crate.
 
-pub(crate) mod audit;
-pub(crate) mod bridge;
-pub(crate) mod config;
+// Re-export cross-host shared modules from governance-core.
+pub(crate) use siduo_governance_core::audit;
+pub(crate) use siduo_governance_core::bridge;
+pub(crate) use siduo_governance_core::config;
+pub(crate) use siduo_governance_core::intent;
+pub(crate) use siduo_governance_core::policy;
+
+// Desktop-only modules remain in this crate.
 pub(crate) mod hooks;
-pub(crate) mod intent;
-pub(crate) mod policy;
 pub(crate) mod proc;
 pub(crate) mod report;
 pub(crate) mod selfcheck;

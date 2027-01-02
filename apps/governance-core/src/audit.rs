@@ -18,15 +18,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub(crate) const AUDIT_FILE: &str = "governance-audit.jsonl";
-pub(crate) const ROTATED_FILE: &str = "governance-audit.1.jsonl";
+pub const AUDIT_FILE: &str = "governance-audit.jsonl";
+pub const ROTATED_FILE: &str = "governance-audit.1.jsonl";
 /// Rotate before the file grows past this size; one backup is kept.
 const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// At most this many blocked samples are kept for the report.
 const MAX_SAMPLES: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Decision,
     Blocked,
     Snapshot,
@@ -38,7 +38,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Decision => "decision",
             Self::Blocked => "blocked",
@@ -52,32 +52,32 @@ impl Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Event<'a> {
-    pub(crate) backend_id: &'a str,
-    pub(crate) transport: &'a str,
-    pub(crate) tier: &'a str,
-    pub(crate) kind: Kind,
-    pub(crate) rule_id: &'a str,
-    pub(crate) intent_hash: &'a str,
-    pub(crate) outcome: &'a str,
+pub struct Event<'a> {
+    pub backend_id: &'a str,
+    pub transport: &'a str,
+    pub tier: &'a str,
+    pub kind: Kind,
+    pub rule_id: &'a str,
+    pub intent_hash: &'a str,
+    pub outcome: &'a str,
     /// Who produced the outcome, i.e. who finally adjudicated the call:
     /// `host` (this host answered `allow_once` itself), `human` (the request was
     /// forwarded to the approval dialog — including an `allow` on an external
     /// backend, whose `outcome` still reads `allowed`) or `rule` (the evaluator's
     /// verdict was written upstream by the bridge). Never the command text.
-    pub(crate) actor: &'a str,
+    pub actor: &'a str,
 }
 
 /// A blocked-call sample for the report: hash + rule ID + the first characters
 /// of the matched program. Never the full command.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) struct Sample {
-    pub(crate) intent_hash: String,
-    pub(crate) rule_id: String,
+pub struct Sample {
+    pub intent_hash: String,
+    pub rule_id: String,
     /// Masked program: at most 8 characters followed by `…`.
-    pub(crate) masked: String,
+    pub masked: String,
     /// Unix seconds.
-    pub(crate) ts: u64,
+    pub ts: u64,
 }
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -88,7 +88,7 @@ static SAMPLES: Mutex<VecDeque<Sample>> = Mutex::new(VecDeque::new());
 /// combined number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum RedactionFace {
+pub enum RedactionFace {
     /// Frame rewrite before the payload reaches the UI (`payload_policy`).
     Display,
     /// Log line rewritten before it is appended (`logging::format_line`).
@@ -114,12 +114,12 @@ fn face_index(face: RedactionFace) -> usize {
 }
 
 /// Called by a redaction surface when text actually changed.
-pub(crate) fn record_redaction_hit(face: RedactionFace) {
+pub fn record_redaction_hit(face: RedactionFace) {
     REDACTION_HITS[face_index(face)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Totals per face, in the order the report renders them.
-pub(crate) fn redaction_hits_by_face() -> [u64; 3] {
+pub fn redaction_hits_by_face() -> [u64; 3] {
     [
         REDACTION_HITS[0].load(std::sync::atomic::Ordering::Relaxed),
         REDACTION_HITS[1].load(std::sync::atomic::Ordering::Relaxed),
@@ -127,7 +127,7 @@ pub(crate) fn redaction_hits_by_face() -> [u64; 3] {
     ]
 }
 
-pub(crate) fn redaction_hits() -> u64 {
+pub fn redaction_hits() -> u64 {
     redaction_hits_by_face().iter().sum()
 }
 
@@ -138,13 +138,13 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn audit_path(root: &Path) -> PathBuf {
+pub fn audit_path(root: &Path) -> PathBuf {
     root.join(AUDIT_FILE)
 }
 
 /// Appends one event. `root == None` is a no-op (bridges without a data root in
 /// tests); I/O failures are logged and never propagate into the tunnel.
-pub(crate) fn record(root: Option<&Path>, event: &Event<'_>) {
+pub fn record(root: Option<&Path>, event: &Event<'_>) {
     let Some(root) = root else {
         return;
     };
@@ -165,10 +165,7 @@ pub(crate) fn record(root: Option<&Path>, event: &Event<'_>) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Err(error) = append_line(&path, &line) {
-        crate::log_warn!(
-            "governance",
-            "failed to append governance audit event: {error}"
-        );
+        crate::log_warn("governance", &format!("failed to append governance audit event: {error}"));
     }
 }
 
@@ -188,7 +185,7 @@ fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
 }
 
 /// Remembers a blocked sample for the report (bounded ring, newest wins).
-pub(crate) fn record_sample(rule_id: &str, intent_hash: &str, program: &str) {
+pub fn record_sample(rule_id: &str, intent_hash: &str, program: &str) {
     let masked: String = {
         let mut chars = program.chars().take(8).collect::<String>();
         if program.chars().count() > 8 {
@@ -210,7 +207,7 @@ pub(crate) fn record_sample(rule_id: &str, intent_hash: &str, program: &str) {
     }
 }
 
-pub(crate) fn samples() -> Vec<Sample> {
+pub fn samples() -> Vec<Sample> {
     SAMPLES
         .lock()
         .map(|samples| samples.iter().cloned().collect())
@@ -219,7 +216,7 @@ pub(crate) fn samples() -> Vec<Sample> {
 
 /// Reads every well-formed event from the current and rotated file. Bad lines
 /// are skipped, so a corrupt file never breaks the report.
-pub(crate) fn read_events(root: &Path) -> Vec<Value> {
+pub fn read_events(root: &Path) -> Vec<Value> {
     let mut events = Vec::new();
     for path in [root.join(ROTATED_FILE), audit_path(root)] {
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -241,7 +238,7 @@ pub(crate) fn read_events(root: &Path) -> Vec<Value> {
 }
 
 /// Aggregates decision counts per (kind, rule ID), the order the report shows.
-pub(crate) fn decision_counts(events: &[Value]) -> Vec<(String, String, u64)> {
+pub fn decision_counts(events: &[Value]) -> Vec<(String, String, u64)> {
     let mut counts: std::collections::BTreeMap<(String, String), u64> = Default::default();
     for event in events {
         let Some(object) = event.as_object() else {
@@ -272,7 +269,7 @@ pub(crate) fn decision_counts(events: &[Value]) -> Vec<(String, String, u64)> {
 
 /// Aggregates decision counts per actor (`host` / `human` / `rule`), so the
 /// report can answer who let a call through without storing the command.
-pub(crate) fn actor_counts(events: &[Value]) -> Vec<(String, u64)> {
+pub fn actor_counts(events: &[Value]) -> Vec<(String, u64)> {
     let mut counts: std::collections::BTreeMap<String, u64> = Default::default();
     for event in events {
         let Some(object) = event.as_object() else {
@@ -292,7 +289,7 @@ pub(crate) fn actor_counts(events: &[Value]) -> Vec<(String, u64)> {
     counts.into_iter().collect()
 }
 
-pub(crate) fn count_by_kind(events: &[Value], kind: Kind) -> u64 {
+pub fn count_by_kind(events: &[Value], kind: Kind) -> u64 {
     events
         .iter()
         .filter(|event| event.get("kind").and_then(Value::as_str) == Some(kind.as_str()))

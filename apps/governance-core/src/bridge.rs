@@ -1,6 +1,6 @@
 //! Bridge-side adjudication of `session/request_permission` (FR-007, FR-008).
 //!
-//! The front-end is a thin shell around [`crate::governance::policy`]: it turns
+//! The front-end is a thin shell around [`crate::policy`]: it turns
 //! the ACP request into an intent, asks the single evaluator for a decision and
 //! then
 //! - `forbidden`: answers the upstream request itself (reject option, or a
@@ -26,28 +26,28 @@
 //! The legacy `_meta.siduo.bridgePolicy` key is still written with its old shape
 //! for one contract version (FR-014); the new key is `_meta.siduo.governance`.
 
-use crate::governance::audit::{self, Event, Kind};
-use crate::governance::config::{self, SemanticMode};
-use crate::governance::intent::{ToolIntent, ToolKind};
-use crate::governance::policy::{self, Decision, DecisionKind};
+use crate::audit::{self, Event, Kind};
+use crate::config::{self, SemanticMode};
+use crate::intent::{ToolIntent, ToolKind};
+use crate::policy::{self, Decision, DecisionKind};
 use serde_json::{json, Value};
 use std::path::Path;
 
-pub(crate) const GOVERNANCE_KEY: &str = "governance";
-pub(crate) const LEGACY_KEY: &str = "bridgePolicy";
+pub const GOVERNANCE_KEY: &str = "governance";
+pub const LEGACY_KEY: &str = "bridgePolicy";
 /// Custom notification carrying a blocked decision to the UI (FR-008).
-pub(crate) const BLOCKED_METHOD: &str = "_siduo/governance/blocked";
+pub const BLOCKED_METHOD: &str = "_siduo/governance/blocked";
 const TIER: &str = "semantic";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Transport {
+pub enum Transport {
     Sidecar,
     ChildStdio,
     RemoteWs,
 }
 
 impl Transport {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Sidecar => "sidecar",
             Self::ChildStdio => "stdio",
@@ -57,7 +57,7 @@ impl Transport {
 }
 
 /// What the relay should do with one upstream text line.
-pub(crate) enum Screening {
+pub enum Screening {
     /// Not a permission request (or nothing to change): forward as is.
     None,
     /// Forward this replacement line.
@@ -73,14 +73,14 @@ pub(crate) enum Screening {
 /// Everything one tunnel needs to adjudicate: which backend produced the line,
 /// which transport it arrived on and where the audit stream lives.
 #[derive(Clone, Debug)]
-pub(crate) struct GovernanceContext {
-    pub(crate) transport: Transport,
-    pub(crate) backend_id: String,
-    pub(crate) root: Option<std::path::PathBuf>,
+pub struct GovernanceContext {
+    pub transport: Transport,
+    pub backend_id: String,
+    pub root: Option<std::path::PathBuf>,
 }
 
 impl GovernanceContext {
-    pub(crate) fn new(transport: Transport, backend_id: &str, root: Option<&Path>) -> Self {
+    pub fn new(transport: Transport, backend_id: &str, root: Option<&Path>) -> Self {
         Self {
             transport,
             backend_id: backend_id.to_string(),
@@ -88,13 +88,13 @@ impl GovernanceContext {
         }
     }
 
-    pub(crate) fn screen(&self, text: &str) -> Screening {
+    pub fn screen(&self, text: &str) -> Screening {
         screen(text, self.transport, &self.backend_id, self.root.as_deref())
     }
 }
 
 /// Screens one server line. Pure apart from the governance audit append.
-pub(crate) fn screen(
+pub fn screen(
     text: &str,
     transport: Transport,
     backend_id: &str,
@@ -700,7 +700,7 @@ mod tests {
             audit::read_events(&dir).is_empty(),
             "no approval request means no decision to record"
         );
-        let report = crate::governance::report::build(&dir);
+        let report = crate::report::build(&dir);
         let stdio = report
             .matrix
             .iter()

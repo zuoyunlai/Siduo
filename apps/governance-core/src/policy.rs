@@ -12,7 +12,7 @@
 //! - project rules: `<workspace>/.siduo/command_rules.yaml`, then
 //!   `<workspace>/.rustcode/command_rules.yaml`
 
-use crate::governance::intent::{ToolIntent, ToolKind};
+use crate::intent::{ToolIntent, ToolKind};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -21,30 +21,30 @@ use std::time::{Duration, Instant};
 
 /// In-memory evaluation budget for one permission request (FR-006). Measured
 /// without disk I/O: the rule snapshot is read once per session.
-pub(crate) const EVAL_BUDGET: Duration = Duration::from_millis(50);
+pub const EVAL_BUDGET: Duration = Duration::from_millis(50);
 /// Hard cap for one rule file (same limit the goose policy used).
-pub(crate) const MAX_RULES_BYTES: u64 = 64 * 1024;
+pub const MAX_RULES_BYTES: u64 = 64 * 1024;
 const BUILTIN_RULES_JSON: &str = include_str!("builtin_rules.json");
 
-pub(crate) const REASON_LOAD_ERROR: &str = "governance.reason.policy-load-error";
-pub(crate) const REASON_TIMEOUT: &str = "governance.reason.governance-timeout";
-pub(crate) const REASON_USER_RULE: &str = "governance.reason.user-rule";
-pub(crate) const REASON_COMPLEX_ALLOW: &str = "governance.reason.complex-command";
+pub const REASON_LOAD_ERROR: &str = "governance.reason.policy-load-error";
+pub const REASON_TIMEOUT: &str = "governance.reason.governance-timeout";
+pub const REASON_USER_RULE: &str = "governance.reason.user-rule";
+pub const REASON_COMPLEX_ALLOW: &str = "governance.reason.complex-command";
 /// Rule id of the default decision when nothing matched. The bridge uses it to
 /// tell "explicitly allowed" apart from "no rule matched" (FR-007).
-pub(crate) const DEFAULT_ALLOW_RULE: &str = "builtin.allow";
+pub const DEFAULT_ALLOW_RULE: &str = "builtin.allow";
 
 /// Decision strength. The enum order *is* the precedence: a larger value wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum DecisionKind {
+pub enum DecisionKind {
     Allow,
     Prompt,
     Forbidden,
 }
 
 impl DecisionKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Allow => "allow",
             Self::Prompt => "prompt",
@@ -64,12 +64,12 @@ impl DecisionKind {
 
 /// The evaluator's whole output. Nothing downstream may re-interpret it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Decision {
-    pub(crate) decision: DecisionKind,
-    pub(crate) rule_id: String,
-    pub(crate) reason_key: String,
+pub struct Decision {
+    pub decision: DecisionKind,
+    pub rule_id: String,
+    pub reason_key: String,
     /// The matched program token (already bounded), for display only.
-    pub(crate) matched: String,
+    pub matched: String,
 }
 
 impl Decision {
@@ -82,7 +82,7 @@ impl Decision {
         }
     }
 
-    pub(crate) fn fail_closed(reason_key: &str, rule_id: &str) -> Self {
+    pub fn fail_closed(reason_key: &str, rule_id: &str) -> Self {
         Self {
             decision: DecisionKind::Forbidden,
             rule_id: rule_id.to_string(),
@@ -95,19 +95,19 @@ impl Decision {
 /// One parsed rule. Built-in rules and rule-file rules share this shape; a
 /// rule-file rule additionally remembers which layer it came from.
 #[derive(Clone, Debug)]
-pub(crate) struct Rule {
-    pub(crate) id: String,
-    pub(crate) tool: ToolKind,
+pub struct Rule {
+    pub id: String,
+    pub tool: ToolKind,
     /// Ordered command tokens. The first token must match a command position;
     /// the rest must appear afterwards, in order, inside the same segment.
-    pub(crate) command: Vec<String>,
-    pub(crate) path_prefix: Option<String>,
-    pub(crate) decision: DecisionKind,
-    pub(crate) reason_key: String,
+    pub command: Vec<String>,
+    pub path_prefix: Option<String>,
+    pub decision: DecisionKind,
+    pub reason_key: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RuleLayer {
+pub enum RuleLayer {
     Builtin,
     User,
     Learned,
@@ -115,11 +115,11 @@ pub(crate) enum RuleLayer {
 }
 
 #[derive(Clone, Debug, Default)]
-pub(crate) struct RuleSet {
-    pub(crate) builtin: Vec<Rule>,
-    pub(crate) user: Vec<Rule>,
-    pub(crate) learned: Vec<Rule>,
-    pub(crate) project: Vec<Rule>,
+pub struct RuleSet {
+    pub builtin: Vec<Rule>,
+    pub user: Vec<Rule>,
+    pub learned: Vec<Rule>,
+    pub project: Vec<Rule>,
 }
 
 impl RuleSet {
@@ -136,14 +136,14 @@ impl RuleSet {
 /// What a rule file load produced. A missing file is an empty rule list; an
 /// unreadable, oversized or unparseable file is an error that fails closed.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LoadOutcome {
-    pub(crate) rules: Vec<Rule>,
-    pub(crate) error: Option<String>,
+pub struct LoadOutcome {
+    pub rules: Vec<Rule>,
+    pub error: Option<String>,
 }
 
 /// The built-in rule set, parsed once from the embedded JSON. A parse failure
 /// is a build-time regression; callers fail closed on `None`.
-pub(crate) fn builtin_rules() -> Option<&'static [Rule]> {
+pub fn builtin_rules() -> Option<&'static [Rule]> {
     static RULES: OnceLock<Option<Vec<Rule>>> = OnceLock::new();
     RULES
         .get_or_init(|| {
@@ -161,11 +161,9 @@ fn parse_rules(entries: &[Value], layer: RuleLayer) -> Vec<Rule> {
     for (index, entry) in entries.iter().enumerate() {
         match parse_rule(entry, layer, index) {
             Some(rule) => rules.push(rule),
-            None => crate::log_warn!(
-                "governance",
-                "skipping malformed policy rule at index {index} of layer {:?}",
-                layer
-            ),
+            None => crate::log_warn("governance", &format!(
+                "skipping malformed policy rule at index {index} of layer {layer:?}"
+            )),
         }
     }
     rules
@@ -262,7 +260,7 @@ fn layer_prefix(layer: RuleLayer) -> &'static str {
 
 /// Reads one rule file. A missing file is empty; every other failure is an
 /// error string that makes the evaluator fail closed (FR-005).
-pub(crate) fn load_rule_file(path: &Path) -> LoadOutcome {
+pub fn load_rule_file(path: &Path) -> LoadOutcome {
     let metadata = match std::fs::metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -301,7 +299,7 @@ pub(crate) fn load_rule_file(path: &Path) -> LoadOutcome {
 /// Parses one YAML document. `version` 2 uses `rules[]`; a missing version, 1
 /// or an unknown version is read with the v1 field shape (the legacy `learned`
 /// list is accepted as user rules so old files keep working).
-pub(crate) fn parse_rule_document(text: &str, layer: RuleLayer) -> Result<Vec<Rule>, &'static str> {
+pub fn parse_rule_document(text: &str, layer: RuleLayer) -> Result<Vec<Rule>, &'static str> {
     let value: Value = serde_yaml::from_str(text).map_err(|_| "parse-failed")?;
     let object = match value.as_object() {
         Some(object) => object,
@@ -309,10 +307,9 @@ pub(crate) fn parse_rule_document(text: &str, layer: RuleLayer) -> Result<Vec<Ru
     };
     let version = object.get("version").and_then(Value::as_u64).unwrap_or(1);
     if version > 2 {
-        crate::log_warn!(
-            "governance",
+        crate::log_warn("governance", &format!(
             "unknown command rule version {version}; reading it as version 1"
-        );
+        ));
     }
     let mut rules = Vec::new();
     for key in ["rules", "learned"] {
@@ -324,7 +321,7 @@ pub(crate) fn parse_rule_document(text: &str, layer: RuleLayer) -> Result<Vec<Ru
 }
 
 /// Absolute path of the user rule file, when the platform has a config dir.
-pub(crate) fn user_rules_path() -> Option<PathBuf> {
+pub fn user_rules_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| {
         dir.join("Block")
             .join("goose")
@@ -334,7 +331,7 @@ pub(crate) fn user_rules_path() -> Option<PathBuf> {
 }
 
 /// Absolute path of the learned rule file.
-pub(crate) fn learned_rules_path() -> Option<PathBuf> {
+pub fn learned_rules_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| {
         dir.join("Block")
             .join("goose")
@@ -344,7 +341,7 @@ pub(crate) fn learned_rules_path() -> Option<PathBuf> {
 }
 
 /// Project rule file: `.siduo/` first, then the legacy `.rustcode/`.
-pub(crate) fn project_rules_path(workspace: &Path) -> Option<PathBuf> {
+pub fn project_rules_path(workspace: &Path) -> Option<PathBuf> {
     let preferred = workspace.join(".siduo").join("command_rules.yaml");
     if preferred.is_file() {
         return Some(preferred);
@@ -364,7 +361,7 @@ fn active_workspace() -> Option<PathBuf> {
         .clone()
 }
 
-pub(crate) fn set_active_workspace(workspace: Option<String>) {
+pub fn set_active_workspace(workspace: Option<String>) {
     let normalized = workspace.map(PathBuf::from);
     *ACTIVE_WORKSPACE
         .get_or_init(|| RwLock::new(None))
@@ -398,7 +395,7 @@ impl RuleSnapshot {
 
 /// Freezes the human rule layers for a new session. Called by the bridge when
 /// it forwards `session/new`, `session/load` or `session/resume`.
-pub(crate) fn begin_session() {
+pub fn begin_session() {
     let snapshot = RuleSnapshot::load();
     *SNAPSHOT
         .get_or_init(|| RwLock::new(None))
@@ -408,7 +405,7 @@ pub(crate) fn begin_session() {
 
 /// Cheap pre-filter for the client pump: only the session-opening methods take
 /// a fresh rule snapshot. Ordinary traffic pays three substring checks.
-pub(crate) fn note_client_line(line: &str) {
+pub fn note_client_line(line: &str) {
     if line.contains("\"session/new\"")
         || line.contains("\"session/load\"")
         || line.contains("\"session/resume\"")
@@ -447,7 +444,7 @@ fn budget_deadline() -> Instant {
 
 /// Evaluates one intent against the live rule set. Never panics; any governance
 /// failure becomes `forbidden` (FR-005).
-pub(crate) fn evaluate(intent: &ToolIntent) -> Decision {
+pub fn evaluate(intent: &ToolIntent) -> Decision {
     let builtin = match builtin_rules() {
         Some(rules) => rules,
         None => return Decision::fail_closed(REASON_LOAD_ERROR, "policy-load-error"),
@@ -459,15 +456,12 @@ pub(crate) fn evaluate(intent: &ToolIntent) -> Decision {
         .as_deref()
         .or(human.project.error.as_deref())
     {
-        crate::log_warn!("governance", "command policy failed to load: {error}");
+        crate::log_warn("governance", &format!("command policy failed to load: {error}"));
         return Decision::fail_closed(REASON_LOAD_ERROR, "policy-load-error");
     }
     let learned = learned_outcome();
     if let Some(error) = learned.error.as_deref() {
-        crate::log_warn!(
-            "governance",
-            "learned command policy failed to load: {error}"
-        );
+        crate::log_warn("governance", &format!("learned command policy failed to load: {error}"));
         return Decision::fail_closed(REASON_LOAD_ERROR, "policy-load-error");
     }
     let rule_set = RuleSet {
@@ -481,7 +475,7 @@ pub(crate) fn evaluate(intent: &ToolIntent) -> Decision {
 
 /// Pure evaluation over an explicit rule set and deadline. This is the function
 /// the tests drive with vectors; `evaluate` only adds loading.
-pub(crate) fn evaluate_rules(intent: &ToolIntent, rules: &RuleSet, deadline: Instant) -> Decision {
+pub fn evaluate_rules(intent: &ToolIntent, rules: &RuleSet, deadline: Instant) -> Decision {
     let mut best: Option<(DecisionKind, usize, &Rule)> = None;
     for (index, (_, rule)) in rules.layers().enumerate() {
         // Cheap budget check: the evaluator is pure and small, this only guards

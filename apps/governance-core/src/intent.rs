@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// The tool families a rule can target (`match.tool`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ToolKind {
+pub enum ToolKind {
     Shell,
     Mcp,
     Write,
@@ -20,7 +20,7 @@ pub(crate) enum ToolKind {
 impl ToolKind {
     /// Parses a `match.tool` value. Unknown names are rejected so a typo in a
     /// rule file skips that rule instead of silently matching everything.
-    pub(crate) fn parse(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "shell" => Some(Self::Shell),
             "mcp" => Some(Self::Mcp),
@@ -35,23 +35,23 @@ impl ToolKind {
 
 /// One tool-call intent.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ToolIntent {
-    pub(crate) session_id: String,
-    pub(crate) tool: ToolKind,
+pub struct ToolIntent {
+    pub session_id: String,
+    pub tool: ToolKind,
     /// Command tokens of the whole call, in order.
-    pub(crate) tokens: Vec<String>,
+    pub tokens: Vec<String>,
     /// Command segments split at shell separators; each segment starts at a
     /// command position.
-    pub(crate) segments: Vec<Vec<String>>,
+    pub segments: Vec<Vec<String>>,
     /// Paths named by the call (`write` / `edit` / `mcp` arguments).
-    pub(crate) paths: Vec<String>,
+    pub paths: Vec<String>,
 }
 
 impl ToolIntent {
     /// A shell intent from a raw command string. Test-only: production intents
     /// always come from [`ToolIntent::from_permission_request`].
     #[cfg(test)]
-    pub(crate) fn for_shell(command: &str) -> Self {
+    pub fn for_shell(command: &str) -> Self {
         let segments = split_segments(command);
         let tokens = segments.concat();
         Self {
@@ -64,7 +64,7 @@ impl ToolIntent {
     }
 
     /// Builds an intent from one `session/request_permission` payload.
-    pub(crate) fn from_permission_request(request: &Value) -> Option<Self> {
+    pub fn from_permission_request(request: &Value) -> Option<Self> {
         let tool_call = request.pointer("/params/toolCall")?;
         let kind = tool_call.get("kind").and_then(Value::as_str);
         let raw = tool_call.get("rawInput");
@@ -101,7 +101,7 @@ impl ToolIntent {
     /// Builds an intent from one Claude-format `PreToolUse` hook payload
     /// (FR-009). The backend reports the tool name and its input: shell calls
     /// carry a command, editor calls carry a path.
-    pub(crate) fn from_hook_payload(payload: &Value) -> Option<Self> {
+    pub fn from_hook_payload(payload: &Value) -> Option<Self> {
         let session_id = payload
             .get("session_id")
             .and_then(Value::as_str)
@@ -130,7 +130,7 @@ impl ToolIntent {
 
     /// A short, stable hash of the intent for audit correlation. Never stores
     /// the command itself.
-    pub(crate) fn hash(&self) -> String {
+    pub fn hash(&self) -> String {
         let mut input = String::new();
         for token in &self.tokens {
             input.push_str(token);
@@ -140,7 +140,7 @@ impl ToolIntent {
             input.push_str(path);
             input.push('\u{1e}');
         }
-        crate::fsutil::fnv_hex(&input)
+        crate::fnv_hex(&input)
     }
 }
 
@@ -176,7 +176,7 @@ fn hook_tool_kind(name: &str, input: Option<&Value>, has_command: bool) -> Optio
 
 /// Extracts a command from `rawInput` (string, argv array, or an object holding
 /// one of the usual keys).
-pub(crate) fn extract_command(raw: &Value) -> Option<String> {
+pub fn extract_command(raw: &Value) -> Option<String> {
     match raw {
         Value::String(text) if !text.trim().is_empty() => Some(text.clone()),
         Value::Array(items) => {
@@ -229,7 +229,7 @@ fn extract_paths(raw: &Value) -> Vec<String> {
 /// interpreted: a quoted payload is still scanned, so
 /// `bash -c "git status && rm -rf ~/"` cannot hide its destructive half. This
 /// mirrors how the previous bridge matcher tokenized, and stays conservative.
-pub(crate) fn split_segments(command: &str) -> Vec<Vec<String>> {
+pub fn split_segments(command: &str) -> Vec<Vec<String>> {
     let mut segments: Vec<Vec<String>> = Vec::new();
     let mut current: Vec<String> = Vec::new();
     let mut token = String::new();

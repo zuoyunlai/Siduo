@@ -3515,6 +3515,7 @@ dependencies = [
  "serde_yaml",
  "sha1",
  "sha2",
+ "siduo-governance-core",
  "similar",
  "tauri",
  "tauri-build",
@@ -3531,6 +3532,20 @@ dependencies = [
  "tree-sitter-typescript",
  "url",
  "windows-sys 0.101.0",
+ "zeroize",
+]
+
+[[package]]
+name = "siduo-governance-core"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "regex",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha1",
+ "sha2",
  "zeroize",
 ]
 

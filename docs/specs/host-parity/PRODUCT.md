@@ -2,7 +2,8 @@
 
 - ID：`host-parity`
 - 状态：待批准
-- 关联计划：`docs/superpowers/plans/2027-01-01-dual-host-parity.md`（待评审）
+- 实施进度：P0 已完成规格与战略对齐；H1+H2 进行中（2027-01-02）
+- 关联计划：`docs/superpowers/plans/2027-01-01-dual-host-parity.md`（已评审，按批次推进）
 - 关联任务：`docs/specs/host-parity/TASKS.md`（待建）
 - 关联 ADR：[`docs/adr/0012-dual-host-parity-client-tiers.md`](../../adr/0012-dual-host-parity-client-tiers.md)（提议）、[`docs/adr/0011-tool-invocation-governance-gateway.md`](../../adr/0011-tool-invocation-governance-gateway.md)（已采纳，前置依赖已满足）
 

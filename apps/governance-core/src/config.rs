@@ -15,16 +15,16 @@
 use serde_json::Value;
 use std::path::Path;
 
-pub(crate) const CONFIG_FILE: &str = "governance.json";
+pub const CONFIG_FILE: &str = "governance.json";
 const MAX_CONFIG_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SemanticMode {
+pub enum SemanticMode {
     Enforce,
     Compare,
 }
 
-pub(crate) fn semantic_mode(root: Option<&Path>) -> SemanticMode {
+pub fn semantic_mode(root: Option<&Path>) -> SemanticMode {
     let Some(root) = root else {
         return SemanticMode::Enforce;
     };
@@ -33,14 +33,14 @@ pub(crate) fn semantic_mode(root: Option<&Path>) -> SemanticMode {
         return SemanticMode::Enforce;
     };
     if metadata.len() > MAX_CONFIG_BYTES {
-        crate::log_warn!("governance", "governance.json is too large; enforcing");
+        crate::log_warn("governance", "governance.json is too large; enforcing");
         return SemanticMode::Enforce;
     }
     let Ok(text) = std::fs::read_to_string(&path) else {
         return SemanticMode::Enforce;
     };
     let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        crate::log_warn!("governance", "governance.json is not valid JSON; enforcing");
+        crate::log_warn("governance", "governance.json is not valid JSON; enforcing");
         return SemanticMode::Enforce;
     };
     match value.pointer("/semantic/mode").and_then(Value::as_str) {
