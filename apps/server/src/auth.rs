@@ -178,6 +178,7 @@ impl Auth {
     }
 
     /// C4: check if a specific client token is in read-only mode.
+    #[allow(dead_code)] // TODO(C4-wiring): read-only enforcement not yet wired
     pub fn is_read_only(&self, candidate: &str) -> bool {
         match self.clients.lock() {
             Ok(guard) => guard
@@ -190,6 +191,7 @@ impl Auth {
     }
 
     /// C4: set the per-client read-only flag. Returns false if the token is unknown.
+    #[allow(dead_code)] // TODO(C4-wiring): read-only enforcement not yet wired
     pub fn set_read_only(&self, token: &str, read_only: bool, log: &LogSink) -> bool {
         let Ok(mut guard) = self.clients.lock() else {
             return false;

@@ -4,6 +4,11 @@
 //! (decisions, snapshots, rollbacks) to connected clients. No separate
 //! `/events` endpoint — events are sent as JSON-RPC notifications on the
 //! same connection.
+//!
+//! TODO(C3-wiring): module is declared but not yet wired to the ACP bridge;
+//! allow dead_code until the call sites land.
+
+#![allow(dead_code)]
 
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
