@@ -2,7 +2,7 @@
 
 - 状态：待评审（本文件只定义方案与规格落盘计划；不含任何代码改动）
 - 性质：实施计划（按宪法「计划与任务」约定放在 `docs/superpowers/plans/`）
-- 关联决策：[ADR 0011](../../adr/0011-tool-invocation-governance-gateway.md)（提议，取代 ADR 0008/0009 的部分决策）、[ADR 0008](../../adr/0008-acp-bridge-security-baseline.md)、[ADR 0009](../../adr/0009-backend-contract-layers.md)、[ADR 0007](../../adr/0007-acp-backend-transport-modes.md)、[ADR 0010](../../adr/0010-host-owned-assets-backend-adapters.md)
+- 关联决策：[ADR 0011](../../adr/0011-tool-invocation-governance-gateway.md)（已采纳，取代 ADR 0008/0009 的部分决策）、[ADR 0008](../../adr/0008-acp-bridge-security-baseline.md)（已被 0011 取代）、[ADR 0009](../../adr/0009-backend-contract-layers.md)（已被 0011 取代）、[ADR 0007](../../adr/0007-acp-backend-transport-modes.md)、[ADR 0010](../../adr/0010-host-owned-assets-backend-adapters.md)
 - 关联规格（修订）：[`command-policy`](../../specs/command-policy/PRODUCT.md)、[`workspace-trust`](../../specs/workspace-trust/PRODUCT.md)、[`backend-contract`](../../specs/backend-contract/PRODUCT.md)、[`multi-backend`](../../specs/multi-backend/PRODUCT.md)、[`external-backend`](../../specs/external-backend/PRODUCT.md)、[`integrated-terminal`](../../specs/integrated-terminal/PRODUCT.md)、[`differentiation-visibility`](../../specs/differentiation-visibility/PRODUCT.md)、[`remote-workspace`](../../specs/remote-workspace/PRODUCT.md)
 - 关联规格（新增，见 §12）：`docs/specs/tool-governance-gateway/`、`docs/specs/backend-credential-broker/`
 - 事实基线：`patches/goose/*.patch` 42 个（`patches/goose/capability-map.json`，v1.64.0；其中私有进程内 27 个 / +16,288 / −1,037 行，见 `scripts/patch-weight-baseline.json`）；`apps/desktop/src-tauri/src/bridge_policy.rs:61` 18 条硬编码高危命令；`ui/src/backendContract.json` 契约 1.0.0（4 个桥层能力 + 7 个深度能力）

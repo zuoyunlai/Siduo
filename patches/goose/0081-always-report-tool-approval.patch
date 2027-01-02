@@ -40,7 +40,7 @@ diff --git a/crates/goose/src/permission/permission_inspector.rs b/crates/goose/
                  let action = match goose_mode {
                      GooseMode::Auto => InspectionAction::Allow,
                      GooseMode::Approve | GooseMode::SmartApprove => {
-@@ -395,3 +427,89 @@ mod tests {
+@@ -395,3 +427,87 @@ mod tests {
          );
      }
  }
@@ -121,12 +121,10 @@ diff --git a/crates/goose/src/permission/permission_inspector.rs b/crates/goose/
 +    #[tokio::test]
 +    async fn without_the_host_flag_shell_calls_keep_their_upstream_decision() {
 +        let _env = env_lock::lock_env([("SIDUO_GOVERNANCE_SEAM", None::<&str>)]);
-+        for mode in [GooseMode::Auto, GooseMode::Approve, GooseMode::SmartApprove] {
-+            let action = inspect_one("shell", true, mode).await;
-+            assert!(
-+                !matches!(action, InspectionAction::RequireApproval(_)),
-+                "the seam must stay off unless the host enables it"
-+            );
++        // Upstream: Auto allows a shell call, Approve and SmartApprove ask by themselves.
++        assert_eq!(inspect_one("shell", true, GooseMode::Auto).await, InspectionAction::Allow);
++        for mode in [GooseMode::Approve, GooseMode::SmartApprove] {
++            assert_eq!(inspect_one("shell", true, mode).await, InspectionAction::RequireApproval(None));
 +        }
 +    }
 +}

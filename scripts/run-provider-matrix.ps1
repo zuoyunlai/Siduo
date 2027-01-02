@@ -16,13 +16,12 @@ $Goose = Join-Path $Root 'apps\desktop\src-tauri\binaries\siduo-engine-x86_64-pc
 $IsolatedAppData = Join-Path $env:LOCALAPPDATA 'Siduo\goose-home'
 $TaskDir = Join-Path $Root '.build\eval-tasks'
 
-$providers = @(
-    @{ Name = 'deepseek'; Provider = 'siduo-deepseek'; Model = 'deepseek-chat'; KeyEnv = 'DEEPSEEK_API_KEY' },
-    @{ Name = 'qwen'; Provider = 'siduo-qwen'; Model = 'qwen-max'; KeyEnv = 'DASHSCOPE_API_KEY' },
-    @{ Name = 'glm'; Provider = 'siduo-glm'; Model = 'glm-4.5'; KeyEnv = 'ZHIPU_API_KEY' },
-    @{ Name = 'kimi'; Provider = 'siduo-kimi'; Model = 'kimi-k2-0711-preview'; KeyEnv = 'MOONSHOT_API_KEY' },
-    @{ Name = 'doubao'; Provider = 'siduo-doubao'; Model = 'ep-xxxxxxxx'; KeyEnv = 'ARK_API_KEY' }
-)
+# Provider ids, key env names and the first preset model come from the single
+# provider manifest that also drives the app presets.
+$Manifest = Get-Content (Join-Path $Root 'ui\src\settings\providers.json') -Raw -Encoding utf8 | ConvertFrom-Json
+$providers = @($Manifest.providers | ForEach-Object {
+    @{ Name = $_.short; Provider = $_.id; Model = $_.preset.models[0].name; KeyEnv = $_.apiKeyEnv }
+})
 
 $TaskPrompts = @{
     read = '读取 README.md 前 10 行并一句话总结，必须使用工具读取。'

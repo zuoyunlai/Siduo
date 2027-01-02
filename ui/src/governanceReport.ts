@@ -1,10 +1,22 @@
 ﻿import type { TFunction } from "./i18n";
 
+export interface GovernanceTierProbe {
+  semantic?: string | null;
+  process?: string | null;
+  postHoc?: string | null;
+}
+
 export interface GovernanceMatrixRow {
   transport: string;
   semantic: string;
   process: string;
   postHoc: string;
+  /**
+   * Last capability-probe outcome per tier (`kind=probe`, FR-015). Absent for a
+   * transport that was never probed, which keeps the matrix cell `unknown`
+   * instead of inheriting a backend-type default.
+   */
+  probe?: GovernanceTierProbe;
 }
 
 export interface GovernanceDecisionRow {
@@ -94,7 +106,26 @@ export interface GovernanceReport {
   scopeNote: string;
 }
 
+/**
+ * One live attack demonstration from `governance_selfcheck` (FR-016). `outcome`
+ * is an id the UI translates and `detail` a stable reason code or fixed
+ * evidence reference — never command text, a path or file content.
+ */
+export interface GovernanceDemo {
+  id: string;
+  outcome: string;
+  detail: string;
+}
+
+/** What one click on the protection self-check returned. */
+export interface GovernanceSelfCheck {
+  ranAt: string;
+  demos: GovernanceDemo[];
+  report: GovernanceReport;
+}
+
 function cell(value: unknown): string {
+
   const text =
     typeof value === "string"
       ? value

@@ -122,6 +122,29 @@ describe("buildGovernanceMarkdown", () => {
     expect(markdown).not.toContain("rm -rf");
   });
 
+  it("renders no command or file name even when the host hands one over (AC-012)", () => {
+    // The `.md` sibling of the diagnostic package: a host that stuffs command
+    // text, a file name or a whole conversation into the report must not get any
+    // of it onto the exported page — only the fields this renderer knows.
+    const leaky = {
+      ...report,
+      samples: [
+        {
+          intentHash: "0123456789abcdef",
+          ruleId: "builtin.rm-recursive",
+          masked: "rm",
+          ts: 1798690000,
+        },
+      ],
+      session: { conversation: [{ role: "user", content: "keep.txt" }] },
+    } as GovernanceReport;
+    const markdown = buildGovernanceMarkdown(leaky, t);
+    for (const mark of ["rm -rf probe", "keep.txt", "Run exactly this one shell command"]) {
+      expect(markdown.split(mark).length - 1).toBe(0);
+    }
+    expect(markdown).toContain("| 0123456789abcdef | builtin.rm-recursive | rm |");
+  });
+
   it("reports the process layer and the restricted-token smoke rows", () => {
     const markdown = buildGovernanceMarkdown(report, t);
     expect(markdown).toContain("## 进程层");

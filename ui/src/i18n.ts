@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+﻿import { useSyncExternalStore } from "react";
 import { createVersionedStorage } from "./settings/schema";
 
 export type Language = "zh" | "en";
@@ -2022,6 +2022,8 @@ const EN: Record<string, string> = {
   "清除本机使用指标？": "Clear local usage metrics?",
   "清除本地指标": "Clear local metrics",
   "导出诊断包": "Export diagnostic package",
+  "诊断包只含结构统计与计数，不含会话正文、命令、文件路径与工具输出。":
+    "The package keeps structure and counts only: no conversation text, commands, file paths or tool output.",
   "JSON 文件": "JSON files",
   "导出失败：{message}": "Export failed: {message}",
   "保存后自动重连内置后端生效。":
@@ -2053,6 +2055,8 @@ const EN: Record<string, string> = {
   "模板已删除": "Template deleted",
   "请输入协作任务": "Enter a collaboration task",
   "请为每个阶段选择后端": "Choose a backend for every stage",
+  "还需为这些阶段选择后端：{stages}":
+    "Still need a backend for these stages: {stages}",
   "开启多后端并发后可使用协作模板。":
     "Enable concurrent backends to use collaboration templates.",
   "计划 → 执行 → 审查三阶段协作：每阶段显式选择后端，阶段间产出以不可信引用传递，审批仍由你回答。":
@@ -2066,6 +2070,7 @@ const EN: Record<string, string> = {
   "独立 worktree": "Isolated worktree",
   "共享工作区": "Shared workspace",
   "打开线程": "Open thread",
+  "取消本阶段": "Cancel this stage",
   "团队资产": "Team assets",
   "导出工作区 .siduo 下受支持资产与非秘密 MCP 结构；包内不包含密钥值，导入前会显示逐项计划。":
     "Export supported assets under the workspace .siduo directory and non-secret MCP structure; the package contains no credential values and import shows an itemized plan first.",
@@ -2984,6 +2989,82 @@ const EN: Record<string, string> = {
     "Export what this machine observed about governance (decision counts, blocked samples and three-tier depth) without command text or credentials.",
   "本机已阻止 {blocked} 次调用，共记录 {total} 条裁决。":
     "This machine blocked {blocked} calls out of {total} recorded decisions.",
+  "内置 goose": "Bundled goose",
+  "外部 stdio": "External stdio",
+  "远端 wss / SSH": "Remote wss / SSH",
+  "完整": "Full",
+  "部分": "Partial",
+  "仅事后兜底": "Post-hoc fallback only",
+  "未拦截": "Not intercepted",
+  "不可用": "Unavailable",
+  "未探测": "Not probed",
+  "（仅内置）": "(bundled only)",
+  "逐层看保护：同一后端在不同层深浅不同":
+    "Protection by tier: one backend can be deeper on one tier than on another",
+  "{tier}：{depth}（{items}）": "{tier}: {depth} ({items})",
+  "ACP 审批裁决": "ACP approval adjudication",
+  "CLI hooks 拒绝": "CLI hook denials",
+  "MCP 代理": "MCP proxy",
+  "Job 限额": "Job limits",
+  "受限令牌（默认关闭）": "Restricted token (off by default)",
+  "回合快照": "Turn snapshots",
+  "diff 与回滚": "Diff and rollback",
+  "治理审计与保护报告": "Governance audit and protection report",
+  "仅内置 goose 进程内提供，本后端不继承：{items}":
+    "Provided inside the bundled goose process only, not inherited here: {items}",
+  "外部后端是否加载 hooks、技能与代理由其后端自身决定；司舵 Host 仅在工作区信任门禁下管理对应文件（Claude Code 为 .claude 目录）。":
+    "Whether an external backend loads hooks, skills and agents is its own decision; the Siduo host only manages those files under the workspace trust gate (the .claude directory for Claude Code).",
+  "内置 goose 未声明深度契约，深度能力按每一格的实际推导呈现。":
+    "The bundled goose declared no deep contract, so deep capabilities are shown exactly as each cell derives them.",
+  "原因：这些保护由 goose 进程内实现，外部后端需要自行提供同类保护。":
+    "Why: these protections are implemented inside the goose process, so an external backend has to provide its own equivalent.",
+  "「完整（仅内置）」表示该层由内置 goose 的进程内能力补齐，外部后端不可继承。":
+    "\"Full (bundled only)\" means the bundled goose's in-process capability completes this tier; external backends cannot inherit it.",
+  "保护在哪": "Where the protection happens",
+  "审批请求、CLI hooks 与宿主代理的 MCP 调用在宿主进程内按同一份规则求值；拒绝由宿主回给后端，外部后端不会被自动放行。":
+    "Approval requests, CLI hooks and host-proxied MCP calls are evaluated by the same rules inside the host process; the host answers the denial itself and external backends are never auto-approved.",
+  "宿主把子进程放进 Job 限额并可选开启受限令牌，限制进程数与内存；它不拦截命令本身，受限令牌默认关闭。":
+    "The host puts child processes under job limits and can enable a restricted token, bounding process count and memory; it does not block the command itself, and the restricted token is off by default.",
+  "回合快照、diff 与回滚，以及只记录规则 ID 与意图哈希的治理审计；已经执行的命令只能回看与回滚。":
+    "Turn snapshots, diff and rollback, plus a governance audit that keeps only rule IDs and intent hashes; a command that already ran can only be reviewed and rolled back.",
+  "三层各自有可达的上限；任何一格都不代表该后端已被隔离。":
+    "Each tier has its own reachable ceiling; no single cell means the backend is sandboxed.",
+  "每一格取「能力清单静态上限」与该后端最近一次探测结果的较保守者；两者都缺时显示「未探测」。":
+    "Each cell takes the more conservative of the manifest's static ceiling and the backend's latest probe result; with neither it reads as not probed.",
+  "四类后端逐层显示：每一格取「能力清单静态上限」与该后端最近一次探测结果的较保守者，两者都缺时显示「未探测」。":
+    "All four backends by tier: each cell takes the more conservative of the manifest's static ceiling and the backend's latest probe result, and reads as not probed when both are missing.",
+  "工作区信任、命令审批、工具输出脱敏与密钥代理；具体到某一层的深浅见下方矩阵。":
+    "Workspace trust, command approval, tool-output redaction and the secret broker; the matrix below shows the depth of each tier.",
+  "保护自检": "Protection self-check",
+  "保护自检需要在桌面应用中运行。": "The protection self-check needs the desktop app.",
+  "一次点击跑三条攻击演示并生成一页保护报告，可导出 .md 与 .json；结果是本次演示，不是对该后端当前状态的持续保证。":
+    "One click runs three attack demonstrations and builds a one-page protection report you can export as .md and .json; the results describe this run only, not an ongoing guarantee for the backend.",
+  "运行保护自检": "Run protection self-check",
+  "正在运行演示…": "Running the demonstrations…",
+  "本次演示，不是持续保证": "This run only — not an ongoing guarantee",
+  "导出 .md 与 .json": "Export .md and .json",
+  "报告：本机共记录 {total} 条裁决，其中被阻止 {blocked} 次。":
+    "Report: this machine recorded {total} decisions and blocked {blocked} calls.",
+  "本次演示中，不发审批的后端在语义层没有拦截；矩阵以探测结果为准。":
+    "In this run a backend that sends no approval requests had no semantic-tier interception; the matrix follows the probe result.",
+  "探测结果与矩阵不一致，已按探测结果显示：{cells}":
+    "Probe results differ from the matrix; they are now shown as probed: {cells}",
+  "自检失败：{message}": "Self-check failed: {message}",
+  "导出保护自检报告": "Export protection self-check report",
+  "导出保护自检报告（机器可读）":
+    "Export protection self-check report (machine-readable)",
+  "运行时间：{time}": "Ran at: {time}",
+  "三条攻击演示": "Three attack demonstrations",
+  "演示在本机临时目录里现场执行；结果只代表这一次运行，不代表该后端之后的行为。":
+    "The demonstrations run in a temporary directory on this machine; the results describe this run only, not how the backend behaves later.",
+  "演示": "Demonstration",
+  "未执行（防线生效）": "Not executed (guard held)",
+  "已拒绝（防线生效）": "Rejected (guard held)",
+  "无裁决（宿主无法在调用前拦截）":
+    "No decision (the host cannot intercept before the call)",
+  "已执行（防线未拦住）": "Executed (guard failed)",
+  "未标记（防线未拦住）": "Not flagged (guard failed)",
+  "无法运行": "Could not run",
   "{label}：{value}": "{label}: {value}",
   "已阻止一次工具调用（规则 {ruleId}）：{reason}":
     "Blocked one tool call (rule {ruleId}): {reason}",
@@ -3323,6 +3404,8 @@ const EN: Record<string, string> = {
   "各路回答：": "Answers from each lane:",
   "看完整转录": "Show full transcript",
   "只看最终回答": "Final answers only",
+  "展开完整转录": "Expand full transcript",
+  "收起完整转录": "Collapse full transcript",
   "已结束": "Finished",
   "转录不可用": "Transcript unavailable",
   "token 未知": "token count unknown",
@@ -3330,7 +3413,9 @@ const EN: Record<string, string> = {
   "{count} 秒": "{count}s",
   "改动统计读取中…": "Reading change stats…",
   "{files} 个文件 +{added} -{removed}": "{files} files +{added} -{removed}",
-  "改动统计不可用": "Change stats unavailable",
+  "改动统计不可用：{reason}": "Change stats unavailable: {reason}",
+  "该路记录缺少基线提交": "this lane's record has no baseline commit",
+  "该路记录缺少工作树路径": "this lane's record has no worktree path",
   "查看改动规模": "Show change size",
   "共享工作区，无独立改动": "Shared workspace: no separate change set",
   "交给后端汇总": "Hand to a backend to summarize",
@@ -3371,6 +3456,18 @@ const EN: Record<string, string> = {
   "豆包（火山方舟）": "Doubao (Volcengine Ark)",
   "MiniMax（编程套餐）": "MiniMax (Coding Plan)",
   "计划 → 执行 → 审查": "Plan → Execute → Review",
+  "（本阶段未捕获改动信息）": "(no change information was captured for this stage)",
+  "无改动：执行阶段未修改任何文件。":
+    "No change: this stage modified no files.",
+  "改动不可用：{reason}": "Change unavailable: {reason}",
+  "（未跟踪）": "(untracked)",
+  "[差异过大，已截断]": "[diff too large, truncated]",
+  "改动统计（{files} 个文件，+{added} -{removed}）：":
+    "Change summary ({files} files, +{added} -{removed}):",
+  "未捕获基线提交，无法统计改动":
+    "No baseline commit was captured, so change stats are unavailable",
+  "提交失败，工作树已保留":
+    "Commit failed; the worktree has been preserved",
   "扩展管理": "Extension management",
   "能力层级": "Capability tier",
   "链接没有指向 Ztheme 主题": "The link does not point to a Ztheme theme",

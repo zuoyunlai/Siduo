@@ -153,11 +153,14 @@ import {
   latestArtifactByName,
   loadCollaborationRuns,
   saveCollaborationRun,
+  stageHandoffText,
   truncateForHandoff,
   validateCollaborationStages,
   type CollaborationArtifact,
   type CollaborationIsolation,
   type CollaborationRun,
+  type CollaborationStageChange,
+  type CollaborationRole,
   type CollaborationTemplate,
 } from "../collaboration";
 import type { BackendProfile } from "../backendProfiles";
@@ -459,6 +462,8 @@ export interface AppState {
     isolation: CollaborationIsolation;
   }): Promise<{ run: CollaborationRun; error?: string }>;
   cancelCollaboration(): void;
+  /** Cancel a single stage while keeping the other stages running (AC-004). */
+  cancelCollaborationStage(stageIndex: number): void;
   openCollaborationStage(backendId: string, sessionId: string): Promise<void>;
   setDelegationState(asks: DelegationAsk[], gates: DelegationGate[]): void;
   setDelegatedSessions(sessions: Record<string, string>): void;
@@ -630,7 +635,17 @@ interface ActiveCollaborationStageTask {
 interface ActiveCollaborationWorktree {
   baseWorkspace: string;
   path: string;
+  /** HEAD of the base workspace when this worktree branched (FR-012 baseline). */
+  baseCommit: string | null;
   removed: boolean;
+  /** Which stage created this worktree (FR-015: execute vs review cleanup). */
+  role: CollaborationRole;
+  /** Execute stages with real change keep their worktree until the run ends. */
+  preserved: boolean;
+  /** True when the run-end commit failed; the worktree is then kept in place. */
+  commitFailed?: boolean;
+  /** Commit hash after run-end commit; absent until committed. */
+  commitHash?: string;
 }
 
 /**
@@ -695,6 +710,8 @@ function createState(
   /** Latest session the user asked to open; stale loads must not own the view. */
   let openSessionTarget: string | null = null;
   let collaborationAbort = false;
+  /** Per-stage indices the user asked to skip (AC-004: cancel one stage, keep the others). */
+  const collaborationCancelledStages = new Set<number>();
   let collaborationRunning = false;
   let pendingPermissions: Array<{
     attentionId: string;
@@ -1571,6 +1588,28 @@ function createState(
 
   function workspaceScopeForBackend(backendId: string): "local" | "remote" {
     return backendKindFor(backendId) === "ssh" ? "remote" : "local";
+  }
+
+  /**
+   * The workspace `HEAD` commit at the moment a fan-out lane's worktree is
+   * created. `git worktree add` branches from exactly this commit, so it is
+   * the lane's diff baseline (FR-005/AC-005): storing it keeps the change
+   * size stable after the main workspace moves on. A read failure is not an
+   * error here; the lane simply has no baseline and the panel says so.
+   */
+  async function workspaceHeadCommit(workspace: string): Promise<string | null> {
+    if (!isTauri()) return null;
+    try {
+      const core = await import("@tauri-apps/api/core");
+      const commits = await core.invoke<Array<{ hash?: string }>>(
+        "workspace_git_log",
+        { workspace, limit: 1 },
+      );
+      const hash = commits?.[0]?.hash?.trim();
+      return hash ? hash : null;
+    } catch {
+      return null;
+    }
   }
 
   async function ensureBackendKinds(): Promise<void> {
@@ -2501,6 +2540,7 @@ function createState(
       })),
     };
     collaborationAbort = false;
+    collaborationCancelledStages.clear();
     collaborationRunning = true;
     const activeTrack: ActiveCollaborationRun = {
       runId,
@@ -2516,8 +2556,13 @@ function createState(
     /** Mark running/pending stages cancelled and cancel a registered task. */
     async function settleCancelled(
       tracked?: ActiveCollaborationStageTask,
+      /** When set, only this stage index is cancelled (per-stage cancel, AC-004). */
+      onlyIndex?: number,
     ): Promise<void> {
-      for (const stageResult of run.stages) {
+      for (let i = 0; i < run.stages.length; i += 1) {
+        // Per-stage cancel: leave other pending stages untouched so they keep running.
+        if (onlyIndex !== undefined && i !== onlyIndex) continue;
+        const stageResult = run.stages[i];
         if (stageResult.status === "running") {
           stageResult.status = "cancelled";
           if (stageResult.finishedAt === undefined) {
@@ -2543,6 +2588,53 @@ function createState(
         }
       }
       saveCollaborationRun(run);
+    }
+
+    /**
+     * Commit a preserved execute worktree's changes to its branch (FR-014).
+     * On success the commit hash is recorded on the worktree and the caller
+     * then removes the worktree directory (the branch keeps the commit). On
+     * failure the worktree is left in place (`removed` stays false) and the
+     * reason is stored on the stage's change as `unavailable` — the现场 is
+     * never lost and the user sees why.
+     */
+    async function commitPreservedWorktree(
+      entry: ActiveCollaborationWorktree,
+    ): Promise<void> {
+      try {
+        if (
+          normalizeWorkspacePath(get().workspace) !==
+          normalizeWorkspacePath(entry.baseWorkspace)
+        ) {
+          await setActiveWorkspace(entry.baseWorkspace);
+        }
+      } catch (error) {
+        logError("collaboration-commit-workspace", error);
+      }
+      try {
+        const hash = await core.invoke<string | null>(
+          "workspace_git_worktree_commit",
+          {
+            workspace: entry.baseWorkspace,
+            path: entry.path,
+            message: `collaboration stage ${entry.role}`,
+          },
+        );
+        entry.commitHash = hash ?? undefined;
+      } catch (error) {
+        // Commit failed: keep the worktree alive and surface the reason.
+        entry.commitFailed = true;
+        const reason = errorMessage(error);
+        const stage = run.stages.find((s) => s.workspace === entry.path);
+        if (stage) {
+          stage.change = {
+            kind: "unavailable",
+            reason: `${translate("提交失败，工作树已保留")}：${reason}`,
+          };
+          saveCollaborationRun(run);
+        }
+        logError("collaboration-commit", error);
+      }
     }
 
     /**
@@ -2573,6 +2665,65 @@ function createState(
         logError("collaboration-worktree-remove", error);
       }
       entry.removed = true;
+    }
+
+    /**
+     * Capture what a stage left in its worktree (FR-012). Runs BEFORE the
+     * worktree is removed. `none` means genuinely no change; `unavailable`
+     * carries the reason instead of fabricating numbers.
+     */
+    async function captureStageChange(
+      entry: ActiveCollaborationWorktree,
+    ): Promise<CollaborationStageChange> {
+      if (!entry.baseCommit) {
+        return {
+          kind: "unavailable",
+          reason: translate("未捕获基线提交，无法统计改动"),
+        };
+      }
+      try {
+        if (
+          normalizeWorkspacePath(get().workspace) !==
+          normalizeWorkspacePath(entry.baseWorkspace)
+        ) {
+          await setActiveWorkspace(entry.baseWorkspace);
+        }
+      } catch (error) {
+        logError("collaboration-change-workspace", error);
+      }
+      try {
+        const stat = await core.invoke<{
+          files: { path: string; added: number; removed: number; untracked: boolean }[];
+          changed_files: number;
+          added: number;
+          removed: number;
+          truncated: boolean;
+        }>("workspace_git_worktree_diff_stat", {
+          workspace: entry.baseWorkspace,
+          path: entry.path,
+          base: entry.baseCommit,
+        });
+        if (!stat.files.length) {
+          return { kind: "none" };
+        }
+        return {
+          kind: "captured",
+          base: entry.baseCommit,
+          files: stat.files.map((f) => ({
+            path: f.path,
+            added: f.added,
+            removed: f.removed,
+            untracked: f.untracked,
+          })),
+          changedFiles: stat.changed_files,
+          added: stat.added,
+          removed: stat.removed,
+          truncated: stat.truncated,
+          worktreePath: entry.path,
+        };
+      } catch (error) {
+        return { kind: "unavailable", reason: errorMessage(error) };
+      }
     }
 
     async function finishStageTask(
@@ -2619,6 +2770,17 @@ function createState(
           await settleCancelled();
           break;
         }
+        // AC-004: cancel a single stage → mark it cancelled and keep running
+        // the remaining stages (other stages' results are preserved).
+        if (collaborationCancelledStages.has(index)) {
+          const skipped = run.stages[index];
+          if (skipped && skipped.status === "pending") {
+            skipped.status = "cancelled";
+            skipped.finishedAt = Date.now();
+            saveCollaborationRun(run);
+          }
+          continue;
+        }
         const stage = input.template.stages[index];
         const result = run.stages[index];
         result.status = "running";
@@ -2650,6 +2812,10 @@ function createState(
           }
           if (input.isolation === "worktree") {
             const name = `collab-${code.slice(-10)}-${index}`;
+            // FR-012: the diff baseline is the HEAD this worktree branches
+            // from, read before `git worktree add` runs (same contract as
+            // fan-out AC-005). Without it the change stat would drift.
+            const baseCommit = await workspaceHeadCommit(baseWorkspace);
             stageWorkspace = await core.invoke<string>(
               "workspace_git_worktree_create",
               { workspace: baseWorkspace, name },
@@ -2657,7 +2823,10 @@ function createState(
             stageWorktree = {
               baseWorkspace,
               path: stageWorkspace,
+              baseCommit,
               removed: false,
+              role: stage.role,
+              preserved: false,
             };
             activeTrack.worktrees.push(stageWorktree);
             await get().setWorkspace(stageWorkspace);
@@ -2718,10 +2887,16 @@ function createState(
               })
             : [];
           const sourceArtifact = visibleArtifacts[0];
+          // FR-013: the review stage must see the execute stage's REAL change
+          // (files + line counts + untracked), not only its prose output. The
+          // change block goes first and wins the truncation budget, so a long
+          // execute-stage narration cannot truncate it away.
+          const previousChange =
+            index > 0 ? run.stages[index - 1]?.change : undefined;
           const prompt = buildStagePrompt(
             stage,
             input.task,
-            previousOutput,
+            stageHandoffText(previousOutput, previousChange),
             sourceArtifact
               ? {
                   role: sourceArtifact.producer.role,
@@ -2774,11 +2949,21 @@ function createState(
             await settleCancelled(tracked);
             break;
           }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            // AC-004: per-stage cancel → continue so remaining stages keep running.
+            continue;
+          }
           const before = get().items.length;
           await get().send(prompt);
           if (collaborationAbort) {
             await settleCancelled(tracked);
             break;
+          }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            // AC-004: per-stage cancel → continue so remaining stages keep running.
+            continue;
           }
           if (get().status === "error" || get().error) {
       throw new Error(get().error ?? translate("阶段执行失败"));
@@ -2813,9 +2998,13 @@ function createState(
           saveCollaborationRun(run);
         } catch (error) {
           const message = errorMessage(error);
-          if (collaborationAbort || String(result.status) === "cancelled") {
+          if (collaborationAbort) {
             await settleCancelled(tracked);
             break;
+          }
+          if (collaborationCancelledStages.has(index)) {
+            await settleCancelled(tracked, index);
+            continue;
           }
           if (
             tracked &&
@@ -2837,14 +3026,38 @@ function createState(
           saveCollaborationRun(run);
           break;
         } finally {
-          if (stageWorktree) await removeStageWorktree(stageWorktree);
+          // FR-012: capture the stage's change BEFORE removing the worktree.
+          if (stageWorktree) {
+            result.change = await captureStageChange(stageWorktree);
+            saveCollaborationRun(run);
+            // FR-014/015: an execute stage that left REAL change keeps its
+            // worktree alive until the run ends, so later stages (review) can
+            // read the changed files. Review-stage and no-change worktrees are
+            // removed immediately.
+            const keepAlive =
+              stage.role === "execute" && result.change?.kind === "captured";
+            if (keepAlive) {
+              stageWorktree.preserved = true;
+            } else {
+              await removeStageWorktree(stageWorktree);
+            }
+          }
         }
       }
       return topError ? { run, error: topError } : { run };
     } finally {
       try {
         for (const worktree of activeTrack.worktrees) {
-          if (!worktree.removed) await removeStageWorktree(worktree);
+          if (worktree.removed) continue;
+          // FR-014: preserved execute worktrees are committed to their branch
+          // BEFORE removal, so the branch still carries the commit afterwards.
+          // If the commit fails, the worktree is NOT removed and the reason is
+          // recorded on the stage result (三态: 不丢失现场).
+          if (worktree.preserved) {
+            await commitPreservedWorktree(worktree);
+            if (worktree.commitFailed || worktree.removed) continue;
+          }
+          await removeStageWorktree(worktree);
         }
       } finally {
         try {
@@ -3676,6 +3889,39 @@ function createState(
       void get().cancel();
     },
 
+    cancelCollaborationStage(stageIndex) {
+      if (!collaborationRunning || !activeCollaboration) return;
+      const active = activeCollaboration;
+      collaborationCancelledStages.add(stageIndex);
+      const stageResult = active.run.stages[stageIndex];
+      if (!stageResult) return;
+      // If this stage is currently running, cancel its task too; if it is
+      // pending, the loop will skip it. Already-finished stages are untouched.
+      if (stageResult.status === "running") {
+        stageResult.status = "cancelled";
+        stageResult.finishedAt = Date.now();
+        // AC-004: match the tracked task by stage index so we never cancel a
+        // different stage's task when multiple entries are pending in
+        // active.stages.
+        const tracked = active.stages.find(
+          (task) =>
+            task.index === stageIndex &&
+            task.started &&
+            !task.finished &&
+            !task.cancelled,
+        );
+        if (tracked) {
+          tracked.cancelled = true;
+          void cancelCollaborationTask(tracked.taskId);
+        }
+        saveCollaborationRun(active.run);
+      } else if (stageResult.status === "pending") {
+        stageResult.status = "cancelled";
+        stageResult.finishedAt = Date.now();
+        saveCollaborationRun(active.run);
+      }
+    },
+
     async openCollaborationStage(backendId, sessionId) {
       if (!isTauri()) return;
       if (backendScope() !== backendId) {
@@ -3734,9 +3980,13 @@ function createState(
             let workspacePath = lane.workspace;
             let isolationKind: "worktree" | "shared" = lane.isolation.kind;
             let worktreeName: string | undefined;
+            let baseCommit: string | null = null;
             if (lane.isolation.kind === "worktree") {
               const name = lane.isolation.path.split(/[\\/]/).pop() ?? lane.threadId;
               worktreeName = name;
+              // AC-005: the baseline is the HEAD this worktree branches from,
+              // read before `git worktree add` runs.
+              baseCommit = await workspaceHeadCommit(get().workspace);
               try {
                 workspacePath = await core.invoke<string>(
                   "workspace_git_worktree_create",
@@ -3807,6 +4057,9 @@ function createState(
                 isolationKind === "worktree"
                   ? `siduo/${worktreeName}`
                   : undefined,
+              ...(isolationKind === "worktree" && baseCommit
+                ? { base: baseCommit }
+                : {}),
               isolation: isolationKind,
               startedAt: Date.now(),
             });

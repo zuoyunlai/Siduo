@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Package, Upload } from "lucide-react";
@@ -89,7 +89,7 @@ export function BundleSettings() {
           const exported = await exportSkill(skill);
           items.push(await skillBundleItem(skill.name, exported.json));
         } catch (skillError) {
-          failures.push(`${skill.name}: ${errorMessage(skillError)}`);
+          failures.push(`${skill.name}: ${errorText(skillError)}`);
         }
       }
       try {
@@ -128,7 +128,7 @@ export function BundleSettings() {
         );
       }
     } catch (exportError) {
-      setError(errorMessage(exportError));
+      setError(errorText(exportError));
     } finally {
       setBusy(false);
     }
@@ -168,7 +168,7 @@ export function BundleSettings() {
       setPreview(await buildPreview(importText));
     } catch (previewError) {
       setPreview(null);
-      setError(errorMessage(previewError));
+      setError(errorText(previewError));
     } finally {
       setBusy(false);
     }
@@ -183,7 +183,7 @@ export function BundleSettings() {
       const applied = await importBundleText(preview.text);
       if (applied) setPreview(null);
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setBusy(false);
     }
@@ -243,7 +243,7 @@ export function BundleSettings() {
           }
         }
       } catch (itemError) {
-        failures.push(`${item.name}: ${errorMessage(itemError)}`);
+        failures.push(`${item.name}: ${errorText(itemError)}`);
       }
     }
     if (workspace && importedSkills.length > 0) {
@@ -284,7 +284,7 @@ export function BundleSettings() {
       });
       setCatalog(parseCatalog(text));
     } catch (catalogError) {
-      setError(errorMessage(catalogError));
+      setError(errorText(catalogError));
     } finally {
       setBusy(false);
     }
@@ -302,7 +302,7 @@ export function BundleSettings() {
       setPreview(await buildPreview(text));
     } catch (importError) {
       setPreview(null);
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setBusy(false);
     }

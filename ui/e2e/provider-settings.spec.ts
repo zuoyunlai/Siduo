@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mockDesktop } from "./desktop-ipc";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply } from "./reply";
 
 test("adds a custom provider in settings and chats with it immediately", async ({
   page,
@@ -40,5 +41,5 @@ test("adds a custom provider in settings and chats with it immediately", async (
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("hello");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 });

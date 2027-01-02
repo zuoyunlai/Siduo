@@ -4,7 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { KeyRound } from "lucide-react";
 import { useT } from "../../i18n";
 import { useShortcutScope } from "../../shortcuts/ShortcutProvider";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import {
   providerConnectionErrorText,
   providerErrorText,
@@ -117,7 +117,7 @@ export function FirstRunSetup({
         }
       })
       .catch((cause) => {
-        if (!cancelled) setError(errorMessage(providerErrorText(cause)));
+        if (!cancelled) setError(errorText(providerErrorText(cause)));
       });
     return () => {
       cancelled = true;
@@ -174,7 +174,7 @@ export function FirstRunSetup({
     } catch (cause) {
       setError(
         t("连接失败：{message}", {
-          message: errorMessage(providerErrorText(cause)),
+          message: errorText(providerErrorText(cause)),
         }),
       );
     } finally {
@@ -211,7 +211,7 @@ export function FirstRunSetup({
       }
       setStep("model");
     } catch (cause) {
-      setError(errorMessage(providerErrorText(cause)));
+      setError(errorText(providerErrorText(cause)));
     } finally {
       setBusy(false);
     }
@@ -260,7 +260,7 @@ export function FirstRunSetup({
         },
       });
     } catch (cause) {
-      setError(errorMessage(providerErrorText(cause)));
+      setError(errorText(providerErrorText(cause)));
       setCustomBusy(false);
       return;
     }
@@ -282,7 +282,7 @@ export function FirstRunSetup({
           return;
         }
       } catch (cause) {
-        setError(errorMessage(providerErrorText(cause)));
+        setError(errorText(providerErrorText(cause)));
         setCustomBusy(false);
         return;
       }
@@ -329,7 +329,7 @@ export function FirstRunSetup({
         onClose();
       }
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     }
   }
 
@@ -342,7 +342,7 @@ export function FirstRunSetup({
       onClose();
       await openExampleWorkspace();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     }
   }
 

@@ -4,7 +4,7 @@ import { Users } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
-import { errorText as errorMessage } from "../errors";
+import { errorText } from "../errors";
 import { listBackends } from "../backendAdmin";
 import {
   backendLabel,
@@ -115,7 +115,7 @@ export function CollaborationDialog({
         setBackends(options);
       })
       .catch((cause) => {
-        if (!cancelled) setError(errorMessage(cause));
+        if (!cancelled) setError(errorText(cause));
       });
     return () => {
       cancelled = true;
@@ -184,10 +184,6 @@ export function CollaborationDialog({
       setError(t("请输入协作任务"));
       return;
     }
-    if (template.stages.some((_, index) => !backendIds[index])) {
-      setError(t("请为每个阶段选择后端"));
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -217,17 +213,28 @@ export function CollaborationDialog({
           }
         })
         .catch((cause) => {
-          useAppStore.setState?.({ error: errorMessage(cause) });
+          useAppStore.setState?.({ error: errorText(cause) });
         });
       onClose();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
   }
 
   const needsWorktreeWarning = isolation === "shared";
+  // AC-001: the start button stays disabled until every stage names a backend,
+  // and the reason says which stages are still missing one.
+  const missingBackends = template.stages
+    .filter((_, index) => !backendIds[index])
+    .map((stage) => roleLabel(stage.role));
+  const missingBackendsReason =
+    missingBackends.length > 0
+      ? t("还需为这些阶段选择后端：{stages}", {
+          stages: missingBackends.join(" / "),
+        })
+      : null;
 
   return (
     <div className="app-overlay fixed inset-0 z-50 flex items-center justify-center p-6">
@@ -395,7 +402,15 @@ export function CollaborationDialog({
             </p>
           ) : null}
 
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {missingBackendsReason ? (
+              <p
+                id="collaboration-missing-backends"
+                className="mr-auto text-xs text-muted-foreground"
+              >
+                {missingBackendsReason}
+              </p>
+            ) : null}
             <button
               type="button"
               onClick={onClose}
@@ -405,7 +420,10 @@ export function CollaborationDialog({
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || missingBackendsReason !== null}
+              aria-describedby={
+                missingBackendsReason ? "collaboration-missing-backends" : undefined
+              }
               onClick={() => void start()}
               className="rounded-md border border-primary/60 bg-primary/10 px-3 py-1.5 disabled:opacity-50"
             >
