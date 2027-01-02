@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply, replyBlock } from "./reply";
 
 const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
@@ -58,7 +59,7 @@ test("starts a new empty session with Ctrl+N", async ({ page }) => {
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("你好");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   // A draft typed in the old session must not follow the shortcut into the new one.
   await composer.fill("未发送的草稿");
@@ -66,7 +67,7 @@ test("starts a new empty session with Ctrl+N", async ({ page }) => {
 
   // The sidebar list is server-backed, so a draft session that has never sent a
   // prompt has no row to count; the fresh, empty composer is the observable proof.
-  await expect(page.getByText("你好完成")).toHaveCount(0);
+  await expect(replyBlock(page, "完成")).toHaveCount(0);
   await expect(composer).toBeVisible();
   await expect(composer).toHaveValue("");
 });

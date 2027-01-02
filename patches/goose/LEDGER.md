@@ -52,6 +52,118 @@
 
 - 未决项（如实记录）：`hooks_lifecycle::{unclaimed_offered_call_gets_pre_and_failed_post_hooks, post_tool_use_failure_carries_the_text_and_result_of_an_error_result}` 两条上游测试用 `!` 直接执行模拟「未注册调用」；0081 让这类调用也进入审批，而审批放行后上游 bang 路径不再触发 PreToolUse / PostToolUseFailure 钩子（实测 0 条 payload），因此这两条仍红。没有通过删除断言或放宽缝隙来变绿；下一步要么在测试里注册真实 `shell` 工具、要么在 bang 路径补钩子，需要单独一批。
 
+## 2027-01-01 上游吸收比对（v1.64.0 release note 全量 24 条变更 × 40 个补丁）
+
+前提：司舵已于 2026-12-26 升级 pin 到 v1.64.0（commit `360f14ee`）。比对对象为 [v1.64.0 release note](https://github.com/aaif-goose/goose/releases/tag/v1.64.0) 的全部变更（Features：#13624 PostToolUse hooks 传 tool result+error、#14122 models.dev 统一 provider 目录；Bug Fixes：#14258 DeepSeek thinking-off、#14014 OpenAI reasoning 保留、#13949 Windows ARM64 自更新、#14013 Google 并行函数签名、#13951 code-mode 自动运行、#13708 Windows 安装 PATH 引导、#14137 Bedrock 文档名、#14200 ACP 新 OTel trace、#13920 压缩过滤、#14212 GPT-6.3 Astra、#14029/#14004/#14020 Desktop、#13953 Windows shell 清理测试、#14033 IPC、#14098 shell 预览保留、#13956 MCP stdio 握手重试、#14150 ACP 保留 CallToolResult._meta、#14059 MCP Unicode tag 消毒、#14173 goose-mcp 记忆、#13992 技能发现跳过隐藏目录、#13980 oi-kit thinking/session resume）。**本轮不删任何补丁、不改任何文件**，只记录比对结论。
+
+结论分档：
+
+| 档位 | 数量 | 补丁 | 口径 |
+|---|---|---|---|
+| v1.64.0 下可删 / 收窄 | **0** | 无 | 司舵私有增量（outcome 元数据、Windows UTF-8 shell、治理缝隙、技能语义、密钥卫生）全部是差异化能力，上游未收 |
+| 升 v1.65 优先重跑确认 | 3 | 0025（与 #13953 可能重叠）、0055（与 #13980 同域）、0079（v1.64.0 构建适配） | 升版本时重跑对应测试文件，上游已修则删 |
+| 已提上游待 Ready | 6 | 0001(#14540)、0002(#14541)、0003(#14542)、0010/0033/0036/0038(#14534)、0011(#14556) | `capability-map.json` 状态仍 `submitted`，v1.64.0 未接受 |
+| 私有差异化，上游不会收 | 31 | 其余全部（0004/0009/0012/0013/0026/0029/0034/0037/0039/0041/0043/0044/0045/0046/0047/0048/0049/0052/0053/0057/0063/0068/0069/0070/0071/0072/0073/0077/0081 等） | 保留，属治理语义/技能语义/ACP 扩展/模型可靠性/工作区信任/密钥卫生 |
+
+关键误报澄清（避免后续按 release note 误删）：
+
+- **#13624「PostToolUse hooks 传 tool result+error」≠ 0037/0039**：0037/0039 注入的是 `response.meta.outcome`（审批过期/解析错误/policy_denied 的失败归类元数据），不是 hook payload 字段；上游只改 PreToolUse/PostToolUse 的入参，未覆盖 outcome 模型。
+- **#14122「models.dev 统一 provider 目录」≠ 0049/0004**：0049 是 `decision_provider`（openai-compatible 决策后端）这一架构新增，上游修的是 provider 层 bug（#14258/#14014）。长期可评估司舵 `ui/src/settings/engine.json` 对接 models.dev 目录，属长期简化非即期减债。
+- **#13992「技能发现跳过隐藏目录」≠ 0053/0057/0069/0070/0071**：上游只改发现过滤；司舵改 frontmatter 执行语义、技能 fork agent、项目源 containment、源分层（shadowed），跨多文件，未被覆盖。
+- **#14150「ACP 保留 CallToolResult._meta」≠ 0012/0073**：0073 的 `enrichment.rs` 与自定义请求扩展（`custom_requests.rs`/`load_session.rs`）是司舵 UI 专用协议，非 `_meta` 保留。
+- **#13980「oi-kit thinking/session resume」≠ 0047**：0047 的 fork 分支是协作模板语义；上游改 resume key 与 trace。
+
+对 v0.8 行数债的含义：上游侧即期减债空间为零。行数缺口（v0.8 阈值 4,860、当前私有生产新增 8,840、差约 3,980）只能走台账既定两条路径——`0052-workspace-trust` 重复判定清理（预估 ≤10%）、`0048-secret-hygiene-bundle` 拆 bundle 把桥基线部分外移宿主。下一次升 v1.65 时的固定动作：重跑 0025/0055/0079 三个 C 类补丁对应测试，上游已修则删。
+
+## 2027-01-01 上游补提（继全量比对后的漏报补齐）
+
+依据「能提上游的都提」原则，对上一轮比对中「已提 / 应提未提 / 不可提」三档做最终核查，发现两处漏报并补齐，同步修正两处状态标注。**本轮只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0043-windows-image-path-detection | **新提 issue** | [#14673](https://github.com/aaif-goose/goose/issues/14673) | 此前 capability-map 只关联 #13003 但从未发言；本次单开 issue 说明 Windows 反斜杠路径检测 + clean_path dot 处理，注明等 #13003 定 keep vs remove 后再提 PR |
+| 0073 bundle 内 0080 重连路由 | **新提 issue** | [#14674](https://github.com/aaif-goose/goose/issues/14674) | 此前只在 #11684 评论、未单提；本次单开 issue 聚焦 session/load 重发 pending permission 的 reconnect 契约，等 maintainer 确认后提取独立 PR |
+| 0047-session-fork-branch | 状态修正 | 引用 #14464 | `upstreamStatus` 保持 `not-submitted`：fork 分支是协作模板语义，私有差异化（by-design-private），不投入上游 PR；#14464 仅作同域引用（2026-12-30 已以 duplicate 关闭） |
+| 0043 | 状态修正 | #14673 | `upstreamStatus` 由 `not-submitted` 改为 `submitted`；能力归属仍是私有 `model-reliability`（见「2026-12-28 批次 13（E1）」），`maintenance` 保持 `null` |
+| 0073-bundle | 状态修正 | #14674 | `upstreamStatus` 保持 `not-submitted`：bundle 成员 0080 已单提 issue，但 0073/0075 私有、bundle 整体未上游化，patch 级不记「部分已提」 |
+
+至此「可提上游」清单全部清零：已提 issue 共 8 条（#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674），另两条已以评论贡献（#11399 测试向量、#11684 回归用例）。剩余 30 个补丁为私有差异化或 C 类测试维护，不适用上游化。
+
+## 2027-01-01 上游二轮补提（复查「私有」簇中的通用缺陷）
+
+对上一轮被归为「私有差异化」的 30 个补丁做二次复查，发现其中两个含通用缺陷而非纯私有语义，补提上游。**本轮仍只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0034-redact-tool-secrets | **新提 issue** | [#14675](https://github.com/aaif-goose/goose/issues/14675) | 工具结果进入模型上下文前自动掩码环境中识别为密钥的值。通用安全能力，任何 goose 用户都会受益；硬编码点仅「从 std::env::vars() 收集」可上游化。等 maintainer 定 placeholder 是否等长、structured_content 是否扫描 |
+| 0053-skill-frontmatter-execution | **新提 issue（部分）** | [#14676](https://github.com/aaif-goose/goose/issues/14676) | 仅「agent frontmatter 未知字段被静默丢弃」属通用缺陷（#[serde(flatten)] catch-all）；补丁内 memory 文件加载与 skills/frontmatter 执行语义仍私有 |
+
+**明确不提的（如实记录原因）**：
+
+- **0041-secret-env-scrub / 0077-mcp-env-user-declared**：实现依赖 `crate::subprocess::apply_siduo_tool_environment` 私有函数与 `SIDUO_` 前缀环境变量，是司舵宿主↔sidecar 的私有协议，非 goose 通用能力。
+- **0048-secret-hygiene-bundle**：含 redact 正则（桥基线，已宿主化）与 secret-broker（司舵密钥管理私有机制），bundle 拆分时已规划，不作为单一 issue 上游化。
+- **0052-workspace-trust**：工作区信任快照是司舵安全边界，上游无等价概念；其「重复判定清理」是司舵自己代码债，不该提上游。
+- **claude-hooks 簇（0009/0013/0026/0063/0072）**：对 Claude Code settings.json 的兼容映射，非 goose 上游通用能力。
+- **skill-agent 语义簇其余（0057/0069/0071）**：技能 fork agent、worktree 隔离、源分层是司舵私有产品语义。
+- **model-reliability（0004/0049/0079）**：decision_provider 架构新增、构建适配，非上游 bug。
+
+更新后已提 issue 共 **10 条**：#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674、#14675、#14676；评论贡献 2 条（#11399、#11684）。剩余 28 个补丁确认为私有差异化或 C 类测试维护，不再适用上游化。
+
+## 2027-01-01 上游三轮补提（复查「ACP 协议层」簇）
+
+对剩余 28 个补丁做三次复查，发现两个 ACP 协议层通用 gap 此前被误判为「司舵 UI 专用协议」，补提上游。**本轮仍只提 issue、不删补丁、不改 sidecar。**
+
+| 补丁 | 动作 | 上游线程 | 说明 |
+|---|---|---|---|
+| 0037-tool-outcome-meta + 0039-tool-outcome-coverage | **新提 issue（同簇合并）** | [#14677](https://github.com/aaif-goose/goose/issues/14677) | 「工具失败只返回纯文本错误，ACP client 无法结构化区分 user_denied / policy_denied / parse_error / tool_unavailable」是 ACP 协议层通用 gap；司舵 outcome meta（code/source/retryable）可上游化。等 maintainer 定 code 词表后提 PR |
+| 0012-available-extensions | **新提 issue** | [#14678](https://github.com/aaif-goose/goose/issues/14678) | `session/config/extensions` 只返回已配置扩展，client 无法发现「还有哪些可启用」；`available` 字段是 ACP 协议层通用 gap |
+
+**明确不提的（继续如实记录）**：
+
+- **0073 bundle 内 0073-session-suggest / 0075-tool-call-label-language**：司舵 UI 专用（suggest 下一步问题、工具标题本地化），非 ACP 协议通用 gap。
+- **0071-source-layers 的 include_shadowed**：源分层（受信任/项目/全局 shadowed 查询）是司舵工作区信任模型的私有语义，上游无等价概念。
+- **0004-model-reliability-bundle**：provider fallback 与能力画像是司舵多后端统一的私有架构，非上游 bug。
+- **0029-regenerate-truncate**：ACP 重生成截断是司舵 UI 专用交互。
+
+更新后已提 issue 共 **12 条**：#14534、#14540、#14541、#14542、#14556、#14557、#14673、#14674、#14675、#14676、#14677、#14678；评论贡献 2 条（#11399、#11684）。剩余 26 个补丁确认为私有差异化或 C 类测试维护。
+
+## 2027-01-01 capability-map.json 对账（三轮补提后状态闭环）
+
+按 `capability-map.json` 实际分桶（`node` 解析校验 JSON 合法），40 个补丁的上游状态分布：
+
+| upstreamStatus | 数量 | 补丁 | 对应 issue |
+|---|---|---|---|
+| submitted | 14 | 0001、0002、0003、0010、0011、0012、0033、0034、0036、0037、0038、0039、0043、0070 | #14540、#14541、#14542、#14534(×4)、#14556、#14678、#14675、#14677(×2)、#14673、#14557 |
+| not-submitted | 26 | 0004、0009、0013、0025、0026、0029、0041、0044、0045、0046、0047、0048、0049、0052、0053、0055、0057、0063、0068、0069、0071、0072、0073、0077、0079、0081 | 私有差异化 / C 类测试维护；其中 0047（#14464 同域引用）、0053（#14676 部分通用缺陷）、0073（成员 0080 → #14674）、0081（#11399 评论贡献测试向量）的线程写在 `upstreamIssue`/`upstreamNote` |
+
+对账修正（本轮补）：
+
+- **0073-bundle**：`upstreamIssue` 由 `#11684` 改为 `#14674`（0080 已单提），`#11684` 降级为历史评论贡献；`maintenance` 保持 `null`（bundle 仍是私有 `acp-extensions` 能力）。
+- **0081**：`upstreamStatus` 保持 `not-submitted`（2026-12-25 已在 #11399 评论贡献测试向量；按 `check-backend-contract.mjs` 的口径「只评论不提交补丁」记 `not-submitted`，评论贡献写在 `upstreamNote`）；`maintenance` 保持 `null`。
+
+issue 去重口径：14 个 submitted 补丁对应 12 条独立 issue（#14534 一条覆盖 EFS 簇 4 个补丁）。「能提上游的都提」到此闭环。
+
+## 2027-01-02 upstreamStatus / maintenance 字段口径回正（只改字段，不改补丁）
+
+`de348e36` 在补提 issue 时给 8 个补丁同时写了 `capabilityId` 与 `maintenance`，并引入了三个脚本枚举里没有的状态值（`by-design-private`、`partial-submitted`、`comment-contributed`），`check-patch-weight.ps1` 的 capability-map 校验与 `check-backend-contract.mjs` 的「必须且只能登记一个」随即报错（`result=FAIL` / `backend-contract` 12 条错误）。本轮只回正字段，**不改任何 `.patch`、不重建 sidecar**。
+
+口径（以脚本枚举为准，不放宽校验）：
+
+- `capabilityId` 与 `maintenance` **二选一**。补丁本体仍是私有进程内能力的，一律保留 `capabilityId`、`maintenance` 置 `null`；提升上游 issue 不改变归属——改归属会缩小私有预算读数，等于用记账让门禁变绿。
+- `upstreamStatus` ∈ {`not-submitted`, `submitted`, `accepted`, `merged`}（本节口径与「能力归属与私有增量预算（2026-12-25）」一致）。**patch 级**语义是「这个补丁整体是否已提交上游」：只提了补丁内某个通用缺陷（0053）、只提了 bundle 某个成员（0073）、或只在该线程留评论/测试向量（0081、0047 引用），一律记 `not-submitted`；具体线程与「部分」「评论」的事实写在 `upstreamIssue`/`upstreamNote`，不另造状态值。
+
+回正明细：
+
+| 补丁 | 原值 | 现取值 | 依据 |
+|---|---|---|---|
+| 0012 / 0034 / 0037 / 0039 / 0043 | `capabilityId` + `maintenance: upstream-candidate` | `capabilityId` 保留（`acp-extensions`/`secret-hygiene`/`acp-extensions`/`acp-extensions`/`model-reliability`）+ `maintenance: null`，`upstreamStatus: submitted` 不变 | 2026-12-28 批次 13（E1）与「能力归属与私有增量预算」把 0034/0037/0039/0012/0043 列为私有进程内能力；补提 issue 不改变归属 |
+| 0053 | `maintenance: upstream-candidate` + `partial-submitted` | `capabilityId: skill-agent-semantics` + `maintenance: null` + `not-submitted` | 本节「二轮补提」：只有「frontmatter 未知字段丢弃」这一通用缺陷提了 #14676，memory 加载与执行语义仍私有 |
+| 0073 | `maintenance: upstream-candidate` + `partial-submitted` | `capabilityId: acp-extensions` + `maintenance: null` + `not-submitted` | 「三轮补提」：只有成员 0080 提了 #14674，0073/0075 属司舵 UI 专用协议 |
+| 0047 | `by-design-private` | `capabilityId: acp-extensions` + `maintenance: null` + `not-submitted` | 「77/77 分类」D 类 + `docs/goose/upstream-triage.md`：#14464 已于 2026-12-30 duplicate 关闭，fork 分支为私有语义，不投入上游 PR |
+| 0081 | `maintenance: comment-contributed` + `comment-contributed` | `capabilityId: command-policy` + `maintenance: null` + `not-submitted` | `check-backend-contract.mjs` 头注：只留评论/测试向量的接触记 `not-submitted`；#11399 评论链接保留在 `upstreamNote` |
+
+读数（`check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy`）：补丁 40、私有进程内 25（不变）、私有 `+13,815` / 生产 `+8,840`（不变）、维护类 `test-format=6` / `upstream-candidate=9` / `bridge-candidate=0`；`result=PASS`。`check-backend-contract.mjs`：`40 patches attributed (25 private in-process)`。
+
 ## 2026-12-28 跨后端资产归属修订（ADR 0010）
 
 依据 [ADR 0010](../../docs/adr/0010-host-owned-assets-backend-adapters.md) 与 [`backend-skills`](../../docs/specs/backend-skills/TECH.md)：司舵 Host 已为 `claude-code` 预设提供原生技能管理（`.claude/skills` / `~/.claude/skills`，受信任门禁与路径 containment），该路径不经过 goose 的 `_goose/unstable/sources/*`。**本轮不改任何补丁文件或 sidecar，补丁总数仍为 53 个**；下表是本轮后的保留依据与后续清理口径。
@@ -359,7 +471,99 @@
 - **第 3 条剩余收口**：`oi-kit-agent::subprocess` 成为唯一子进程环境策略模块，提供 `apply_siduo_child_environment(_std)`（provider/ACP：还原 `APPDATA` + 移除 Siduo 私有密钥，保留 provider API Key）与 `apply_siduo_tool_environment(_std)`（tool 类：额外移除 `SIDUO_SECRET_ENV_NAMES` 全部名字）；显式 env 优先作为统一语义，0077 的 MCP 声明优先改为直接调用该 helper（删除独立清理循环）。`shell.rs` 删除本地实现，shell/hook/worktree/retry/posthog/flatpak 探测/`sh_available`/`git_command`/provider 全部走共享策略。
 - **第 4 条剩余收口**：`TrustSnapshot::revalidated_on_load` 在会话加载时复核实时注册表（撤销立即降级并打标，`prepare_session_for_activation` 持久化；授予不升格）；新增 `SessionUpdateBuilder::working_dir_with_trust` 统一「切换工作目录 + 重新解析快照」，用于 `prepare_session_for_activation`、`fork_session` 与 `on_update_working_dir`。规格 `docs/specs/workspace-trust/{PRODUCT,TECH}.md` 同步撤销语义。
 
+## 2027-01-01 `0052` 瘦身（workspace-trust 判定来源去重）
+
+背景：补丁预算只达标了「补丁数 / 私有进程内补丁数」维度，新增行维度距 v0.6 阈值仍差约 3,100 行，`0052` 是单补丁新增行最多的一块（+2,460 / −271）。台账既有结论「`0052` 必须保留（进程内信任过滤），不迁桥降保护」不变，本轮只做**判定来源去重**：宿主注册表是唯一真源，进程内只保留「按宿主快照过滤 hints/技能/hooks/插件/MCP/agents/recipes/checks」这个缝隙。
+
+**先做的量化（决定这一刀能切多深）**：按 `#[cfg(test)] mod tests` 边界统计 `0052` 的构成——新增 2,460 行里 **1,292 行是测试**，另有 66 行在 `crates/goose/tests/acp_fork_session_test.rs`，生产代码只有 **1,102 行**。也就是说，即使把 `0052` 的生产代码全部删掉（不可能，那等于删掉过滤），上限也只有 1,102 行，**3,100 行的缺口无法由 `0052` 单独补齐**。本轮按实际可删的重复判定面做完，差距如实记录。
+
+### 函数级可删清单（删前逐项核对：职责由谁承担）
+
+| 项 | 函数 / 结构 | 预估行数 | 实测（净） | 删掉后由谁承担同一职责 |
+|---|---|---|---|---|
+| D1 | `workspace_trust::is_trusted` | 4 | −5 | 无人需要：全树 0 个调用方（`git grep workspace_trust::is_trusted` 只命中定义）。同一职责由 `TrustSnapshot::for_dir(dir).trusted` 与宿主 `workspace_trust::is_trusted` 承担 |
+| D2 | `workspace_trust::matching_root` | 9 | −14（含 D1 的文档与空行合并计） | 无人需要：全树 0 个调用方。同一职责由宿主 `workspace_trust::matching_root`（有 `matching_root_prefers_longest_trusted_prefix` 用例）承担 |
+| D3 | `workspace_trust::RegistryCache` + `static CACHE` + `read_cached` | 28 | −27 | 宿主：宿主每次判定都读一次注册表，没有第二份新鲜度状态。删后侧车每次解析直接 `parse_registry`，撤销只会更早生效 |
+| D4 | `hooks::unrestricted_snapshot()` + `skills::unrestricted_snapshot()` | 16 | −16 | `TrustSnapshot::unrestricted()`（`workspace_trust.rs` 已提供且语义相同）；8 个调用点改为直接调用 |
+| D5 | `plugins::{discovery,mcp_servers,mod}`、`slash_commands::skill_slash_command` 包装里的手写 `TrustSnapshot { trusted: true, root: None }` 字面量 | 12（4×3 行 → 4×0） | −12 | 同上，`TrustSnapshot::unrestricted()`；消除「无条件信任」的第二个定义点 |
+| D6 | `sources::list_agent_sources` 里 `if snapshot.trusted { list_agent_dirs(..) } else { list_agent_dirs_with_snapshot(..) }` 重复分支（连同只被这条分支使用的 `list_agent_dirs`） | 4 | −14 | `list_agent_dirs_with_snapshot` 单条路径（`list_agent_dirs` 本身就是它的 `unrestricted()` 包装，trusted 时两者等价，`trusted_includes_project_agent_dirs` 用例锁定） |
+| D7 | `hints::load_hint_files` 里的手写 `TrustSnapshot { trusted: true, root: None }` | 4 | −4 | `TrustSnapshot::unrestricted()` |
+| D8 | `acp::server` 测试模块的 `unrestricted_trust()` | 6 | −7 | `TrustSnapshot::unrestricted()`（仅测试辅助，行为相同） |
+| D9 | （新增项，非删除）把信任用例的注册表钉改成线程本地 `#[cfg(test)] registry_pin` | 0 | +38 | 无：它修的是既有测试竞态（见「执行结果」），不改生产语义；`registry_path()` 在生产构建里不编译这段 |
+
+合计：D1–D8 净删 105 行，D9 加回 38 行，`0052` 净 −67 行。
+
+**不入清单（评估后判定不能删，理由随项记录）**：
+
+- `parse_registry` / `matching_entry` / `normalize_key` / `strip_verbatim_prefix` / `TrustSnapshot::for_dir` / `allows`：这是 NFR-005 说的「缝隙」本体。宿主无法把最长匹配预展开成有限列表（要覆盖任意子目录，且「显式子条目覆盖父条目」双向成立），改成宿主经 ACP `_meta` 注入会新增一条「可从连接改变信任」的输入通道，属于放宽。
+- `TrustSnapshot::revalidated_on_load` 与会话内的 `workspace_trusted` / `workspace_trust_root` 列：这是「快照在创建时确定、加载时只降级不升格」（FR-004 / AC-004）的实现。删掉会让会话中授予立即生效，属于放宽。
+- 各加载器的 `*_with_snapshot` 与为无会话调用方保留的包装（`discover_skills`、`list_installed_skills`、`list_local_recipes`、`load_hint_files`、`list_sources` 等）：包装的 `unrestricted()` 语义是上游独立运行时的行为（NFR-002），CLI 与上游测试在用。
+- `crates/goose/src/workspace_trust.rs` 的测试：它们是 AC-005/AC-006/AC-007 的侧车侧证据（最长匹配、未信任子条目、BOM、损坏/未知版本），不因去重删除或放宽。
+
+### 执行结果（`check-patch-weight.ps1` 实测）
+
+- `0052` 本体：**+2,460 / −271 → +2,393 / −272**（新增行 −67、删除行 +1）。其中「重复判定面」本身删掉 **105 行**（+2,460 → +2,355），另 **+38 行**用于修掉一个既有测试竞态（见下条），两者相抵为 −67。
+- 按文件的新增行变化：`sources.rs` 176 → 163（−13，另删除行 10 → 11）、`hooks/mod.rs` 372 → 363（−9）、`skills/mod.rs` 209 → 200（−9）、`plugins/discovery.rs` 101 → 94（−7）、`plugins/mod.rs` 17 → 10（−7）、`acp/server.rs` 24 → 17（−7，测试辅助）、`plugins/mcp_servers.rs` 52 → 46（−6）、`slash_commands/skill_slash_command.rs` 54 → 48（−6）、`hints/load_hints.rs` 174 → 171（−3）、`session_manager.rs` 350 → 347（−3）、`workspace_trust.rs` 366 → 369（去重 −35，测试竞态钉 +38，净 +3）。逐项合计 −67，与实测一致。
+- 全部补丁：**40 个 / +14,396 / −1,073 → 40 个 / +14,327 / −1,074**；私有进程内：**25 个 / +13,884 / −952 → 25 个 / +13,815 / −953**；`internalUnion` 19 不变；top5 9,545（66.6%）。
+- 预算：补丁数维度 25/39（降 35.9%，≤27）通过；新增行维度 13,815（较冻结基线 15,332 降 9.89%，阈值 ≤10,732）**仍差 3,083 行**（本批 −69）。`-FailOnRegression -EnforceBudget -EnforcePolicy` 结果 `PASS`，`budget note` 如实保留行数维度的差距。
+- **为什么这一刀只有 67 行（如实记录，不凑数）**：`0052` 的 2,460 行新增里 1,358 行是测试（`mod tests` 1,292 + `tests/acp_fork_session_test.rs` 66），生产代码只有 1,102 行；其中过滤点、快照解析、会话快照持久化都是必须保留的缝隙，真正重复的判定面只有 D1–D8 共 105 行。要补 3,000+ 行的缺口不可能来自 `0052`，只能来自其它补丁的迁桥/上游化/删除被取代补丁。
+- 顺带修掉一个**既有**测试竞态（不是本批引入，但会让 `-Full` 随机红）：信任用例用 `env_lock::lock_env` 写 `SIDUO_WORKSPACE_TRUST_FILE`，而 `env_lock` 只串行化「同样加锁的写者」，`sources::tests` 等读者不加锁，于是并行时读到别人的注册表，把「项目内容被列出」断言随机打挂（把 `sources::tests + workspace_trust::tests + session_manager::tests` 一起跑可稳定复现 8 个失败）。修法：把信任用例的注册表钉成**线程本地** `#[cfg(test)] registry_pin`（`registry_path()` 在测试下先看钉、再看环境变量），读者落在同一线程之外就仍走环境（未设置 ⇒ `unrestricted()`），结果确定。代价 +38 行，`-Full` 不再随机失败。
+- 测试构成变化：测试行 1,292 → 1,282；减少项是 `acp::server` 测试模块被删的 `unrestricted_trust()` 辅助（7 行）与 `session_manager` 里换掉的 `trust_env` 包装（4 行）；**没有任何测试断言被删除、注释或放宽**——8 个调用点改为 `TrustSnapshot::unrestricted()`，断言内容不变。新增的 38 行钉属测试辅助，不新增断言。
+- 下游补丁上下文同步（机械改动，`+/−` 行数不变）：`0057-skill-agent-semantics-bundle.patch` 1 行上下文、`0071-source-layers.patch` 2 行（1 行上下文 + 1 行新增调用），把 `unrestricted_snapshot()` 的引用改成 `TrustSnapshot::unrestricted()`；否则这两个补丁的上下文会引用已删除的函数。`check-patch-compat.ps1 -Pinned` 40/40。
+- 回滚：恢复旧 `0052` 与 `0057`/`0071` 上下文后执行 `scripts/build-goose.ps1` 重建 sidecar；不涉及数据迁移、不改变注册表格式。
+
+### 保护由谁承担（不是靠删除）
+
+| 保护 | 现在由谁承担 | 证据 |
+|---|---|---|
+| 信任判定的唯一源 | 宿主 `apps/desktop/src-tauri/src/workspace_trust.rs`（注册表读写、`normalize_key`、最长匹配、`require_trusted`） | `workspace_trust.rs` 内联测试（含 `remote_scope_never_writes_the_local_trust_registry`、`explicit_child_entry_wins_over_parent`） |
+| 项目内容不加载（未信任） | 侧车各加载器的 `*_with_snapshot` 过滤点（本轮未动） | `untrusted_*` 系列用例：hints、skills、hooks、plugins、MCP、agents、recipes、checks、slash commands、summon |
+| 用户级内容始终加载 | 同上（global 目录不受 `snapshot.allows` 约束） | `untrusted_keeps_global_*` / `untrusted_still_loads_global_hints` 等 |
+| 加载时只降级不升格 | `TrustSnapshot::revalidated_on_load` + `session_manager` 的 `workspace_trust_downgraded`（未动） | `load_revalidates_revoked_trust`、`working_dir_with_trust_refreshes_snapshot` |
+| 撤销的及时性 | 删掉侧车缓存后每次解析都读权威注册表（比以前更早生效） | `load_revalidates_revoked_trust` 依赖实时读取 |
+| 注册表损坏/缺失 fail-closed | 侧车 `parse_registry`（版本校验 + BOM + 解析失败即 `None`）+ 宿主 `RegistryRead::Corrupt` | `corrupt_or_unknown_version_is_untrusted`、`oversized_registry_is_treated_as_corrupt` |
+| 恶意 `.git/config` / junction 逃逸 | 宿主 `platform::git_command` 硬化与 `governance/fence.rs`（属 0052 之外的宿主改动，本轮未动） | `AC-019`/`AC-020` 相关用例 |
+
+### 门禁（原始结论行，2027-01-01）
+
+```
+# 1) scripts/build-goose.ps1
+    Finished `lean` profile [optimized] target(s) in 7m 05s
+ 1.64.0
+ 1.64.0
+goose fork ready
+
+# 2) scripts/check-patch-compat.ps1 -Pinned（tag v1.64.0）
+[ OK ] 0079-v164-build-fixes.patch
+[ OK ] 0081-always-report-tool-approval.patch
+summary: ok=40 failed=0 skipped=0 (tag v1.64.0)
+
+# 3) scripts/test-goose-patches.ps1 -Full
+test result: FAILED. 2283 passed; 2 failed; 0 ignored; 0 measured; 81 filtered out; finished in 388.63s
+failures:
+    agents::state_machine::tests::compaction_lifecycle::an_attachment_only_prompt_is_replayed_after_compaction_in_a_tool_loop
+    agents::state_machine::tests::compaction_lifecycle::proactive_and_manual_compaction_continue_with_replaced_usage
+（两条均为 `Network error — check your network connection` 的压缩/摘要用例，需真实凭据与网络；
+  2026-12-26 的台账已记录在干净 v1.64.0 上复现同样失败，属上游基线/环境限制，与本批改动无关。）
+新增的两步专题门禁（本轮加入脚本）均通过：
+    test result: ok. 9 passed  ← workspace trust decision tests（workspace_trust::tests）
+    test result: ok. 30 passed ← untrusted workspace filtering tests（`untrusted` 过滤：hints/skills/hooks/plugins/MCP/agents/recipes/checks/slash/summon）
+
+# 4) scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy
+budget (v06, target 30%, enforced=True): frozen 2026-12-24 private_patches=25/39 reduced=35.9% threshold<=27; private_added=13815/15332 reduced=9.89% threshold<=10732; passed=True
+budget note (target met by the other dimension): privateInProcessAdded 13815 > threshold 10732 (reduced 9.89% < 30%, frozen baseline 15332)
+result=PASS
+
+# 5) scripts/presubmit.ps1 -SkipE2e -SkipPatchCompat
+presubmit passed
+```
+
+口径提示（2027-01-01 更新）：上面第 4 步的 `private_added=13815/15332` 与 `threshold<=10732` 是**总新增行**口径的历史输出。行数维度自 2027-01-01 起只考核生产代码行，基线生产行重算为 9,720、v0.6 阈值 6,804，见文末「补丁预算行数维度改为只考核生产代码行」。
+
+
+
 ## 2026-12-30 审计 P2 建议收口：补丁治理门禁（第 1 条）与结构化审计日志（第 5 条）
+
 
 - **第 1 条（补丁治理）**：
   - 新增 `scripts/patch-weight-policy.json`（每批次硬上限：`maxPatches`、`maxAddedLines`、`requireNewPatchTests`），`check-patch-weight.ps1` 新增 `-EnforcePolicy`：超总补丁数/总新增行数直接失败；`baseline.patchFiles` 中不存在的新补丁必须在 diff 中新增 `#[test]`/`#[tokio::test]` 或在 `capability-map.json` 声明 `behaviorTests`，否则失败。
@@ -368,3 +572,34 @@
 - **第 5 条（可观测性）**：
   - 新增 host `audit_log` 模块：JSONL 写入 `<data_root>/logs/siduo-audit-YYYY-MM-DD.log`，现有 log viewer 的 `parse_log_day` 支持该文件名，可直接在日志面板查看；host 事件包括 `secret_broker_served`（仅 `name`，不含值）与 host `redaction` 命中计数。
   - sidecar 新增 `crates/goose/src/audit_log.rs`（`SIDUO_AUDIT_LOG_DIR` 由 host `configure_goose_command` 传入）：`permission_inspector` 对每次 `Prompt`/`Forbidden` 决策写入 `command_policy_decision`（`sessionId`/`decision`/`enforced`/`rule`/`justification`，不含原始命令）；`extension_manager::redact_text` 命中时写入 `redaction` 分类计数（secret/token/custom），不含密钥值。
+
+## 2027-01-01 补丁预算行数维度改为只考核生产代码行
+
+**为什么改**：上一节 `0052` 瘦身的量化暴露了口径问题——该补丁 2,460 行新增里 1,358 行是测试、生产代码只有 1,102 行。**按总新增行考核等于逼着人删测试断言**，与 ADR 0009 决策 4「不得删测试或降低安全边界」直接冲突；补丁数维度（25/39，≤27）一直是达标的，行数维度此前从未达标过，缺口约 3,000 行。本轮只改「怎么数」，不改补丁、不改安全边界。
+
+**新口径**（`scripts/check-patch-weight.ps1`）：
+
+- 增删行按补丁文本自动拆成生产/测试，不靠人工标注。判为测试的条件：目标文件是测试产物（`tests/` 目录、`*_test.rs`/`*_tests.rs`/`tests.rs`、`*.test.*`/`*.spec.*`），或该行落在 `#[cfg(test)] mod …` 段内——由补丁里出现的 `#[cfg(test)]` 属性块，或 `@@ … @@ mod tests {` 这种 hunk header 的所属项名识别；`#[cfg(test)] mod` 段用花括号深度闭合，`mod tests` 视为延伸到文件末尾。
+- 新增字段：`privateInProcessProductionAdded` / `privateInProcessTestAdded` / `privateInProcessProductionRemoved` / `privateInProcessTestRemoved`（`-Json` 里另见 `privateAddedProduction`、`privateAddedTest`、`privateProductionAddedThreshold`、`productionAddedReducedPercent`）。
+- 判定：**补丁数或生产代码新增行**任一维度达到阶段目标即通过（ADR 0008 §3 / ADR 0009 决策 4 / SC-003 不变），测试行只输出、不进 `budgetPassed`；未达标维度继续写 `budgetShortfalls` / `budget note`。
+- 阈值用同一方法从 v0.6 基线重算：冻结基线私有新增行 15,332（`patches/goose` @ `fc085965`）在新方法下是**生产 9,720 / 测试 5,610**（合计 15,330；差的 2 行是纯 unified diff 的 `---`/`+++` 文件头，旧计数把它当成了增删行）。因此 v0.6 阈值 `floor(9,720×0.7) = 6,804`、v0.8 阈值 `floor(9,720×0.5) = 4,860`。**旧的 10,732 直接作废，没有搬到新口径**；本轮也没有为了让门禁变绿去调阈值或回写基线。
+
+**实测（`check-patch-weight.ps1 -Json`，2027-01-01）**：
+
+| 维度 | 全部补丁 | 私有进程内 | 冻结基线（v0.6） | 阈值 | 结论 |
+|---|---:|---:|---:|---:|---|
+| 补丁数 | 40 | 25 | 39 | ≤27 | 达标（降 35.9%） |
+| 生产代码新增行 | +9,151（合计 14,327） | +8,840（合计 13,815） | 9,720 | ≤6,804 | **不达标（仍差 2,036 行，降 9.05%）** |
+| 测试新增行 | 5,176 | 4,975 | 5,610 | 不参与 | 仅展示 |
+| 删除行 | −1,074（生产 914 / 测试 160） | −953（生产 844 / 测试 109） | 1,064 | 不参与 | 仅展示 |
+
+- 私有新增行合计仍是 +13,815 / −953（与上一节一致）：其中生产 +8,840 / −844、测试 +4,975 / −109。
+- `-FailOnRegression -EnforceBudget -EnforcePolicy` 结果 `PASS`：由补丁数维度满足，生产行维度的 2,036 行缺口如实留在 `budget note`。**按生产行重算后仍不达标，这里不粉饰。**
+- `0052` 在新方法下是生产 1,146 / 测试 1,247（合计 2,393）：比上一节的人工拆分（1,102 / 1,358）多算 101 行生产，差在「hunk 确实落在测试模块里，但补丁里既没有 `#[cfg(test)]` 也没在 hunk header 标出 `mod tests`」的段落（例如 `acp/server.rs` 的 hunk header 只有 `extensions:` 这类测试载荷行）。这类歧义一律计为生产行——只会多算生产、少算测试，门禁方向更严，不会变松。
+
+**方法边界与不得越过的线**：不新增人工标注表、不引入 AST/编译依赖、不改 `-FailOnRegression` 的基线比较口径（仍按合计行数比较，防增长）；`check-patch-weight.test.mjs` 新增两条拆分用例（`tests/` 产物 + `#[cfg(test)]` 段不计入预算；hunk header 标 `mod tests` 时后续 hunk 归测试）并更新既有阈值期望，不得放宽断言。
+
+**同步改动**：`scripts/check-patch-weight.ps1`、`scripts/patch-weight-baseline.json`（新增 4 个拆分字段）、`scripts/check-patch-weight.test.mjs`、`scripts/check-doc-facts.mjs`（ADR 0009 必须同时引用生产/测试两个数）、`docs/adr/0009-backend-contract-layers.md`（决策 4 与验证）、`docs/specs/backend-contract/{PRODUCT,TECH}.md`（FR-026 / AC-030 / SC-003 / 修订节）、`docs/runbook.md`（门禁口径段）。
+
+**回滚**：把 `-EnforceBudget` 的行数维度改回合计行数、阈值恢复 `floor(15,332×0.7)=10,732`，并回退上面列的文档段；不涉及补丁内容、不涉及 sidecar 重建、不涉及持久化格式。
+

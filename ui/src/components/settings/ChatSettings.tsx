@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
@@ -152,7 +152,7 @@ export function ChatSettings({
         }
       })
       .catch((loadError) => {
-        if (!cancelled) setVoiceError(errorMessage(loadError));
+        if (!cancelled) setVoiceError(errorText(loadError));
       });
     return () => {
       cancelled = true;
@@ -179,7 +179,7 @@ export function ChatSettings({
       });
       setVoiceMessage(t("语音识别设置已保存"));
     } catch (saveError) {
-      setVoiceError(errorMessage(saveError));
+      setVoiceError(errorText(saveError));
     } finally {
       setVoiceBusy(false);
     }
@@ -217,7 +217,7 @@ export function ChatSettings({
           : t("语音识别 API Key 已保存"),
       );
     } catch (saveError) {
-      setVoiceError(errorMessage(saveError));
+      setVoiceError(errorText(saveError));
     } finally {
       setVoiceBusy(false);
     }
@@ -241,7 +241,7 @@ export function ChatSettings({
       setVoiceSettings((previous) => ({ ...previous, hasKey: false }));
       setVoiceMessage(t("语音识别 API Key 已清除，重启应用后生效"));
     } catch (clearError) {
-      setVoiceError(errorMessage(clearError));
+      setVoiceError(errorText(clearError));
     } finally {
       setVoiceBusy(false);
     }

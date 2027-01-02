@@ -1,7 +1,6 @@
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { useT } from "../i18n";
 import {
-  BRIDGE_CAPABILITIES,
   DEEP_CAPABILITIES,
   capabilityStates,
   negotiateDeepContract,
@@ -10,108 +9,143 @@ import {
   type ProtectionState,
 } from "../backendContract";
 import { useAppStore } from "../state/store";
+import {
+  PROTECTION_TIERS,
+  type ProtectionDepth,
+  type ProtectionRow,
+  type ProtectionTier,
+} from "../protectionMatrix";
+import {
+  DEPTH_LABELS,
+  ProtectionMatrix,
+  TIER_LABELS,
+  useProtectionMatrix,
+} from "./ProtectionMatrix";
+
+/**
+ * Protection scope of the active backend, rendered by tier instead of by
+ * backend kind (differentiation-visibility FR-004 / AC-004).
+ *
+ * The three templates of the previous version ("bridge baseline / bundled goose
+ * patch only / not guaranteed") are gone: each tier now gets its own line whose
+ * ladder comes from the cells of the shared matrix, so the same backend can be
+ * deeper on one layer than on another. The tiers themselves are described by
+ * what intercepts there, never by a conclusion such as "fully governed".
+ */
 
 export interface ProtectionLine {
   key: string;
   items?: string[];
+  /** Set on the three per-tier lines; `key` is then unused. */
+  tier?: ProtectionTier;
+  depth?: ProtectionDepth;
+}
+
+/** What happens at each tier; the depth itself always comes from the matrix. */
+const TIER_ITEMS: Record<ProtectionTier, readonly string[]> = {
+  semantic: ["ACP 审批裁决", "CLI hooks 拒绝", "MCP 代理"],
+  process: ["Job 限额", "受限令牌（默认关闭）"],
+  postHoc: ["回合快照", "diff 与回滚", "治理审计与保护报告"],
+};
+
+const TIER_TEMPLATE = "{tier}：{depth}（{items}）";
+
+export function activeRow(
+  rows: readonly ProtectionRow[],
+  kind: string,
+): ProtectionRow | undefined {
+  const transport =
+    kind === "bundled"
+      ? "sidecar"
+      : kind === "stdio" || kind === "remote" || kind === "terminal"
+        ? kind
+        : undefined;
+  if (!transport) return undefined;
+  return rows.find((row) => row.transport === transport);
 }
 
 /**
- * Protection scope matrix for the active backend (FR-001/FR-003). Every line
- * is derived from the versioned capability manifest plus the active backend's
- * `initialize` handshake, so a backend without the declared deep contract can
- * never be shown as fully protected.
+ * One line per tier for `kind`, plus the bundled-only deep capabilities the
+ * backend cannot inherit. Items are capability or bridge names, translated by
+ * the caller; nothing here decides a ladder on its own.
  */
-/** The three backend kinds shown in the protection matrix (FR-004). */
-export const PROTECTION_MATRIX_KINDS = [
-  { kind: "bundled", label: "goose（内置）" },
-  { kind: "stdio", label: "外部 ACP 后端" },
-  { kind: "terminal", label: "终端托管后端" },
-] as const;
-
-const BRIDGE_TEMPLATE = "桥基线（所有后端）：{items}";
-const FULL_TEMPLATE = "完整（内置 goose 进程内）：{items}";
-const PARTIAL_TEMPLATE = "桥层部分：{items}";
-const UNAVAILABLE_TEMPLATE = "不可用：{items}";
-const UNAVAILABLE_EXTERNAL_TEMPLATE =
-  "不继承（仅内置 goose 进程内提供）：{items}";
-const EXTERNAL_HOST_ASSETS =
-  "外部后端是否加载 hooks、技能与代理由其后端自身决定；司舵 Host 仅在工作区信任门禁下管理对应文件（Claude Code 为 .claude 目录），不继承内置 goose 的进程内语义。";
-const NOT_GUARANTEED_BUNDLED =
-  "不保障：未标为完整的项不享有内置 goose 的进程内保证。";
-const NOT_GUARANTEED_EXTERNAL =
-  "不保障：不继承司舵的 goose 深度能力（含工作区信任门禁），上述保护需由你自行把关。";
-const NO_DEEP_CONTRACT =
-  "内置 goose 未声明深度契约，深度能力按桥层部分或不可用降级。";
-const TERMINAL_DEGRADED =
-  "终端托管降级：不提供结构化审批卡、能力探测与工具卡，能力层级低于结构化 ACP 后端。";
-const TERMINAL_APPROVAL =
-  "权限与交互提示需在终端视图直接回答，不经过结构化审批。";
-const REQUIRED_MISSING_TEMPLATE = "必需能力未激活：{items}";
-
 export function protectionLines(
   kind: string,
+  rows: readonly ProtectionRow[],
   handshake: DeepContractHandshake | null = null,
   disabled: readonly string[] = [],
 ): ProtectionLine[] {
-  const bridgeItems = BRIDGE_CAPABILITIES.map((capability) => capability.label);
+  const lines: ProtectionLine[] = [];
+  const row = activeRow(rows, kind);
+  if (row) {
+    for (const tier of PROTECTION_TIERS) {
+      lines.push({
+        key: TIER_TEMPLATE,
+        tier,
+        depth: row.cells[tier].depth,
+        items: [...TIER_ITEMS[tier]],
+      });
+    }
+  }
+
   const states = capabilityStates(kind, handshake, disabled);
   const byState = (state: ProtectionState) =>
     states.filter((entry) => entry.state === state).map((entry) => entry.label);
-
-  const lines: ProtectionLine[] = [];
   const bundled = kind === "bundled";
-  if (kind === "terminal") {
-    lines.push({ key: TERMINAL_DEGRADED }, { key: TERMINAL_APPROVAL });
-  }
-  lines.push({ key: BRIDGE_TEMPLATE, items: bridgeItems });
+  const negotiation = negotiateDeepContract(handshake);
 
-  const full = byState("full");
-  const partial = byState("partial");
-  const unavailable = byState("unavailable");
-  if (full.length > 0) lines.push({ key: FULL_TEMPLATE, items: full });
-  if (partial.length > 0) lines.push({ key: PARTIAL_TEMPLATE, items: partial });
-  if (unavailable.length > 0) {
+  if (!bundled) {
+    const notInherited = byState("unavailable");
+    if (notInherited.length > 0) {
+      lines.push({ key: "仅内置 goose 进程内提供，本后端不继承：{items}", items: notInherited });
+    }
     lines.push({
-      key: bundled ? UNAVAILABLE_TEMPLATE : UNAVAILABLE_EXTERNAL_TEMPLATE,
-      items: unavailable,
+      key: "外部后端是否加载 hooks、技能与代理由其后端自身决定；司舵 Host 仅在工作区信任门禁下管理对应文件（Claude Code 为 .claude 目录）。",
+    });
+    lines.push({
+      key: "原因：这些保护由 goose 进程内实现，外部后端需要自行提供同类保护。",
+    });
+    return lines;
+  }
+
+  if (row?.cells.semantic.bundledOnly) {
+    lines.push({
+      key: "「完整（仅内置）」表示该层由内置 goose 的进程内能力补齐，外部后端不可继承。",
     });
   }
-  const negotiation = negotiateDeepContract(handshake);
-  // A backend that does not implement the goose deep contract (external /
-  // terminal) cannot be "missing" a goose-required capability; saying so
-  // would read as a broken backend. Only bundled goose is expected to
-  // activate required capabilities.
-  if (bundled && negotiation.unsupportedRequired.length > 0) {
+
+  if (!handshake) {
+    lines.push({ key: "内置 goose 未声明深度契约，深度能力按每一格的实际推导呈现。" });
+  }
+  if (negotiation.unsupportedRequired.length > 0) {
     lines.push({
-      key: REQUIRED_MISSING_TEMPLATE,
+      key: "必需能力未激活：{items}",
       items: negotiation.unsupportedRequired
         .map((id) => DEEP_CAPABILITIES.find((entry) => entry.id === id)?.label)
         .filter((label): label is string => Boolean(label)),
     });
   }
-
-  if (kind === "bundled") {
-    if (!handshake) lines.push({ key: NO_DEEP_CONTRACT });
-    if (partial.length > 0 || unavailable.length > 0) {
-      lines.push({ key: NOT_GUARANTEED_BUNDLED });
-    } else {
-      lines.push({ key: "不保障项：无。" });
-    }
-  } else {
-    lines.push({ key: EXTERNAL_HOST_ASSETS });
-    lines.push({ key: NOT_GUARANTEED_EXTERNAL });
-  }
   return lines;
 }
 
+/**
+ * Formats the lines for display. A tier line reads `层：档位（拦截来源）`, the
+ * other lines are a single sentence with an optional item list.
+ */
 export function formatProtectionLines(
   lines: ProtectionLine[],
   t: (text: string, params?: Record<string, string>) => string,
 ): string[] {
   return lines.map((line) => {
+    const items = (line.items ?? []).map((item) => t(item)).join(t("、"));
+    if (line.tier && line.depth) {
+      return t(line.key, {
+        tier: t(TIER_LABELS[line.tier]),
+        depth: t(DEPTH_LABELS[line.depth]),
+        items,
+      });
+    }
     if (!line.items) return t(line.key);
-    const items = line.items.map((item) => t(item)).join(t("、"));
     return t(line.key, { items });
   });
 }
@@ -121,15 +155,21 @@ export function BackendProtectionNotice({ kind }: { kind?: string }) {
   const caps = useAppStore(
     (state) => state.backendInfo?.agentCapabilities ?? null,
   );
+  const rows = useProtectionMatrix(kind);
   if (!kind) return null;
   const handshake = readDeepContract(caps);
-  const bundled = kind === "bundled";
-  const fullForBundled =
-    bundled && handshake != null && capabilityStates(kind, handshake).every(
-      (entry) => entry.state === "full",
-    );
-  const Icon = fullForBundled ? ShieldCheck : ShieldAlert;
-  const tone = fullForBundled
+  const row = activeRow(rows, kind);
+  // Success only means every tier of this backend is at least partially
+  // reachable; it never claims the backend is protected or isolated.
+  const reachable = row
+    ? PROTECTION_TIERS.every((tier) =>
+        (["full", "partial", "postHocOnly"] as ProtectionDepth[]).includes(
+          row.cells[tier].depth,
+        ),
+      )
+    : false;
+  const Icon = reachable ? ShieldCheck : ShieldAlert;
+  const tone = reachable
     ? "border-success/40 bg-success/10 text-success"
     : "border-warning/40 bg-warning/10 text-warning";
   return (
@@ -140,7 +180,9 @@ export function BackendProtectionNotice({ kind }: { kind?: string }) {
     >
       <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
       <div className="space-y-0.5">
-        {formatProtectionLines(protectionLines(kind, handshake), t).map(
+        <p className="font-medium">{t("逐层看保护：同一后端在不同层深浅不同")}</p>
+        <ProtectionMatrix rows={rows} active={kind} />
+        {formatProtectionLines(protectionLines(kind, rows, handshake), t).map(
           (line) => (
             <p key={line}>{line}</p>
           ),

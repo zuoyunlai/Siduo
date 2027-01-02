@@ -1,8 +1,8 @@
 # ADR 0008：安全与观测基线下沉到 ACP 桥层，goose 补丁只保留进程内能力
 
-- 状态：已采纳
+- 状态：已取代（2027-01-01 由 ADR 0011 采纳触发；结论正文不改写，仅状态与取代关系更新）
 - 日期：2026-12-24
-- 取代关系：[ADR 0011](0011-tool-invocation-governance-gateway.md)（提议中）取代本 ADR 的背景约束「桥只能观察、不能裁决」、决策 1 中「策略阻断仅作候选」的口径、决策 5 与备选方案里对「强制网关」的否决；「不承诺等价于后端进程内保护」仍然有效。0011 采纳后本文件状态改为「已取代」，结论正文不改写。
+- 取代关系：[ADR 0011](0011-tool-invocation-governance-gateway.md)（已采纳）取代本 ADR 的背景约束「桥只能观察、不能裁决」、决策 1 中「策略阻断仅作候选」的口径、决策 5 与备选方案里对「强制网关」的否决；「不承诺等价于后端进程内保护」仍然有效。
 - 相关 ADR：[0009](0009-backend-contract-layers.md)、[0011](0011-tool-invocation-governance-gateway.md)
 - 相关规格：[`multi-backend`](../specs/multi-backend/PRODUCT.md)、[`command-policy`](../specs/command-policy/PRODUCT.md)、[`workspace-trust`](../specs/workspace-trust/PRODUCT.md)、[`differentiation-visibility`](../specs/differentiation-visibility/PRODUCT.md)
 - 相关代码：`apps/desktop/src-tauri/src/acp_bridge.rs`、`apps/desktop/src-tauri/src/acp_proxy.rs`、`ui/src/components/BackendProtectionNotice.tsx`、`patches/goose/`（77 个 `.patch`，截至 2026-12-24）

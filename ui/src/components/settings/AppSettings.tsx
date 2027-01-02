@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Download, Eye, LayoutGrid, Plus, RefreshCw, Search, Trash2, Upload, X } from "lucide-react";
@@ -7,6 +7,7 @@ import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import type { GooseApp } from "../../apps";
 import { appsPageDisabled, hostAppsAvailable } from "../../nativeApps";
 import {
@@ -19,6 +20,7 @@ import { UnsupportedNotice } from "../UnsupportedNotice";
 
 export function AppSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const listApps = useAppStore((state) => state.listApps);
   const importApp = useAppStore((state) => state.importApp);
   const exportApp = useAppStore((state) => state.exportApp);
@@ -59,7 +61,7 @@ export function AppSettings() {
       setApps(await listApps());
       setError(null);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -96,7 +98,7 @@ export function AppSettings() {
       setMessage(t("已导入应用“{name}”", { name }));
       await refresh();
     } catch (importError) {
-      setError(errorMessage(importError));
+      setError(errorText(importError));
     } finally {
       setImporting(false);
     }
@@ -119,7 +121,7 @@ export function AppSettings() {
         setMessage(t("导出内容已生成，共 {count} 字符", { count: html.length }));
       }
     } catch (exportError) {
-      setError(errorMessage(exportError));
+      setError(errorText(exportError));
     } finally {
       setBusy(null);
     }
@@ -140,31 +142,30 @@ export function AppSettings() {
         setPreview({ name: app.name, html });
       }
     } catch (exportError) {
-      setError(errorMessage(exportError));
+      setError(errorText(exportError));
     } finally {
       setBusy(null);
     }
   }
 
   async function remove(app: GooseApp) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除应用“{name}”？", { name: app.name }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteApp(app.name);
-      removeInstallSource("apps", app.name);
-      setMessage(t("已删除应用“{name}”", { name: app.name }));
-      await refresh();
-    } catch (deleteError) {
-      setError(errorMessage(deleteError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await deleteApp(app.name);
+          removeInstallSource("apps", app.name);
+          setMessage(t("已删除应用“{name}”", { name: app.name }));
+          await refresh();
+        } catch (deleteError) {
+          setError(errorText(deleteError));
+        }
+      },
+    );
   }
 
   if (disabled) {

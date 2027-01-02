@@ -153,3 +153,9 @@
 11. **默认模型体验**：已落实。ModelSettings 增加默认供应商/模型设置；默认供应商/模型被删除或模型被移除后自动回落到可用供应商/第一个模型并通过 `set_default_model` 持久化、显示状态提示；修复了首次无本地缓存时误用 `modelId: null` 覆盖 Rust 默认值的问题。
 
 验证（2026-12-30 本轮）：`cargo fmt --check`、`cargo clippy --all-targets -- -D warnings`、`cargo test`（1179 通过 / 0 失败 / 10 忽略）、`npm --prefix ui test -- --run`（2521 通过 / 3 跳过）、`npm --prefix ui run build`、`node scripts/check-provider-presets.mjs` 与测试、`node scripts/check-i18n-visible.mjs`、`node scripts/check-specs.mjs`、`node scripts/check-doc-facts.mjs`、`node scripts/check-model-surface.mjs --strict`、新 e2e `ui/e2e/provider-settings.spec.ts` 均通过。全量 `npx playwright test` 63 通过 / 1 失败：`external-backend.spec.ts` 的“desktop-only settings explain browser mode”失败系 base 上 server-web-mode 已放开 Agent 设置、但该用例仍期待旧浏览器提示，与本次改动无关。
+
+## P2-3 余量收敛（2027-01-01）
+
+- 5 处重复中四处（`goose.rs`、`provider_models.rs`、`secrets.rs`、`modelMetadata.ts`）此前已由 `ui/src/settings/providers.json` 驱动；本轮收掉遗漏的两处副本：`scripts/skill-trigger-eval.mjs` 的 `PROVIDER_PRESETS`（原先把所有模型统一写 `131072`，使 DeepSeek 与 MiniMax 建议值偏离一个数量级）与 `scripts/run-provider-matrix.ps1` 的供应商表，均改为从清单读取。
+- 上下文上限按官方文档复核并把依据写进 `docs/specs/provider-ui/TECH.md`：MiniMax 三个模型与 `qwen-plus` 依官方值改为 `1000000`；`qwen-max` 32768、`kimi-k2-0711-preview` 与 `moonshot-v1-128k` 131072 维持；`deepseek-flash`/`deepseek-v4-pro` 保留 1048576 但标注精确值未确证；`glm-4-plus` 与豆包 `ep-xxxxxxxx` 标注来源缺失。
+- `scripts/check-provider-presets.mjs` 增加评测脚本预置与清单的运行时逐模型比对，并断言两个评测脚本仍读清单；`check-provider-presets.test.mjs` 补 3 条漂移检测。

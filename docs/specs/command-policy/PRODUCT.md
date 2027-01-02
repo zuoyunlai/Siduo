@@ -4,6 +4,8 @@
 - 状态：已实现
 - 关联计划：`docs/superpowers/plans/2026-12-04-command-policy.md`
 - 关联任务：无
+- 关联 ADR：`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳；求值权威已迁到共享网关，本规格定义规则语义而非求值位置）、`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；同一规则集将被两个宿主消费，语义与强度不变；`allow` 自动放行仍仅内置 goose）
+- 关联规格：`docs/specs/host-parity/PRODUCT.md`（待批准）、`docs/specs/tool-governance-gateway/PRODUCT.md`
 
 ## 意图
 

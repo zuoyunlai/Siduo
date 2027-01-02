@@ -242,6 +242,21 @@ beforeEach(() => {
         return null;
       case "workspace_git_worktree_create":
         return `C:\\work\\.worktrees\\${String(args.name)}`;
+      case "workspace_git_log":
+        return [{ hash: "abc1234" }];
+      case "workspace_git_worktree_diff_stat":
+        return {
+          files: [
+            { path: "src/main.rs", added: 10, removed: 2, untracked: false },
+            { path: "new.rs", added: 5, removed: 0, untracked: true },
+          ],
+          changed_files: 2,
+          added: 15,
+          removed: 2,
+          truncated: false,
+        };
+      case "workspace_git_worktree_commit":
+        return "deadbeef1234";
       case "orchestration_collaboration_start":
         return { id: args.taskId, state: "dispatched" };
       case "orchestration_collaboration_finish":
@@ -492,6 +507,107 @@ describe("collaboration run engine integration (batch 8)", () => {
     expect(store.getState().workspace).toBe("C:\\work");
   });
 
+  it("captures the stage's change stat before removing its worktree (FR-012)", async () => {
+    const template: CollaborationTemplate = {
+      id: "worktree-change",
+      name: "Worktree change",
+      isolation: "worktree",
+      stages: [{ role: "execute", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "change task",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
+    alpha.answer("edited files", 0);
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    const change = result.run.stages[0].change;
+    // The mock diff_stat returns 2 files, so the captured change is real.
+    expect(change?.kind).toBe("captured");
+    if (change?.kind !== "captured") throw new Error("change not captured");
+    expect(change.changedFiles).toBe(2);
+    expect(change.added).toBe(15);
+    expect(change.files[1].untracked).toBe(true);
+    expect(change.truncated).toBe(false);
+    // The diff_stat must run BEFORE the worktree is removed.
+    const diffCalls = invokeCalls("workspace_git_worktree_diff_stat");
+    expect(diffCalls).toHaveLength(1);
+    expect(diffCalls[0].base).toBe("abc1234");
+    // FR-014: the execute stage's preserved worktree is committed BEFORE the
+    // run-end removal, so the branch keeps the commit (remove runs once).
+    expect(invokeCalls("workspace_git_worktree_commit")).toHaveLength(1);
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(1);
+  });
+
+  it("reports none honestly when the stage leaves no change (FR-012)", async () => {
+    harness.overrides.set("workspace_git_worktree_diff_stat", () => ({
+      files: [],
+      changed_files: 0,
+      added: 0,
+      removed: 0,
+      truncated: false,
+    }));
+    const template: CollaborationTemplate = {
+      id: "worktree-nochange",
+      name: "Worktree no change",
+      isolation: "worktree",
+      stages: [{ role: "execute", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "no change task",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
+    alpha.answer("just talked, no files touched", 0);
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    expect(result.run.stages[0].change).toEqual({ kind: "none" });
+    // A no-change execute stage is removed immediately; no commit is made.
+    expect(invokeCalls("workspace_git_worktree_commit")).toHaveLength(0);
+  });
+
+  it("keeps the worktree when commit fails and records the reason (FR-014)", async () => {
+    harness.overrides.set("workspace_git_worktree_commit", () => {
+      throw new Error("模拟提交失败");
+    });
+    const template: CollaborationTemplate = {
+      id: "worktree-commit-fail",
+      name: "Worktree commit fail",
+      isolation: "worktree",
+      stages: [{ role: "execute", backendId: "alpha", prompt: "do {task}" }],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "commit fail task",
+      backendIds: ["alpha"],
+      isolation: "worktree",
+    });
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
+    alpha.answer("edited files", 0);
+    const result = await runPromise;
+    expect(result.error).toBeUndefined();
+    // Commit failed → the worktree is NOT removed (现场保留), and the stage
+    // change now carries an unavailable reason instead of the captured stats.
+    expect(invokeCalls("workspace_git_worktree_commit")).toHaveLength(1);
+    expect(invokeCalls("workspace_git_worktree_remove")).toHaveLength(0);
+    const change = result.run.stages[0].change;
+    expect(change?.kind).toBe("unavailable");
+  });
+
   it("removes the stage worktree after failure and ignores remove errors", async () => {
     harness.overrides.set("workspace_git_worktree_remove", () => {
       throw new Error("remove failed");
@@ -681,5 +797,50 @@ describe("collaboration run engine integration (batch 8)", () => {
     expect(selects).toContain("beta");
     expect(selects.at(-1)).toBe("alpha");
     expect(resetSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("cancels a single stage while keeping the other stages running (AC-004)", async () => {
+    const template: CollaborationTemplate = {
+      id: "cancel-one",
+      name: "Cancel one",
+      isolation: "worktree",
+      stages: [
+        { role: "plan", backendId: "alpha", prompt: "plan {task}" },
+        { role: "execute", backendId: "alpha", prompt: "execute {task}" },
+        { role: "review", backendId: "alpha", prompt: "review {task}" },
+      ],
+    };
+    const store = makeStore();
+    await store.getState().init();
+    const alpha = connectionFor("alpha");
+    const runPromise = store.getState().runCollaborationTemplate({
+      template,
+      task: "cancel stage 1",
+      backendIds: ["alpha", "alpha", "alpha"],
+      isolation: "worktree",
+    });
+    // Stage 1 (plan) starts and sends its prompt.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(1), WAIT);
+    alpha.answer("plan output", 0);
+    // Now stage 2 (execute) starts and sends its prompt.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(2), WAIT);
+    // Cancel the execute stage (index 1) while it is running.
+    store.getState().cancelCollaborationStage(1);
+    // Answer stage 2's prompt so its send() resolves and the cancel check fires.
+    alpha.answer("cancelled execute", 1);
+    const runId = loadCollaborationRuns()[0].id;
+    const afterCancel = loadCollaborationRuns().find((run) => run.id === runId);
+    // Stage 2 is cancelled immediately; stage 3 stays pending.
+    expect(afterCancel?.stages[1].status).toBe("cancelled");
+    expect(afterCancel?.stages[2].status).toBe("pending");
+    // Stage 3 (review) still runs after stage 2 was cancelled.
+    await vi.waitFor(() => expect(alpha.prompts.length).toBe(3), WAIT);
+    alpha.answer("review output", 2);
+    const result = await runPromise;
+    expect(result.run.stages.map((s) => s.status)).toEqual([
+      "completed",
+      "cancelled",
+      "completed",
+    ]);
   });
 });

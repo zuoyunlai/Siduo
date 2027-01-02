@@ -5,6 +5,8 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
 import { connectionStatus } from "../../mcpAuth";
 import { useAppStore } from "../../state/store";
+import { useConnectionTestTable } from "../../settings/useConnectionTest";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import {
   formatArgs,
   loadMcpServers,
@@ -16,7 +18,6 @@ import {
   type McpTransport,
 } from "../../mcp";
 import { UnsupportedNotice } from "../UnsupportedNotice";
-import { confirmDialog } from "../ConfirmDialog";
 import { useFeature } from "../../features";
 import { McpRegistrySettings } from "./McpRegistrySettings";
 
@@ -34,9 +35,11 @@ export function McpSettings() {
   const listTools = useAppStore((state) => state.listTools);
   const toolsOff = useCapability("tools") === "off";
   const [servers, setServers] = useState<McpServerConfig[]>(loadMcpServers);
-  const [statuses, setStatuses] = useState<
-    Record<string, "checking" | "connected" | "missing">
-  >({});
+  const {
+    states: testStates,
+    runTarget,
+  } = useConnectionTestTable<"connected" | "missing">();
+  const { confirmDelete } = useConfirmDelete();
   const [editingName, setEditingName] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [transport, setTransport] = useState<McpTransport>("stdio");
@@ -80,16 +83,14 @@ export function McpSettings() {
 
   async function testConnection(server: McpServerConfig) {
     if (!currentId || toolsOff) return;
-    setStatuses((previous) => ({ ...previous, [server.name]: "checking" }));
-    try {
-      const tools = await listTools(currentId);
-      setStatuses((previous) => ({
-        ...previous,
-        [server.name]: connectionStatus(tools, server.name),
-      }));
-    } catch {
-      setStatuses((previous) => ({ ...previous, [server.name]: "missing" }));
-    }
+    await runTarget(server.name, async () => {
+      try {
+        const tools = await listTools(currentId);
+        return connectionStatus(tools, server.name);
+      } catch {
+        return "missing";
+      }
+    });
   }
 
   function reset() {
@@ -193,18 +194,17 @@ export function McpSettings() {
   }
 
   async function remove(serverName: string) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("移除 MCP 服务器“{name}”？", { name: serverName }),
         confirmLabel: t("移除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    update(servers.filter((server) => server.name !== serverName));
-    if (editingName === serverName) cancelEdit();
-    setMessage(t("已移除，新建或重新打开会话后生效"));
+      },
+      () => {
+        update(servers.filter((server) => server.name !== serverName));
+        if (editingName === serverName) cancelEdit();
+        setMessage(t("已移除，新建或重新打开会话后生效"));
+      },
+    );
   }
 
   function toggleEnabled(server: McpServerConfig) {
@@ -490,6 +490,7 @@ export function McpSettings() {
         ) : (
           filtered.map((server) => {
             const enabled = server.enabled !== false;
+            const testState = testStates[server.name];
             return (
             <div
               key={server.name}
@@ -532,16 +533,16 @@ export function McpSettings() {
                   disabled={
                     !currentId ||
                     toolsOff ||
-                    statuses[server.name] === "checking"
+                    testState?.phase === "running"
                   }
                   onClick={() => void testConnection(server)}
                   className="rounded-md border border-border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-50"
                 >
-                  {statuses[server.name] === "checking"
+                  {testState?.phase === "running"
                     ? t("测试中…")
-                    : statuses[server.name] === "connected"
+                    : testState?.phase === "done" && testState.value === "connected"
                       ? t("已连接")
-                      : statuses[server.name] === "missing"
+                      : testState?.phase === "done"
                         ? t("未连接")
                         : t("测试连接")}
                 </button>
