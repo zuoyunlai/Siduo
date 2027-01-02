@@ -28,7 +28,7 @@ Write-Host "manifest patterns: $($manifestPatterns.Count)"
 # We verify the manifest path is referenced correctly.
 $rust = [IO.File]::ReadAllText($rustPath, [Text.Encoding]::UTF8)
 if (-not $rust.Contains('include_str!')) {
-    throw "desktop redaction.rs does not use include_str! — it should read from the manifest"
+    throw "desktop redaction.rs does not use include_str! - it should read from the manifest"
 }
 if (-not $rust.Contains('redaction_patterns.json')) {
     throw "desktop redaction.rs does not reference redaction_patterns.json"
@@ -51,7 +51,7 @@ Write-Host "frontend TS: OK ($($uiPatterns.Count) patterns match manifest)"
 # --- 4. Server Rust: include_str! reads the manifest at compile time ---
 $serverRust = [IO.File]::ReadAllText($serverRustPath, [Text.Encoding]::UTF8)
 if (-not $serverRust.Contains('include_str!')) {
-    throw "server redaction.rs does not use include_str! — it should read from the manifest"
+    throw "server redaction.rs does not use include_str! - it should read from the manifest"
 }
 if (-not $serverRust.Contains('redaction_patterns.json')) {
     throw "server redaction.rs does not reference redaction_patterns.json"
