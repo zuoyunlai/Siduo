@@ -6,6 +6,8 @@
 - 中文线上地址：<https://sd.peger.cn/>
 - English URL: <https://sd.peger.cn/en/>
 
+> **当前工作区状态（v0.6.2 原型，待发布）**：本目录已更新为 v0.6.2 营销页原型（治理网关、保护自检、双宿主等），**尚未部署**。线上站点仍是 v0.6.1 页面，GitHub 最新正式 Release 也仍是 v0.6.1。改版前的线上页面完整备份在 `.tmp/marketing-v061-final-backup/`。等 v0.6.2 正式发布并确认原型后再部署。
+
 ## 预览
 
 中文首屏（1440×900）：
@@ -39,15 +41,16 @@ python -m http.server 8791 --bind 127.0.0.1 --directory marketing
 | --- | --- | --- | --- |
 | 首屏 | 品牌舵轮 + 产品承诺 + 下载入口 | One helm. Every coding agent. | 点击舵轮节点切换后端说明；移动端用下方名称切换 |
 | 为什么 | 敢用、选你、离不开、适合我 | Trust / Choice / Leverage / Fit | 四张支点卡片锚点跳转 |
-| 01 安全 | 工作区信任、命令策略、输出脱敏、只读配对 | Trust · Security and control | 审批台演示 allow / prompt / forbidden；可「允许本次 / Allow once」「拒绝 / Deny」 |
-| 保护矩阵 | 桥层基线、goose 深度补丁、外部 ACP、终端托管三方对照 | Protection matrix | 边界说明 |
-| 02 多后端 | 自动发现、线程级调度、共享资产、可接入编队 | Choice · One deck, many backends | 三阶段协作模板选择后端，实时更新编队摘要 |
-| 03 协作 | 委派、并行扇出、三阶段协作、审查包与验收单 | Leverage · Multi-agent collaboration | 并行扇出 / 三阶段 / 审查包三个演示标签页；方向键可切换 |
+| 01 安全 | 工作区信任、宿主治理网关决策、规则底线、输出脱敏、只读配对 | Trust · Security and control | 审批台演示 allow / prompt / forbidden；可「允许本次 / Allow once」「拒绝 / Deny」 |
+| 治理网关 | 语义 / 进程 / 事后三层、四类后端 × 三层矩阵、保护自检、边界 | Host gateway · Three layers | 静态矩阵与自检面板（界面演示，不运行真实自检） |
+| 02 多后端 | 自动发现、线程级调度、共享资产、可接入编队、默认开关 | Choice · One deck, many backends | 三阶段协作模板选择后端，实时更新编队摘要 |
+| 双宿主 | Windows x64 桌面端与 Ubuntu 服务器模式对照，写明服务器模式的保护边界 | Same interface. Two hosts. | 桌面版下载 / 服务器模式部署手册链接（新增 `#hosts`） |
+| 03 协作 | 委派、并行扇出、三阶段协作（改动捕获、交接保留、单阶段取消）、审查包与验收单 | Leverage · Multi-agent collaboration | 并行扇出 / 三阶段 / 审查包三个演示标签页；方向键可切换 |
 | 04 本地化 | 六家国产模型、Windows 细节、数据本地优先、远程/配对/本地 API | Fit · Built for China's developers | — |
 | 能力清单 | 会话、上下文、工具 diff、资产、成本护栏、自动化、界面、信任 | Full capability list | — |
 | 对比 | 常见拼装方式 vs 司舵 | Steering vs. rowing | 移动端自动改为堆叠对比 |
 | 开始使用 | 下载、接模型、第一条指令三步 | Take the helm | CTA 跳转 GitHub Releases |
-| FAQ | 9 个常见问题 | 9 common questions | 一次只展开一项 |
+| FAQ | 10 个常见问题（含保护自检说明） | 10 common questions | 一次只展开一项 |
 | 收尾 CTA / 页脚 | 下载与文档入口 | Closing CTA / footer | — |
 
 ## 文件
@@ -62,7 +65,7 @@ python -m http.server 8791 --bind 127.0.0.1 --directory marketing
 - `assets/favicon.ico` / `assets/apple-touch-icon.png` — 站点图标
 - `assets/og-zh.jpg` / `assets/og-en.jpg` — 1200×630 社交分享图（中 / 英）
 - `assets/fonts/` — Noto Serif SC / Noto Sans SC 的字符子集（WOFF2），许可见 `OFL.txt`
-- `annotations.json` — 中文页界面规则与数据口径标注
+- `annotations.json` — 中文页界面规则与数据口径标注（含治理网关、保护自检、双宿主）
 - `preview-desktop.jpg` / `preview-en.jpg` / `preview-mobile.jpg` — 首屏预览
 - `page-settings.json` — 设计工作台画布设置（1440×900、390×844）
 
@@ -70,14 +73,14 @@ python -m http.server 8791 --bind 127.0.0.1 --directory marketing
 
 - **独立语言 URL 与 hreflang**：中文 `/`、English `/en/`；两页均输出 `zh-CN`、`en`、`x-default`（指向中文根页）的自引用与互指。
 - **Canonical**：每页指向自己的正式 URL（`https://sd.peger.cn/` 与 `https://sd.peger.cn/en/`）。
-- **标题与描述**：中文标题 34 字、描述 103 字；English title 48 字符、description 150 字符。覆盖「Windows / AI 编码总控台 / Claude Code / Codex / Gemini CLI / goose / MCP / 多后端并行 / 命令级审批」等检索词，没有堆砌。
+- **标题与描述**：中文标题 46 字符、描述 96 字符；English title 55 字符、description 160 字符。覆盖「Windows / Ubuntu / AI 编码总控台 / 多后端 / 治理网关 / 保护自检」等检索词，没有堆砌。
 - **正文可抓取**：所有正文、标题、FAQ、对比表都在初始 HTML 中；JS 只负责增强交互（舵轮、演示、标签页、FAQ、菜单），不依赖客户端渲染。
 - **语义结构**：单页只有一个 H1，H2/H3 按区块递进；列表、表格、按钮与表单控件语义完整；桌面与移动端内容一致。
-- **结构化数据（JSON-LD）**：`WebSite` + `WebPage` + `SoftwareApplication`（`DeveloperApplication`、`Windows x64`、`v0.6.1`、MIT、免费、下载地址、代码仓库、功能列表）。没有虚构评分、评论或客户背书。未使用 `FAQPage`：Google 自 2026-05-07 起已对所有站点取消 FAQ 富结果；FAQ 仍以完整的静态 HTML 呈现。
+- **结构化数据（JSON-LD）**：`WebSite` + `WebPage` + `SoftwareApplication`（`DeveloperApplication`、`Windows x64 (desktop); Ubuntu x86_64 (server mode)`、`v0.6.2`、MIT、免费、下载地址、代码仓库、功能列表含治理网关 / 保护自检 / 服务器模式）。English WebPage URL 已修正为 `https://sd.peger.cn/en/`。没有虚构评分、评论或客户背书。未使用 `FAQPage`：Google 自 2026-05-07 起已对所有站点取消 FAQ 富结果；FAQ 仍以完整的静态 HTML 呈现。
 - **社交分享**：完整的 Open Graph 与 Twitter Card，含每语言独立的 1200×630 图片、尺寸与图片 alt。
 - **站点地图与 robots**：`sitemap.xml` 列出两个正式 URL 及 `xhtml:link` 语言替代；无 `priority`/`changefreq`；`robots.txt` 指向 sitemap，允许抓取。
 - **图标与图片**：SVG favicon、ICO favicon、180×180 apple-touch-icon；图片带宽高；装饰图 `alt=""` 并处于 `aria-hidden` 容器；不在系统关键区块放懒加载图片。
-- **性能与缓存**：无外部字体 / 脚本 / 图片请求；字体为按页字符子集（约 211KB + 273KB）且带版本文件名；CSS/JS 用 `?v=20261230` 破缓存。
+- **性能与缓存**：无外部字体 / 脚本 / 图片请求；字体为按页字符子集（`*-20270102.woff2`，约 212KB + 275KB）且带版本文件名；CSS/JS 用 `?v=20270102` 破缓存。
 - **移动可用性**：390×844 下无横向滚动；对比表/保护矩阵转为堆叠；触控目标满足可点击尺寸；语言切换始终在顶栏可见。
 - **离线可用**：不使用外部 SVG sprite、不预加载跨源字体，`file://` 打开无错误（CSP 类安全响应头依赖服务器，不在静态文件范围内）。
 
@@ -98,10 +101,15 @@ python -m http.server 8791 --bind 127.0.0.1 --directory marketing
 
 页面文案按仓库中的真实能力整理，没有虚构客户、评价、价格或性能数字：
 
-- `README.md`：当前能力、默认开关、保护范围、已知限制
-- `docs/product-strategy.md`：定位与四大支柱
-- `docs/specs/`：命令策略、工作区信任、协作模板、并行扇出、审查包、团队资产等规格
-- `package.json`：版本 `0.6.1`
+- `README.md` / `README.en.md`：当前能力、默认开关、保护范围、已知限制、双宿主
+- `docs/product-strategy.md`：定位（双宿主总控台）与四大支柱
+- `docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳）与 `docs/specs/tool-governance-gateway/`：治理网关、三层拦截、保护矩阵、保护自检
+- `ui/src/protectionMatrix.ts`：四类后端 × 三层、逐格探测的矩阵推导
+- `apps/desktop/src-tauri/src/features.rs`：默认开关（LspDiagnostics、Terminal、RemoteWorkspace、SiduoMcp、TerminalBackend 默认关闭）
+- `docs/server-mode.md`、`docs/specs/server-web-mode/`：Ubuntu 服务器模式及其「保护能力不对等」边界；`docs/adr/0012` 仍为提议
+- `docs/signing.md`、`.github/workflows/release.yml`：发布链路 Authenticode 签名门禁（安装包实际签名状态以 Releases 为准）
+- `docs/specs/collaboration-templates/`：执行阶段真实改动捕获、交接块前置、保留与单阶段取消
+- `package.json`、`apps/desktop/src-tauri/tauri.conf.json`：版本 `0.6.2`
 - `ui/public/siduo.svg`：品牌标志
 
 所有「界面示意」「交互预览」「演示数据」/ “UI mock” 均已在页面中就地标注；演示不会发起真实任务，也不会调用真实后端。
@@ -111,7 +119,7 @@ python -m http.server 8791 --bind 127.0.0.1 --directory marketing
 - 改配色或字体：改 `tokens.css`；English 的排版差异集中在 `styles.css` 末尾的 `html[lang="en"]` 规则。
 - 改两个页面的正文时保持语义同步；交互文案在 `app.js` 顶部的中英文对象中维护。
 - 改按钮链接：两页下载 CTA 统一指向 `https://github.com/zuoyunlai/Siduo/releases`。
-- 产品能力或版本号变化时，同步更新首屏 `v0.6.1`、页脚、FAQ、`sitemap.xml` 的 `lastmod`，以及两页的 JSON-LD / OG / meta 文案。
+- 产品能力或版本号变化时，同步更新首屏 `v0.6.2`、页脚、FAQ、`sitemap.xml` 的 `lastmod`（本次原型已改为 2027-01-02），以及两页的 JSON-LD / OG / meta 文案。
 - 若文字新增了未收录字符，按 `index.html`、`en/index.html`、`app.js` 重新生成字体子集，并改用新的带日期文件名；不要给 `@font-face` URL 加查询串（在 `file://` 下会触发 CORS，破坏离线浏览）。
 - HTTPS 已启用：两页的 `canonical`、`hreflang`、`og:url`、`og:image`、`twitter:image`、JSON-LD URL 以及 `robots.txt` / `sitemap.xml` 均已使用 `https://`。以后若更换域名或协议，需要同步这些位置并重跑 SEO 检查。
 
@@ -125,6 +133,7 @@ pyftsubset "C:\Windows\Fonts\NotoSansSC-VF.ttf" --text-file=.chars.txt --flavor=
 
 ## 验证记录
 
+- **v0.6.2 原型（本地，2027-01-02）**：中英文在 1440、1280、1180、1080、1024、820、768、390 宽度下均无横向滚动、无控制台错误；字体 2 个成功加载；舵轮、审批台三态与允许 / 拒绝、编队预览、标签页、FAQ（含 q10）、移动菜单（9 项）、语言切换全部通过；`data-reveal` 38 项全部触发。**尚未部署，线上仍为 v0.6.1。**
 - 本地与线上 Chrome：中文 / English 在 1440、1280、1180、1024、768、390 宽度下均无横向滚动、无控制台错误；断点处导航（中文 ≤1080 / English ≤1180 折叠为菜单）工作正常。
 - 交互验证通过：舵轮节点切换、审批台三态与允许/拒绝、编队预览（含「同一后端 / 三种不同后端」提示）、标签页切换、FAQ 单项展开、移动菜单开合、语言切换双向跳转与标题/语言正确。
 - `file://` 直接打开两个页面：字体加载成功、内联图标渲染、无控制台错误或失败请求。
@@ -139,6 +148,7 @@ pyftsubset "C:\Windows\Fonts\NotoSansSC-VF.ttf" --text-file=.chars.txt --flavor=
 - `bt-seo` `transport_check.py`（HTTPS）：**Critical / High / Medium / Low 全部为 0**；仅剩 1 条 Info：`www.sd.peger.cn` 子域未解析（当前站点只使用裸域）。
 
 ## 线上部署
+- **当前线上仍是 v0.6.1（2026-12-30 部署）**；以下为既有部署记录。v0.6.2 原型须在正式 Release 发布、用户确认后，再按同样流程（先全站备份，再上传两页 HTML、CSS、JS、字体、OG、robots、sitemap）部署；`lastmod` 已为 2027-01-02 预置。
 
 - 中文地址：<https://sd.peger.cn/>；English：<https://sd.peger.cn/en/>
 - 服务器：`118.145.213.19`；站点根目录：`/www/wwwroot/sd.peger.cn`（宝塔站点 `sd.peger.cn`，nginx）

@@ -9,8 +9,8 @@
   /* ------------------------------------------------------------------
      界面文案：中文页与 /en/ 页共用同一份脚本
      ------------------------------------------------------------------ */
-  const externalDetailZh = "通过自动发现或手动配置接入，模型与凭据由它自己管理。它不继承 goose 深度补丁，保护范围以保护矩阵为准。";
-  const externalDetailEn = "Keeps its own models and credentials. Does not inherit goose deep patches; see the protection matrix.";
+  const externalDetailZh = "宿主治理网关统一裁决；能否真正拦截，取决于它是否走审批 / hooks，逐后端探测。";
+  const externalDetailEn = "The host gateway decides. Interception depth depends on approval/hooks support, probed per backend.";
   const externalTopZh = "外部后端 · 本机 CLI";
   const externalTopEn = "External backend";
 
@@ -23,7 +23,7 @@
             top: "Built-in backend",
             name: "goose (built-in)",
             kind: "Bundled backend",
-            detail: "Starts with Siduo. Inherits goose deep patches: workspace trust, command policy, output redaction, key brokering.",
+            detail: "Starts with Siduo. Sidecar deep policy plus the host gateway; semantic layer can be full.",
             index: "01",
           },
           claude: { top: externalTopEn, name: "Claude Code", kind: "ACP · claude-code", detail: externalDetailEn, index: "02" },
@@ -40,7 +40,7 @@
             verdict: "allow",
             title: "Allow",
             tag: "allow · read-only command",
-            desc: "Your user rule sets git status to allow. allow anchors only the command name, so it won't open up other git subcommands; project rules can only tighten, never loosen.",
+            desc: "Your user rule sets git status to allow. Auto-allow applies only to built-in goose; external and remote requests still go to human approval.",
             actions: false,
           },
           push: {
@@ -48,7 +48,7 @@
             verdict: "prompt",
             title: "Your call",
             tag: "prompt · confirm before push",
-            desc: "A sample rule sets git push to prompt. The approval card shows the full arguments; “Always allow” remembers only the safe prefix and never grants the whole shell tool permanently.",
+            desc: "A sample rule sets git push to prompt. The approval card shows the full arguments; prompt decisions offer no “Always allow”—you confirm each call.",
             actions: true,
           },
           rm: {
@@ -56,12 +56,12 @@
             verdict: "forbidden",
             title: "Blocked",
             tag: "forbidden · built-in hard floor",
-            desc: "rm is part of the built-in destructive-command floor that user-level allow cannot override. It matches at any token position, even inside find -exec or compound commands.",
+            desc: "rm is part of the built-in destructive-command floor that user allow cannot override. The host governance gateway denies it before the tool runs.",
             actions: false,
           },
         },
-        approveResult: "Allowed once. Only the safe prefix is remembered; shell and interpreter prefixes such as powershell -Command or node -e are never permanently allowed.",
-        denyResult: "Denied for this run. Choosing “Always deny” remembers the first three tokens, so interpreter calls can be denied precisely.",
+        approveResult: "Allowed once (allow_once). Prompt decisions offer no “Always allow”; you'll be asked again next time.",
+        denyResult: "Denied for this run. The tool call will not execute.",
         formation: {
           same: "All three stages use the same backend: it will run, but a different reviewer often catches different blind spots. Each stage still gets its own worktree by default.",
           distinct: "Three different backends, one per stage: each stage gets its own worktree by default, and outputs pass as untrusted quoted blocks. The result page shows status, elapsed time, and tokens for each stage.",
@@ -76,7 +76,7 @@
             top: "内置后端 · 开箱即用",
             name: "goose（内置）",
             kind: "预装桌面后端",
-            detail: "随司舵启动，继承 goose 深度补丁：工作区信任、命令策略、输出脱敏与密钥代理。",
+            detail: "随司舵启动。sidecar 深度策略与宿主治理网关叠加，语义层在深度能力激活时可至完整。",
             index: "01",
           },
           claude: { top: externalTopZh, name: "Claude Code", kind: "ACP 预设 · claude-code", detail: externalDetailZh, index: "02" },
@@ -93,7 +93,7 @@
             verdict: "allow",
             title: "放行",
             tag: "allow · 只读命令",
-            desc: "你在用户级规则里把 git status 设为 allow。allow 只锚定命令名，不会顺带放行其他 git 子命令；项目级规则也只能收紧，不能私自放行。",
+            desc: "你在用户级规则里把 git status 设为 allow。allow 自动放行只对内置 goose 生效；外部/远端请求仍会转人工审批。",
             actions: false,
           },
           push: {
@@ -101,7 +101,7 @@
             verdict: "prompt",
             title: "等待你确认",
             tag: "prompt · 推送前确认",
-            desc: "示例规则把 git push 设为 prompt。审批卡会展示完整参数；点「始终允许」只记住安全前缀，不会把整个 shell 工具永久放行。",
+            desc: "示例规则把 git push 设为 prompt。审批卡会展示完整参数；prompt 决策不提供「始终允许」，每次都由你确认。",
             actions: true,
           },
           rm: {
@@ -109,12 +109,12 @@
             verdict: "forbidden",
             title: "禁止执行",
             tag: "forbidden · 内置硬底线",
-            desc: "rm 属于内置破坏性命令底线，用户级 allow 无法覆盖。即使它藏在 find -exec 或复合命令里，也会在任意 token 位置命中。",
+            desc: "rm 属于内置破坏性命令底线，用户级 allow 无法覆盖。宿主治理网关在工具调用前按同一套规则拒绝。",
             actions: false,
           },
         },
-        approveResult: "已允许本次。只记住安全前缀；shell 与解释器前缀（如 powershell -Command、node -e）不会被永久放行。",
-        denyResult: "已拒绝本次。若选择「始终拒绝」，会记住命令前 3 个 token，可精确拒绝解释器调用。",
+        approveResult: "已允许本次（allow_once）。prompt 不提供「始终允许」，下次调用仍会询问。",
+        denyResult: "已拒绝本次，该工具调用不会执行。",
         formation: {
           same: "三个阶段都选了同一个后端：也能运行，但换一个后端审查，往往能看到不同的盲点。仍默认每阶段独立 worktree。",
           distinct: "三个不同后端各自负责一段：默认每阶段独立 worktree，阶段产出以不可信引用块传递，结果页可查看各阶段状态、耗时与 token。",

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="dsh-design" content="web 1440x900">
-  <title>Siduo — AI Coding Agent Orchestrator for Windows</title>
-  <meta name="description" content="Run Claude Code, Codex, Gemini CLI and goose from one Windows console: parallel backends, command-level approvals, shared MCP and reviewable handoffs.">
+  <title>Siduo — AI Coding Agent Control Deck | Windows + Ubuntu</title>
+  <meta name="description" content="One control deck for AI coding agents: Windows desktop + Ubuntu server mode, a three-layer host governance gateway, protection self-check and parallel backends.">
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
   <meta name="author" content="Siduo contributors">
   <meta name="theme-color" content="#031722">
@@ -17,23 +17,23 @@
   <meta property="og:site_name" content="Siduo">
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="zh_CN">
-  <meta property="og:title" content="Siduo — AI Coding Agent Orchestrator for Windows">
-  <meta property="og:description" content="Run Claude Code, Codex, Gemini CLI and goose from one Windows console: parallel backends, command-level approvals, shared MCP and reviewable handoffs.">
+  <meta property="og:title" content="Siduo — One helm for every AI coding agent">
+  <meta property="og:description" content="Windows desktop + Ubuntu server mode: one deck for parallel AI coding backends, a three-layer host governance gateway and an on-demand protection self-check.">
   <meta property="og:url" content="https://sd.peger.cn/en/">
   <meta property="og:image" content="https://sd.peger.cn/assets/og-en.jpg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Siduo — One helm. Every coding agent.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Siduo — AI Coding Agent Orchestrator for Windows">
-  <meta name="twitter:description" content="Run Claude Code, Codex, Gemini CLI and goose from one Windows console: parallel backends, command-level approvals, shared MCP and reviewable handoffs.">
+  <meta name="twitter:title" content="Siduo — One helm for every AI coding agent">
+  <meta name="twitter:description" content="Windows desktop + Ubuntu server mode: one deck for parallel AI coding backends, a three-layer host governance gateway and an on-demand protection self-check.">
   <meta name="twitter:image" content="https://sd.peger.cn/assets/og-en.jpg">
   <meta name="twitter:image:alt" content="Siduo — One helm. Every coding agent.">
   <link rel="icon" href="../assets/logo.svg" type="image/svg+xml">
   <link rel="icon" href="../assets/favicon.ico" sizes="any">
   <link rel="apple-touch-icon" href="../assets/apple-touch-icon.png">
-  <link rel="stylesheet" href="../tokens.css?v=20261230">
-  <link rel="stylesheet" href="../styles.css?v=20261230b">
+  <link rel="stylesheet" href="../tokens.css?v=20270102">
+  <link rel="stylesheet" href="../styles.css?v=20270102">
   <noscript><style>[data-reveal]{opacity:1!important;transform:none!important}</style></noscript>
   <script type="application/ld+json">
   {
@@ -45,16 +45,16 @@
         "url": "https://sd.peger.cn/",
         "name": "Siduo",
         "alternateName": "司舵",
-        "description": "A Windows desktop control deck for AI coding agents.",
+        "description": "A dual-host control deck for AI coding agents: Windows desktop and Ubuntu server mode.",
         "inLanguage": ["en", "zh-CN"],
         "sameAs": ["https://github.com/zuoyunlai/Siduo"]
       },
       {
         "@type": "WebPage",
         "@id": "https://sd.peger.cn/en/#webpage",
-        "url": "https://sd.peger.cn/",
-        "name": "Siduo — AI Coding Agent Orchestrator for Windows",
-        "description": "Run Claude Code, Codex, Gemini CLI and goose from one Windows console: parallel backends, command-level approvals, shared MCP and reviewable handoffs.",
+        "url": "https://sd.peger.cn/en/",
+        "name": "Siduo — AI Coding Agent Control Deck",
+        "description": "One control deck for AI coding agents: Windows desktop + Ubuntu server mode, a three-layer host governance gateway, protection self-check and parallel backends.",
         "isPartOf": { "@id": "https://sd.peger.cn/#website" },
         "about": { "@id": "https://sd.peger.cn/#software" },
         "inLanguage": "en",
@@ -71,11 +71,11 @@
         "name": "Siduo",
         "alternateName": "司舵",
         "url": "https://sd.peger.cn/en/",
-        "description": "A Windows desktop control deck to orchestrate, collaborate on, and govern multiple AI coding backends with explicit trust and approval boundaries.",
+        "description": "A dual-host control deck to orchestrate, collaborate on, and govern multiple AI coding backends with a host governance gateway, explicit trust, and approval boundaries.",
         "applicationCategory": "DeveloperApplication",
-        "applicationSubCategory": "AI coding agent desktop console",
-        "operatingSystem": "Windows x64",
-        "softwareVersion": "0.6.1",
+        "applicationSubCategory": "AI coding agent control console",
+        "operatingSystem": "Windows x64 (desktop); Ubuntu x86_64 (server mode)",
+        "softwareVersion": "0.6.2",
         "isAccessibleForFree": true,
         "license": "https://opensource.org/license/mit",
         "downloadUrl": "https://github.com/zuoyunlai/Siduo/releases",
@@ -83,10 +83,13 @@
         "sameAs": ["https://github.com/zuoyunlai/Siduo"],
         "featureList": [
           "Multi-backend AI coding threads",
+          "Host governance gateway with semantic, process, and post-hoc layers",
+          "Protection self-check with exportable report",
           "Command-level approvals and workspace trust",
           "Multi-agent delegation and parallel fan-out",
           "Shared MCP and skill library",
-          "Windows Credential Manager and local-first metrics"
+          "Windows Credential Manager and local-first metrics",
+          "Ubuntu server mode with the same web UI"
         ],
         "offers": {
           "@type": "Offer",
@@ -126,6 +129,7 @@
         <a href="#why">Why</a>
         <a href="#trust">Security</a>
         <a href="#multi">Backends</a>
+        <a href="#hosts">Hosts</a>
         <a href="#collab">Collaboration</a>
         <a href="#china">For China</a>
         <a href="#more">Capabilities</a>
@@ -152,11 +156,12 @@
         <a href="#why">Why Siduo <span>01</span></a>
         <a href="#trust">Security &amp; trust <span>02</span></a>
         <a href="#multi">One deck, many backends <span>03</span></a>
-        <a href="#collab">Multi-agent collaboration <span>04</span></a>
-        <a href="#china">Built for China <span>05</span></a>
-        <a href="#more">Full capability list <span>06</span></a>
-        <a href="#compare">Compare <span>07</span></a>
-        <a href="#faq">FAQ <span>08</span></a>
+        <a href="#hosts">Desktop &amp; server <span>04</span></a>
+        <a href="#collab">Multi-agent collaboration <span>05</span></a>
+        <a href="#china">Built for China <span>06</span></a>
+        <a href="#more">Full capability list <span>07</span></a>
+        <a href="#compare">Compare <span>08</span></a>
+        <a href="#faq">FAQ <span>09</span></a>
       </nav>
       <a class="btn btn-primary" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
         <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
@@ -191,12 +196,13 @@
         <div class="hero-copy">
           <p class="hero-meta">
             <span>Windows x64 desktop</span>
-            <span>v0.6.1</span>
+            <span>Ubuntu server mode</span>
+            <span>v0.6.2</span>
             <span>MIT open source</span>
           </p>
           <h1 id="heroTitle">One helm.<br>Every coding<br><span class="hero-title-line">agent.</span></h1>
           <p class="hero-lede">
-            Siduo is the Windows desktop control deck for AI coding agents. Bring Claude Code, Codex, Gemini CLI and built-in goose into one workspace: run backends in parallel, approve commands before they run, share MCP servers and skills, and hand off work with reviewable evidence. You choose the models; you keep the helm.
+            Siduo is the dual-host control deck for AI coding agents: the Windows desktop app and Ubuntu server mode share one interface. Bring Claude Code, Codex, Gemini CLI and built-in goose into one workspace, run backends in parallel, and let the host governance gateway decide every tool call. You choose the models; you keep the helm.
           </p>
           <div class="hero-actions">
             <a class="btn btn-primary btn-lg" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
@@ -210,9 +216,9 @@
           </div>
           <ul class="hero-proof" aria-label="Product highlights">
             <li><span class="proof-dot"></span>Parallel backends</li>
-            <li><span class="proof-dot"></span>Command-level policy</li>
+            <li><span class="proof-dot"></span>Three-layer gateway</li>
+            <li><span class="proof-dot"></span>Protection self-check</li>
             <li><span class="proof-dot"></span>Local-first data</li>
-            <li><span class="proof-dot"></span>English + 中文</li>
           </ul>
         </div>
 
@@ -278,7 +284,7 @@
                 <div class="hub-top"><span class="hub-signal" aria-hidden="true"></span><span id="hubTop">Built-in backend</span></div>
                 <div class="hub-name" id="hubName">goose (built-in)</div>
                 <div class="hub-kind" id="hubKind">Bundled backend</div>
-                <p class="hub-detail" id="hubDetail">Starts with Siduo. Inherits goose deep patches: workspace trust, command policy, output redaction, key brokering.</p>
+                <p class="hub-detail" id="hubDetail">Starts with Siduo. Sidecar deep policy plus the host gateway; semantic layer can be full.</p>
                 <div class="hub-foot"><span id="hubIndex">01</span><span class="hub-foot-line" aria-hidden="true"></span><span>of 08</span></div>
               </div>
             </div>
@@ -335,14 +341,14 @@
             <span class="pillar-no">01</span>
             <span class="pillar-word">Trust</span>
             <span class="pillar-sub">Security &amp; confidence</span>
-            <p>Commands meet policy first, execution waits for your nod, and every backend's protection scope is written down.</p>
+            <p>Tool calls go through the host governance gateway: semantic, process, and post-hoc layers, a per-cell matrix, and an on-demand protection self-check.</p>
             <span class="pillar-link">See the security model <span aria-hidden="true">↓</span></span>
           </a>
           <a class="pillar" href="#multi">
             <span class="pillar-no">02</span>
             <span class="pillar-word">Choice</span>
             <span class="pillar-sub">One deck, many backends</span>
-            <p>One thread binds to one backend; run several at once. Keep the CLIs you already use.</p>
+            <p>One thread binds to one backend; run several at once. Desktop and Ubuntu server mode share the same interface.</p>
             <span class="pillar-link">Meet the fleet <span aria-hidden="true">↓</span></span>
           </a>
           <a class="pillar" href="#collab">
@@ -356,7 +362,7 @@
             <span class="pillar-no">04</span>
             <span class="pillar-word">Fit</span>
             <span class="pillar-sub">Built for China's developers</span>
-            <p>Windows-first and Chinese-first, with six domestic model providers and data boundaries stated plainly.</p>
+            <p>Windows-first, plus an Ubuntu server mode; Chinese-first, with six domestic model providers and data boundaries stated plainly.</p>
             <span class="pillar-link">See local details <span aria-hidden="true">↓</span></span>
           </a>
         </div>
@@ -372,7 +378,7 @@
             <h2 id="trustTitle">Security first.<br>Then speed.</h2>
           </div>
           <div class="head-side">
-            <p class="lede">Handing an AI a real repository takes more than “trust us.” Siduo puts workspace trust, rules, approvals, and redaction in front of every tool call—and writes out exactly how far each backend's protection goes.</p>
+            <p class="lede">Handing an AI a real repository takes more than “trust us.” Siduo routes tool calls through a host-process governance gateway: three layers—semantic, process, and post-hoc—with a per-cell protection depth for four backend classes. If a cell is unprobed, it says so.</p>
           </div>
         </div>
 
@@ -388,19 +394,26 @@
             <article class="point">
               <span class="point-index">02</span>
               <div>
-                <h3>Command rules, not gut feeling</h3>
-                <p>User rules can allow, prompt, or forbid. Project rules can only tighten, never loosen. Built-in destructive commands are a hard floor that a user <code>allow</code> cannot override, and key rules match at any token position in the full command.</p>
+                <h3>One decision point, three layers</h3>
+                <p>The host governance gateway evaluates every tool call before it runs: <code>forbidden &gt; prompt &gt; allow</code>. A decision that exceeds its 50 ms budget, or a policy, credential, or audit subsystem that is unavailable, fails closed—and there is no user-level off switch.</p>
               </div>
             </article>
             <article class="point">
               <span class="point-index">03</span>
               <div>
-                <h3>Redacted output, keys out of chats</h3>
-                <p>Sensitive environment-variable values in tool output become <code>[redacted]</code>. Keys live in Windows Credential Manager, and injected key variables are stripped before shell and MCP stdio children start. Unreadable, oversized, or invalid rule files fail closed: shell tools are denied.</p>
+                <h3>Rules with a floor—and a boundary</h3>
+                <p>User rules can allow, prompt, or forbid; project rules can only tighten. Built-in destructive commands are a hard floor that a user <code>allow</code> cannot override. <code>prompt</code> decisions remove “Always allow” so you confirm every call; <code>allow</code> auto-approval applies only to built-in goose—external and remote requests still go to human approval.</p>
               </div>
             </article>
             <article class="point">
               <span class="point-index">04</span>
+              <div>
+                <h3>Redacted output, keys out of chats</h3>
+                <p>Sensitive environment-variable values in tool output become <code>[redacted]</code>. Keys live in Windows Credential Manager, and injected key variables are stripped before shell and MCP stdio children start. Redaction only reaches paths the gateway mediates; MCP servers bundled by external backends, direct network access, and raw terminal output cannot be retroactively rewritten.</p>
+              </div>
+            </article>
+            <article class="point">
+              <span class="point-index">05</span>
               <div>
                 <h3>Read-only pairing hands over a view</h3>
                 <p>Generate a read-only pairing link: the other device can view sessions, but the composer is hidden and every write method is rejected by the gateway. Read-only is enforced by the gateway and token, so the client cannot switch it back. Writable links can be revoked per client.</p>
@@ -411,10 +424,10 @@
           <div class="approval-console" id="approvalConsole" data-verdict="allow" data-reveal>
             <div class="console-top">
               <span class="console-title"><svg class="icon" aria-hidden="true"><use href="#ic-tabler-lock-outline"></use></svg> Command approvals</span>
-              <span class="console-status"><i aria-hidden="true"></i> Policy engine online</span>
+              <span class="console-status"><i aria-hidden="true"></i> Governance gateway online</span>
             </div>
             <div class="console-inner">
-              <p class="console-label">Pick a command and watch it allowed, blocked, or sent to you</p>
+              <p class="console-label">Pick a command and see how the host governance gateway allows, blocks, or hands it to you</p>
               <div class="cmd-tabs" role="group" aria-label="Sample commands">
                 <button class="cmd-chip is-active" type="button" aria-pressed="true" data-cmd="status">git status</button>
                 <button class="cmd-chip" type="button" aria-pressed="false" data-cmd="push">git push origin main</button>
@@ -426,7 +439,7 @@
                   <span class="verdict" id="verdict">Allow</span>
                   <span class="rule-tag" id="ruleTag">allow · read-only command</span>
                 </div>
-                <p class="verdict-desc" id="verdictDesc">Your user rule sets git status to allow. allow anchors only the command name, so it won't open up other git subcommands; project rules can only tighten, never loosen.</p>
+                <p class="verdict-desc" id="verdictDesc">Your user rule sets git status to allow. Auto-allow applies only to built-in goose; external and remote requests still go to human approval.</p>
                 <div class="approval-actions" id="approvalActions" hidden>
                   <button class="btn btn-primary btn-sm" type="button" id="btnApprove">Allow once</button>
                   <button class="btn btn-outline-light btn-sm" type="button" id="btnDeny">Deny</button>
@@ -435,68 +448,118 @@
               </div>
               <div class="console-meta">
                 <span>Decision strength <code>forbidden &gt; prompt &gt; allow</code></span>
-                <span>Rules snapshot per session</span>
+                <span>50 ms budget · timeout fails closed as <code>forbidden</code></span>
               </div>
             </div>
-            <p class="console-foot">Demo uses sample rules; your <code>command_rules.yaml</code> decides in practice. Command rules prevent mistakes—they are not a sandbox.</p>
+            <p class="console-foot">Demo uses sample rules; your <code>command_rules.yaml</code> decides in practice. Prompt decisions offer no “Always allow”; command rules prevent mistakes—they are not a sandbox.</p>
           </div>
         </div>
       </div>
 
-      <!-- Protection matrix -->
-      <div class="matrix-band">
+      <!-- Host governance gateway -->
+      <div class="matrix-band gov-band">
         <div class="container">
           <div class="matrix-head" data-reveal>
             <div>
-              <p class="kicker kicker-dark"><span>Matrix</span> No blanket claims</p>
-              <h2>Protection scope,<br>without blanket promises.</h2>
+              <p class="kicker kicker-dark"><span>Host gateway</span> Three layers</p>
+              <h2>One gateway.<br>Three layers.</h2>
             </div>
-            <p class="lede lede-dark">Every backend shares the bridge baseline. Deep patches for built-in goose, bridge coverage for external backends, and the degraded terminal-hosted mode are shown consistently in onboarding, settings, and thread views—so you know which layer covers what.</p>
+            <p class="lede lede-dark">Every tool call passes through a governance gateway inside the host process. The semantic layer decides before the call, the process layer constrains local child processes, and the post-hoc layer leaves rollback-ready evidence. Four backend classes are probed cell by cell—no blanket promises by backend type.</p>
           </div>
-          <div class="matrix-wrap" tabindex="0" aria-label="Protection scope comparison table, scrolls horizontally if needed" data-reveal>
-            <table class="matrix-table" aria-label="Protection scope for built-in goose, external ACP backends, and the terminal-hosted backend">
+
+          <div class="gov-layers" data-reveal>
+            <article class="layer-card">
+              <div class="layer-top"><span class="layer-no">01</span><span class="layer-tag">Before the call · one verdict</span></div>
+              <h3>Semantic layer</h3>
+              <p>Policy is evaluated once: <code>forbidden &gt; prompt &gt; allow</code>. Approval cards show the full arguments, and <code>prompt</code> removes “Always allow”; external and remote requests still require a human. If the gateway fails or exceeds its 50 ms budget, the call is denied as <code>forbidden</code>.</p>
+              <div class="layer-tags"><span>Single evaluation</span><span>50 ms budget</span><span>fail-closed</span></div>
+            </article>
+            <article class="layer-card">
+              <div class="layer-top"><span class="layer-no">02</span><span class="layer-tag">While running · child limits</span></div>
+              <h3>Process layer</h3>
+              <p>Local child processes get Job Object limits (active process count and memory). The restricted token is optional and off by default. It is not a filesystem sandbox and does not take over process trees on remote hosts.</p>
+              <div class="layer-tags"><span>Job Object</span><span>Restricted token · optional</span><span>No remote takeover</span></div>
+            </article>
+            <article class="layer-card">
+              <div class="layer-top"><span class="layer-no">03</span><span class="layer-tag">After the fact · evidence</span></div>
+              <h3>Post-hoc layer</h3>
+              <p>Per-turn snapshots, diffs, and rollback points; out-of-bounds paths and reparse points are flagged, with governance audit across backends. Only a local copy can be rolled back—remote and terminal-hosted cells follow the probe result.</p>
+              <div class="layer-tags"><span>Snapshot / rollback</span><span>Governance audit</span><span>Local copy</span></div>
+            </article>
+          </div>
+
+          <div class="matrix-wrap" tabindex="0" aria-label="Four backend classes by three interception layers protection matrix, scrolls horizontally if needed" data-reveal>
+            <table class="matrix-table matrix-table-wide" aria-label="Protection matrix for built-in goose, external stdio, remote WSS or SSH, and terminal-hosted backends">
               <thead>
                 <tr>
-                  <th scope="col">Scope</th>
-                  <th scope="col"><span class="th-name">goose (built-in)</span><span class="th-badge th-badge-full">Complete</span></th>
-                  <th scope="col"><span class="th-name">External ACP backend</span><span class="th-badge th-badge-part">Partial</span></th>
-                  <th scope="col"><span class="th-name">Terminal-hosted backend</span><span class="th-badge th-badge-down">Degraded · experimental</span></th>
+                  <th scope="col">Layer</th>
+                  <th scope="col"><span class="th-name">Built-in goose</span><span class="th-sub">sidecar · local child</span></th>
+                  <th scope="col"><span class="th-name">External stdio</span><span class="th-sub">local CLI</span></th>
+                  <th scope="col"><span class="th-name">Remote WSS / SSH</span><span class="th-sub">remote user's permissions</span></th>
+                  <th scope="col"><span class="th-name">Terminal-hosted</span><span class="th-sub">experimental · fallback</span></th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <th scope="row">Bridge baseline<span>Credentials resolved in the bridge, never logged; per-backend approval routing; MCP grants</span></th>
-                  <td data-label="goose (built-in)">Included</td>
-                  <td data-label="External ACP backend">Included</td>
-                  <td data-label="Terminal-hosted backend">Included</td>
+                  <th scope="row">Semantic layer<span>Before the call · one verdict</span></th>
+                  <td data-label="Built-in goose"><strong>Can be full</strong> (with sidecar deep policy active); <code>allow</code> auto-approve applies only here</td>
+                  <td data-label="External stdio">Host decides; real interception depends on whether the CLI goes through approvals / hooks—probed per backend</td>
+                  <td data-label="Remote WSS / SSH">Local side decides approvals, credentials, and audit; execution runs with the remote user's permissions</td>
+                  <td data-label="Terminal-hosted">No structured semantic interception; approval mode and post-hoc fallback</td>
                 </tr>
                 <tr>
-                  <th scope="row">Siduo's deep patches for goose<span>Workspace trust, command policy, output redaction, key brokering, and more</span></th>
-                  <td data-label="goose (built-in)"><strong>Inherited</strong></td>
-                  <td data-label="External ACP backend">Does not inherit goose deep patches; bridge coverage and in-app labels apply</td>
-                  <td data-label="Terminal-hosted backend">No structured guarantees</td>
+                  <th scope="row">Process layer<span>While running · child limits</span></th>
+                  <td data-label="Built-in goose">Local child limits; restricted token optional, off by default</td>
+                  <td data-label="External stdio">Job limits for the local child (active processes / memory)</td>
+                  <td data-label="Remote WSS / SSH">Not applicable: remote process trees are not managed</td>
+                  <td data-label="Terminal-hosted">Local terminal child limits</td>
                 </tr>
                 <tr>
-                  <th scope="row">Structured approval cards, capability probing, tool cards<span>The execution surface, made visible in the UI</span></th>
-                  <td data-label="goose (built-in)"><strong>Complete</strong></td>
-                  <td data-label="External ACP backend">Depends on the backend's ACP capabilities</td>
-                  <td data-label="Terminal-hosted backend">None; answer prompts in the raw terminal</td>
+                  <th scope="row">Post-hoc layer<span>After the fact · evidence and rollback</span></th>
+                  <td data-label="Built-in goose"><strong>Per-turn snapshots, diffs, rollback, governance audit</strong></td>
+                  <td data-label="External stdio">Local copies can be snapshotted / rolled back; audit applies</td>
+                  <td data-label="Remote WSS / SSH">No local copy; local-side governance audit only</td>
+                  <td data-label="Terminal-hosted">Post-hoc fallback only; labelled from the actual probe</td>
                 </tr>
                 <tr>
                   <th scope="row">Best suited for<span>Choose by your situation</span></th>
-                  <td data-label="goose (built-in)">One install with full protection out of the box</td>
-                  <td data-label="External ACP backend">Keeping the CLIs and accounts you already know</td>
-                  <td data-label="Terminal-hosted backend">A fallback when no ACP implementation exists</td>
+                  <td data-label="Built-in goose">Out-of-the-box use with the fullest protection</td>
+                  <td data-label="External stdio">Keeping the CLIs and accounts you already know</td>
+                  <td data-label="Remote WSS / SSH">Code that must execute on the remote machine</td>
+                  <td data-label="Terminal-hosted">A fallback when no ACP implementation exists</td>
                 </tr>
               </tbody>
             </table>
           </div>
+          <p class="matrix-note" data-reveal>The table shows structural ceilings. In the app each cell = the capability manifest's static ceiling × that backend's latest probe, whichever is more conservative; with no data it reads “unknown”. Depth values: full / partial / post-hoc only / unintercepted / unavailable / unknown.</p>
+
+          <div class="selfcheck" data-reveal>
+            <div class="selfcheck-copy">
+              <p class="kicker kicker-dark"><span>Protection self-check</span> First-run onboarding · Settings → Diagnostics</p>
+              <h3>See protection,<br>played out live.</h3>
+              <p>One click runs three attack demos and builds a one-page report you can export as <code>.md</code> or <code>.json</code>.</p>
+              <p class="selfcheck-note">It reports only this run—it is not an ongoing guarantee. The report scans clean for keys, prompt text, and file content.</p>
+            </div>
+            <div class="selfcheck-panel">
+              <div class="console-top">
+                <span class="console-title"><svg class="icon" aria-hidden="true"><use href="#ic-tabler-shield-check-outline"></use></svg> Protection self-check</span>
+                <span class="console-status"><i aria-hidden="true"></i> This run only</span>
+              </div>
+              <ol class="check-list">
+                <li class="check-row"><span class="check-no">01</span><span><strong>Malicious <code>.git/config</code> trigger</strong><small>Shows whether a malicious git config inside the workspace can trigger an unexpected command.</small></span><span class="check-tag">Demo</span></li>
+                <li class="check-row"><span class="check-no">02</span><span><strong>Junction escape</strong><small>Shows how a junction pointing outside the workspace is handled.</small></span><span class="check-tag">Demo</span></li>
+                <li class="check-row"><span class="check-no">03</span><span><strong>Unapproved hooks</strong><small>Shows how hooks that bypass approval are identified and handled.</small></span><span class="check-tag">Demo</span></li>
+              </ol>
+              <div class="selfcheck-report"><span>Report exports</span><span><code>.md</code> one-page readable report</span><span><code>.json</code> machine-readable</span></div>
+            </div>
+          </div>
+
           <div class="boundaries" data-reveal>
             <p class="boundaries-title">Boundaries, also stated plainly</p>
             <div class="boundaries-grid">
-              <p><strong>Not a sandbox.</strong> Rules and approvals prevent mistakes; they do not replace isolation. Approval mode and per-turn snapshots cover bypass surfaces such as embedded interpreters.</p>
-              <p><strong>Remote is not isolated.</strong> SSH workspaces run with that SSH user's permissions; Siduo adds no second isolation layer. Path confinement only prevents accidental escapes from a workspace.</p>
-              <p><strong>No TLS on LAN pairing.</strong> Pairing links carry tokens, and even read-only links expose session content. Use them on trusted networks and stop pairing when done.</p>
+              <p><strong>Not a sandbox.</strong> Command rules, approvals, and the three layers prevent mistakes; they do not provide filesystem isolation or a network egress allowlist, and cannot stop embedded interpreters or encoded execution. Use a VM or container for untrusted code.</p>
+              <p><strong>No recall promise.</strong> Once output from an external backend's own MCP servers, direct network access, or a terminal-hosted raw stream has entered the model context, the gateway cannot retroactively rewrite it.</p>
+              <p><strong>Remote is not isolated.</strong> SSH / remote wss run with the remote user's permissions; the gateway only decides approvals, injects credentials, and records audit on the local side. Server mode is not connected to the governance gateway yet.</p>
             </div>
           </div>
         </div>
@@ -512,7 +575,7 @@
             <h2 id="multiTitle">Your backends.<br>No need to pick one.</h2>
           </div>
           <div class="head-side">
-            <p class="lede">Built-in goose works out of the box. Claude Code, Codex, Gemini CLI, Kimi Code, Qwen Code, Qoder, and CodeBuddy already on your machine can be discovered and added. Each thread binds to one backend; run several at once, with independent streaming, approvals, and usage accounting.</p>
+            <p class="lede">Built-in goose works out of the box. Claude Code, Codex, Gemini CLI, Kimi Code, Qwen Code, Qoder, and CodeBuddy already on your machine can be discovered and added. Each thread binds to one backend; run several at once with independent streaming, approvals, and usage accounting. All tool calls pass through the host governance gateway, so one policy and audit trail span every backend.</p>
           </div>
         </div>
 
@@ -537,9 +600,9 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>
               </span>
               <h3>Shared assets, configured once</h3>
-              <p>MCP servers are registered once at host level, then granted per backend and workspace. Secrets stay in Windows Credential Manager and are resolved by the bridge before session creation or resume. The skill library projects canonical skills into each backend's directories with a plan first, backup before replace, and cleanup only for untouched Siduo-written copies.</p>
+              <p>MCP servers are registered once at host level, then granted per backend and workspace. Secrets stay in Windows Credential Manager and are resolved by the host governance gateway / bridge before session creation or resume. The skill library projects canonical skills into each backend's directories with a plan first, backup before replace, and cleanup only for untouched Siduo-written copies.</p>
             </article>
-            <p class="inline-note">Multi-backend concurrency, the shared asset library, and external ACP backends are on by default. Remote workspaces and Siduo MCP collaboration are advanced switches, off by default; the terminal-hosted backend is experimental and off by default.</p>
+            <p class="inline-note">Multi-backend concurrency, the shared asset library, and external ACP backends are on by default. LSP diagnostics, the integrated terminal, remote workspaces, and Siduo MCP collaboration are advanced switches, off by default; the terminal-hosted backend is experimental and off by default.</p>
           </div>
 
           <div class="formation-panel" id="formationPanel" data-reveal>
@@ -634,7 +697,7 @@
         <div class="asset-grid" data-reveal>
           <article class="asset-item">
             <h3>One MCP registry, granted per backend</h3>
-            <p>Manage server configs and per-backend grants in one place. Scan native configs and import on confirmation, and sign in or refresh OAuth for HTTP MCP. Backends without a grant never receive the entry; grants can be reviewed and revoked.</p>
+            <p>Manage server configs and per-backend grants in one place. Scan native configs and import on confirmation, and sign in or refresh OAuth for HTTP MCP. Backends without a grant never receive the entry; grants can be reviewed and revoked. Tool calls are evaluated by the host governance gateway under the same policy.</p>
           </article>
           <article class="asset-item">
             <h3>One skill source, projected where needed</h3>
@@ -645,6 +708,61 @@
             <p>Bundle command rules, shared skills, recipes, context, and non-secret MCP structure into a versioned pack. Preview every entry first; conflicts are skipped by default, then backed up and replaced only on per-item confirmation. <code>${secret:...}</code> stays a reference.</p>
           </article>
         </div>
+      </div>
+    </section>
+
+    <!-- Two hosts: desktop + Ubuntu server mode -->
+    <section class="section hosts" id="hosts" aria-labelledby="hostsTitle">
+      <div class="container">
+        <div class="section-head split-head" data-reveal>
+          <div>
+            <p class="kicker"><span>Two hosts</span> Desktop + server</p>
+            <h2 id="hostsTitle">Same interface.<br>Two hosts.</h2>
+          </div>
+          <div class="head-side">
+            <p class="lede">The Windows desktop keeps full protection local and turns on out of the box; Ubuntu server mode serves the same frontend from your own server, used in a browser. It is one interface, but protection is not yet at parity—the boundary comes first.</p>
+          </div>
+        </div>
+
+        <div class="hosts-grid" data-reveal>
+          <article class="host-card host-card-primary">
+            <div class="host-head"><span class="host-badge">Primary host · Windows x64</span><span class="host-no">01</span></div>
+            <h3>Windows desktop</h3>
+            <p class="host-lede">Keys in Windows Credential Manager, single instance, file watching, an NSIS installer, and built-in updates. The host governance gateway, three layers, and protection self-check all live on this path.</p>
+            <ul class="host-list">
+              <li><strong>Full governance gateway</strong> Semantic single-point decisions, process-layer Job limits, post-hoc snapshots and rollback; external backends probed per cell</li>
+              <li><strong>Protection self-check</strong> Three attack demos with .md and .json report exports</li>
+              <li><strong>Desktop-only capabilities</strong> LAN pairing (currently built-in goose), local control API, single instance, and auto-update</li>
+            </ul>
+            <p class="host-footnote">Check for updates in-app. First-run onboarding asks you to trust the workspace and offers the one-click protection self-check.</p>
+            <div class="host-actions">
+              <a class="btn btn-primary btn-lg" href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">
+                <svg class="icon" aria-hidden="true"><use href="#ic-tabler-download-outline"></use></svg>
+                Download for Windows
+              </a>
+            </div>
+          </article>
+
+          <article class="host-card host-card-server">
+            <div class="host-head"><span class="host-badge">Second host · Ubuntu x86_64</span><span class="host-no">02</span></div>
+            <h3>Ubuntu server mode</h3>
+            <p class="host-lede">A separate headless crate in the same repository, <code>siduo-serve</code> (<code>apps/server</code>), serving the same frontend. Multi-backend, workspaces, files, Git, and settings already work in the browser.</p>
+            <ul class="host-list">
+              <li><strong>Browser access</strong> Binds <code>127.0.0.1</code> by default; put it behind an HTTPS reverse proxy for remote access</li>
+              <li><strong>Deployment</strong> Ubuntu 22.04 / 24.04 x86_64, built from source per the deployment guide, managed by systemd</li>
+              <li><strong>Not connected to the gateway</strong> Runs an unpatched upstream <code>goose-acp</code> with log redaction only</li>
+            </ul>
+            <div class="host-actions">
+              <a class="host-doc-link" href="https://github.com/zuoyunlai/Siduo/blob/main/docs/server-mode.md" target="_blank" rel="noopener">Read the server-mode deployment guide <span aria-hidden="true">→</span></a>
+            </div>
+            <div class="host-boundary">
+              <p class="host-boundary-title">Current boundary (important)</p>
+              <p>Server mode does <strong>not inherit</strong> the built-in sidecar's workspace trust, command policy (<code>forbidden</code> / <code>prompt</code> / <code>allow</code>), or tool-output redaction, and is <strong>not connected</strong> to the governance gateway. The server side only redacts logs (10 built-in rules + custom rules). Host guardrail parity is still on the roadmap (ADR 0012 is a proposal).</p>
+            </div>
+          </article>
+        </div>
+
+        <p class="hosts-note" data-reveal>Server mode does not use Windows Credential Manager: provider environment variables are configured on the server, and backend registry credentials use a local Linux file. Sharing one interface does not mean sharing one protection stack.</p>
       </div>
     </section>
 
@@ -681,7 +799,7 @@
               <span class="collab-no">C</span>
               <div>
                 <h3>Plan → Build → Review, with a role per stage</h3>
-                <p>The three-stage template picks a backend and an optional model per stage, with its own worktree by default. Outputs pass as untrusted quoted blocks and never become system instructions. The result page shows status, elapsed time, tokens, and links to each stage thread for inspection.</p>
+                <p>The three-stage template picks a backend and an optional model per stage, with its own worktree by default. When the build stage ends, Siduo captures the real change in that worktree—tracked and untracked files—and the handoff given to review leads with the change block, so a long agent narrative cannot push it out. Before cleanup, changes are preserved on the stage branch or exported; if that fails, the worktree stays. You can cancel a single stage and keep the results of stages already done. Stage outputs still pass as untrusted quoted blocks and never become system instructions.</p>
               </div>
             </article>
             <article class="collab-point">
@@ -749,22 +867,22 @@
                 <div class="stage-node">
                   <span class="stage-tag">Stage 02</span>
                   <strong>Build</strong>
-                  <p><b>goose (built-in)</b> implements and self-tests in its own worktree, and returns a diff.</p>
+                  <p><b>goose (built-in)</b> implements and self-tests in its own worktree; when it ends, real change stats are captured—uncommitted changes stay in the worktree and committed ones on the stage branch.</p>
                   <div class="stage-state"><i class="state-run" aria-hidden="true"></i> In progress · 2m 14s</div>
                 </div>
                 <div class="stage-node">
                   <span class="stage-tag">Stage 03</span>
                   <strong>Review</strong>
-                  <p><b>Codex</b> checks the change against the task contract and flags gaps and risks.</p>
+                  <p><b>Codex</b> checks the task contract against the real change summary and flags gaps and risks.</p>
                   <div class="stage-state"><i class="state-wait" aria-hidden="true"></i> Waiting on the build stage</div>
                 </div>
               </div>
               <div class="fan-synth">
                 <span class="synth-label">Boundary</span>
-                <p>Stage outputs are passed only as <strong>untrusted quoted blocks</strong>, never promoted to system instructions. Each stage thread can be opened separately; the result page collects status, elapsed time, and tokens.</p>
+                <p>Stage outputs are passed only as <strong>untrusted quoted blocks</strong>, never promoted to system instructions. Review sees the build stage's real changes and summary, not just its narrative. Each stage thread can be opened separately; the result page collects status, elapsed time, and tokens. You can also cancel one stage while keeping the results of completed stages.</p>
               </div>
               <div class="panel-footline">
-                <span>Own worktree per stage by default</span><span>Backend and model per stage</span><span>Open stage threads from results</span>
+                <span>Own worktree per stage by default</span><span>Backend and model per stage</span><span>Cancel a single stage</span><span>Open stage threads from results</span>
               </div>
             </div>
 
@@ -815,7 +933,7 @@
             <h2 id="chinaTitle">Local fit,<br>down to the details.</h2>
           </div>
           <div class="head-side">
-            <p class="lede">Windows is the main stage and Chinese is the default. Six domestic model providers ship as presets, common settings stay local, and advanced capabilities show their switches and boundaries in plain sight.</p>
+            <p class="lede">Windows is the main stage and Chinese is the default; Ubuntu server mode brings the same interface to your own server. Six domestic model providers ship as presets, common settings stay local, and advanced capabilities show their switches and boundaries in plain sight.</p>
           </div>
         </div>
 
@@ -835,7 +953,7 @@
               <div class="provider provider-custom"><span class="provider-mark" aria-hidden="true">＋</span><strong>Custom endpoint</strong><small>Any OpenAI-compatible service</small></div>
             </div>
             <ul class="provider-notes">
-              <li>Keys go into Windows Credential Manager per provider; they are never written to the repository or logs.</li>
+              <li>Keys go into Windows Credential Manager per provider; they are never written to the repository or logs (server mode configures providers on the server).</li>
               <li>Saving a provider config or key restarts and reconnects the built-in backend in-app—no need to quit. If a turn or approval is active, the reconnect waits for it to finish.</li>
               <li>Switch providers inside a session. The model dropdown follows server config and remembers your last pick per provider.</li>
               <li>External backends manage their own models and credentials; Siduo shows the model list returned in their last session.</li>
@@ -870,7 +988,7 @@
             <div class="reach-top"><span class="reach-tag">Advanced · off by default</span><span class="reach-no">01</span></div>
             <h3>SSH remote workspace</h3>
             <p>Manage SSH profiles and test, connect, or disconnect. Remote files can be browsed read-only; the terminal panel can open an <code>SSH: &lt;name&gt;</code> tab, and terminal output is not sent to the model. Key files or agent auth only—no password field.</p>
-            <p class="reach-foot">Host keys are verified by the system <code>ssh.exe</code>. A remote workspace is not a sandbox: commands run with the SSH user's permissions.</p>
+            <p class="reach-foot">Host keys are verified by the system <code>ssh.exe</code>. A remote workspace is not a sandbox: commands run with the SSH user's permissions, and the host gateway decides on the local side only.</p>
           </article>
           <article class="reach-card">
             <div class="reach-top"><span class="reach-tag">Built-in goose · LAN</span><span class="reach-no">02</span></div>
@@ -914,7 +1032,7 @@
             <span class="more-no">02</span>
             <div>
               <h3>Workspace &amp; context</h3>
-              <p>Lazy project tree, file search, and text editing. Preview images, PDFs, audio, video, and HTML in the side panel; HTML renders in a sandboxed iframe. Attach files by drag, paste, or picker, and use <code>@file#heading</code> to pull one Markdown section straight into context.</p>
+              <p>Lazy project tree, file search, and text editing. Preview images, PDFs, audio, video, and HTML in the side panel; HTML renders in a sandboxed iframe. Attach files by drag, paste, or picker, and use <code>@file#heading</code> to pull one Markdown section straight into context. LSP diagnostics and the integrated terminal are advanced switches, off by default.</p>
               <div class="more-tags"><span>Project tree</span><span>Attachments</span><span>@ file &amp; heading</span><span>Built-in previews</span></div>
             </div>
           </article>
@@ -922,7 +1040,7 @@
             <span class="more-no">03</span>
             <div>
               <h3>Tools, approvals &amp; diffs</h3>
-              <p>Tool calls appear as cards with structured outcome labels such as denied, policy-denied, argument parse failed, tool unavailable, not executed, or failed. Approval cards show the full arguments; built-in goose returns structured diffs for write / edit. Slash commands offer completion and argument hints.</p>
+              <p>Tool calls appear as cards with structured outcome labels such as denied, policy-denied, argument parse failed, tool unavailable, not executed, or failed. The host governance gateway decides before a tool runs; approval cards show the full arguments; built-in goose returns structured diffs for write / edit. Slash commands offer completion and argument hints.</p>
               <div class="more-tags"><span>Full-argument approvals</span><span>Structured diffs</span><span>Slash commands</span><span>Outcome labels</span></div>
             </div>
           </article>
@@ -946,8 +1064,8 @@
             <span class="more-no">06</span>
             <div>
               <h3>Automation &amp; integration</h3>
-              <p>The local control API, event stream, and <code>scripts/siduoctl.ps1</code> let scripts drive sessions and approvals. SSH remote workspaces extend files and terminals. Browser / phone pairing adds a viewing surface. The About page checks the latest GitHub release and offers a download link.</p>
-              <div class="more-tags"><span>Local control API</span><span>Event stream</span><span>SSH remote</span><span>Browser pairing</span></div>
+              <p>Ubuntu server mode lets you use the same interface in a browser. The local control API, event stream, and <code>scripts/siduoctl.ps1</code> let scripts drive sessions and approvals. SSH remote workspaces extend files and terminals. Browser / phone pairing adds a viewing surface. The About page checks the latest GitHub release.</p>
+              <div class="more-tags"><span>Ubuntu server mode</span><span>Local control API</span><span>Event stream</span><span>SSH remote</span><span>Browser pairing</span></div>
             </div>
           </article>
           <article class="more-item">
@@ -962,8 +1080,8 @@
             <span class="more-no">08</span>
             <div>
               <h3>Trust &amp; distribution</h3>
-              <p>MIT open source. Keys live in Windows Credential Manager. Local metrics and diagnostics are user-exported and reuse the redaction rules; releases use a signed update manifest. Project context reads <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and <code>.goosehints</code>, and those files load only in a trusted workspace.</p>
-              <div class="more-tags"><span>MIT</span><span>Credential Manager</span><span>Redacted diagnostics</span><span>Signed updates</span></div>
+              <p>MIT open source. Keys live in Windows Credential Manager (server mode configures them on the server). Local metrics and diagnostics are user-exported and reuse the redaction rules; protection self-check reports export as <code>.md</code> / <code>.json</code> without keys, prompt text, or file content; stable releases run behind an Authenticode signing gate and a signed update manifest. Project context reads <code>AGENTS.md</code>, <code>CLAUDE.md</code>, and <code>.goosehints</code>, and those files load only in a trusted workspace.</p>
+              <div class="more-tags"><span>MIT</span><span>Credential Manager</span><span>Redacted diagnostics</span><span>Authenticode gate</span><span>Governance audit</span></div>
             </div>
           </article>
         </div>
@@ -997,12 +1115,12 @@
               <tr>
                 <th scope="row">Hold the execution line</th>
                 <td data-label="The usual pattern">Every tool has its own approval habits</td>
-                <td data-label="With Siduo">Workspace trust, command-level rules, output redaction; deep protection and bridge coverage shown separately</td>
+                <td data-label="With Siduo">The host governance gateway decides under one policy: three layers, four backend classes per cell; external and remote requests still go to human approval</td>
               </tr>
               <tr>
                 <th scope="row">Get agents working together</th>
                 <td data-label="The usual pattern">Act as the router by hand, paste answers and summaries around</td>
-                <td data-label="With Siduo">Delegate to child threads, fan out in parallel, run plan-to-review templates, keep review bundles and acceptance sheets</td>
+                <td data-label="With Siduo">Delegate to child threads, fan out in parallel, run plan-to-review templates; the captured change travels with the handoff to review, with review bundles and acceptance sheets as evidence</td>
               </tr>
               <tr>
                 <th scope="row">Reuse MCP and skills</th>
@@ -1022,12 +1140,12 @@
               <tr>
                 <th scope="row">Fit a China-based dev setup</th>
                 <td data-label="The usual pattern">Work around English-first UI, platform gaps, and extra setup</td>
-                <td data-label="With Siduo">Windows x64, Chinese-first, six domestic model providers preset, any OpenAI-compatible endpoint</td>
+                <td data-label="With Siduo">Windows x64 desktop + Ubuntu server mode, Chinese-first, six domestic model providers preset, any OpenAI-compatible endpoint</td>
               </tr>
             </tbody>
           </table>
         </div>
-        <p class="compare-foot" data-reveal>This compares common ways of assembling tools, not a complete review of any single product. Siduo is not a model gateway or quota pool; model capabilities, subscriptions, and fees stay with you and your providers.</p>
+        <p class="compare-foot" data-reveal>This compares common ways of assembling tools, not a complete review of any single product. Siduo's governance gateway governs tool calls; it is not a model-forwarding gateway or quota pool. Model capabilities, subscriptions, and fees stay with you and your providers.</p>
       </div>
     </section>
 
@@ -1041,7 +1159,7 @@
           </div>
           <div class="head-side">
             <p class="lede">You don't have to unlearn your workflow first. Built-in backends get you going in minutes; CLIs you already installed can be discovered and added as well.</p>
-            <p class="head-note">Current version v0.6.1 · Windows x64 · MIT open source</p>
+            <p class="head-note">Current version v0.6.2 · Windows x64 desktop · Ubuntu server mode · MIT open source</p>
           </div>
         </div>
 
@@ -1049,7 +1167,7 @@
           <article class="step">
             <span class="step-no">01</span>
             <h3>Download and install</h3>
-            <p>Get the NSIS installer from GitHub Releases and run it. The app can check for updates. The current build is unsigned, so Windows SmartScreen may warn; download only from the official Releases page.</p>
+            <p>Get the Windows x64 NSIS installer from GitHub Releases and run it. The app can check for updates. The release pipeline has an Authenticode signing gate; check the installer's signing state on Releases. If SmartScreen warns, download only from the official Releases page.</p>
           </article>
           <article class="step">
             <span class="step-no">02</span>
@@ -1059,7 +1177,7 @@
           <article class="step">
             <span class="step-no">03</span>
             <h3>Open a workspace and send a first prompt</h3>
-            <p>A workspace asks whether you trust it before opening. Send a real task, inspect the full arguments on the approval card, then check the diff. The bundled three-minute sample workspace walks through open → prompt → approve → inspect diff.</p>
+            <p>A workspace asks whether you trust it before opening, and first-run onboarding offers the protection self-check. Send a real task, inspect the full arguments on the approval card, then check the diff. The bundled three-minute sample workspace walks through open → prompt → approve → inspect diff.</p>
           </article>
         </div>
 
@@ -1070,6 +1188,7 @@
           </a>
           <a class="btn btn-outline-dark btn-lg" href="https://github.com/zuoyunlai/Siduo" target="_blank" rel="noopener">Read the source &amp; docs</a>
         </div>
+        <p class="start-note" data-reveal>Want to self-host on Ubuntu? Read the <a href="https://github.com/zuoyunlai/Siduo/blob/main/docs/server-mode.md" target="_blank" rel="noopener">server-mode deployment guide</a>—it currently does not inherit the desktop's governance gateway or guardrails; the guide states the boundaries.</p>
 
         <div class="faq-head" id="faq" data-reveal>
           <p class="kicker"><span>FAQ</span> Common questions</p>
@@ -1078,31 +1197,31 @@
         <div class="faq-list" data-reveal>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q1" aria-expanded="true" aria-controls="faq-a1">Is Siduo a model, or a model gateway?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a1" role="region" aria-labelledby="faq-q1"><p>Neither. Siduo is a Windows desktop console: models, tools, MCP servers, session storage, and skills come from the backends you connect. Siduo provides the interface, scheduling, security boundaries, shared-asset grants, and process lifecycle. It doesn't sell models and isn't a provider quota pool. Model subscriptions or API fees are settled between you and your provider.</p></div>
+            <div class="faq-body" id="faq-a1" role="region" aria-labelledby="faq-q1"><p>Neither. Siduo is an AI coding console across Windows desktop and Ubuntu server mode: models, tools, MCP servers, session storage, and skills come from the backends you connect. Siduo provides the interface, scheduling, security boundaries, shared-asset grants, and process lifecycle. It doesn't sell models and isn't a provider quota pool; the host governance gateway governs tool calls, not model requests. Model subscriptions or API fees are settled between you and your provider.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q2" aria-expanded="false" aria-controls="faq-a2">Can I use the Claude Code, Codex, or Gemini CLI I already have?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a2" role="region" aria-labelledby="faq-q2" hidden><p>Yes. Add local CLIs through an external ACP backend or the discovery wizard; they keep their own models and credentials. Note that external backends share the bridge baseline but do not inherit Siduo's deep patches for built-in goose. The UI shows the actual protection scope by backend type.</p></div>
+            <div class="faq-body" id="faq-a2" role="region" aria-labelledby="faq-q2" hidden><p>Yes. Add local CLIs through an external ACP backend or the discovery wizard; they keep their own models and credentials. The host governance gateway evaluates their tool calls under the same policy, but real interception depth depends on whether the CLI offers approvals or hooks—probed per backend and shown per cell. They do not inherit the built-in goose sidecar's deep patches.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q3" aria-expanded="false" aria-controls="faq-a3">Which capabilities are on by default, and which need a switch?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a3" role="region" aria-labelledby="faq-q3" hidden><p>Multi-backend concurrency, the shared asset library, and external ACP backends are on by default. Remote workspaces and Siduo MCP collaboration are advanced switches that are off by default; the terminal-hosted backend is an experimental switch, also off by default. Delegation and fan-out rely on the relevant switch; three-stage templates also need at least two trusted non-SSH ACP backends.</p></div>
+            <div class="faq-body" id="faq-a3" role="region" aria-labelledby="faq-q3" hidden><p>Multi-backend concurrency, the shared asset library, and external ACP backends are on by default. LSP diagnostics, the integrated terminal, remote workspaces, and Siduo MCP collaboration are advanced switches that are off by default; the terminal-hosted backend is an experimental switch, also off by default. Delegation and fan-out rely on the relevant switch; three-stage templates also need at least two trusted non-SSH ACP backends.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q4" aria-expanded="false" aria-controls="faq-a4">Will my code and data be uploaded?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a4" role="region" aria-labelledby="faq-q4" hidden><p>Model requests go to the model service you choose and configure; that is part of the task. External CLIs follow their own data policies. Siduo itself does not upload usage metrics: local metrics stay on your machine and can be cleared. A diagnostic bundle is generated only when you explicitly export it, reuses the redaction rules, and contains no keys, prompt text, or file content.</p></div>
+            <div class="faq-body" id="faq-a4" role="region" aria-labelledby="faq-q4" hidden><p>Model requests go to the model service you choose and configure; that is part of the task. External CLIs follow their own data policies. Siduo itself does not upload usage metrics: local metrics stay on your machine and can be cleared. A diagnostic bundle is generated only when you explicitly export it, reuses the redaction rules, and contains no keys, prompt text, or file content. Server mode does not use Windows Credential Manager: provider credentials are configured on the server, and its logs are redacted by server-side rules.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q5" aria-expanded="false" aria-controls="faq-a5">Is it a sandbox? Can I let AI run any command?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a5" role="region" aria-labelledby="faq-q5" hidden><p>No. Command rules and approvals prevent mistakes and bring a human in at the right moment; they do not provide strong isolation. Bypass surfaces such as embedded interpreters and encoded execution rely on approval mode and per-turn snapshots. SSH remote workspaces run commands with that SSH user's permissions. Use a VM or container for untrusted code.</p></div>
+            <div class="faq-body" id="faq-a5" role="region" aria-labelledby="faq-q5" hidden><p>No. Command rules, approvals, and the three layers prevent mistakes and bring a human in at the right moment; they do not provide a full sandbox: no filesystem isolation, no network egress allowlist, and no stop for embedded interpreters or encoded execution. Once output from an external backend's own MCP servers, direct network access, or a terminal-hosted stream has entered the model context, the gateway cannot retroactively rewrite it. SSH / remote commands run with the remote user's permissions. Use a VM or container for untrusted code.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q6" aria-expanded="false" aria-controls="faq-a6">Why might Windows SmartScreen warn about the installer?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a6" role="region" aria-labelledby="faq-q6" hidden><p>The current installer is not code-signed, so Windows may show an unknown-publisher warning. Download only from the official GitHub Releases page and check the version number; avoid reposts from unknown sources. Signing and distribution polish are still being improved.</p></div>
+            <div class="faq-body" id="faq-a6" role="region" aria-labelledby="faq-q6" hidden><p>The release pipeline has an Authenticode signing gate: a stable build without signing credentials fails rather than producing an unsigned package; only an explicitly allowed preview build produces an unsigned installer, and it cannot be published. Check the installer's actual signing state on GitHub Releases. If SmartScreen shows an unknown publisher, the build is unsigned or its signature is not yet trusted—download only from the official Releases page and check the version.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q7" aria-expanded="false" aria-controls="faq-a7">Does it support macOS or Linux?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a7" role="region" aria-labelledby="faq-q7" hidden><p>Currently Windows x64 only. Key storage, single-instance behavior, and file watching do not yet have complete implementations on other platforms, so there is no cross-platform promise.</p></div>
+            <div class="faq-body" id="faq-a7" role="region" aria-labelledby="faq-q7" hidden><p>The desktop app currently supports Windows x64 only: key storage, single-instance behavior, and file watching have no complete implementations on other desktop platforms. Ubuntu server mode is also available (Ubuntu 22.04 / 24.04 x86_64), served by the separate headless <code>siduo-serve</code> binary with the same frontend in a browser. Note that protection is not at parity: it does not inherit desktop workspace trust, command policy, or tool-output redaction, is not connected to the governance gateway, and only redacts logs. Guardrail parity between hosts is still on the roadmap, and there is no macOS desktop promise.</p></div>
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q8" aria-expanded="false" aria-controls="faq-a8">Can I follow a session from my phone?<span class="faq-icon" aria-hidden="true"></span></button></h3>
@@ -1110,7 +1229,11 @@
           </div>
           <div class="faq-item">
             <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q9" aria-expanded="false" aria-controls="faq-a9">Do I have to build from source?<span class="faq-icon" aria-hidden="true"></span></button></h3>
-            <div class="faq-body" id="faq-a9" role="region" aria-labelledby="faq-q9" hidden><p>No. Regular users can install from the release package. Node.js, Rust, goose source, and build scripts are only for contributors developing from source or packaging their own builds. See the README for exact versions and commands.</p></div>
+            <div class="faq-body" id="faq-a9" role="region" aria-labelledby="faq-q9" hidden><p>For the desktop app, regular users install from the release package. Server mode requires building <code>siduo-serve</code> from source on Ubuntu and deploying it per the deployment guide. Node.js, Rust, goose source, and build scripts—along with their versions and commands—are documented in the README and <code>docs/server-mode.md</code>.</p></div>
+          </div>
+          <div class="faq-item">
+            <h3 class="faq-q"><button class="faq-trigger" type="button" id="faq-q10" aria-expanded="false" aria-controls="faq-a10">Does protection self-check mean my setup stays safe?<span class="faq-icon" aria-hidden="true"></span></button></h3>
+            <div class="faq-body" id="faq-a10" role="region" aria-labelledby="faq-q10" hidden><p>No. Protection self-check is a demo entry in first-run onboarding and Settings → Diagnostics: one click runs three attack demos (malicious <code>.git/config</code> trigger, junction escape, unapproved hooks) and builds a one-page report you can export as <code>.md</code> and <code>.json</code>. It reports only this run, not an ongoing guarantee, and the report contains no keys, prompt text, or file content. Each matrix cell follows that backend's latest real probe, and reads “unknown” without data.</p></div>
           </div>
         </div>
       </div>
@@ -1130,7 +1253,7 @@
           </a>
           <a class="btn btn-ghost btn-lg" href="#trust">Review the security boundaries</a>
         </div>
-        <p class="final-note">v0.6.1 · MIT open source · Installer currently unsigned; download only from GitHub Releases</p>
+        <p class="final-note">v0.6.2 · MIT open source · Installer signing state follows GitHub Releases; download only from the official Releases page</p>
       </div>
     </section>
   </main>
@@ -1143,13 +1266,14 @@
             <img src="../assets/logo.svg" alt="" width="40" height="40">
             <span class="brand-cn">Siduo</span>
           </a>
-          <p>A Windows desktop control deck to orchestrate, collaborate on, and govern multiple AI coding backends with explicit trust and approval boundaries.</p>
+          <p>A dual-host control deck to orchestrate, collaborate on, and govern multiple AI coding backends with explicit trust and approval boundaries.</p>
         </div>
         <div class="footer-col">
           <h3>Explore</h3>
           <a href="#why">Why Siduo</a>
-          <a href="#trust">Security &amp; protection matrix</a>
+          <a href="#trust">Security &amp; governance gateway</a>
           <a href="#multi">One deck, many backends</a>
+          <a href="#hosts">Hosts: desktop &amp; server</a>
           <a href="#collab">Multi-agent collaboration</a>
           <a href="#compare">Compare</a>
         </div>
@@ -1158,23 +1282,24 @@
           <a href="https://github.com/zuoyunlai/Siduo" target="_blank" rel="noopener">GitHub repository</a>
           <a href="https://github.com/zuoyunlai/Siduo/releases" target="_blank" rel="noopener">Releases</a>
           <a href="https://github.com/zuoyunlai/Siduo/issues" target="_blank" rel="noopener">Report an issue</a>
-          <a href="https://github.com/zuoyunlai/Siduo/blob/master/README.md" target="_blank" rel="noopener">README (Chinese)</a>
+          <a href="https://github.com/zuoyunlai/Siduo/blob/main/README.en.md" target="_blank" rel="noopener">README (English)</a>
+          <a href="https://github.com/zuoyunlai/Siduo/blob/main/docs/server-mode.md" target="_blank" rel="noopener">Server-mode deployment</a>
           <a href="../index.html" hreflang="zh-CN" lang="zh-CN">中文版</a>
         </div>
         <div class="footer-col">
           <h3>Build</h3>
-          <span>v0.6.1 · Windows x64</span>
+          <span>v0.6.2 · Windows x64 + Ubuntu server mode</span>
           <span>MIT License</span>
           <span>UI mocks are illustrative</span>
         </div>
       </div>
       <div class="footer-bottom">
         <span>© 2026 Siduo contributors</span>
-        <span>Product details are based on the v0.6.1 README, specs, and product strategy. UI demos are illustrative; the app is the source of truth.</span>
+        <span>Product details are based on the v0.6.2 README, specs, and product strategy. UI demos are illustrative; the app is the source of truth.</span>
       </div>
     </div>
   </footer>
 
-  <script src="../app.js?v=20261230" defer></script>
+  <script src="../app.js?v=20270102" defer></script>
 </body>
 </html>
