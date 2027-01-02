@@ -25,6 +25,8 @@
     "test:release-workflow": "node --test scripts/release-workflow.test.mjs",
     "eval:skill-trigger": "node scripts/skill-trigger-eval.mjs",
     "generate:redaction": "node scripts/generate-redaction-patterns.mjs",
+    "check:host-parity": "node scripts/check-host-parity.mjs",
+    "check:client-tiers": "node scripts/check-client-tiers.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }
 }
