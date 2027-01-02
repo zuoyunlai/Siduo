@@ -87,10 +87,7 @@ impl Auth {
                 // New format: {"version": 2, "clients": [{"token": "...", "readOnly": true}]}
                 if let Some(list) = value.get("clients").and_then(|c| c.as_array()) {
                     for entry in list {
-                        let token = entry
-                            .get("token")
-                            .and_then(|t| t.as_str())
-                            .unwrap_or("");
+                        let token = entry.get("token").and_then(|t| t.as_str()).unwrap_or("");
                         if !valid_client_token(token) {
                             continue;
                         }
@@ -98,10 +95,7 @@ impl Auth {
                             .get("readOnly")
                             .and_then(|r| r.as_bool())
                             .unwrap_or(false);
-                        let issued_at = entry
-                            .get("issuedAt")
-                            .and_then(|i| i.as_u64())
-                            .unwrap_or(0);
+                        let issued_at = entry.get("issuedAt").and_then(|i| i.as_u64()).unwrap_or(0);
                         if !clients.iter().any(|c| c.token == token) {
                             clients.push_back(ClientEntry {
                                 token: token.to_string(),
@@ -112,7 +106,8 @@ impl Auth {
                     }
                 }
                 // Legacy format: {"version": 1, "tokens": ["..."]}
-                else if let Some(list) = value.get("tokens").and_then(|tokens| tokens.as_array()) {
+                else if let Some(list) = value.get("tokens").and_then(|tokens| tokens.as_array())
+                {
                     for entry in list {
                         let Some(token) = entry.as_str() else {
                             continue;
@@ -291,10 +286,8 @@ mod tests {
 
     #[test]
     fn per_client_read_only_flag_stored_and_restored() {
-        let dir = std::env::temp_dir().join(format!(
-            "siduo-serve-auth-ro-test-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("siduo-serve-auth-ro-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let log = LogSink::new(&dir);
         let path = dir.join("clients.json");
