@@ -4,10 +4,10 @@
 > 桌面端仍然只支持 Windows；服务器模式是**独立的 crate**（`apps/server/`），不是桌面端的子命令，
 > 也不是「装个桌面版」。网页端与桌面端加载**同一份** `ui/dist`（同一套 React 界面）。
 >
-> ⚠️ **保护能力不对等**：服务器模式跑的是上游未打补丁的 `goose-acp`，**不继承**内置 sidecar 的
-> 工作区信任、命令策略（`forbidden`/`prompt`/`allow`）与工具输出脱敏；也**未接入**
-> [ADR 0011](adr/0011-tool-invocation-governance-gateway.md) 的治理网关。
-> 服务器侧只有**日志**脱敏（内置 10 条规则 + 自定义规则）。详见 §7。
+> ⚠️ **保护矩阵（H7 分档）**：服务器模式已接入 [ADR 0011](adr/0011-tool-invocation-governance-gateway.md) 的治理网关——
+> **语义层**（脱敏 + 裁决 + fail-closed）与**事后层**（快照 + diff + 回滚）与桌面端对等；
+> **进程层**（Job Object、受限令牌）**不可用**——服务宿主在 Linux 上不维护打补丁的 goose，
+> 也不承诺 cgroup/seccomp 沙箱。详见 §7 保护矩阵。
 
 ## 组成
 
@@ -287,21 +287,21 @@ cargo test --locked --manifest-path apps/server/Cargo.toml
 网页端设置分区以 `ui/src/components/SettingsDialog.tsx` 的 `SERVER_SETTINGS_SECTIONS` 为唯一真源（当前 25 个）；
 仍需桌面宿主命令的 7 个分区（模型、工作区信任、定时计划、团队资产、文件快照、远程工作区、远程配对）在网页端隐藏。
 
-### 7.2 当前限制
+### 7.2 当前限制（H7 保护矩阵分档）
 
-- **保护能力不对等（最重要）**：服务器跑的是上游未打补丁的 `goose-acp`，**不继承**内置 sidecar 的
-  - 工作区信任门禁；
-  - 命令策略（`forbidden` / `prompt` / `allow` 三态裁决）；
-  - **工具输出脱敏**：桌面端在 `apps/desktop/src-tauri/src/acp_bridge/payload_policy.rs` 的
-    `transform_server_payload` 里对后端回帧做 JSON 级脱敏；服务器 `apps/server/src/bridge.rs` 的
-    `send_text` **原样转发**后端 stdout。因此网页端**实时看到的工具输出**可能包含未脱敏的令牌。
-    （浏览器端只在部分面上兜底：审批参数、会话导出、转录归档经 `ui/src/redaction.ts` 脱敏；
-    实时工具输出不在其中。）服务器侧只有**日志**脱敏（`LogSink::redact` + `redaction.yaml`
-    自定义规则），作用域仅限日志文件。
-  - 也**未接入** [ADR 0011](adr/0011-tool-invocation-governance-gateway.md) 的治理网关。
-  - 结论：**不要把服务器模式当作与桌面端同等保护等级的部署形态**。请用最小权限用户运行，
-    并按需在反代层限制访问来源。
-- **功能尚未覆盖**：终端（Unix PTY）、文件快照回滚、符号索引 / LSP、事件推送（任务进度 / 审批 / 终端输出）
+| 保护层 | 桌面端（Windows） | 服务器模式（Linux） | 说明 |
+|---|---|---|---|
+| **语义层** | ✅ 完整 | ✅ 完整 | 脱敏（四方清单 H3）+ 裁决（governance-core H5）+ fail-closed |
+| **事后层** | ✅ 完整 | ✅ 完整 | 独立 `--git-dir` 快照（H6）+ diff + 回滚 |
+| **进程层** | ✅ 部分 | ❌ 不可用 | 桌面端 Job Object + 受限令牌；服务宿主不维护打补丁 goose，也不承诺 cgroup/seccomp |
+
+**残余差异**：
+- 服务宿主跑的是上游未打补丁的 `goose-acp`，**不继承**内置 sidecar 的 Windows 专属进程隔离
+  （Job Object、受限令牌）。这是**有意的**——ADR 0012 明确「双宿主对等 = 语义层 + 事后层对等」，
+  进程层在 Linux 上标「不可用」而非「等价」。
+- 结论：**不要把服务器模式当作与桌面端同等保护等级的部署形态**。请用最小权限用户运行，
+  并按需在反代层限制访问来源。
+- **功能尚未覆盖**：终端（Unix PTY）、符号索引 / LSP、事件推送（任务进度 / 审批 / 终端输出）
   仍只在桌面端提供；网页端相应入口隐藏。
 - **单管理员 + token 模型**：没有多用户与权限分级。启动 token 每次进程启动重新生成；
   **客户端 token 持久化**在数据目录的 `clients.json`（Unix 权限 0600），服务重启后已配对的浏览器

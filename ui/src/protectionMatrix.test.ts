@@ -43,7 +43,9 @@ describe("protectionMatrix (differentiation FR-004 / AC-004)", () => {
 
   it("keeps remote and terminal process/post-hoc cells unknown without facts", () => {
     const rows = deriveProtectionMatrix({});
-    expect(depthOf(rows, "remote", "process")).toBe("unknown");
+    // H7: remote transport has no local child the host spawns → process is
+    // "unavailable" by ceiling, not "unknown".
+    expect(depthOf(rows, "remote", "process")).toBe("unavailable");
     expect(depthOf(rows, "remote", "postHoc")).toBe("unknown");
     expect(depthOf(rows, "terminal", "postHoc")).toBe("unknown");
     // A local child and a local copy do exist for these two.
@@ -82,17 +84,21 @@ describe("protectionMatrix (differentiation FR-004 / AC-004)", () => {
     expect(depthOf(optimist, "remote", "semantic")).toBe("partial");
 
     // `unprobed` is the absence of a result, not a level of its own.
+    // H7: remote process is "unavailable" by ceiling, overriding "unprobed".
     const unprobed = deriveProtectionMatrix({
       probe: { remote: { process: "unprobed" } },
     });
-    expect(depthOf(unprobed, "remote", "process")).toBe("unknown");
+    expect(depthOf(unprobed, "remote", "process")).toBe("unavailable");
   });
 
   it("falls back to observed tier facts only when no ceiling exists", () => {
     const observed = deriveProtectionMatrix({
       observed: { remote: { process: true, postHoc: true } },
     });
-    expect(depthOf(observed, "remote", "process")).toBe("partial");
+    // H7: remote transport's process tier is now "unavailable" by ceiling
+    // (no local child the host spawns), overriding the observed fact.
+    expect(depthOf(observed, "remote", "process")).toBe("unavailable");
+    // postHoc still falls back to observed since no ceiling caps it.
     expect(depthOf(observed, "remote", "postHoc")).toBe("partial");
   });
 

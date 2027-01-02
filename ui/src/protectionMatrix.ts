@@ -191,7 +191,11 @@ function ceiling(
   if (tier === "process") {
     // Job caps and the restricted token bound how many processes a transport
     // may spawn and how much memory they use; they never block the command.
-    return reach.localChild ? { depth: "partial", bundledOnly: false } : null;
+    // H7: transports without a local child the host spawns (remote/server)
+    // have NO process layer available at all — not "unprobed" but "unavailable".
+    return reach.localChild
+      ? { depth: "partial", bundledOnly: false }
+      : { depth: "unavailable", bundledOnly: false };
   }
   // Snapshots, diff, rollback and the audit stream cover a local copy only.
   return reach.localCopy ? { depth: "partial", bundledOnly: false } : null;
