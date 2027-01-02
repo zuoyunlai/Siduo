@@ -264,6 +264,9 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
         ("POST", p) if p.starts_with("/api/hooks/") => {
             handle_hooks(&mut stream, &request, &state, p)
         }
+        ("POST", p) if p.starts_with("/api/governance/") => {
+            handle_governance(&mut stream, &request, &state, p)
+        }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
             handle_acp(stream, request, &state);
@@ -1078,6 +1081,40 @@ fn handle_hooks(stream: &mut TcpStream, request: &Request, state: &Arc<ServerSta
                 .warn("hooks", &format!("hooks request failed: {error}"));
             respond_json(stream, 400, &json!({"error": error}))
         }
+    }
+}
+
+/// H8: Governance report export — `/api/governance/report` (JSON) and
+/// `/api/governance/report.md` (Markdown).
+fn handle_governance(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+    let valid = request
+        .bearer()
+        .is_some_and(|token| state.auth.is_client_token(token));
+    if !valid {
+        state.log.warn(
+            "governance",
+            "rejected governance request without a valid client token",
+        );
+        respond_json(stream, 401, &json!({"error": "unauthorized"}));
+        return;
+    }
+    let report = crate::governance_report::build_report(&state.data_dir);
+    match path {
+        "/api/governance/report" => {
+            respond_json(stream, 200, &serde_json::to_value(&report).unwrap_or_default());
+        }
+        "/api/governance/report.md" => {
+            let markdown = crate::governance_report::render_markdown(&report);
+            let _ = stream.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
+                    markdown.len(),
+                    markdown
+                )
+                .as_bytes(),
+            );
+        }
+        _ => respond_json(stream, 404, &json!({"error": "unknown governance route"})),
     }
 }
 

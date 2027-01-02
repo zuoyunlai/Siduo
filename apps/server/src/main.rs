@@ -6,6 +6,7 @@ mod config;
 mod engine_settings;
 mod files;
 mod git;
+mod governance_report;
 mod hooks;
 mod http;
 mod logging;
