@@ -29,11 +29,14 @@ ADR 记录“为什么这样做”，以及以后怎么安全地改回去。功�
 | [0005](0005-no-bundles-catalog-signing.md) | 安装信任暂不引入 bundle、公共 catalog 与签名验证 | 已取代 |
 | [0006](0006-local-bundles-catalog.md) | 本地集合包与只读 catalog（不含签名） | 已采纳 |
 | [0007](0007-acp-backend-transport-modes.md) | 外部 ACP 后端统一走本机回环桥与可替换上游 | 已采纳 |
-| [0008](0008-acp-bridge-security-baseline.md) | 安全与观测基线下沉到 ACP 桥层，goose 补丁只保留进程内能力 | 已采纳 |
-| [0009](0009-backend-contract-layers.md) | 多端总控采用后端契约分层，内置 goose 以深度契约提供进程内能力 | 已采纳 |
+| [0008](0008-acp-bridge-security-baseline.md) | 安全与观测基线下沉到 ACP 桥层，goose 补丁只保留进程内能力 | 已取代（ADR 0011） |
+| [0009](0009-backend-contract-layers.md) | 多端总控采用后端契约分层，内置 goose 以深度契约提供进程内能力 | 已取代（ADR 0011） |
 | [0010](0010-host-owned-assets-backend-adapters.md) | 跨后端资产由司舵 Host 统一管理，后端适配器声明能力并原生执行 | 已采纳 |
-| [0011](0011-tool-invocation-governance-gateway.md) | 工具调用治理由后端进程之外、宿主进程之内的网关统一裁决，任意后端共享同一策略、凭据与审计 | 提议 |
+| [0011](0011-tool-invocation-governance-gateway.md) | 工具调用治理由后端进程之外、宿主进程之内的网关统一裁决，任意后端共享同一策略、凭据与审计 | 已采纳 |
+| [0012](0012-dual-host-parity-client-tiers.md) | 桌面与自托管服务双宿主对等，治理网关跨宿主复用，端按能力分层 | 提议 |
 
-0008 与 0009 目前仍是「已采纳」：0011 只标注取代关系，采纳后才把它们的结论标为「已取代」（ADR 规则：已采纳的 ADR 不直接改写结论）。
+ADR 0011 已于 2027-01-01 升格为「已采纳」（治理网关主体代码 `apps/desktop/src-tauri/src/governance/` 落地并注册命令）；其采纳触发 ADR 0008 与 ADR 0009 的结论按取代关系转为「已取代」（ADR 规则：已采纳的 ADR 不直接改写结论，仅状态与取代关系更新）。
+
+ADR 0012 仍是「提议」：它依赖 0011 采纳这一前提现已满足（治理裁决在宿主进程内且唯一），但 0012 自身的双宿主对等与端分层尚未实现，故保持「提议」待实现后再升格。
 
 新 ADR 从 [`TEMPLATE.md`](TEMPLATE.md) 复制，编号取当前最大值加一。

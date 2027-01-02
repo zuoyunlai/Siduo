@@ -98,19 +98,59 @@ describe("CollaborationDialog (R4-1)", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("disables start and names the stages missing a backend", async () => {
+    render(<CollaborationDialog open onClose={() => {}} />);
+    await screen.findAllByRole("option", { name: "Alpha" });
+    fireEvent.change(screen.getByLabelText("协作任务"), {
+      target: { value: "修复登录 bug" },
+    });
+
+    // AC-001: no stage has a backend yet, so the button is disabled (not an
+    // error after the click) and the reason says which stages are missing one.
+    const startButton = screen.getByRole("button", { name: "开始协作" });
+    expect(startButton).toBeDisabled();
+    const describedBy = startButton.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    const reason = document.getElementById(describedBy as string);
+    expect(reason).toHaveTextContent("计划 / 执行 / 审查");
+
+    fireEvent.click(startButton);
+    expect(runMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("计划 后端"), {
+      target: { value: "alpha" },
+    });
+    expect(screen.getByRole("button", { name: "开始协作" })).toBeDisabled();
+    expect(document.getElementById("collaboration-missing-backends")).toHaveTextContent(
+      "执行 / 审查",
+    );
+
+    fireEvent.change(screen.getByLabelText("执行 后端"), {
+      target: { value: "beta" },
+    });
+    fireEvent.change(screen.getByLabelText("审查 后端"), {
+      target: { value: "bundled" },
+    });
+    const enabled = screen.getByRole("button", { name: "开始协作" });
+    expect(enabled).toBeEnabled();
+    expect(enabled.getAttribute("aria-describedby")).toBeNull();
+    expect(document.getElementById("collaboration-missing-backends")).toBeNull();
+  });
+
   it("shows validation errors before calling the store", async () => {
     render(<CollaborationDialog open onClose={() => {}} />);
     await screen.findAllByRole("option", { name: "Alpha" });
-    fireEvent.click(screen.getByRole("button", { name: "开始协作" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("请输入协作任务");
-
-    fireEvent.change(screen.getByLabelText("协作任务"), {
-      target: { value: "任务" },
+    fireEvent.change(screen.getByLabelText("计划 后端"), {
+      target: { value: "alpha" },
+    });
+    fireEvent.change(screen.getByLabelText("执行 后端"), {
+      target: { value: "beta" },
+    });
+    fireEvent.change(screen.getByLabelText("审查 后端"), {
+      target: { value: "bundled" },
     });
     fireEvent.click(screen.getByRole("button", { name: "开始协作" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "请为每个阶段选择后端",
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("请输入协作任务");
     expect(runMock).not.toHaveBeenCalled();
   });
 

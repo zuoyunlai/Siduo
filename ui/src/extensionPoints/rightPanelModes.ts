@@ -6,13 +6,6 @@ import { extensionRegistry, type Extension } from "./registry";
 
 export const RIGHT_PANEL_MODE_POINT = "rightPanel.mode";
 
-export const CORE_RIGHT_PANEL_MODES = {
-  files: "files",
-  content: "content",
-  symbols: "symbols",
-  preview: "preview",
-} as const;
-
 export type RightPanelModeId = string;
 
 export interface RightPanelModeContext {

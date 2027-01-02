@@ -2,7 +2,7 @@
 
 Branch: `feat/external-backend`
 Date: 2026-12-15
-Status: 部分完成 — 配置与自动测试覆盖已记录；真机 WebView2 逐项验证与输入法/键盘布局手工矩阵未执行，T019 保持未勾。
+Status: 部分完成 — 配置与自动测试覆盖已记录；2027-01-02 补做了真机 WebView2 逐键验证（13 条中 12 条到达，`Ctrl+,` 因合成输入产生不了 `,` 的 keydown 未取证），输入法候选态矩阵仍未覆盖，T019 保持未勾。
 
 ---
 
@@ -15,7 +15,7 @@ Status: 部分完成 — 配置与自动测试覆盖已记录；真机 WebView2 
   - 配置存在且 `tauri.conf.json` 可被 JSON 解析（T007）。
   - **模拟环境（jsdom）**：`ui/src/shortcuts/appDefaultBindings.test.tsx` 逐条断言已接入的默认绑定进入分发器且只触发一次（T007）；`ui/src/components/ChatPane.test.tsx` 通过 `ShortcutProvider` + `chat` scope 覆盖 `Ctrl+F`（T008）。
   - **浏览器模式 e2e（Playwright Chromium）**：`ui/e2e/shortcuts.spec.ts` 覆盖 `Ctrl+,` 设置与 Escape 关闭、`Ctrl+K` 双向切换命令面板、叠层 Escape 只关顶层、`Ctrl+N` 新建会话、`Ctrl+J` 浏览器子集提示、命令面板覆盖输入框后保留文本、焦点离开输入框时 Escape 停止生成；该文件未覆盖终端标签切换。
-  - **真实桌面 WebView2**：**未执行**。自动化浏览器 e2e 不能验证 Tauri WebView2 的加速键层；T007/T008 报告均明确 AC-002 的逐键真机验证依赖真实桌面构建，当前没有真机验证记录。
+  - **真实桌面 WebView2**：2027-01-02 已执行逐键验证（`cargo run` + vite 开发构建，`keybd_event` 真 OS 按键，页面内捕获/冒泡双探针取证）。13 条默认绑定中 12 条的 keydown 实际到达页面：`Ctrl+K`、`F2` 观察到对应动作，`Ctrl+N`、`Ctrl+B`、`Ctrl+F`、`Ctrl+Shift+E`、`Alt+↑`、`Alt+↓` 被分发器认领（`preventDefault`），`Ctrl+J`、`Ctrl+Shift+T/W` 按「终端特性未启用」不认领（符合 AC-002 原文），`Escape` 无进行中回合故不认领；未发现浏览器或输入法吞键。**`Ctrl+,` 未取到到达证据**：`keybd_event`（带扫描码）与 .NET `SendKeys("^,")` 两种合成路径都只把 `Control` 送到页面，`,`（`VK_OEM_COMMA`）的 keydown 不产生。逐键证据表见 `TECH.md` 的「真机逐键验证（2027-01-02）」。输入法候选态（中文/日文组合态）下未复验。
 
 ---
 

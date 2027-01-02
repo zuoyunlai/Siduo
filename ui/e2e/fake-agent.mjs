@@ -267,13 +267,16 @@ function handleDefaultConnection(socket, request, wss, options = {}) {
           agentCapabilities: resumeOnly
             ? {
                 // FR-018: resume-only backend — no replay through session/load.
+                // It still lists sessions: resuming one requires picking it
+                // from the list, and the UI only asks for a list when the
+                // handshake advertises it.
                 loadSession: false,
                 promptCapabilities: {
                   image: false,
                   audio: false,
                   embeddedContext: false,
                 },
-                sessionCapabilities: { resume: {} },
+                sessionCapabilities: { list: {}, resume: {} },
                 _meta: { goose: {} },
               }
             : {

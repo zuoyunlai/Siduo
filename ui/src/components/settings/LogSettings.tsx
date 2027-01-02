@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { RefreshCw, ScrollText, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -38,7 +38,7 @@ export function LogSettings() {
         setContent("");
       }
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setBusy(false);
     }
@@ -60,7 +60,7 @@ export function LogSettings() {
       setMessage(t("已清空 {count} 个日志文件", { count }));
       await refresh();
     } catch (clearError) {
-      setError(errorMessage(clearError));
+      setError(errorText(clearError));
     }
   }
 
