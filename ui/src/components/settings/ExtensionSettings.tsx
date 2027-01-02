@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Plus, Puzzle, RefreshCw, Search, Trash2, X } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { getPlatformCapabilities } from "../../platform/policy";
@@ -104,7 +104,7 @@ export function ExtensionSettings() {
       .catch((loadError) => {
         if (cancelled) return;
         setSharedServers([]);
-        setSharedError(errorMessage(loadError));
+        setSharedError(errorText(loadError));
       });
     return () => {
       cancelled = true;
@@ -124,7 +124,7 @@ export function ExtensionSettings() {
       setWarnings(result.warnings);
       setError(null);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setLoading(false);
     }
@@ -161,7 +161,7 @@ export function ExtensionSettings() {
       }
       await refresh();
     } catch (toggleError) {
-      setError(errorMessage(toggleError));
+      setError(errorText(toggleError));
     } finally {
       setBusyKey(null);
     }
@@ -186,7 +186,7 @@ export function ExtensionSettings() {
       setMessage(t("已移除扩展“{name}”", { name }));
       await refresh();
     } catch (removeError) {
-      setError(errorMessage(removeError));
+      setError(errorText(removeError));
     }
   }
 
@@ -291,7 +291,7 @@ export function ExtensionSettings() {
       setMessage(t("已添加扩展“{name}”", { name }));
       await refresh();
     } catch (addError) {
-      setError(errorMessage(addError));
+      setError(errorText(addError));
     } finally {
       setAdding(false);
     }

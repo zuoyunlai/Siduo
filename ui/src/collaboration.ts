@@ -669,7 +669,3 @@ export function saveCollaborationRun(run: CollaborationRun): void {
   }
   runStorage.save(bounded);
 }
-
-export function deleteCollaborationRun(id: string): void {
-  runStorage.save(loadCollaborationRuns().filter((item) => item.id !== id));
-}

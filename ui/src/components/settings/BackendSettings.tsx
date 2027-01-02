@@ -6,8 +6,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import {
-errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import {
 invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -166,7 +165,7 @@ export function BackendTrustDialog({
       })
       .catch((checkError: unknown) => {
         logError("backend-test", checkError);
-        if (!cancelled) setError(errorMessage(checkError));
+        if (!cancelled) setError(errorText(checkError));
       });
     return () => {
       cancelled = true;
@@ -187,7 +186,7 @@ export function BackendTrustDialog({
       onConfirmed(list);
     } catch (saveError) {
       logError("backend-save", saveError);
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
       setSaving(false);
     }
   }
@@ -557,7 +556,7 @@ function BackendFormDialog({
         setCommand("");
         setArgs("");
         setResolveFailed(true);
-        setResolveDetail(errorMessage(resolveError));
+        setResolveDetail(errorText(resolveError));
       });
   }
 
@@ -1136,7 +1135,7 @@ export function BackendSettings(): ReactElement {
       })
       .catch((loadFailure: unknown) => {
         logError("backend-list", loadFailure);
-        if (!cancelled) setLoadError(errorMessage(loadFailure));
+        if (!cancelled) setLoadError(errorText(loadFailure));
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -1212,7 +1211,7 @@ export function BackendSettings(): ReactElement {
         setError(null);
       } catch (startError) {
         logError("terminal-backend-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       } finally {
         setBusy(null);
       }
@@ -1230,7 +1229,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (selectError) {
       logError("backend-select", selectError);
-      setError(errorMessage(selectError));
+      setError(errorText(selectError));
     } finally {
       setBusy(null);
     }
@@ -1244,7 +1243,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (defaultError) {
       logError("backend-default", defaultError);
-      setError(errorMessage(defaultError));
+      setError(errorText(defaultError));
     } finally {
       setBusy(null);
     }
@@ -1272,7 +1271,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (deleteError) {
       logError("backend-delete", deleteError);
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     } finally {
       setBusy(null);
     }
@@ -1300,7 +1299,7 @@ export function BackendSettings(): ReactElement {
       logError("backend-test", testError);
       setTests((current) => ({
         ...current,
-        [profile.id]: { phase: "failed", message: errorMessage(testError) },
+        [profile.id]: { phase: "failed", message: errorText(testError) },
       }));
     }
   }
@@ -1404,11 +1403,11 @@ export function BackendSettings(): ReactElement {
         await applyCredentials(draft.profile.id, draft.credentials);
       } catch (credentialError) {
         logError("backend-credentials", credentialError);
-        setError(errorMessage(credentialError));
+        setError(errorText(credentialError));
       }
     } catch (saveError) {
       logError("backend-save", saveError);
-      setFormError(errorMessage(saveError));
+      setFormError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -1430,7 +1429,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (credentialError) {
       logError("backend-credentials", credentialError);
-      setError(errorMessage(credentialError));
+      setError(errorText(credentialError));
       setForm(null);
       forgetTest(pending.profile.id);
       refresh();

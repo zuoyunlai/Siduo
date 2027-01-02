@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Users } from "lucide-react";
 import { useT } from "../../i18n";
+import { errorText } from "../../errors";
 import { useFeature } from "../../features";
 import { useAppStore } from "../../state/store";
 import {
@@ -200,13 +201,7 @@ export function CollaborationSettings() {
                           void openCollaborationStage?.(
                             stage.backendId,
                             stage.sessionId!,
-                          ).catch((cause) =>
-                            setError(
-                              cause instanceof Error
-                                ? cause.message
-                                : String(cause),
-                            ),
-                          );
+                          ).catch((cause) => setError(errorText(cause)));
                         }}
                         className="rounded border border-border px-1.5 py-0.5 text-[11px]"
                       >

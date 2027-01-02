@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Activity, Copy, Download } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
@@ -123,7 +123,7 @@ export function DiagnosticsSettings() {
       setReport(await getDiagnostics(next));
       setLevel(next);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setBusy(false);
     }
@@ -191,7 +191,7 @@ export function DiagnosticsSettings() {
       if (path) setExportedPath(path);
     } catch (exportError) {
       setError(
-        t("导出失败：{message}", { message: errorMessage(exportError) }),
+        t("导出失败：{message}", { message: errorText(exportError) }),
       );
     }
   }
@@ -246,7 +246,7 @@ export function DiagnosticsSettings() {
       setExportedPath(jsonPath ?? markdownPath);
     } catch (reportError) {
       setError(
-        t("导出失败：{message}", { message: errorMessage(reportError) }),
+        t("导出失败：{message}", { message: errorText(reportError) }),
       );
     } finally {
       setGovernanceBusy(false);
@@ -265,7 +265,7 @@ export function DiagnosticsSettings() {
     } catch (toggleError) {
       setError(
         t("切换受限令牌失败：{message}", {
-          message: errorMessage(toggleError),
+          message: errorText(toggleError),
         }),
       );
     } finally {

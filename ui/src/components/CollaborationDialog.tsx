@@ -4,7 +4,7 @@ import { Users } from "lucide-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useT } from "../i18n";
 import { useShortcutScope } from "../shortcuts/ShortcutProvider";
-import { errorText as errorMessage } from "../errors";
+import { errorText } from "../errors";
 import { listBackends } from "../backendAdmin";
 import {
   backendLabel,
@@ -115,7 +115,7 @@ export function CollaborationDialog({
         setBackends(options);
       })
       .catch((cause) => {
-        if (!cancelled) setError(errorMessage(cause));
+        if (!cancelled) setError(errorText(cause));
       });
     return () => {
       cancelled = true;
@@ -213,11 +213,11 @@ export function CollaborationDialog({
           }
         })
         .catch((cause) => {
-          useAppStore.setState?.({ error: errorMessage(cause) });
+          useAppStore.setState?.({ error: errorText(cause) });
         });
       onClose();
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }

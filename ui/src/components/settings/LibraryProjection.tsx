@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { confirmDialog } from "../ConfirmDialog";
 import {
   applyLibraryPlan,
@@ -158,7 +158,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
           applied += 1;
         } catch (autoError) {
           logError("library-auto-project", autoError);
-          setError(errorMessage(autoError));
+          setError(errorText(autoError));
         }
       }
       if (applied > 0) {
@@ -190,7 +190,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       await load();
     } catch (projectError) {
       logError("library-project-pending", projectError);
-      setError(errorMessage(projectError));
+      setError(errorText(projectError));
     } finally {
       setBusy(null);
     }
@@ -215,7 +215,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       await refreshPending(nextSkills, target);
     } catch (loadError) {
       logError("library-load", loadError);
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     }
   }, [path]);
 
@@ -236,7 +236,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       await action();
     } catch (actionError) {
       logError("library-action", actionError);
-      setError(errorMessage(actionError));
+      setError(errorText(actionError));
     } finally {
       setBusy(null);
     }
@@ -277,7 +277,7 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
       await load();
     } catch (saveError) {
       logError("library-action", saveError);
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setBusy(null);
     }

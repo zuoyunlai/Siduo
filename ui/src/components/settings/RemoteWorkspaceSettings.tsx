@@ -5,7 +5,7 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -133,7 +133,7 @@ function RemoteWorkspacePanel(): ReactElement {
       })
       .catch((refreshError: unknown) => {
         logError("remote-workspace-list", refreshError);
-        setLoadError(errorMessage(refreshError));
+        setLoadError(errorText(refreshError));
         setLoaded(true);
       });
   }, []);
@@ -177,7 +177,7 @@ function RemoteWorkspacePanel(): ReactElement {
       logError("remote-test", testError);
       setTests((current) => ({
         ...current,
-        [profile.id]: { phase: "failed", message: errorMessage(testError) },
+        [profile.id]: { phase: "failed", message: errorText(testError) },
       }));
     }
   }
@@ -203,7 +203,7 @@ function RemoteWorkspacePanel(): ReactElement {
       refresh();
     } catch (deleteError: unknown) {
       logError("remote-workspace-delete", deleteError);
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     } finally {
       setBusy(null);
     }
@@ -671,7 +671,7 @@ function SshProfileForm({
     } catch (saveError: unknown) {
       logError("remote-workspace-save", saveError);
       // The backend owns the whitelist; its sentence is the field error.
-      setProblems([errorMessage(saveError)]);
+      setProblems([errorText(saveError)]);
     } finally {
       setSaving(false);
     }

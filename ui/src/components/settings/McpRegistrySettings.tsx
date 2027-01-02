@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import {
   applyMcpImports,
   clearMcpGrant,
@@ -231,7 +231,7 @@ export function McpRegistrySettings() {
       setError(null);
     } catch (loadError) {
       logError("mcp-registry-load", loadError);
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     }
   }, []);
 
@@ -269,7 +269,7 @@ export function McpRegistrySettings() {
       await load();
     } catch (actionError) {
       logError("mcp-registry-action", actionError);
-      setError(errorMessage(actionError));
+      setError(errorText(actionError));
     } finally {
       setBusy(null);
     }
@@ -366,12 +366,12 @@ export function McpRegistrySettings() {
           setNotice(t("OAuth 登录完成"));
         } catch (loopbackError) {
           logError("mcp-oauth-loopback", loopbackError);
-          setError(errorMessage(loopbackError));
+          setError(errorText(loopbackError));
           // Keep the pending flow so the user can still paste the callback URL.
         }
       } catch (startError) {
         logError("mcp-oauth-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       }
     })();
   }
@@ -399,7 +399,7 @@ export function McpRegistrySettings() {
         });
       } catch (startError) {
         logError("mcp-oauth-device-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       }
     })();
   }
@@ -437,7 +437,7 @@ export function McpRegistrySettings() {
         if (cancelled) return;
         logError("mcp-oauth-device-poll", pollError);
         setOauthDevice(null);
-        setError(errorMessage(pollError));
+        setError(errorText(pollError));
       }
     };
     timer = setTimeout(() => void poll(), device.interval * 1000);
@@ -456,7 +456,7 @@ export function McpRegistrySettings() {
       setNotice(t("已修复可自动处理的配置问题"));
     } catch (repairError) {
       logError("mcp-registry-repair", repairError);
-      setError(errorMessage(repairError));
+      setError(errorText(repairError));
     } finally {
       setBusy(null);
     }

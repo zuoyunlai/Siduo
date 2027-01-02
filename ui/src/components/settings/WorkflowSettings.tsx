@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -110,7 +110,7 @@ export function WorkflowSettings() {
       setSource("");
       setMessage(t("工作流已保存"));
     } catch (parseError) {
-      setError(errorMessage(parseError));
+      setError(errorText(parseError));
     }
   }
 
@@ -124,7 +124,7 @@ export function WorkflowSettings() {
       setRun(next);
       setAutoRun(false);
     } catch (startError) {
-      setError(errorMessage(startError));
+      setError(errorText(startError));
     }
   }
 
@@ -139,7 +139,7 @@ export function WorkflowSettings() {
     try {
       apply(advanceRun(workflow, run, decision));
     } catch (advanceError) {
-      setError(errorMessage(advanceError));
+      setError(errorText(advanceError));
     }
   }
 
@@ -163,7 +163,7 @@ export function WorkflowSettings() {
       setAutoPhase(null);
       setAutoTarget(null);
       setAutoRun(false);
-      setError(errorMessage(sendError));
+      setError(errorText(sendError));
     });
   }
 
@@ -227,7 +227,7 @@ export function WorkflowSettings() {
     } catch (advanceError) {
       setAutoRun(false);
       setAutoTarget(null);
-      setError(errorMessage(advanceError));
+      setError(errorText(advanceError));
       return;
     }
     if (autoRun && next.status === "running") {
@@ -239,7 +239,7 @@ export function WorkflowSettings() {
             setAutoPhase(null);
             setAutoTarget(null);
             setAutoRun(false);
-            setError(errorMessage(sendError));
+            setError(errorText(sendError));
           },
         );
         return;
@@ -254,7 +254,7 @@ export function WorkflowSettings() {
       await navigator.clipboard.writeText(stepText(workflow, run));
       setMessage(t("已复制当前步骤"));
     } catch (copyError) {
-      setError(errorMessage(copyError));
+      setError(errorText(copyError));
     }
   }
 

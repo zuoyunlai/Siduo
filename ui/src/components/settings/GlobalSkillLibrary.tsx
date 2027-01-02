@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { confirmDialog } from "../ConfirmDialog";
 import {
   copyGlobalLibrarySkillToWorkspace,
@@ -43,7 +43,7 @@ export function GlobalSkillLibrary({
       setError(null);
     } catch (loadError) {
       logError("global-library-load", loadError);
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     }
   }
 
@@ -70,7 +70,7 @@ export function GlobalSkillLibrary({
         content: detail.content,
       });
     } catch (editError) {
-      setError(errorMessage(editError));
+      setError(errorText(editError));
     } finally {
       setBusy(null);
     }
@@ -93,7 +93,7 @@ export function GlobalSkillLibrary({
       await load();
     } catch (saveError) {
       logError("global-library-save", saveError);
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setBusy(null);
     }
@@ -115,7 +115,7 @@ export function GlobalSkillLibrary({
       setNotice(t("已删除全局技能“{name}”", { name: skill }));
       await load();
     } catch (deleteError) {
-      setError(errorMessage(deleteError));
+      setError(errorText(deleteError));
     } finally {
       setBusy(null);
     }
@@ -134,7 +134,7 @@ export function GlobalSkillLibrary({
       setNotice(t("已复制共享技能到工作区：{name}", { name: skill }));
       onCopied?.();
     } catch (copyError) {
-      setError(errorMessage(copyError));
+      setError(errorText(copyError));
     } finally {
       setBusy(null);
     }
