@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorText } from "../../errors";
 import { Check, ClipboardCopy, Pause, Play, Plus, RefreshCw, Send, Trash2, X } from "lucide-react";
 import { useT } from "../../i18n";
-import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { useAppStore } from "../../state/store";
 import {
   advanceRun,
@@ -43,6 +43,7 @@ const TYPE_LABELS = {
 
 export function WorkflowSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const send = useAppStore((state) => state.send);
   const status = useAppStore((state) => state.status);
   const currentId = useAppStore((state) => state.currentId);
@@ -259,21 +260,20 @@ export function WorkflowSettings() {
   }
 
   async function remove(id: string) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除工作流“{name}”？", { name: id }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    removeWorkflow(id);
-    clearRunsFor(id);
-    const next = loadWorkflows();
-    setWorkflows(next);
-    setSelectedId(next[0]?.id ?? "");
-    setRun(null);
+      },
+      () => {
+        removeWorkflow(id);
+        clearRunsFor(id);
+        const next = loadWorkflows();
+        setWorkflows(next);
+        setSelectedId(next[0]?.id ?? "");
+        setRun(null);
+      },
+    );
   }
 
   function resetRuns() {

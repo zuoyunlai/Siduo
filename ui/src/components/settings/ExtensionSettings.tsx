@@ -24,6 +24,7 @@ import {
 } from "../../installSources";
 import { UnsupportedNotice } from "../UnsupportedNotice";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 
 interface PairDraft {
   name: string;
@@ -58,6 +59,7 @@ function entryKey(entry: ExtensionEntry, index: number): string {
 
 export function ExtensionSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const language = useLanguage();
   const listExtensions = useAppStore((state) => state.listExtensions);
   const setExtensionEnabled = useAppStore((state) => state.setExtensionEnabled);
@@ -168,26 +170,26 @@ export function ExtensionSettings() {
   }
 
   async function remove(entry: ExtensionEntry) {
-    if (!entry.configKey) return;
+    const configKey = entry.configKey;
+    if (!configKey) return;
     const name = extensionName(entry.extension);
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("移除扩展“{name}”？", { name }),
         confirmLabel: t("移除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await removeExtension(entry.configKey);
-      removeInstallSource("extensions", name);
-      setMessage(t("已移除扩展“{name}”", { name }));
-      await refresh();
-    } catch (removeError) {
-      setError(errorText(removeError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await removeExtension(configKey);
+          removeInstallSource("extensions", name);
+          setMessage(t("已移除扩展“{name}”", { name }));
+          await refresh();
+        } catch (removeError) {
+          setError(errorText(removeError));
+        }
+      },
+    );
   }
 
   function updatePair(index: number, patch: Partial<PairDraft>) {

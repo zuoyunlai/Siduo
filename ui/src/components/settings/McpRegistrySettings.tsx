@@ -27,6 +27,7 @@ import {
   setMcpGrant,
 } from "../../backendAdmin";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { useAppStore } from "../../state/store";
 import { backendLabel, type BackendProfile } from "../../backendProfiles";
 import {
@@ -156,6 +157,7 @@ function secretFieldKey(hostId: string, serverId: string, field: string): string
  */
 export function McpRegistrySettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const [registry, setRegistry] = useState<McpRegistryFile | null>(null);
   const [grants, setGrants] = useState<McpGrantsFile | null>(null);
   const [profiles, setProfiles] = useState<BackendProfile[]>([]);
@@ -579,19 +581,18 @@ export function McpRegistrySettings() {
   }
 
   async function removeEntry(entry: McpRegistryEntry) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除 MCP 服务器“{name}”？", { name: entry.name }),
         description: t("删除后会撤销所有后端授权并清除该服务器的全部凭据。"),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    await run(`${entry.serverId}:delete`, async () => {
-      await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
-    });
+      },
+      async () => {
+        await run(`${entry.serverId}:delete`, async () => {
+          await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
+        });
+      },
+    );
   }
 
   function saveForm() {

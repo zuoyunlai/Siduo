@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
 import { errorText } from "../../errors";
-import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import {
   applyLibraryPlan,
   deleteLibrarySkill,
@@ -77,6 +77,7 @@ function actionLabel(action: LibraryPlanAction, t: (text: string) => string): st
  */
 export function LibraryProjection({ workspace }: { workspace: string }) {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const [path, setPath] = useState(workspace);
   const [junction, setJunction] = useState(false);
   const [skills, setSkills] = useState<string[]>([]);
@@ -284,22 +285,24 @@ export function LibraryProjection({ workspace }: { workspace: string }) {
   }
 
   async function deleteCanonical(skill: string) {
-    const confirmed = await confirmDialog({
-      title: t(
-        "删除共享技能“{name}”？已投影的未改动副本会按投影规则清理，用户修改过的副本保留。",
-        { name: skill },
-      ),
-      confirmLabel: t("删除"),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    await run(`delete-skill:${skill}`, async () => {
-      await deleteLibrarySkill(path.trim(), skill);
-      if (plan?.skill === skill) setPlan(null);
-      if (editor?.originalName === skill) setEditor(null);
-      setNotice(t("已删除共享技能“{name}”", { name: skill }));
-      await load();
-    });
+    await confirmDelete(
+      {
+        title: t(
+          "删除共享技能“{name}”？已投影的未改动副本会按投影规则清理，用户修改过的副本保留。",
+          { name: skill },
+        ),
+        confirmLabel: t("删除"),
+      },
+      async () => {
+        await run(`delete-skill:${skill}`, async () => {
+          await deleteLibrarySkill(path.trim(), skill);
+          if (plan?.skill === skill) setPlan(null);
+          if (editor?.originalName === skill) setEditor(null);
+          setNotice(t("已删除共享技能“{name}”", { name: skill }));
+          await load();
+        });
+      },
+    );
   }
 
   async function saveBinding(

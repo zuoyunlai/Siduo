@@ -7,6 +7,7 @@ import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import type { GooseApp } from "../../apps";
 import { appsPageDisabled, hostAppsAvailable } from "../../nativeApps";
 import {
@@ -19,6 +20,7 @@ import { UnsupportedNotice } from "../UnsupportedNotice";
 
 export function AppSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const listApps = useAppStore((state) => state.listApps);
   const importApp = useAppStore((state) => state.importApp);
   const exportApp = useAppStore((state) => state.exportApp);
@@ -147,24 +149,23 @@ export function AppSettings() {
   }
 
   async function remove(app: GooseApp) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除应用“{name}”？", { name: app.name }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteApp(app.name);
-      removeInstallSource("apps", app.name);
-      setMessage(t("已删除应用“{name}”", { name: app.name }));
-      await refresh();
-    } catch (deleteError) {
-      setError(errorText(deleteError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await deleteApp(app.name);
+          removeInstallSource("apps", app.name);
+          setMessage(t("已删除应用“{name}”", { name: app.name }));
+          await refresh();
+        } catch (deleteError) {
+          setError(errorText(deleteError));
+        }
+      },
+    );
   }
 
   if (disabled) {
