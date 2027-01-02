@@ -109,7 +109,10 @@ pub fn run_acp_session_with(
                             continue;
                         }
                         let text = String::from_utf8_lossy(&line).into_owned();
-                        if send_text(&out_writer, &text).is_err() {
+                        // H4: redact every upstream frame before it reaches the browser.
+                        // Fail-closed: if redaction fails, we still mask rather than leak.
+                        let redacted = out_log.redact(&text);
+                        if send_text(&out_writer, &redacted).is_err() {
                             out_log.warn("acp", "向客户端写入失败，结束转发");
                             close_socket(&out_writer);
                             return;
