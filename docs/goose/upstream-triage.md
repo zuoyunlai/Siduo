@@ -287,3 +287,21 @@ provider 路径丢失、项目设置可关闭用户 hook 插件）。
 | #14540 / #14541 / #14542 / #14557（Windows shell UTF-8、ACP diff、工具参数修复、项目技能 containment） | OPEN | 等待上游 Ready / PR 处理；0070 仍属安全修复，保持本地补丁 |
 
 结论：上游化当前受限于上游维护者的 Ready 流程与社区 PR 进度，本仓可推进的部分已同步（记录状态、保持补丁与测试证据、对齐 #11399 安全方向）；本轮不向上游发布新评论或 PR（需另行授权）。
+
+## 2027-01-02 上游状态复核（只读 `gh` 查询）
+
+复核日期 2027-01-02，固定基线仍为 `v1.64.0`，无补丁被上游吸收、无我方 PR 被拒，阻塞点仍是上游 Ready 流程。查询结果：
+
+| 线程 | 状态 | 本次复核结论 |
+|---|---|---|
+| [aaif-goose/goose#11399](https://github.com/aaif-goose/goose/issues/11399)（命令策略 0006/0076） | OPEN；上游实现 PR [#14415](https://github.com/aaif-goose/goose/pull/14415)「feat: add native shell command rules」OPEN 推进中（2026-12-28 有更新） | 我方 5 条负面向量已被维护者逐行验证 fail-open 缺陷成立，并收录进其公开 conformance 语料库 [DSHCorrectover/ccs-conformance-vectors](https://github.com/DSHCorrectover/ccs-conformance-vectors)（注册名 `goose-shell-policy-negatives-v0.1`，commit `b2afc86`）；我方贡献从「评论」升级为上游实现的回归基线，继续只做向量贡献、不提实现 PR |
+| [aaif-goose/goose#14540](https://github.com/aaif-goose/goose/issues/14540)（Windows shell UTF-8，0001） | OPEN | **获独立第三方复现**：2026-12-31 aidawilliam41-ops 在 Goose 1.63.0 + PowerShell 7.6.10 上复现西里尔字符乱码；issue 证据链增强，仍等 Ready |
+| [aaif-goose/goose#14541](https://github.com/aaif-goose/goose/issues/14541)（ACP Diff 输出，0002） | OPEN，无新评论 | 等 Ready |
+| [aaif-goose/goose#14542](https://github.com/aaif-goose/goose/issues/14542)（工具参数修复，0003） | OPEN，无新评论 | 等 Ready |
+| [aaif-goose/goose#14556](https://github.com/aaif-goose/goose/issues/14556)（定时任务非 ASCII 名，0011） | OPEN；社区 PR [#14569](https://github.com/aaif-goose/goose/pull/14569) OPEN 未合并（仅 codex bot review COMMENTED） | 继续等社区 PR 结果；合并并升级后再评估删除 0011 |
+| [aaif-goose/goose#14557](https://github.com/aaif-goose/goose/issues/14557)（项目技能路径逃逸，0070） | OPEN，无新评论 | 安全修复，保持本地补丁 |
+| [aaif-goose/goose#14534](https://github.com/aaif-goose/goose/issues/14534)（EFS rename 回退簇） | OPEN，外部贡献者仍排队等 Ready | 按规则不提前提 PR，保留本地补丁与测试证据 |
+| [aaif-goose/goose#11684](https://github.com/aaif-goose/goose/issues/11684)（断线审批重放） | OPEN，无进展 | 桥层实现保持本地 |
+| [aaif-goose/goose#14464](https://github.com/aaif-goose/goose/issues/14464)（会话 fork，0047） | CLOSED（2026-12-30） | 维持原判：不投入上游 PR，0047 保留为本地私有 ACP 扩展 |
+
+结论：本轮不向上游发布新评论或 PR（需另行授权）；我方可推进部分仅剩等待上游 Ready 流程与社区 PR 进度，本地 42 个补丁无需增删。
