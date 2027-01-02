@@ -3500,8 +3500,12 @@ fn git_worktree_commit(target: &Path, message: &str) -> Result<Option<String>, S
     run_git(target, &["add", "-A"], GIT_MUTATE_DEADLINE)
         .map_err(|error| format!("无法暂存工作树改动：{error}"))?;
     // Nothing staged → the stage left no commit; report honestly as None.
-    let staged = run_git(target, &["diff", "--cached", "--name-only"], GIT_READ_DEADLINE)
-        .map_err(|error| format!("无法读取暂存区：{error}"))?;
+    let staged = run_git(
+        target,
+        &["diff", "--cached", "--name-only"],
+        GIT_READ_DEADLINE,
+    )
+    .map_err(|error| format!("无法读取暂存区：{error}"))?;
     if staged.trim().is_empty() {
         return Ok(None);
     }
