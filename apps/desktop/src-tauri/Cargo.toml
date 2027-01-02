@@ -1,6 +1,6 @@
 [package]
 name = "siduo-desktop"
-version = "0.6.1"
+version = "0.6.2"
 description = "Siduo desktop shell"
 license = "MIT"
 edition = "2021"

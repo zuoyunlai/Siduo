@@ -1,6 +1,6 @@
 [package]
 name = "siduo-serve"
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 license = "MIT"
 description = "Siduo headless web server (browser chat MVP)"
