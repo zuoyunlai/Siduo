@@ -189,7 +189,7 @@ fn handshake_probe<S: Read + Write>(
 ) -> Result<(), String> {
     use base64::Engine as _;
     let mut key_bytes = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rng(), &mut key_bytes);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut key_bytes);
     let key = base64::engine::general_purpose::STANDARD.encode(key_bytes);
     let head = format!(
         "GET /acp HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\n\r\n",

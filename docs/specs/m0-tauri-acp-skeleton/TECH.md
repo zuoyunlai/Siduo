@@ -86,3 +86,9 @@
 ## 复杂度跟踪
 
 - `sha1`（RustCrypto，MIT OR Apache-2.0，0.11）：仅用于 WebSocket 握手 `Sec-WebSocket-Accept`，替换约 90 行手写 SHA-1。被拒的更简单方案是在 `ws_protocol.rs` 内保留手写实现，但需自维护密码学原语与持续评审；其传递依赖 `cfg-if`、`cpufeatures`、`digest` 均已在锁文件内，锁文件只新增 `sha1` 一项。行为由现有公开向量与 RFC 6455 握手测试锁定，无用户可见行为变化。
+
+2027-01-02 依赖升级批次：桌面 crate 的三个依赖跨大版本上调——`rand` 0.9→0.10、`dirs` 5→7、`rfd` 0.15→0.18。理由是跟随上游修复与避免继续钉在不再维护的大版本上，而不是引入新能力；`rand` 的实际改动只是 trait 改名（`rand_core::RngCore`→`Rng`、`TryRngCore`→`TryRng`、`OsRng`→`SysRng`）并新增 `rand::fill`，因此没有新增依赖项，`Cargo.lock` 只在这三个包及其传递依赖上变动。
+
+被拒的更简单方案是钉住旧大版本（`rand = "0.9"`、`dirs = "5"`、`rfd = "0.15"`）以回避改名：代价是 rand 0.9 的 `WeightedIndex` 加权溢出等缺陷无法通过升级修复，且 `dirs` 5 与 `rfd` 0.15 同属旧 API 世代，后续每次上游修补都要再做一次「回退钉版本」的例外处理。折中方案是把改名适配放进独立抽象层以隔离版本差异，被拒是因为全仓只有 4 处 rand 调用（`goose.rs`、`ws_protocol.rs`、`remote_transport.rs`、`mcp_oauth.rs`），单独包一层反而多出需要维护的间接层。
+
+用户可见行为无变化：令牌生成、OAuth `code_verifier` 随机字节与 WebSocket 握手密钥的取值路径保持不变，仅替换产生随机数的 API；相关 Rust 单测与 `cargo clippy -D warnings` 覆盖这些路径。
