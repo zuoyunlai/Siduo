@@ -14,6 +14,7 @@ mod prompts;
 mod redaction;
 mod runtime_config;
 mod signals;
+mod snapshots;
 mod static_files;
 mod workspaces;
 mod ws;
