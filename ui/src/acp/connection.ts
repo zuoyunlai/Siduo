@@ -434,6 +434,28 @@ async function openSocket(
   );
 }
 
+/**
+ * C1: Determine the client tier from the current environment.
+ * - "full": desktop app (Tauri) or web pairing with full write access
+ * - "observer": web/server mode in read-only mode (--read-only or Bootstrap.readOnly)
+ * - "remote": reserved for future mobile/remote control clients
+ */
+function getClientTier(): "full" | "observer" | "remote" {
+  // If we're running in Tauri, it's the full desktop app.
+  if (window.__TAURI_INTERNALS__) {
+    return "full";
+  }
+  // Web mode: check if read-only is set in the bootstrap.
+  // The bootstrap is loaded at startup; readOnly=true means observer tier.
+  const bootstrap = (window as unknown as { siduoBootstrap?: { readOnly?: boolean } })
+    .siduoBootstrap;
+  if (bootstrap?.readOnly) {
+    return "observer";
+  }
+  // Default: full (web with write access, or future explicit remote clients).
+  return "full";
+}
+
 export async function connectAcp(options: ConnectOptions): Promise<AcpConnection> {
   // Validated before `new URL`: an empty `acp_url` is a real backend state, and
   // neither this constructor nor the WebSocket below may put its English
@@ -635,6 +657,10 @@ const sessionCommands = new Map<string, SlashCommand[]>();
               toolCallLabelEnrichment: getToolCallTitlesEnabled(),
               toolCallLabelLanguage: getLanguage(),
             },
+            // C1: client tier declaration — full (desktop), observer (read-only web),
+            // or remote (mobile/remote control). The backend computes
+            // grantedCapabilities from this tier.
+            clientTier: getClientTier(),
           },
         },
         clientInfo: { name: "Siduo", version: __APP_VERSION__ },

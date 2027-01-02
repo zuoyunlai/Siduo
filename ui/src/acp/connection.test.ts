@@ -140,6 +140,8 @@ describe("connectAcp", () => {
       name: "Siduo",
       version: __APP_VERSION__,
     });
+    // C1: clientTier is declared in the handshake.
+    expect(frame.params.clientCapabilities._meta.clientTier).toBeDefined();
 
     socket.respond(frame, {
       protocolVersion: 1,
@@ -320,6 +322,7 @@ describe("connectAcp", () => {
           toolCallLabelEnrichment: true,
           toolCallLabelLanguage: "zh",
         },
+        clientTier: "full",
       },
     });
 
