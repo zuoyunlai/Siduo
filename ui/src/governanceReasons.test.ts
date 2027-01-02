@@ -6,7 +6,7 @@ import {
   setLanguage,
   translate,
 } from "./i18n";
-import builtinRules from "../../apps/desktop/src-tauri/src/governance/builtin_rules.json";
+import builtinRules from "../../apps/governance-core/src/builtin_rules.json";
 
 /** Reason keys the built-in rule set can emit. */
 const BUILTIN_REASON_KEYS = (builtinRules as { rules: { reasonKey: string }[] })
