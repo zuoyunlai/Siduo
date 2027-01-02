@@ -1,6 +1,11 @@
 //! Server-host snapshot layer (H6): independent `--git-dir` store, create/restore
 //! checkpoints, and diff — semantically identical to the desktop snapshots module
 //! but with its own data directory. No Tauri, no Win32.
+//!
+//! TODO(H6-wiring): module is declared in main.rs but not yet wired to any
+//! command/route; allow dead_code until the call sites land.
+
+#![allow(dead_code)]
 
 use serde::{Deserialize, Serialize};
 use std::fs;
