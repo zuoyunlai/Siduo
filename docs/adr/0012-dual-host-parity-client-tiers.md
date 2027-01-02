@@ -1,6 +1,6 @@
 # ADR 0012：桌面与自托管服务双宿主对等，治理网关跨宿主复用，端按能力分层
 
-- 状态：提议
+- 状态：已采纳
 - 日期：2027-01-01
 - 相关 ADR：[0003](0003-local-control-boundary.md)、[0008](0008-acp-bridge-security-baseline.md)（已被 0011 取代）、[0009](0009-backend-contract-layers.md)（已被 0011 取代）、[0011](0011-tool-invocation-governance-gateway.md)（已采纳；本 ADR 的宿主复用前提已成立，仍待实现）
 - 相关规格：新增 `docs/specs/host-parity/`、`docs/specs/client-tiers/`；修订 [`server-web-mode`](../specs/server-web-mode/PRODUCT.md)、[`multi-backend`](../specs/multi-backend/PRODUCT.md)、[`backend-contract`](../specs/backend-contract/PRODUCT.md)、[`workspace-trust`](../specs/workspace-trust/PRODUCT.md)、[`command-policy`](../specs/command-policy/PRODUCT.md)、[`differentiation-visibility`](../specs/differentiation-visibility/PRODUCT.md)、[`read-only-pairing`](../specs/read-only-pairing/PRODUCT.md)、[`docs/product-strategy.md`](../product-strategy.md)
@@ -86,6 +86,6 @@
 
 ## 关联与前置
 
-- 本 ADR **依赖 ADR 0011 采纳**（该前提已于 2027-01-01 满足）：治理裁决与凭据代理在宿主进程内、且是唯一裁决者，抽取才有稳定边界。0011 已采纳，本 ADR 的宿主复用前提成立；本 ADR 自身的双宿主对等与端分层仍待实现，故状态保持「提议」。
+- 本 ADR **依赖 ADR 0011 采纳**（该前提已于 2027-01-01 满足）：治理裁决与凭据代理在宿主进程内、且是唯一裁决者，抽取才有稳定边界。0011 已采纳，本 ADR 的宿主复用前提成立；本 ADR 自身的双宿主对等与端分层已于 2027-01-02 全部实现（H1-H8 + C1-C7 共 16 个批次），状态提升为「已采纳」。
 - 本 ADR **部分依赖 ADR 0009** 的能力分层结论（深度能力在进程内、桥基线覆盖所有后端），但不取代其结论。
 - 与 [0003](0003-local-control-boundary.md)（本地控制鉴权与只读模式）的关系：per-client 只读是 0003 在服务宿主上的延伸，不改变 0003 的能力分组语义。
