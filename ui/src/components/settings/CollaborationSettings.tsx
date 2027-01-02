@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Users } from "lucide-react";
 import { useT } from "../../i18n";
+import { errorText } from "../../errors";
 import { useFeature } from "../../features";
 import { useAppStore } from "../../state/store";
 import {
@@ -38,6 +39,9 @@ export function CollaborationSettings() {
     (state) => state.openCollaborationStage,
   );
   const cancelCollaboration = useAppStore((state) => state.cancelCollaboration);
+  const cancelCollaborationStage = useAppStore(
+    (state) => state.cancelCollaborationStage,
+  );
   const [runs, setRuns] = useState<CollaborationRun[]>(() =>
     loadCollaborationRuns(),
   );
@@ -197,19 +201,23 @@ export function CollaborationSettings() {
                           void openCollaborationStage?.(
                             stage.backendId,
                             stage.sessionId!,
-                          ).catch((cause) =>
-                            setError(
-                              cause instanceof Error
-                                ? cause.message
-                                : String(cause),
-                            ),
-                          );
+                          ).catch((cause) => setError(errorText(cause)));
                         }}
                         className="rounded border border-border px-1.5 py-0.5 text-[11px]"
                       >
                         {t("打开线程")}
                       </button>
                     ) : null}
+                    {(stage.status === "running" ||
+                      stage.status === "pending") && (
+                      <button
+                        type="button"
+                        onClick={() => cancelCollaborationStage?.(index)}
+                        className="rounded border border-border px-1.5 py-0.5 text-[11px]"
+                      >
+                        {t("取消本阶段")}
+                      </button>
+                    )}
                     {stage.error ? (
                       <span
                         role="alert"

@@ -56,6 +56,14 @@ function stripCode(text) {
     .replace(/`[^`]*`/g, "");
 }
 
+/// Protocol method and field names spelled in English (`session/resume`,
+/// `session/new`, `session.update`, `workspace/root`) name a wire concept;
+/// they are not a Chinese/English mix of the same word and must not count
+/// as one.
+function stripProtocolNames(text) {
+  return text.replace(/\b[a-z][a-z0-9]*(?:[/.][a-z][a-z0-9]*)+\b/gi, " ");
+}
+
 function lineOf(text, needle) {
   const index = text.indexOf(needle);
   if (index === -1) return 0;
@@ -70,6 +78,11 @@ function isWhitelisted(text, word) {
   if (word === "稳定" && /稳定排序/.test(text)) return true;
   if (word === "安全" && /安全边界|安全模式|安全约束|安全存储/.test(text)) return true;
   if (word === "reliable" && /stable sort/i.test(text)) return true;
+  // Domain terms that name a provider setting rather than a quality bar.
+  if (word === "可靠" && /可靠性参数/.test(text)) return true;
+  // 「稳定文本」 is the block-splitting term of art in the markdown cache, not a
+  // claim that the text stops changing.
+  if (word === "稳定" && /稳定文本|稳定块/.test(text)) return true;
   return false;
 }
 
@@ -324,10 +337,10 @@ function analyzeSpec(specsDir, name, findings, counters) {
     }
   }
 
-  const plain = stripCode(product) + "\n" + stripCode(tech);
+  const plain = stripProtocolNames(stripCode(product)) + "\n" + stripProtocolNames(stripCode(tech));
   for (const [chinese, english] of TERM_PAIRS) {
     const hasChinese = plain.includes(chinese);
-    const hasEnglish = new RegExp(`\\b${english}\\b`, "i").test(plain);
+    const hasEnglish = new RegExp(`\b${english}\b`, "i").test(plain);
     if (hasChinese && hasEnglish) {
       addFinding(
         findings,

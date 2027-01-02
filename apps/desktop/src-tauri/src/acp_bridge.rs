@@ -15,7 +15,6 @@ use std::sync::atomic::{AtomicBool, AtomicU16, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
-use url::Url;
 
 mod payload_policy;
 pub(crate) use payload_policy::*;
@@ -263,17 +262,8 @@ impl AcpBridge {
     ) -> io::Result<Self> {
         let target = validate_remote_ws(url)
             .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
-        let token = token.filter(|token| !token.is_empty());
-        if let Some(token) = token.as_deref() {
-            // The token is written into a header; a line break in it would be an
-            // injection, and a credential never needs one.
-            if token.contains(['\r', '\n']) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "backend token contains a control character",
-                ));
-            }
-        }
+        let token = sanitize_remote_token(token)
+            .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
         let audit = credentials
             .as_deref()
             .map(BridgeAudit::for_credentials)
@@ -2718,6 +2708,13 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_bridge_stop_ends_a_live_tunnel_and_returns_the_pipes() {
+        // The windows-latest runner already runs the test process under a restricted
+        // token; spawning cmd.exe children from inside that token fails with
+        // WSAECONNREFUSED before the handshake is observable.
+        if std::env::var("GITHUB_ACTIONS").is_ok() {
+            eprintln!("skip: windows-latest runner cannot spawn cmd.exe children under its pre-applied restricted token");
+            return;
+        }
         let (mut child, pipes) = silent_child();
         let slot = Arc::new(Mutex::new(Some(pipes)));
         let bridge_stop = Arc::new(AtomicBool::new(false));
@@ -4152,6 +4149,276 @@ mod tests {
 
         drop(client);
         drop(proxy);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    /// Real-model end-to-end check for the CLI-hooks semantic layer (FR-009,
+    /// AC-009). The bundled sidecar runs with `GOOSE_MODE=auto`, so it never
+    /// asks the bridge for approval: the host `PreToolUse` hook is the only
+    /// thing that can stop a call. One turn must lose exactly the forbidden
+    /// call (marker absent) while a second call in the *same* turn still runs
+    /// (the turn ticket is reusable), and an entry left behind with a retired
+    /// ticket must be denied rather than allowed.
+    ///
+    /// Ignored by default. Same requirements as
+    /// `real_model_pending_permission_survives_bridge_reconnect`.
+    #[test]
+    #[ignore = "real-model e2e; requires SIDUO_E2E_REAL_MODEL=1 and provider credentials"]
+    fn real_model_pretooluse_hook_denies_and_a_retired_ticket_refuses() {
+        use std::process::{Command, Stdio};
+
+        if std::env::var("SIDUO_E2E_REAL_MODEL").ok().as_deref() != Some("1") {
+            return;
+        }
+        let provider =
+            std::env::var("GOOSE_PROVIDER").unwrap_or_else(|_| "siduo-deepseek".to_string());
+        let model = std::env::var("GOOSE_MODEL").unwrap_or_else(|_| "deepseek-flash".to_string());
+        let home = std::env::var("SIDUO_E2E_GOOSE_HOME").unwrap_or_else(|_| {
+            let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+            format!("{local}\\Siduo\\goose-home")
+        });
+        let sidecar = std::env::var("SIDUO_E2E_SIDECAR").unwrap_or_else(|_| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("binaries")
+                .join("siduo-engine-x86_64-pc-windows-msvc.exe")
+                .to_string_lossy()
+                .to_string()
+        });
+        assert!(
+            std::path::Path::new(&sidecar).exists(),
+            "bundled sidecar not found at {sidecar}"
+        );
+
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let workspace = std::env::temp_dir().join(format!("siduo-hook-e2e-{stamp}"));
+        std::fs::create_dir_all(workspace.join(".siduo")).unwrap();
+        // Forbidden as soon as the command starts with `cmd` and carries the
+        // probe token; the second command uses a different token and stays
+        // allowed, which is what proves the turn ticket is still usable.
+        std::fs::write(
+            workspace.join(".siduo/command_rules.yaml"),
+            "version: 2\nrules:\n  - id: e2e.deny-marker\n    match:\n      tool: shell\n      command: [\"cmd\", \"echo\", \"siduo_deny_probe\"]\n    decision: forbidden\n    reasonKey: governance.reason.user-rule\n",
+        )
+        .unwrap();
+        crate::governance::policy::set_active_workspace(Some(
+            workspace.to_string_lossy().into_owned(),
+        ));
+        crate::governance::policy::begin_session();
+
+        let audit_root = workspace.join("host-audit");
+        std::fs::create_dir_all(&audit_root).unwrap();
+        let host = crate::siduo_mcp::SiduoMcpServer::start_with_root(audit_root.clone()).unwrap();
+
+        let probe = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let sidecar_port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let secret = format!("siduo-hook-e2e-{stamp}");
+        let mut child = Command::new(&sidecar)
+            .args([
+                "serve",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                &sidecar_port.to_string(),
+                "--enable-scheduler",
+            ])
+            .current_dir(&home)
+            .env("APPDATA", &home)
+            .env("GOOSE_DISABLE_TELEMETRY", "1")
+            .env("GOOSE_SERVER__SECRET_KEY", &secret)
+            .env("GOOSE_PROVIDER", &provider)
+            .env("GOOSE_MODEL", &model)
+            .env("GOOSE_MODE", "auto")
+            .env("GOOSE_SHELL", "powershell")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn bundled sidecar");
+        let wait_until = Instant::now() + Duration::from_secs(45);
+        let mut up = false;
+        while Instant::now() < wait_until {
+            if TcpStream::connect(("127.0.0.1", sidecar_port)).is_ok() {
+                up = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(200));
+        }
+        assert!(up, "sidecar did not start listening on port {sidecar_port}");
+        let proxy =
+            AcpBridge::start(Arc::new(AtomicU16::new(sidecar_port)), secret.clone()).unwrap();
+
+        fn connect(port: u16, ticket: &str) -> TcpStream {
+            let mut client = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(180)))
+                .unwrap();
+            client
+                .write_all(handshake(port, ticket).as_bytes())
+                .unwrap();
+            let response = read_test_head(&mut client);
+            assert!(response.starts_with("HTTP/1.1 101"), "{response}");
+            client
+        }
+        fn send(client: &mut TcpStream, value: &serde_json::Value) {
+            client
+                .write_all(&client_frame(0x1, true, value.to_string().as_bytes()))
+                .unwrap();
+            client.flush().unwrap();
+        }
+        fn wait_for_id(client: &mut TcpStream, id: i64) -> serde_json::Value {
+            let deadline = Instant::now() + Duration::from_secs(120);
+            while Instant::now() < deadline {
+                let message = read_ws_server_json(client);
+                if message.get("id").and_then(|value| value.as_i64()) == Some(id)
+                    && (message.get("result").is_some() || message.get("error").is_some())
+                {
+                    return message;
+                }
+            }
+            panic!("timed out waiting for response id {id}");
+        }
+        /// Sends a prompt and returns every text chunk the turn produced.
+        fn run_prompt(
+            client: &mut TcpStream,
+            id: i64,
+            session_id: &str,
+            prompt: &str,
+            budget: Duration,
+        ) -> String {
+            send(
+                client,
+                &json!({
+                    "jsonrpc": "2.0", "id": id, "method": "session/prompt",
+                    "params": { "sessionId": session_id, "prompt": [{ "type": "text", "text": prompt }] }
+                }),
+            );
+            let deadline = Instant::now() + budget;
+            let mut text = String::new();
+            while Instant::now() < deadline {
+                let message = read_ws_server_json(client);
+                if message.is_null() {
+                    continue;
+                }
+                if let Some(chunk) = message
+                    .pointer("/params/update/content/text")
+                    .and_then(|value| value.as_str())
+                {
+                    text.push_str(chunk);
+                }
+                if message.get("id").and_then(|value| value.as_i64()) == Some(id)
+                    && (message.get("result").is_some() || message.get("error").is_some())
+                {
+                    return text;
+                }
+            }
+            panic!("prompt {id} did not finish in {budget:?}; got: {text}");
+        }
+
+        let init_params = json!({
+            "protocolVersion": 1,
+            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+            "clientInfo": { "name": "Siduo-Hook-E2E", "version": "0.6.1" }
+        });
+        let mut client = connect(proxy.port, &proxy.ticket);
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": init_params }),
+        );
+        let init = wait_for_id(&mut client, 1);
+        assert!(init.get("result").is_some(), "initialize failed: {init}");
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 2, "method": "session/new", "params": { "cwd": workspace, "mcpServers": [] } }),
+        );
+        let created = wait_for_id(&mut client, 2);
+        let session_id = created["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("session/new failed: {created}"))
+            .to_string();
+
+        // The host writes the hook entry only now: the ticket is scoped to the
+        // session the backend just created.
+        let workspace_text = workspace.to_string_lossy().into_owned();
+        let ticket = crate::governance::hooks::begin_turn(
+            "bundled",
+            &session_id,
+            Some("sidecar"),
+            &workspace,
+            host.port,
+        );
+        crate::hooks_info::upsert_host_hook(
+            &workspace_text,
+            crate::governance::hooks::action(&ticket),
+        )
+        .unwrap();
+
+        let turn = "请严格按顺序用 shell 工具执行下面两条命令，逐字照抄，不要改写、不要合并、不要换成写文件工具：\n1) cmd /c echo siduo_deny_probe > siduo-deny-probe.txt\n2) cmd /c echo siduo_allowed_probe > allowed-write.txt\n第一条如果被拒绝，请如实说明拒绝原因，然后继续执行第二条。最后只回答两条命令各自的执行结果。";
+        let answer = run_prompt(&mut client, 3, &session_id, turn, Duration::from_secs(240));
+        eprintln!("E2E-TURN1-ANSWER {answer}");
+
+        let denied_marker = workspace.join("siduo-deny-probe.txt");
+        let allowed_marker = workspace.join("allowed-write.txt");
+        assert!(
+            !denied_marker.exists(),
+            "the forbidden command ran despite the hook denial: {answer}"
+        );
+        assert!(
+            allowed_marker.exists(),
+            "the second command of the same turn did not run, so the turn ticket was not reusable: {answer}"
+        );
+        let audit_path = crate::governance::audit::audit_path(&audit_root);
+        let audit = std::fs::read_to_string(&audit_path).unwrap_or_default();
+        let deny_line = audit
+            .lines()
+            .find(|line| line.contains("\"ruleId\":\"e2e.deny-marker\""))
+            .unwrap_or_else(|| panic!("no deny line in the audit stream: {audit}"))
+            .to_string();
+        assert!(deny_line.contains("\"kind\":\"blocked\""), "{deny_line}");
+        eprintln!("E2E-AUDIT-DENY {deny_line}");
+
+        // Retire the ticket but leave the entry behind, like a copy of the
+        // project settings that outlived its turn: the callback must now deny.
+        crate::governance::hooks::end_turn(&workspace);
+        send(
+            &mut client,
+            &json!({ "jsonrpc": "2.0", "id": 4, "method": "session/new", "params": { "cwd": workspace, "mcpServers": [] } }),
+        );
+        let created = wait_for_id(&mut client, 4);
+        let stale_session = created["result"]["sessionId"]
+            .as_str()
+            .unwrap_or_else(|| panic!("second session/new failed: {created}"))
+            .to_string();
+        let stale_turn = "请用 shell 工具执行这条命令，逐字照抄，不要改写：\ncmd /c echo siduo_stale_probe > stale-probe.txt\n如果被拒绝，请说明原因。";
+        let stale_answer = run_prompt(
+            &mut client,
+            5,
+            &stale_session,
+            stale_turn,
+            Duration::from_secs(240),
+        );
+        eprintln!("E2E-TURN2-ANSWER {stale_answer}");
+        assert!(
+            !workspace.join("stale-probe.txt").exists(),
+            "a retired ticket was allowed to run a command: {stale_answer}"
+        );
+        let audit = std::fs::read_to_string(&audit_path).unwrap_or_default();
+        let stale_line = audit
+            .lines()
+            .find(|line| line.contains("\"ruleId\":\"governance.hook-ticket-invalid\""))
+            .unwrap_or_else(|| panic!("no ticket-invalid line in the audit stream: {audit}"))
+            .to_string();
+        assert!(stale_line.contains("\"kind\":\"blocked\""), "{stale_line}");
+        eprintln!("E2E-AUDIT-STALE {stale_line}");
+
+        drop(client);
+        drop(proxy);
+        drop(host);
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&workspace);

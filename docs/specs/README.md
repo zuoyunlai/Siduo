@@ -76,9 +76,9 @@
 | `multi-backend/` | 已实现 | 多后端运行时、共享资产（Library/MCP）、司舵 MCP 协作与后端发现向导 |
 | `backend-contract/` | 已实现 | 后端契约分层、深度能力三态协商与补丁归属/预算 |
 | `differentiation-visibility/` | 草稿 | 差异化能力可见与首次体验（开关默认与分组、能力发现引导、保护矩阵、热生效、示例、本地指标） |
-| `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果） |
-| `fanout-compare/` | 草稿 | 并行扇出结果并排对比面板、一键模型汇总与各路改动统计 |
-| `team-assets/` | 草稿 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
+| `collaboration-templates/` | 草稿 | 多后端三阶段协作模板（计划→执行→审查、隔离工作树、审查包、阶段结果、阶段真实改动交付与删除前保留） |
+| `fanout-compare/` | 已实现 | 并行扇出结果并排对比面板、一键模型汇总与各路改动统计 |
+| `team-assets/` | 已实现 | 团队资产包导出/导入（`.siduo/` 资产 + 非秘密 MCP 结构，受信任与冲突规则保护） |
 | `keyboard-shortcuts/` | 草稿 | 全局 keydown 接管 + WebView2 保留组合 |
 | `themed-confirm-dialog/` | 已实现 | ui/src 全部确认交互改用跟随主题的应用内模态框（ConfirmDialog + ConfirmHost 队列） |
 | `native-control-theming/` | 已实现 | 复选框强调色、文件选择入口与窗口标题栏跟随应用主题 |
@@ -97,10 +97,13 @@
 | `acp-session-resume/` | 已实现 | 仅声明 `sessionCapabilities.resume` 的外部后端用 `session/resume` 恢复会话（无回放，保留本地视图）；支持 `load` 的后端仍走 `session/load` |
 | `session-title-language/` | 已实现 | 自动生成的会话标题跟随用户消息语言，技术标识符保持原样 |
 | `brand-rename/` | 已实现 | 品牌更名司舵（Siduo）：全量标识更名、舵轮图标与仓库改名 |
-| `server-web-mode/` | 草稿 | Ubuntu 无头服务器模式与网页面板（浏览器对话 MVP；宝塔反代 + HTTPS） |
+| `server-web-mode/` | 已实现 | Ubuntu 无头服务器模式与网页面板（独立 crate `apps/server`；多后端/工作区/文件/Git/25 个设置分区已实现，宝塔反代 + HTTPS 部署；39 条 AC 全部 WSL Ubuntu 真机实测通过；保护能力不对等见 `docs/server-mode.md`） |
 | `chat-session-ruler/` | 已实现 | 聊天主栏左侧的会话位置刻度条：等距消息刻度、当前定位刻度、悬停摘要与键盘跳转 |
 | `tool-governance-gateway/` | 草稿 | 工具调用治理网关：三层拦截、后端 × 三层保护矩阵、策略求值语义、fail-closed、治理审计与保护报告 |
+| `host-parity/` | 待批准 | 宿主护栏对等：服务宿主与桌面宿主在语义层与事后层同保护等级（治理与脱敏单一真源、fail-closed、矩阵如实分档、残余差异三处标注） |
+| `client-tiers/` | 待批准 | 客户端能力分层：形态（完整/观察/遥控）声明与授予、端分层行为差异、事件推送、per-client 只读、PWA 遥控端 |
 | `backend-credential-broker/` | 草稿 | 后端凭据代理：短期票据 / 子进程环境变量 / 回环代理三模式与按后端投放矩阵 |
+| `release-trust/` | 已实现 | 安装包签名脚手架与未签名显式状态、updater 清单生成与产物一致性校验 |
 
 历史设计仍保留在 `docs/superpowers/specs/`（面向实施计划），本目录面向功能语义。
 

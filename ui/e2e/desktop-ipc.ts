@@ -111,12 +111,16 @@ export async function mockDesktop(
             name: "Claude Code",
             transport: { kind: "bundled" },
             trustedHash: null,
+            // The real `backend_list` reports trust per entry; pickers and
+            // fan-out only offer trusted profiles.
+            trusted: true,
           },
           {
             id: "codex",
             name: "Codex",
             transport: { kind: "bundled" },
             trustedHash: null,
+            trusted: true,
           },
         ],
       });

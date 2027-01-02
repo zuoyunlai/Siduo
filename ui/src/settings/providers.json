@@ -70,7 +70,7 @@
           },
           {
             "name": "qwen-plus",
-            "context_limit": 131072
+            "context_limit": 1000000
           }
         ],
         "supports_streaming": true,
@@ -241,15 +241,15 @@
         "models": [
           {
             "name": "MiniMax-M4",
-            "context_limit": 1048576
+            "context_limit": 1000000
           },
           {
             "name": "MiniMax-M3.1-Flash",
-            "context_limit": 1048576
+            "context_limit": 1000000
           },
           {
             "name": "MiniMax-M3",
-            "context_limit": 1048576
+            "context_limit": 1000000
           }
         ],
         "supports_streaming": true,

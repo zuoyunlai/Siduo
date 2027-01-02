@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { Activity, Copy, Download } from "lucide-react";
 import { useCapability } from "../../backendCapabilities";
 import { useT } from "../../i18n";
@@ -19,6 +19,7 @@ import { useAppStore } from "../../state/store";
 import { listBackends } from "../../backendAdmin";
 import { backendLabel } from "../../backendProfiles";
 import { UnsupportedNotice } from "../UnsupportedNotice";
+import { ProtectionMatrix, useProtectionMatrix } from "../ProtectionMatrix";
 import { AuditUsagePanel, type AuditUsageBackend } from "./AuditUsagePanel";
 
 function record(value: unknown): Record<string, unknown> {
@@ -42,6 +43,8 @@ export function DiagnosticsSettings() {
   const currentId = useAppStore((state) => state.currentId);
   const getDiagnostics = useAppStore((state) => state.getDiagnostics);
   const disabled = useCapability("diagnostics") === "off";
+  const backendKind = useAppStore((state) => state.backendStatus?.kind ?? null);
+  const matrixRows = useProtectionMatrix(backendKind);
   const contractCapabilities = useAppStore(
     (state) => state.backendInfo?.agentCapabilities ?? null,
   );
@@ -120,7 +123,7 @@ export function DiagnosticsSettings() {
       setReport(await getDiagnostics(next));
       setLevel(next);
     } catch (loadError) {
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     } finally {
       setBusy(false);
     }
@@ -188,7 +191,7 @@ export function DiagnosticsSettings() {
       if (path) setExportedPath(path);
     } catch (exportError) {
       setError(
-        t("导出失败：{message}", { message: errorMessage(exportError) }),
+        t("导出失败：{message}", { message: errorText(exportError) }),
       );
     }
   }
@@ -243,7 +246,7 @@ export function DiagnosticsSettings() {
       setExportedPath(jsonPath ?? markdownPath);
     } catch (reportError) {
       setError(
-        t("导出失败：{message}", { message: errorMessage(reportError) }),
+        t("导出失败：{message}", { message: errorText(reportError) }),
       );
     } finally {
       setGovernanceBusy(false);
@@ -262,7 +265,7 @@ export function DiagnosticsSettings() {
     } catch (toggleError) {
       setError(
         t("切换受限令牌失败：{message}", {
-          message: errorMessage(toggleError),
+          message: errorText(toggleError),
         }),
       );
     } finally {
@@ -342,6 +345,22 @@ export function DiagnosticsSettings() {
           <Download className="h-3.5 w-3.5" />
           {t("导出诊断包")}
         </button>
+      </div>
+
+      <p className="text-xs text-muted-foreground">
+        {t(
+          "诊断包只含结构统计与计数，不含会话正文、命令、文件路径与工具输出。",
+        )}
+      </p>
+
+      <div className="rounded-md border border-border p-3 text-xs">
+        <p className="font-medium">{t("保护矩阵")}</p>
+        <p className="mt-1 text-muted-foreground">
+          {t(
+            "四类后端逐层显示：每一格取「能力清单静态上限」与该后端最近一次探测结果的较保守者，两者都缺时显示「未探测」。",
+          )}
+        </p>
+        <ProtectionMatrix rows={matrixRows} active={backendKind} />
       </div>
 
       <div className="rounded-md border border-border p-3 text-xs">

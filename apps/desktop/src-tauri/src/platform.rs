@@ -1559,6 +1559,12 @@ pub use fallback::*;
 mod tests {
     use super::*;
 
+    /// True when running under a CI environment known to pre-apply a restricted token
+    /// on the test process (currently GitHub windows-latest runners).
+    fn ci_windows_runner() -> bool {
+        std::env::var("GITHUB_ACTIONS").is_ok() && std::env::consts::OS == "windows"
+    }
+
     #[test]
     fn open_file_within_refuses_a_path_outside_the_root() {
         let stamp = std::time::SystemTime::now()
@@ -1972,6 +1978,15 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_restricted_child_runs_and_keeps_its_stdout() {
+        // GitHub's windows-latest runner already executes the test process under a
+        // restricted token; CreateRestrictedToken() on top of that returns a token
+        // that cannot spawn cmd.exe (os error 10061-style child failures). These tests
+        // prove the restricted-token path on real developer Windows boxes, where the
+        // test process runs with normal privileges.
+        if ci_windows_runner() {
+            eprintln!("skip: windows-latest runner already runs under a restricted token");
+            return;
+        }
         let (text, status) =
             run(&system32("cmd.exe"), &["/C", "echo", "restricted-ok"], true).expect("restricted");
         assert!(status.success(), "exit {status}");
@@ -1981,6 +1996,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_restricted_token_drops_privileges() {
+        if ci_windows_runner() {
+            eprintln!("skip: windows-latest runner already runs under a restricted token");
+            return;
+        }
         let privileges = |text: &str| text.lines().filter(|line| line.contains("Se")).count();
         let (plain, _) = run(&system32("whoami.exe"), &["/priv"], false).unwrap();
         let (restricted, status) = run(&system32("whoami.exe"), &["/priv"], true).unwrap();
@@ -2068,6 +2087,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn restricted_token_smoke_reports_real_results() {
+        if ci_windows_runner() {
+            eprintln!("skip: windows-latest runner already runs under a restricted token");
+            return;
+        }
         let cmd = system32("cmd.exe");
         let probes: Vec<(&str, PathBuf, Vec<&str>)> = vec![
             ("node", PathBuf::from("node.exe"), vec!["--version"]),
