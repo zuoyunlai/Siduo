@@ -171,13 +171,15 @@ export function roleLabel(role: CollaborationRole): string {
   }
 }
 
+const HANDOFF_TRUNCATION_MARK = "[已截断]";
+
 export function truncateForHandoff(
   text: string,
   max: number = MAX_HANDOFF_CHARS,
 ): string {
   const trimmed = text.trim();
   if (trimmed.length <= max) return trimmed;
-  return `${trimmed.slice(0, max)}\n[已截断]`;
+  return `${trimmed.slice(0, max)}\n${HANDOFF_TRUNCATION_MARK}`;
 }
 
 export function quoteUntrusted(text: string): string {
@@ -211,6 +213,51 @@ export function describeStageChange(
     removed: change.removed,
   });
   return [summary, lines.join("\n"), truncated].filter(Boolean).join("\n");
+}
+
+/**
+ * Handoff text for the next stage (FR-013). The captured change block goes
+ * FIRST and is charged to the budget first, so a long assistant self-narration
+ * only ever loses its own tail: the next stage keeps the real file stats and
+ * untracked markers instead of a paragraph that merely describes the change.
+ * If the change block alone overflows, whole stat lines are dropped instead of
+ * being cut in half.
+ */
+export function stageHandoffText(
+  previousOutput: string,
+  change: CollaborationStageChange | undefined,
+  max: number = MAX_HANDOFF_CHARS,
+): string {
+  const prose = previousOutput.trim();
+  const mark = `\n${HANDOFF_TRUNCATION_MARK}`;
+  const block = change ? describeStageChange(change) : "";
+  if (!block) return truncateForHandoff(prose, max);
+  const changeBlock =
+    block.length <= max
+      ? block
+      : `${keepWholeLines(block, max - mark.length)}${mark}`;
+  const room = max - changeBlock.length - 2;
+  if (!prose) return changeBlock;
+  if (prose.length <= room) return `${changeBlock}\n\n${prose}`;
+  const keep = room - mark.length;
+  const body =
+    keep > 0
+      ? `${prose.slice(0, keep).trimEnd()}${mark}`
+      : HANDOFF_TRUNCATION_MARK;
+  return `${changeBlock}\n\n${body}`;
+}
+
+/** Keeps leading whole lines within `max`, so no stat line is cut in half. */
+function keepWholeLines(text: string, max: number): string {
+  const kept: string[] = [];
+  let used = 0;
+  for (const line of text.split("\n")) {
+    const next = used + line.length + (kept.length > 0 ? 1 : 0);
+    if (next > max) break;
+    kept.push(line);
+    used = next;
+  }
+  return kept.join("\n");
 }
 
 export interface ArtifactAttribution {

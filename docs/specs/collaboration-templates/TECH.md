@@ -178,3 +178,10 @@
 ## 修订记录（2027-01-01）
 
 - 创建入口缺省态口径（AC-001）：产品口径定为「任一阶段未选后端时按钮为禁用态」，而不是「点击后报错」。AC 措辞补上禁用原因提示与可访问性要求（`aria-describedby`/可访问名称覆盖原因），与 `ui/src/components/CollaborationDialog.tsx:406-413` 现状（只按 `busy` 禁用、未选后端点击才报错）的差集仍记为缺口，代码另派；本轮只改规格，未删除或放宽任何 AC。
+
+## 修订记录（2027-01-02）
+
+- **缺陷（FR-013）**：`ui/src/state/store.ts` 的 `runCollaboration` 把阶段改动统计拼在助手输出**之后**（`previousOutput + "\n\n" + describeStageChange(...)`），而 `buildStagePrompt` 用 `truncateForHandoff` 从**头部**截到 `MAX_HANDOFF_CHARS = 2000`。执行阶段自述超过 2000 字时，末尾改动块被整体替换为 `[已截断]`，审查阶段只剩一段描述改动的文本；正文截在中间时还会把某行文件统计切成半截。
+- **修订**：`ui/src/collaboration.ts` 新增 `stageHandoffText(previousOutput, change, max?)`——改动块排在交接文本**最前**并优先占用字符预算，超额时只截助手散文（保留 `[已截断]` 标记），文件统计行与「（未跟踪）」标注完整保留；改动块自身超预算时按整行丢弃（`keepWholeLines`），不把某行统计切成半截；`change` 缺失时行为与 `truncateForHandoff` 一致。`ui/src/state/store.ts` 改为调用它并删除尾部拼接。
+- **测试**：`ui/src/collaboration.test.ts` 新增 `keeps the change block when a long stage narration is truncated (FR-013)`，断言超长散文被截断且 `[已截断]` 仍在，同时改动统计标题、两行文件统计（含未跟踪标注）与审查阶段提示内容均保留。
+- 需求口径未变：`PRODUCT.md` 的 FR-013 / AC-017 措辞不改，本次仅补齐实现。
