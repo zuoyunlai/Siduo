@@ -1,5 +1,14 @@
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
 import { isTauri } from "@tauri-apps/api/core";
+
+// @tauri-apps/api assumes window.__TAURI_INTERNALS__ exists; declare it
+// optional so the type checker passes in browser/CI environments.
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+  }
+}
+
 import type {
   ContentBlock,
   CreateElicitationRequest,
