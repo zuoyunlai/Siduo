@@ -1,4 +1,4 @@
-import type { AppState, GetState, SetState } from "../store";
+import type { GetState, SetState } from "../store";
 
 /** Identifies one prompt attempt so a stale turn cannot clear a newer one. */
 export interface TurnToken {
@@ -144,5 +144,3 @@ export class TurnRuntime {
     return true;
   }
 }
-
-export type TurnRuntimeState = Pick<AppState, "running">;

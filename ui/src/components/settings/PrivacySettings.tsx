@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { invoke } from "@tauri-apps/api/core";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { Lock } from "lucide-react";
@@ -26,7 +26,7 @@ export function PrivacySettings() {
         setBuiltin(info.builtin);
         setPath(info.path);
       })
-      .catch((loadError) => setError(errorMessage(loadError)));
+      .catch((loadError) => setError(errorText(loadError)));
   }, []);
 
   async function runPreview() {
@@ -38,7 +38,7 @@ export function PrivacySettings() {
         await previewRedaction(testText, parsePatterns(rules)),
       );
     } catch (previewError) {
-      setError(errorMessage(previewError));
+      setError(errorText(previewError));
     } finally {
       setBusy(false);
     }
@@ -59,7 +59,7 @@ export function PrivacySettings() {
           : t("已保存；服务器日志脱敏立即生效"),
       );
     } catch (saveError) {
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setBusy(false);
     }
@@ -80,7 +80,7 @@ export function PrivacySettings() {
       await invoke("restart_backend");
       setMessage(t("后端正在重启"));
     } catch (restartError) {
-      setError(errorMessage(restartError));
+      setError(errorText(restartError));
     }
   }
 

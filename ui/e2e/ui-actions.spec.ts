@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply } from "./reply";
 
 const bootstrap = `/?acp=${FAKE_AGENT_WS_URL}&token=test-token&cwd=C%3A%5C`;
 
@@ -60,7 +61,7 @@ test("shows the context report after a turn", async ({ page }) => {
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("你好");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   await page.getByRole("button", { name: "上下文用量" }).click();
   const panel = page.getByRole("dialog", { name: "上下文构成" });
@@ -74,7 +75,7 @@ test("shows turn and session cost from agent usage", async ({ page }) => {
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("你好");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   const cost = page.getByText("本轮 $0.0042 · 累计 $0.0042");
   await expect(cost).toBeVisible();
@@ -88,7 +89,7 @@ test("offers compaction near the context limit and preserves the draft", async (
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("上下文临界");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   const banner = page.getByRole("alert").filter({ hasText: "上下文已用" });
   await expect(banner).toBeVisible();
@@ -103,7 +104,7 @@ test("previews a local server from tool output", async ({ page }) => {
   const composer = page.getByPlaceholder("发送消息，/ 调用指令");
   await composer.fill("serve");
   await composer.press("Enter");
-  await expect(page.getByText("你好完成")).toBeVisible();
+  await expectAgentReply(page);
 
   await page.getByRole("button", { name: "预览" }).first().click();
 

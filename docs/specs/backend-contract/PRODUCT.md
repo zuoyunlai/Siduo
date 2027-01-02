@@ -2,8 +2,8 @@
 
 - ID：`backend-contract`
 - 状态：已实现
-- 关联 ADR：`docs/adr/0009-backend-contract-layers.md`
-- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`
+- 关联 ADR：`docs/adr/0009-backend-contract-layers.md`、`docs/adr/0011-tool-invocation-governance-gateway.md`（已采纳）、`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；契约将新增「宿主维度」字段区分桌面与服务宿主的能力可达性；`contractVersion` 升版时三处同步：`payload_policy.rs` 断言、`capability-map.json`、`ui/src/backendContract.json`）
+- 关联规格：`docs/specs/multi-backend/PRODUCT.md`、`docs/specs/differentiation-visibility/PRODUCT.md`、`docs/specs/host-parity/PRODUCT.md`（待批准）、`docs/specs/client-tiers/PRODUCT.md`（待批准）
 
 ## 意图
 
@@ -61,7 +61,7 @@
 - **FR-023**（2026-12-29 修订）：桥层对外部/远程后端的 `session/request_permission` 命中高危命令模式时不得只做提示：除写入 `params._meta.siduo.bridgePolicy` 警告外，必须移除请求中的持久允许选项（`kind` 或 `optionId` 为 `allow_always`），使高危命令只能由用户逐次批准（`allow_once`）或被拒绝；普通命令的选项保持不变；不得自动替用户拒绝合法请求或伪造选择。完全自动拒绝（fail-closed deny）因外部后端没有等价策略确认通路、误报会剥夺用户批准权而保留为文档边界；对桥层告警请求的持久批准关闭是本条的可执行约束。2026-12-31 起该条由 `tool-governance-gateway` FR-007/FR-008 取代：桥层升级为一等裁决者（forbidden 拒绝、prompt 转发、allow 仅内置自动放行、无 `reject_*` 时回 JSON-RPC error + `blocked` 通知）。
 - **FR-024**（2026-12-31 修订）：能力清单必须保持显式字面量，并新增 4 个桥层治理能力 ID——`tool-call-governance`（宿主统一裁决工具调用，含审批与 fail-closed）、`unified-governance-audit`（跨后端决策级审计与回放）、`credential-gateway`（后端凭据只驻留网关，子进程仅得短时票据）、`governance-report`（一页保护报告与保护自检导出）——连同 4 个桥基线 + 7 个深度能力共 **15 个能力 ID**。`contractVersion` 升 `1.1.0`，且版本号必须收敛为单一常量 `CONTRACT_VERSION`（真源为 `ui/src/backendContract.json` 的 `contractVersion`）：UI 与 Rust 两侧都引用该常量，`apps/desktop/src-tauri/src/acp_bridge/payload_policy.rs:354-358` 的断言不得再手写版本号或能力个数；`patches/goose/capability-map.json` 按既有规则与清单做版本相等比对（`scripts/check-backend-contract.mjs`）。保护矩阵必须能从该清单推导每个后端的治理覆盖档位（完整 / 部分 / 未拦截 / 未探测）：先由清单中治理桥层能力是否声明得出该后端的静态可达上限，再与该后端最近一次能力探测结果取较保守者；缺探测记录的一律为「未探测」，不得由后端类型推导。
 - **FR-025**（2026-12-31 修订）：三态（完整 / 部分 / 不可用）的计算依据必须改为「后端 × 三层深度」：语义层、进程层、事后层各自独立给出可达深度，矩阵与保护提示由 `tool-governance-gateway` 的矩阵驱动；「完整」只能用于该层在该后端真实可达，「仅事后兜底」必须单独呈现而不得折算为「部分」或「完整」。外部、远程与终端托管后端在同一层上仍不得显示为「完整」（远程无进程层与事后层，终端托管无语义层）。
-- **FR-026**（2026-12-31 修订）：补丁归属与预算必须随治理网关接管更新：`0035` 随 `0006` 删除而失效（删除），`0006`/`0076` 迁移到网关（求值删除、补丁退化为上报缝隙），`0052` 只删重复判定（进程内过滤保留），`0048` 拆回按主体瘦身并在同批重算预算；G4 验收只允许声明「补丁数维度达标（27 → 24）」，新增行维度的约 3,000 行缺口必须如实记录，不得写成两条腿都达标。
+- **FR-026**（2027-01-01 修订）：补丁归属与预算必须随治理网关接管更新：`0035` 随 `0006` 删除而失效（删除），`0006`/`0076` 迁移到网关（求值删除、补丁退化为上报缝隙），`0052` 只删重复判定（进程内过滤保留），`0048` 拆回按主体瘦身并在同批重算预算；G4 验收只允许声明「补丁数维度达标」，不得写成两条腿都达标。行数维度只考核私有进程内**生产代码**新增行：生产/测试行由补丁文本自动拆分（`tests/` 等测试产物路径与 `#[cfg(test)] mod tests` 段边界，含 `@@ … @@ mod tests` hunk header），测试行照常输出但不参与判定，禁止靠删测试断言降低读数；阈值必须用同一方法从 v0.6 基线的生产行重算（基线私有新增行 15,332 = 生产 9,720 + 测试 5,610，故 v0.6 阈值 `floor(9,720×0.7)=6,804`、v0.8 为 `floor(9,720×0.5)=4,860`），不得沿用总新增行口径的 10,732，也不得为了让门禁变绿而调阈值或回写基线。当前实测：私有补丁 25 个（≤27 达标）、生产行 8,840（对阈值 6,804 仍差 2,036 行），缺口必须在门禁输出与验收文案里如实记录。
 
 ## 验收标准
 
@@ -96,16 +96,16 @@
 - **AC-024**（FR-020）：桥层对内置 sidecar 的 `initialize` 响应注入 `agentCapabilities._meta.siduo.deepContract`，其 version 与 capabilities 与 `ui/src/backendContract.json` 完全一致且保留既有 `_meta.goose`；对非 initialize 响应与外部后端响应不改写；不存在 0078 补丁；UI `readDeepContract` 仍能读取该握手；`node scripts/check-backend-contract.mjs` 通过且断言桥注入来源为清单。
 - **AC-025**（FR-021）：登记一个不匹配任何内置令牌模式的密钥值后，`redact`、`redact_if_secret`、`logging::format_line` 均把它掩码为等长 `*`，过短值不登记也不误伤普通文本；临时 `redaction.yaml` 写入自定义规则后 `redact` 与日志行立即掩码匹配文本且内置规则继续生效；`save_redaction_rules` 写入新规则后无需重启即生效；损坏的 YAML 回退为仅内置规则且 `redact` 仍正常；`redaction_settings` 现有测试保持通过。
 - **AC-026**（FR-022）：`stopNotice`/`turnNotice` 生成的提示经 `translate()`；`fanout` 的共享工作区警告经 `translate()`；后端详情降级能力描述通过 `valueKey` 经 `t()`；`ModelSettings`/`FirstRunSetup` 的供应商显示名与 `CollaborationDialog`/`CollaborationSettings` 的模板名经 `t()`；`attachments`/`acp/transcript` 的附件默认名经 `translate()`；上述新增 key 在 `ui/src/i18n.ts` 的 EN 表成对存在，`i18n.test.ts` 通过。
-- **AC-027**（FR-023）：含 `allow_once`/`allow_always`/`reject_once` 选项的高危命令请求经 `annotate_permission_request` 后：`bridgePolicy` 元数据写入、`allow_once` 与 `reject_once` 保留、`allow_always` 被移除；安全命令请求的选项不变；幂等与不修改已有 `_meta` 的既有断言保持通过。
+- **AC-027**（FR-023）：含 `allow_once`/`allow_always`/`reject_once` 选项的高危命令请求经 `annotate_permission_request` 后：`bridgePolicy` 元数据写入、`allow_once` 与 `reject_once` 保留、`allow_always` 被移除；普通命令请求的选项不变；同一请求经 `annotate_permission_request` 处理两次与处理一次的选项集合相同（幂等）；既有 `_meta` 中未被本函数写入的键保持原值不变。
 - **AC-028**（FR-024）：`ui/src/backendContract.json` 含 15 个能力 ID 字面量（其中 `tool-call-governance`、`unified-governance-audit`、`credential-gateway`、`governance-report` 为新增桥层治理能力）且 `contractVersion == "1.1.0"`；UI 与 Rust 两侧解析到同一 `CONTRACT_VERSION`，`payload_policy.rs` 断言引用常量且源码中搜不到 `"1.0.0"`/`"1.1.0"` 或能力个数的字面量；`patches/goose/capability-map.json` 的 `contractVersion` 与清单相等；只改清单、只改 Rust 或只改 capability-map 任一处时 `check-backend-contract.mjs` 失败；给定该后端探测记录时，矩阵档位等于「清单静态上限与该探测结果中较保守者」，无记录时为「未探测」。
 - **AC-029**（FR-025）：四类后端 × 三层的矩阵逐格渲染；外部 stdio 的语义层为「部分」、进程层为「完整」、事后层为「完整」；远端进程层与事后层为「不可用」；终端托管语义层为「不可用」、事后层为「完整」；任一层出现「完整」但该层实测不可达时计为缺陷。
-- **AC-030**（FR-026）：删除 `0006`/`0076`/`0035` 后 `check-patch-weight.ps1 -EnforceBudget` 输出的私有补丁数为 24（≤27）且 `budgetShortfalls` 仍记录新增行缺口；`capability-map.json` 无悬空条目；验收文案同时出现「补丁数维度达标」与「行数维度缺口」两项。
+- **AC-030**（FR-026）：`check-patch-weight.ps1 -EnforceBudget` 输出的私有补丁数为 25（≤27，补丁数维度达标）且 `budgetShortfalls` 仍记录生产行缺口（8,840 > 阈值 6,804）；`privateInProcessTestAdded` 单独输出但不参与判定（把测试行改成 0 不改变 `budgetPassed`）；`capability-map.json` 无悬空条目；验收文案同时出现「补丁数维度达标」与「生产行维度缺口」两项。
 
 ## 成功标准
 
 - **SC-001**：补丁台账归属覆盖率 100%（当前全部补丁 42/42 含能力 ID 或维护类别与上游状态（2026-12-28 批次 13 将 0078 深度契约握手下沉桥层并删除该补丁；2026-12-29 批次 15 按子系统合并补丁、最终树不变，当前 42/42）；2026-12-25 外移与合并前为 76/76（2026-12-26 新增 0080 修复重连审批路由））。
 - **SC-002**：按 `agentInfo.name` 硬编码功能门禁的出现数 = 0（静态检查）。
-- **SC-003**：私有进程内补丁数或新增行数较 2026-12-24 基线在 v0.6 前下降 ≥30%，v0.8 前下降 ≥50%。
+- **SC-003**：私有进程内补丁数或**生产代码**新增行数较 2026-12-24 基线在 v0.6 前下降 ≥30%，v0.8 前下降 ≥50%；测试行数照常报告但不计入该指标（拆分与阈值重算口径见 FR-026）。
 - **SC-004**：外部/远程/终端后端标为「完整」的保护项数 = 0；保护矩阵与能力清单一致率 100%。
 - **SC-005**：静默回退到 PATH goose 的次数 = 0（启动路径测试覆盖缺失、损坏、握手失败三种情形）。
 

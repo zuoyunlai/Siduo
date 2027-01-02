@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
-import { confirmDialog } from "../ConfirmDialog";
+import { errorText } from "../../errors";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import {
   copyGlobalLibrarySkillToWorkspace,
   deleteGlobalLibrarySkill,
@@ -31,6 +31,7 @@ export function GlobalSkillLibrary({
   onCopied?: () => void;
 }) {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const [skills, setSkills] = useState<string[]>([]);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export function GlobalSkillLibrary({
       setError(null);
     } catch (loadError) {
       logError("global-library-load", loadError);
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     }
   }
 
@@ -70,7 +71,7 @@ export function GlobalSkillLibrary({
         content: detail.content,
       });
     } catch (editError) {
-      setError(errorMessage(editError));
+      setError(errorText(editError));
     } finally {
       setBusy(null);
     }
@@ -93,32 +94,34 @@ export function GlobalSkillLibrary({
       await load();
     } catch (saveError) {
       logError("global-library-save", saveError);
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
     } finally {
       setBusy(null);
     }
   }
 
   async function deleteSkill(skill: string) {
-    const confirmed = await confirmDialog({
-      title: t("删除全局技能“{name}”？", { name: skill }),
-      confirmLabel: t("删除"),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    setBusy(`delete:${skill}`);
-    setError(null);
-    setNotice(null);
-    try {
-      await deleteGlobalLibrarySkill(skill);
-      if (editor?.originalName === skill) setEditor(null);
-      setNotice(t("已删除全局技能“{name}”", { name: skill }));
-      await load();
-    } catch (deleteError) {
-      setError(errorMessage(deleteError));
-    } finally {
-      setBusy(null);
-    }
+    await confirmDelete(
+      {
+        title: t("删除全局技能“{name}”？", { name: skill }),
+        confirmLabel: t("删除"),
+      },
+      async () => {
+        setBusy(`delete:${skill}`);
+        setError(null);
+        setNotice(null);
+        try {
+          await deleteGlobalLibrarySkill(skill);
+          if (editor?.originalName === skill) setEditor(null);
+          setNotice(t("已删除全局技能“{name}”", { name: skill }));
+          await load();
+        } catch (deleteError) {
+          setError(errorText(deleteError));
+        } finally {
+          setBusy(null);
+        }
+      },
+    );
   }
 
   async function copyToWorkspace(skill: string) {
@@ -134,7 +137,7 @@ export function GlobalSkillLibrary({
       setNotice(t("已复制共享技能到工作区：{name}", { name: skill }));
       onCopied?.();
     } catch (copyError) {
-      setError(errorMessage(copyError));
+      setError(errorText(copyError));
     } finally {
       setBusy(null);
     }

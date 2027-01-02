@@ -1027,12 +1027,17 @@ const MAX_LINK_SCAN_DEPTH: usize = 5;
 const MAX_LINK_SCAN_ENTRIES: usize = 4_000;
 
 fn escaped_links(store: &Store) -> Vec<String> {
-    let base = store
-        .work_tree
+    escaped_links_in(&store.work_tree)
+}
+
+/// The link scan itself, over a plain root, so the protection self-check can
+/// run it against a throw-away directory without building a snapshot store.
+pub(crate) fn escaped_links_in(work_tree: &Path) -> Vec<String> {
+    let base = work_tree
         .canonicalize()
-        .unwrap_or_else(|_| store.work_tree.clone());
+        .unwrap_or_else(|_| work_tree.to_path_buf());
     let mut escapes = Vec::new();
-    let mut stack = vec![(store.work_tree.clone(), 0usize)];
+    let mut stack = vec![(work_tree.to_path_buf(), 0usize)];
     let mut seen = 0usize;
     while let Some((dir, depth)) = stack.pop() {
         if depth > MAX_LINK_SCAN_DEPTH || seen > MAX_LINK_SCAN_ENTRIES {
@@ -1055,7 +1060,7 @@ fn escaped_links(store: &Store) -> Vec<String> {
                     .map(|real| !real.starts_with(&base))
                     .unwrap_or(true);
                 if outside {
-                    if let Ok(relative) = path.strip_prefix(&store.work_tree) {
+                    if let Ok(relative) = path.strip_prefix(work_tree) {
                         escapes.push(relative.to_string_lossy().replace('\\', "/"));
                     }
                 }

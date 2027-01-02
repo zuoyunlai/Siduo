@@ -47,7 +47,7 @@ fn main() {
             println!("siduo-serve {}", env!("CARGO_PKG_VERSION"));
             return;
         }
-        Action::Run(config) => config,
+        Action::Run(config) => *config,
     };
     if let Err(error) = run(config) {
         eprintln!("siduo-serve: {error}");

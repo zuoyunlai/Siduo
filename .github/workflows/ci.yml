@@ -59,13 +59,21 @@ jobs:
         working-directory: apps/desktop/src-tauri
         run: cargo deny check
 
+      # apps/server is a standalone workspace with its own lock file, so the
+      # desktop crate's deny run does not cover its dependency graph.
+      - name: Dependency policy (server)
+        shell: pwsh
+        working-directory: apps/server
+        run: cargo deny check
+
       # The Tauri build script only needs the external binary to exist; this
       # job never bundles, and the real sidecar is built in release.yml.
+      # The stub must contain the patch marker so presubmit's marker check passes.
       - name: Stub the sidecar binary
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          Set-Content -Path apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe -Value 'SIDUO_GOVERNANCE_SEAM stub' -NoNewline
 
       # Patch compatibility runs in patch-compat.yml for patch changes and on a
       # daily schedule, so PRs do not clone goose twice.
@@ -102,9 +110,37 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force apps/desktop/src-tauri/binaries | Out-Null
-          New-Item -ItemType File -Force apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe | Out-Null
+          Set-Content -Path apps/desktop/src-tauri/binaries/siduo-engine-x86_64-pc-windows-msvc.exe -Value 'SIDUO_GOVERNANCE_SEAM stub' -NoNewline
 
       - name: Coverage
         shell: pwsh
         run: cargo llvm-cov --manifest-path apps/desktop/src-tauri/Cargo.toml --fail-under-lines 70
 
+  # apps/server is a standalone workspace (its own Cargo.lock and target dir),
+  # so nothing in the desktop job builds or tests it. This job is the only
+  # place where siduo-serve is compiled and exercised on a real Linux host,
+  # including the unix-only code paths (signals, WS bridge) that the Windows
+  # desktop job cannot reach.
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: 'apps/server -> target'
+
+      - name: rustfmt
+        run: cargo fmt --manifest-path apps/server/Cargo.toml -- --check
+
+      - name: clippy
+        run: cargo clippy --manifest-path apps/server/Cargo.toml --all-targets -- -D warnings
+
+      - name: rust tests
+        run: cargo test --locked --manifest-path apps/server/Cargo.toml

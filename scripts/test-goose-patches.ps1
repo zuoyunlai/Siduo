@@ -153,6 +153,11 @@ try {
     Invoke-GooseTest -Label 'tool capabilities tests' -Package 'goose' -TestArgs @('--', 'tool_capabilities::tests')
     Invoke-GooseTest -Label 'tool parse error escalation tests' -Package 'goose' -TestArgs @('--', 'ops_toolcalling::tests')
     Invoke-GooseTest -Label 'permission inspector tests' -Package 'goose' -TestArgs @('--', 'permission::permission_inspector')
+    # Workspace trust: the decision unit tests plus every loader's "untrusted
+    # workspace does not load project content" case. Pinned here so a dedupe of
+    # 0052 cannot pass the gate while the filtering regressed.
+    Invoke-GooseTest -Label 'workspace trust decision tests' -Package 'goose' -TestArgs @('--', 'workspace_trust::tests')
+    Invoke-GooseTest -Label 'untrusted workspace filtering tests' -Package 'goose' -TestArgs @('--', 'untrusted')
     Invoke-GooseTest -Label 'provider reliability tests' -Package 'oi-kit-providers' -TestArgs @('--', 'declarative_retry_config_is_applied')
     Invoke-GooseTest -Label 'Claude settings hooks tests' -Package 'goose' -TestArgs @('--', 'claude_settings_hooks')
     Invoke-GooseTest -Label 'Claude settings merge tests' -Package 'goose' -TestArgs @('--', 'merges_project_and_local_claude_settings')
