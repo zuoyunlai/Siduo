@@ -484,7 +484,7 @@
 
 - **未运行（需在收口前补）**：完整 `scripts/presubmit.ps1`（UI 单测 277 文件、UI 构建、e2e、`cargo deny`、goose 补丁兼容/重构建）。本轮 Rust 源码 + 文档 + 一个 manifest JSON 改动，未改 UI 与 `patches/goose/`；UI 构建与 e2e 未受影响但未执行，`presubmit` 需在关闭司舵后由维护者补跑。验证使用 vendored `CARGO_HOME` + 显式可写 `TEMP`（见上方环境问题），与常规 `presubmit` 的环境不同，但编译/测试对象一致。
 - **git 状态**：本批改动未提交（26 个已跟踪文件修改 + 2 个新文档：`full-repo-audit-2026-12-28.md`、`remediation-ledger-2026-12-28.md`）；遵循“提交/推送需用户明确指示”。
-- **临时验证产物（G 盘，非仓库）**：`G:\.siduo-vendor2`、`G:\.siduo-cargo-home`、`G:\.siduo-cargo-target`、`G:\.siduo-tmp-*`、`C:\Users\...\Temp\dsh-0Ad9Lu\...`、`dsh-zivEtb\siduo-team-assets-cargo-target` 等；与业务代码无关，可删除（删除 vendor 的 junction 需用 `cmd /c rmdir`，勿用会递归进目标的删除方式）。
+- **临时验证产物（G 盘，非仓库）**：`G:\.siduo-vendor2`、`G:\.siduo-cargo-home`、`G:\.siduo-cargo-target`、`G:\.siduo-tmp-*`、`C:\Users\...\Temp\dsh-0Ad9Lu\...`、`dsh-zivEtb\siduo-team-assets-cargo-target` 等；与业务代码无关，可删除（删除 vendor 的 junction 需用 `cmd /c rmdir`，勿用会递归进目标的删除方式）。**已于 2027-01-02 清理 G 盘侧全部条目（见文末「补充记录（2027-01-02）」）；`dsh-zivEtb\siduo-team-assets-cargo-target` 来源不明，未动。**
 
 ### 全量验证期间的环境问题与处置（2026-12-28，如实记录）
 1. **C 盘满导致编译 ENOSPC**：续编全量测试时 `os error 112`（C 盘可用 0 GB，临时 target 由子代理/本次运行占约 6 GB）。等待/释放后 C 盘恢复 ~17 GB；随后续编成功。未删除他人临时目录（`dsh-SaliDw\siduo-cargo-target` 来源不明，保留）。
@@ -770,7 +770,7 @@
 
 | 问题 | 级别 | 状态 | 处置 |
 | --- | --- | --- | --- |
-| 在 Claude Code 后端（`activeId=claude-code`）下报 `--resume requires a valid session ID or session title`（传入 `20261227_2`）；`threads.json` 出现 `backendId=claude-code` 却绑定 goose 会话号（`20261227_2`、`20261229_15`）的两条错误线程记录 `t-10487b084447de7c`、`t-155ce68a0d7f0f76` | P2 | 已修复 | 根因：goose 数字会话号被当前（Claude Code）连接 `session/load`，Claude Code 适配器把它传给 `claude -p --resume` 后拒绝；`ensureThreadBinding` 又据此在 claude-code 下写入错误绑定。修复：`ui/src/state/store.ts` 新增 `sessionOwnerBackend(sessionId, activeBackendId)`，`openSession` 在加载前检查——当会话号不在活动后端 `sessions` 列表、且 `threads.json` 中已由另一后端绑定该 `acpSessionId` 时，先 `backend_select(拥有者后端)` + `resetBackend()` 再在拥有者后端打开（不向当前连接发起 load、不新建当前后端的绑定）；会话号同时出现在当前后端会话列表时按当前后端处理（允许合法同名）；读 `threads.json` 失败按原逻辑。同步清理本机 `threads.json` 两条错误绑定（备份于 `G:\.siduo-tmp-b34\threads-before-b40.json`，73 → 71 条；清理后 claude-code 下已无 goose 风格会话号） |
+| 在 Claude Code 后端（`activeId=claude-code`）下报 `--resume requires a valid session ID or session title`（传入 `20261227_2`）；`threads.json` 出现 `backendId=claude-code` 却绑定 goose 会话号（`20261227_2`、`20261229_15`）的两条错误线程记录 `t-10487b084447de7c`、`t-155ce68a0d7f0f76` | P2 | 已修复 | 根因：goose 数字会话号被当前（Claude Code）连接 `session/load`，Claude Code 适配器把它传给 `claude -p --resume` 后拒绝；`ensureThreadBinding` 又据此在 claude-code 下写入错误绑定。修复：`ui/src/state/store.ts` 新增 `sessionOwnerBackend(sessionId, activeBackendId)`，`openSession` 在加载前检查——当会话号不在活动后端 `sessions` 列表、且 `threads.json` 中已由另一后端绑定该 `acpSessionId` 时，先 `backend_select(拥有者后端)` + `resetBackend()` 再在拥有者后端打开（不向当前连接发起 load、不新建当前后端的绑定）；会话号同时出现在当前后端会话列表时按当前后端处理（允许合法同名）；读 `threads.json` 失败按原逻辑。同步清理本机 `threads.json` 两条错误绑定（备份于 `G:\.siduo-audit-backup\threads-before-b40.json`，73 → 71 条；清理后 claude-code 下已无 goose 风格会话号；该备份原在 `G:\.siduo-tmp-b34\` 下，已于 2027-01-02 随临时产物清理迁至 `G:\.siduo-audit-backup\`） |
 | 规格与测试 | — | 已更新 | `multi-backend/PRODUCT.md` 新增 FR-038 与 AC-047；`multi-backend/TECH.md` 新增「2026-12-29 批次 40（FR-038 跨后端会话号路由）」说明；`ui/src/state/multiBackendSwitch.test.ts` 新增两条回归（外部后端拥有会话号时 auto-switch 且不在当前后端 load/绑定；当前后端也列出的同名会话留在当前后端），并在测试连接记录 `loadSession` 调用 |
 
 - **验证**：主库定向 `npm --prefix ui test -- --run src/state/multiBackendSwitch.test.ts src/state/multiRuntime.test.ts src/state/store.test.ts` **144 passed**（3 files）；主库 `npm --prefix ui run build` 通过；`node scripts/check-specs.mjs` ok (0 findings)、`node scripts/check-doc-facts.mjs` ok。干净开发 worktree `G:\.siduo-dev` 完整 `scripts/presubmit.ps1 -GooseRepoUrl G:/Siduo/.build/goose`：**exit 0（36 步全过）**：Rust **1145 passed / 0 failed / 10 ignored**、clippy/fmt 0；UI **286 files / 2422 tests passed | 3 skipped**、e2e **62 passed**、patch compat **42/42 ok**。
@@ -796,3 +796,18 @@
 
 - **说明**：SSH 终端的 POSIX `cwd` 不受影响；应用重启后终端仍清空（非会话恢复）。
 - **git 状态**：本批改动本地提交，未 push；其他并行会话的改动未纳入。
+
+### 补充记录（2027-01-02）：G 盘临时产物清理与开发 worktree 归档
+
+| 对象 | 处置 | 释放 | 依据 |
+| --- | --- | --- | --- |
+| `G:\.siduo-tmp-*`（42 个） | 已删除 | 5.44 GB | 2026-12-28～29 审计会话为绕开 C 盘 ENOSPC 与沙箱拒写 `std::env::temp_dir()`（见「全量验证期间的环境问题与处置」第 1、2 条）而开的 scratch TEMP。内容为 Rust 单测 fixture（`backend.rs` `temp_root("ssh-identity-fixture")`）、Node 编译缓存、Playwright 转换缓存、goose 会话库 RocksDB dump（`lsdump`）、补丁副本；其中 `.siduo-tmp-e1` 含 8 份 goose 仓库克隆（约 650 MB/份）用于补丁 A/B 对照，占本批 93% |
+| `G:\.siduo-cargo-target` | 已删除 | 6.36 GB | `CARGO_TARGET_DIR` 构建产物（`debug/`），纯缓存，可随下次编译重建 |
+| `G:\.siduo-vendor2` + `G:\.siduo-cargo-home*` | 已删除 | 252 MB | 离线 crate vendor（403 junction + 154 复制）及其 CARGO_HOME；当时因断网 crates.io 才需 vendor，现 crates.io 可达（HTTP 200），离线配方已无必要 |
+| `G:\.siduo-dev` | 已移除 | 71.5 MB | 主仓库注册的 git worktree（`gitdir: G:/Siduo/.git/worktrees/-siduo-dev`，基线 8a98b6c6，该提交已包含于 main）；HEAD 提交无独有内容，未提交改动删除前先导出为补丁核对，核对结论见下（补丁已于同日删除） |
+| `G:\.siduo-audit-backup` | **保留** | 35 KB | 仅存台账引用的 `threads-before-b40.json`（批次 40 清理错误绑定前的备份，73 → 71 条）；worktree 未提交改动导出的补丁在确认无独有内容后已删除 |
+
+- **worktree 未提交改动的覆盖核对**：补丁共 31 个文件、730 行新增。逐行比对 main（`git show main:<path>`，按 UTF-8 精确匹配，避免中文乱码误判）：**728 行已存在于 main**；仅 `ui/src/state/store.ts` 的 2 行未逐字命中，实为批次 40（FR-038）修复的早期写法——main 已演进为同一逻辑的更完整形式：`openSession` 守卫额外增加 `workspaceScope !== "remote"`，后端切换改走 `selectBackendWithConfirm(owner)`，其内部即 `core.invoke("backend_select", { id: target })` + `resetBackend()` + 流式生成中的确认弹窗。`lsp.rs` 的 `display_path` → `fsutil::plain_path` 去重亦已在 main（`lsp.rs` 第 206–207 行）。**结论：该 worktree 未提交内容已被 main 完全覆盖，无独有改动；补丁在核对通过后于同日删除，不作留存。**
+- **危险点处置**：`.siduo-vendor2` 的 403 个 junction 全部指向用户真实 cargo 仓库 `C:\Users\...\.cargo\registry\src\index.crates.io-*`，递归删除会顺链抹掉真实 crate 源；本次逐个 `cmd /c rmdir` 摘除链接（403/403 成功，剩余 0）后再删实体文件，删前删后真实仓库条目数一致（2052 → 2052）。`.siduo-dev` 内 `node_modules` junction 指向主仓库 `G:\Siduo\node_modules` 与 `G:\Siduo\ui\node_modules`，同样先摘后删，删后主仓库依赖完好（`ui/node_modules` 201 项）。
+- **期间观察到的锁文件改动（已查明，非本次清理所致）**：清理核对时曾见 `apps/desktop/src-tauri/Cargo.lock`（+439 / −374）与 `ui/package-lock.json`（+230 / −223）显示为已改动，内容为依赖版本升级（`anyhow` 1.0.105 → 1.0.106、`@babel/code-frame` 7.29.17 → 7.29.20、新增 `adler32furious` / `android_system_properties` 等），非行尾假改动（`--ignore-all-space` 下差异不变）；两者 mtime 均为 15:06，且 `ui/node_modules/.package-lock.json` mtime 同为 15:06:21，说明该时刻有 `npm install` 在 `ui/` 内执行、cargo 同时重写了 `Cargo.lock`。**事后查明：这是并行会话的 dependabot 依赖升级分支（12 个 PR）所致，已于 15:37 合并入库（`a821814f` merge: 依赖升级批次），属预期变更，无需回滚。** 本次清理全程未执行任何 npm / cargo 命令（仅 `node` 直调、`git show`、`git apply --check`、`git worktree remove` 与文件删除）。
+- **与并行会话的并发提示**：清理期间并行会话推入了 dependabot 合并并使工作区被恢复，本文件此前的一版补充记录随之被覆盖，本节按合并后 HEAD 重新落盘。
