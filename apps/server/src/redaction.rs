@@ -14,19 +14,24 @@ pub const MAX_PATTERN_LEN: usize = 500;
 pub const MAX_PREVIEW_CHARS: usize = 100_000;
 const MAX_RULES_FILE_BYTES: u64 = 256 * 1024;
 
-/// Built-in token patterns, identical to the desktop `redaction.rs` list.
-pub const BUILTIN_PATTERNS: [&str; 10] = [
-    r"sk-ant-[A-Za-z0-9_-]{20,}",
-    r"(?:sk|rk)_live_[A-Za-z0-9]{20,}",
-    r"sk-[A-Za-z0-9_-]{20,}",
-    r"AIza[0-9A-Za-z_-]{30,}",
-    r"(?:AKIA|ASIA)[0-9A-Z]{16}",
-    r"github_pat_[A-Za-z0-9_]{20,}",
-    r"gh[pousr]_[A-Za-z0-9]{30,}",
-    r"xox[baprs]-[A-Za-z0-9-]{10,}",
-    r"xapp-[A-Za-z0-9-]{10,}",
-    r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-];
+/// Single source of truth — parsed at compile time from `scripts/redaction_patterns.json`.
+/// Do not edit patterns inline; update the JSON file and rebuild.
+#[derive(serde::Deserialize)]
+struct RedactionManifest {
+    patterns: Vec<String>,
+}
+
+/// Built-in token patterns from the shared manifest.
+pub fn builtin_patterns() -> Vec<&'static str> {
+    static MANIFEST: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
+        let manifest: RedactionManifest = serde_json::from_str(include_str!(
+            "../../../scripts/redaction_patterns.json"
+        ))
+        .expect("valid redaction patterns manifest");
+        manifest.patterns
+    });
+    MANIFEST.iter().map(|s| s.as_str()).collect()
+}
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct RedactionRules {
@@ -49,7 +54,7 @@ pub fn rules_path() -> Result<PathBuf, String> {
 }
 
 pub fn builtin() -> Vec<String> {
-    BUILTIN_PATTERNS.iter().map(|p| p.to_string()).collect()
+    builtin_patterns().iter().map(|p| p.to_string()).collect()
 }
 
 pub fn normalize_patterns(patterns: &[String]) -> Result<Vec<String>, String> {
@@ -128,7 +133,7 @@ pub fn preview(text: &str, patterns: &[String]) -> Result<String, String> {
         return Err(format!("测试文本最多 {MAX_PREVIEW_CHARS} 字符"));
     }
     let patterns = normalize_patterns(patterns)?;
-    let mut regexes: Vec<Regex> = BUILTIN_PATTERNS
+    let mut regexes: Vec<Regex> = builtin_patterns()
         .iter()
         .filter_map(|pattern| Regex::new(pattern).ok())
         .collect();
@@ -174,7 +179,7 @@ pub fn active_patterns() -> Vec<Regex> {
     let path = match rules_path() {
         Ok(path) => path,
         Err(_) => {
-            return BUILTIN_PATTERNS
+            return builtin_patterns()
                 .iter()
                 .filter_map(|pattern| Regex::new(pattern).ok())
                 .collect()
@@ -191,7 +196,7 @@ pub fn active_patterns() -> Vec<Regex> {
             }
         }
     }
-    let mut regexes: Vec<Regex> = BUILTIN_PATTERNS
+    let mut regexes: Vec<Regex> = builtin_patterns()
         .iter()
         .filter_map(|pattern| Regex::new(pattern).ok())
         .collect();

@@ -24,6 +24,7 @@
     "test:skill-trigger": "node --test scripts/skill-trigger-eval.test.mjs",
     "test:release-workflow": "node --test scripts/release-workflow.test.mjs",
     "eval:skill-trigger": "node scripts/skill-trigger-eval.mjs",
+    "generate:redaction": "node scripts/generate-redaction-patterns.mjs",
     "tauri:dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml"
   }
 }

@@ -1,23 +1,25 @@
 use regex::Regex;
+use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::sync::{LazyLock, RwLock};
 
+/// Single source of truth — parsed at compile time from `scripts/redaction_patterns.json`.
+/// Do not edit patterns inline; update the JSON file and rebuild.
+#[derive(Deserialize)]
+struct RedactionManifest {
+    patterns: Vec<String>,
+}
+
 static DEFAULT_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [
-        r"sk-ant-[A-Za-z0-9_-]{20,}",
-        r"(?:sk|rk)_live_[A-Za-z0-9]{20,}",
-        r"sk-[A-Za-z0-9_-]{20,}",
-        r"AIza[0-9A-Za-z_-]{30,}",
-        r"(?:AKIA|ASIA)[0-9A-Z]{16}",
-        r"github_pat_[A-Za-z0-9_]{20,}",
-        r"gh[pousr]_[A-Za-z0-9]{30,}",
-        r"xox[baprs]-[A-Za-z0-9-]{10,}",
-        r"xapp-[A-Za-z0-9-]{10,}",
-        r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
-    ]
-    .iter()
-    .map(|pattern| Regex::new(pattern).expect("valid redaction pattern"))
-    .collect()
+    let manifest: RedactionManifest = serde_json::from_str(include_str!(
+        "../../../../scripts/redaction_patterns.json"
+    ))
+    .expect("valid redaction patterns manifest");
+    manifest
+        .patterns
+        .iter()
+        .map(|pattern| Regex::new(pattern).expect("valid redaction pattern"))
+        .collect()
 });
 
 pub fn default_patterns() -> &'static [Regex] {
