@@ -37,7 +37,7 @@
 | S-05 | 近似重复 | Medium | 4 个面板：BackendSettings, RemoteWorkspaceSettings L35-38, McpSettings L37-39, ModelSettings | "测试连接"三态状态机（running/done/failed）各自实现；ConnectionTestResult 组件已共用渲染层但状态机未共用 | 三态 union + 调用入口各自实现 | RemoteWorkspaceSettings 自写 TestState union；McpSettings 用 statuses Record | 状态机不一致风险（超时/取消逻辑各自实现） | 抽 `useConnectionTest(tester)` hook，放 ConnectionTestResult.tsx 旁 | 中：需处理 AbortController 取消 |
 | S-06 | 近似重复 | Low | 4 个面板：HooksSettings L31-52, ClaudeAgentSettings, AgentSettings, ExtensionSettings | workspace 空值守卫 + loaded/error 状态机 | 空 workspace 短路逻辑各自手写 | 各面板的 loader 函数不同 | 样板代码分散 | 抽 `useWorkspaceScopedLoader(workspace, loader)` hook | 低 |
 | S-07 | 冗余代码 | Low | 20 个文件 | `errorText as errorMessage` 别名 import 不一致；HooksSettings L46 未 import 而手写 instanceof | 命名不一致 + 手写 instanceof | 各文件 import 名不同 | 可读性差；HooksSettings 手写 instanceof 漏 cause | 统一命名为 `errorText`；HooksSettings 改用 `errorText` | 低 |
-| U-01 | 冗余代码（历史残留） | Low | backendAdmin.ts L284 + mcp_registry.rs L1700-1707 | `mcp_secret_present(host_id, server_id, field) -> bool`：查询"指定主机/服务器/密钥字段是否已存密钥" | Rust 命令存在且已注册（main.rs L514），前端封装存在但组件未调用（只在 test 被 mock）。**已核实**：组件改用列表接口返回的 `item.hasSecretValues` 字段（McpRegistrySettings.tsx L950 渲染），该命令是列表加字段**之前的旧方案**，已被取代 | 被列表字段取代 | 前后端两端死代码：命令、封装、测试 mock 均无真实消费者 | **可删除**：Rust 命令 + main.rs 注册 + 前端封装 + 对应 test mock 一并清理 | 低 |
+| U-01 | 冗余代码（历史残留） | Low | backendAdmin.ts L284 + mcp_registry.rs L1700-1707 | `mcp_secret_present(host_id, server_id, field) -> bool`：查询"指定主机/服务器/密钥字段是否已存密钥" | Rust 命令存在且已注册（main.rs L514），前端封装存在但组件未调用（只在 test 被 mock）。**2027-01-02 复核修正**：本条原判「前后端两端死代码，可删」**有误**——`ui/src/mcp.ts` 的 `migrateLegacyMcpServers`（旧版 MCP 服务器配置迁移到注册表）通过 `call("mcp_secret_present", ...)` 以**命令字符串**直接调用，不经过 `backendAdmin.ts` 封装，因此「Grep 全仓无 import」的判据漏掉了它。该命令在迁移路径上是活的：它决定已存在的密钥字段是否要写入，避免覆盖用户已存凭据 | `backendAdmin.ts` 的 TS 封装无真实消费者；Rust 命令本身有真实消费者 | 仅前端封装是死代码 | **保留 Rust 命令**（迁移路径依赖）；可删的只有 `backendAdmin.ts` 的 TS 封装与对应 test mock | 低 |
 | U-02 | 冗余代码（功能缺口） | Low | backendAdmin.ts L349 + mcp_oauth.rs L1897-1901 | `mcp_oauth_status(host_id, server_id) -> OAuthStatus`：查询 MCP 服务器 OAuth 令牌当前状态（未授权/已授权/需刷新/失败） | Rust 命令存在且已注册（main.rs L522）。**已核实**：OAuth 登录全套流程命令（`mcpOauthBegin`/`mcpOauthCompleteLoopback`/`mcpOauthDeviceBegin`/`mcpOauthDevicePoll`/`mcpOauthCompletePaste`/`mcpOauthSignOut`）组件全部接入（McpRegistrySettings.tsx L12-17），唯独状态查询未接——组件 state `oauthStatus`（L180）只在登录流程成功后写入，从不主动查询 | 唯独状态查询未接入 | 重启应用后 UI 不知道哪些 MCP 服务器已授权，OAuth 状态徽标为空 | **保留命令、补接 UI**：组件挂载/列表刷新时对条目调用 `mcp_oauth_status` 填充 `oauthStatus` | 低：只新增调用，不改命令 |
 | U-03 | 未使用导出 | Low | backendContract.ts L13 | `export type CapabilityLayer = "product" \| "bridge" \| "deep"` | Grep 全仓无 import | 无 | 死代码 | 删除 | 低 |
 | U-04 | 未使用导出 | Low | collaboration.ts L568 | `export function deleteCollaborationRun(id: string): void` | Grep 全仓无 import（可能被 store 内联实现替代） | 无 | 死代码 | 删除 | 低 |
@@ -80,20 +80,22 @@
    - S-04：创建 `useConfirmDelete` hook
    - S-05：创建 `useConnectionTest` hook
 
-3. **第三批（规则合并）**：
-   - D-01：抽 `ws_url_violations` 公共判定，两处调用并保留文案分支；补一个"保存放行但拨号拒绝"的测试用例
+3. **第三批（规则合并）**：**已完成（2027-01-02）**——
+   - D-01：抽出 `ws_url_policy` 模块作为唯一判定源，profile 层与拨号层都消费它，各自保留文案分支；补双向守卫测试，断言两层对同一 URL 的结论一致
+   - D-02：`sanitize_remote_token` 抽为共享函数，去掉 `acp_bridge.rs` 与 `remote_transport.rs` 的重复实现
+   - D-03：拨号层的回环地址判定改用 `LOOPBACK_HOSTS` 常量，不再硬编码 `127.0.0.1 | localhost | ::1`
 
 4. **待确认项**：
-   - ~~U-01/U-02~~：**已闭环**——U-01 被列表接口 `hasSecretValues` 字段取代（前后端死代码，可删）；U-02 是 OAuth 状态查询未接入的功能缺口（保留命令、补接 UI）
+   - ~~U-01/U-02~~：**已闭环**——U-01 的 Rust 命令**有真实消费者**（`ui/src/mcp.ts` 的 `migrateLegacyMcpServers` 以命令字符串直接调用，见上表修正），只有 `backendAdmin.ts` 的 TS 封装是死代码；U-02 是 OAuth 状态查询未接入的功能缺口（保留命令、补接 UI）
    - S-03：确认"已保存"文案变体是否需要统一
 
 ---
 
 ## 五、需要补充的上下文
 
-1. **D-01 的行为漂移是真实缺陷还是有意分层？** profile 校验放行无端口 URL（如 `wss://example.com`）时，拨号层会用 `port_or_known_default()` 补 443/80——这恰好是拨号层宽容。需确认这是产品预期（保存宽容、拨号严格）还是缺陷。查 `docs/specs/external-backend/TECH.md` L227 与 multi-backend TECH.md 的相关任务定义。
+1. ~~**D-01 的行为漂移是真实缺陷还是有意分层？**~~：**已核实（2027-01-02）**——两处规则**当前行为一致**（profile 层与拨号层对同一 URL 给出相同的接受/拒绝结论），不是已分叉的 bug；风险是**规则双处维护**，改一处忘另一处就会产生「保存放行但拨号拒绝」。已修：抽出 `apps/desktop/src-tauri/src/ws_url_policy.rs` 作为唯一判定源，profile 层与拨号层都消费它（保留各自文案分支：中文用户文案 vs 内部英文），并加双向守卫测试 `the_editor_and_the_dialer_agree_on_every_websocket_url`（14 个 URL 用例，断言两层结论一致）。`port_or_known_default()` 补 443/80 的行为**两侧本就一致**，无需改动。
 2. ~~**U-01/U-02 的产品意图**~~：**已核实闭环**——
-   - **U-01 `mcp_secret_present`**：查询"指定 MCP 服务器的指定密钥字段是否已存密钥"。组件改用列表接口返回的 `item.hasSecretValues` 字段（McpRegistrySettings.tsx L950），此命令是列表加字段前的旧方案，**前后端死代码，可删**。
+   - **U-01 `mcp_secret_present`**：查询"指定 MCP 服务器的指定密钥字段是否已存密钥"。**2027-01-02 复核修正**：原结论「已被 `item.hasSecretValues` 字段取代，是前后端死代码，可删」**有误**——`ui/src/mcp.ts` 的 `migrateLegacyMcpServers` 在旧配置迁移时以 `call("mcp_secret_present", ...)` 直接调用该命令（不走 `backendAdmin.ts` 封装，故「Grep 全仓无 import」的判据漏判），用于判断已存密钥字段是否需要写入以免覆盖用户凭据。**结论改为：保留 Rust 命令，仅前端 TS 封装可删。**
    - **U-02 `mcp_oauth_status`**：查询 MCP 服务器 OAuth 令牌当前状态（未授权/已授权/需刷新/失败）。OAuth 登录全套流程命令（begin/complete/device/paste/signOut）组件全部接入，唯独状态查询未接——组件 `oauthStatus` state 只在登录成功后写入，重启后不恢复，**功能缺口，保留命令、补接 UI**。
 3. **S-03 的文案变体**："已保存"6+ 种变体是产品有意（不同面板不同提示）还是历史遗留。需查 i18n.ts 对应 key 的设计。
 4. **S-05 的测试连接状态机**：RemoteWorkspaceSettings 自写 TestState union 与 McpSettings 的 statuses Record 是不同产品场景（远程工作区 vs MCP 服务器列表），是否应统一需确认。
