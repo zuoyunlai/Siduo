@@ -6,8 +6,9 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import {
-errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
+import { useConnectionTestTable } from "../../settings/useConnectionTest";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import {
 invoke, isTauri } from "@tauri-apps/api/core";
 import {
@@ -166,7 +167,7 @@ export function BackendTrustDialog({
       })
       .catch((checkError: unknown) => {
         logError("backend-test", checkError);
-        if (!cancelled) setError(errorMessage(checkError));
+        if (!cancelled) setError(errorText(checkError));
       });
     return () => {
       cancelled = true;
@@ -187,7 +188,7 @@ export function BackendTrustDialog({
       onConfirmed(list);
     } catch (saveError) {
       logError("backend-save", saveError);
-      setError(errorMessage(saveError));
+      setError(errorText(saveError));
       setSaving(false);
     }
   }
@@ -557,7 +558,7 @@ function BackendFormDialog({
         setCommand("");
         setArgs("");
         setResolveFailed(true);
-        setResolveDetail(errorMessage(resolveError));
+        setResolveDetail(errorText(resolveError));
       });
   }
 
@@ -1081,12 +1082,6 @@ function BackendFormDialog({
   );
 }
 
-type TestState =
-  | { phase: "running" }
-  | { phase: "unconfirmed" }
-  | { phase: "done"; view: BackendTestView }
-  | { phase: "failed"; message: string };
-
 /**
  * The backend list (FR-013): the built-in backend first, then every configured
  * profile with the active marker, activate/test/edit/delete, inline test results
@@ -1110,10 +1105,16 @@ export function BackendSettings(): ReactElement {
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [tests, setTests] = useState<Record<string, TestState>>({});
+  const { confirmDelete } = useConfirmDelete();
+  const {
+    states: testStates,
+    runTarget: runTestTarget,
+    skipTarget: skipTestTarget,
+    forgetTarget: forgetTestTarget,
+  } = useConnectionTestTable<BackendTestView>();
   // Rust has one backend-test cancel slot, so only one connection test may run
   // at a time; concurrent tests would overwrite each other's cancel flag.
-  const anyTesting = Object.values(tests).some(
+  const anyTesting = Object.values(testStates).some(
     (entry) => entry.phase === "running",
   );
   const [copied, setCopied] = useState<string | null>(null);
@@ -1136,7 +1137,7 @@ export function BackendSettings(): ReactElement {
       })
       .catch((loadFailure: unknown) => {
         logError("backend-list", loadFailure);
-        if (!cancelled) setLoadError(errorMessage(loadFailure));
+        if (!cancelled) setLoadError(errorText(loadFailure));
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -1173,12 +1174,7 @@ export function BackendSettings(): ReactElement {
    *  makes it stale, and a stale 连接正常 is exactly what a transport change
    *  must not keep showing. */
   function forgetTest(id: string) {
-    setTests((current) => {
-      if (!(id in current)) return current;
-      const next = { ...current };
-      delete next[id];
-      return next;
-    });
+    forgetTestTarget(id);
   }
 
   /** FR-009: switching while a reply streams needs an explicit confirmation. */
@@ -1212,7 +1208,7 @@ export function BackendSettings(): ReactElement {
         setError(null);
       } catch (startError) {
         logError("terminal-backend-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       } finally {
         setBusy(null);
       }
@@ -1230,7 +1226,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (selectError) {
       logError("backend-select", selectError);
-      setError(errorMessage(selectError));
+      setError(errorText(selectError));
     } finally {
       setBusy(null);
     }
@@ -1244,38 +1240,37 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (defaultError) {
       logError("backend-default", defaultError);
-      setError(errorMessage(defaultError));
+      setError(errorText(defaultError));
     } finally {
       setBusy(null);
     }
   }
 
   async function remove(profile: BackendProfile) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除后端“{name}”？", { name: profile.name }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setBusy(profile.id);
-    setError(null);
-    try {
-      await deleteBackend(profile.id);
-      forgetTest(profile.id);
-      if (!isTauri()) {
-        reloadPreservingWorkspace(workspace);
-        return;
-      }
-      refresh();
-    } catch (deleteError) {
-      logError("backend-delete", deleteError);
-      setError(errorMessage(deleteError));
-    } finally {
-      setBusy(null);
-    }
+      },
+      async () => {
+        setBusy(profile.id);
+        setError(null);
+        try {
+          await deleteBackend(profile.id);
+          forgetTest(profile.id);
+          if (!isTauri()) {
+            reloadPreservingWorkspace(workspace);
+            return;
+          }
+          refresh();
+        } catch (deleteError) {
+          logError("backend-delete", deleteError);
+          setError(errorText(deleteError));
+        } finally {
+          setBusy(null);
+        }
+      },
+    );
   }
 
   async function runTest(profile: BackendProfile) {
@@ -1283,26 +1278,12 @@ export function BackendSettings(): ReactElement {
     // static check dressed up as a test. WebSocket profiles need no command
     // confirmation (FR-004), so they always go through the command.
     if (profile.transport.kind !== "webSocket" && !profile.trustedHash) {
-      setTests((current) => ({
-        ...current,
-        [profile.id]: { phase: "unconfirmed" },
-      }));
+      skipTestTarget(profile.id);
       return;
     }
-    setTests((current) => ({ ...current, [profile.id]: { phase: "running" } }));
-    try {
-      const view = await testBackend(profile);
-      setTests((current) => ({
-        ...current,
-        [profile.id]: { phase: "done", view },
-      }));
-    } catch (testError) {
-      logError("backend-test", testError);
-      setTests((current) => ({
-        ...current,
-        [profile.id]: { phase: "failed", message: errorMessage(testError) },
-      }));
-    }
+    await runTestTarget(profile.id, () => testBackend(profile), (testError) =>
+      logError("backend-test", testError),
+    );
   }
 
   async function cancelTest() {
@@ -1404,11 +1385,11 @@ export function BackendSettings(): ReactElement {
         await applyCredentials(draft.profile.id, draft.credentials);
       } catch (credentialError) {
         logError("backend-credentials", credentialError);
-        setError(errorMessage(credentialError));
+        setError(errorText(credentialError));
       }
     } catch (saveError) {
       logError("backend-save", saveError);
-      setFormError(errorMessage(saveError));
+      setFormError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -1430,7 +1411,7 @@ export function BackendSettings(): ReactElement {
       refresh();
     } catch (credentialError) {
       logError("backend-credentials", credentialError);
-      setError(errorMessage(credentialError));
+      setError(errorText(credentialError));
       setForm(null);
       forgetTest(pending.profile.id);
       refresh();
@@ -1546,7 +1527,7 @@ export function BackendSettings(): ReactElement {
 
         {userProfiles.map((profile) => {
           const active = profile.id === activeId;
-          const test = tests[profile.id];
+          const test = testStates[profile.id];
           const isSsh = profile.transport.kind === "ssh";
           return (
             <li
@@ -1660,7 +1641,7 @@ export function BackendSettings(): ReactElement {
                 </p>
               ) : null}
 
-              {test?.phase === "unconfirmed" ? (
+              {test?.phase === "skipped" ? (
                 <p className="text-xs text-muted-foreground">
                   {t("这条命令还没有确认；保存并确认后才能测试连接。")}
                 </p>
@@ -1682,9 +1663,9 @@ export function BackendSettings(): ReactElement {
 
               {test?.phase === "done" ? (
                 <ConnectionTestResult
-                  view={test.view}
+                  view={test.value}
                   copied={copied === profile.id}
-                  onCopy={() => void copyProblems(profile.id, test.view)}
+                  onCopy={() => void copyProblems(profile.id, test.value)}
                   showLive
                 />
               ) : null}

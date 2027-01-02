@@ -4,7 +4,7 @@ import type { SessionInfo } from "@agentclientprotocol/sdk/unstable";
 import { useCapability } from "../../backendCapabilities";
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
-import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { errorMessage } from "../../errors";
 import { describeCron, scheduleNameError, type ScheduledJob } from "../../schedules";
 import {
@@ -54,6 +54,7 @@ export function ScheduleSettings({
   onOpenSession?: (sessionId: string) => void;
 }) {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const listSchedules = useAppStore((state) => state.listSchedules);
   const createSchedule = useAppStore((state) => state.createSchedule);
   const updateSchedule = useAppStore((state) => state.updateSchedule);
@@ -171,23 +172,22 @@ export function ScheduleSettings({
   }
 
   async function removeHost(job: HostSchedule) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除计划“{name}”？", { name: job.name }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteHostSchedule(job.id);
-      setMessage(t("已删除计划“{name}”", { name: job.name }));
-      await refresh();
-    } catch (deleteError) {
-      setError(errorMessage(deleteError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await deleteHostSchedule(job.id);
+          setMessage(t("已删除计划“{name}”", { name: job.name }));
+          await refresh();
+        } catch (deleteError) {
+          setError(errorMessage(deleteError));
+        }
+      },
+    );
   }
 
   async function create() {
@@ -276,23 +276,22 @@ export function ScheduleSettings({
   }
 
   async function remove(job: ScheduledJob) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除定时任务“{name}”？", { name: job.id }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteSchedule(job.id);
-      setMessage(t("已删除定时任务“{name}”", { name: job.id }));
-      await refresh();
-    } catch (deleteError) {
-      setError(errorMessage(deleteError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await deleteSchedule(job.id);
+          setMessage(t("已删除定时任务“{name}”", { name: job.id }));
+          await refresh();
+        } catch (deleteError) {
+          setError(errorMessage(deleteError));
+        }
+      },
+    );
   }
 
   async function runNow(job: ScheduledJob) {

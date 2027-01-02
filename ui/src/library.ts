@@ -92,14 +92,6 @@ export async function setLibraryBinding(
   return Array.isArray(saved) ? (saved as LibraryProjectionBinding[]) : [];
 }
 
-export function copyLibrarySkillRemote(
-  workspace: string,
-  skill: string,
-  destination: string,
-): Promise<string> {
-  return invoke<string>("library_copy_remote", { workspace, skill, destination });
-}
-
 export function getLibrarySkill(
   workspace: string,
   skill: string,

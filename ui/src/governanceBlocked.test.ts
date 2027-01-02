@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { governanceBlockedNotice } from "./governanceBlocked";
+import {
+  governanceBlockedNotice,
+  governanceBlockedTargetsSession,
+} from "./governanceBlocked";
 import { setLanguage } from "./i18n";
 
 afterEach(() => setLanguage("zh"));
@@ -42,5 +45,22 @@ describe("governanceBlockedNotice", () => {
     });
     expect(notice).toContain("Blocked one tool call");
     expect(notice).not.toContain("阻止");
+  });
+});
+
+describe("governanceBlockedTargetsSession", () => {
+  it("only shows the refusal of the session on screen", () => {
+    expect(governanceBlockedTargetsSession({ sessionId: "s1" }, "s1")).toBe(true);
+    expect(governanceBlockedTargetsSession({ sessionId: "s2" }, "s1")).toBe(
+      false,
+    );
+  });
+
+  it("still shows a refusal that names no session", () => {
+    expect(
+      governanceBlockedTargetsSession({ ruleId: "governance.hook-ticket-invalid" }, "s1"),
+    ).toBe(true);
+    expect(governanceBlockedTargetsSession(null, "s1")).toBe(true);
+    expect(governanceBlockedTargetsSession({ sessionId: "s1" }, null)).toBe(true);
   });
 });

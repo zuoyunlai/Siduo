@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { PROVIDER_PRESETS, providerJson } from "./skill-trigger-eval.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (relative) => readFileSync(resolve(ROOT, relative), "utf8");
 
@@ -123,6 +125,59 @@ export function check(sources) {
   if (!sources.modelMetadata.includes('from "./settings/providers.json"')) {
     findings.push("modelMetadata.ts does not import providers.json");
   }
+  findings.push(...evalPresetFindings(providers, sources));
+  return findings;
+}
+
+// The eval scripts used to keep a second copy of every provider. They now read
+// the manifest; compare what they expose at runtime with what the manifest
+// says, so a hand-written copy fails instead of silently drifting.
+function evalPresetFindings(providers, sources) {
+  const findings = [];
+  const presets = sources.evalPresets ?? {};
+  for (const provider of providers) {
+    const label = provider.short || provider.id;
+    const preset = presets[provider.id];
+    if (!preset) {
+      findings.push(`skill-trigger-eval.mjs has no preset for ${provider.id}`);
+      continue;
+    }
+    for (const [field, expected] of [
+      ["file", provider.file],
+      ["env", provider.apiKeyEnv],
+      ["baseUrl", provider.preset?.base_url],
+      ["displayName", provider.preset?.display_name],
+    ]) {
+      if (preset[field] !== expected) {
+        findings.push(
+          `skill-trigger-eval.mjs ${label}: ${field} ${preset[field]} != manifest ${expected}`,
+        );
+      }
+    }
+    const expectedModels = (provider.preset?.models ?? []).map(
+      (model) => `${model.name}:${model.context_limit}`,
+    );
+    let actualModels = [];
+    try {
+      actualModels = sources.evalProviderJson(provider.id).models.map(
+        (model) => `${model.name}:${model.context_limit}`,
+      );
+    } catch (error) {
+      findings.push(`skill-trigger-eval.mjs ${label}: ${error.message}`);
+      continue;
+    }
+    if (expectedModels.join(",") !== actualModels.join(",")) {
+      findings.push(
+        `skill-trigger-eval.mjs ${label}: models ${actualModels.join(",")} != manifest ${expectedModels.join(",")}`,
+      );
+    }
+  }
+  if (!sources.evalScript.includes("ui/src/settings/providers.json")) {
+    findings.push("skill-trigger-eval.mjs does not read providers.json");
+  }
+  if (!sources.matrixScript.includes("providers.json")) {
+    findings.push("run-provider-matrix.ps1 does not read providers.json");
+  }
   return findings;
 }
 
@@ -133,6 +188,10 @@ export function loadSources() {
     providerModels: read("apps/desktop/src-tauri/src/provider_models.rs"),
     secrets: read("apps/desktop/src-tauri/src/secrets.rs"),
     modelMetadata: read("ui/src/modelMetadata.ts"),
+    evalScript: read("scripts/skill-trigger-eval.mjs"),
+    matrixScript: read("scripts/run-provider-matrix.ps1"),
+    evalPresets: PROVIDER_PRESETS,
+    evalProviderJson: providerJson,
   };
 }
 

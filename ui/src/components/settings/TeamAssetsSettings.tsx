@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Package, Upload } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { useAppStore } from "../../state/store";
 import {
   applyTeamAssets,
@@ -61,7 +61,7 @@ export function TeamAssetsSettings() {
       });
       if (path) setStatus(t("已导出到 {path}", { path }));
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -97,7 +97,7 @@ export function TeamAssetsSettings() {
       };
       setPlan(safePlan);
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }
@@ -155,7 +155,7 @@ export function TeamAssetsSettings() {
         ),
       );
     } catch (cause) {
-      setError(errorMessage(cause));
+      setError(errorText(cause));
     } finally {
       setBusy(false);
     }

@@ -528,7 +528,10 @@ test("builds a goose provider preset for a known provider", () => {
   assert.equal(preset.name, "siduo-deepseek");
   assert.equal(preset.api_key_env, "DEEPSEEK_API_KEY");
   assert.match(preset.base_url, /^https:\/\//);
-  assert.ok(preset.models.some((model) => model.name === "deepseek-chat"));
+  assert.deepEqual(
+    preset.models.map((model) => model.name),
+    ["deepseek-flash", "deepseek-v4-pro"],
+  );
 });
 
 test("builds a GLM Coding Plan provider preset", () => {

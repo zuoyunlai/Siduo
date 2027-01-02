@@ -7,8 +7,8 @@ describe("model metadata", () => {
     expect(lookupModelMetadata("deepseek-v4-pro")?.contextLimit).toBe(1048576);
     expect(lookupModelMetadata("deepseek-chat")?.contextLimit).toBe(131072);
     expect(lookupModelMetadata("deepseek-reasoner")?.contextLimit).toBe(131072);
-    expect(lookupModelMetadata("glm-4.6")?.contextLimit).toBe(131072);
-    expect(lookupModelMetadata("kimi-k2.5")?.contextLimit).toBe(131072);
+    expect(lookupModelMetadata("glm-4.6")?.contextLimit).toBe(200000);
+    expect(lookupModelMetadata("kimi-k2.5")?.contextLimit).toBe(262144);
     expect(lookupModelMetadata("qwen-max")?.contextLimit).toBe(32768);
     expect(
       lookupModelMetadata("anthropic/claude-sonnet-5-20260101")?.contextLimit,

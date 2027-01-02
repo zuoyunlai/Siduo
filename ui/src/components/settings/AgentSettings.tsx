@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { readEngineSettings, saveEngineSetting } from "../../engineSettings";
 import { getPlatformCapabilities } from "../../platform/policy";
 import { useT } from "../../i18n";
+import { errorText } from "../../errors";
+import { useSettingsAction } from "../../settings/useSettingsAction";
 import { confirmDialog } from "../ConfirmDialog";
 import {
   setSlashCommandsEnabled,
@@ -51,12 +53,12 @@ export function AgentSettings() {
   const t = useT();
   const slashCommands = useSlashCommandsEnabled();
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [typesafeKey, setTypesafeKey] = useState("");
   const [hasTypesafeKey, setHasTypesafeKey] = useState(false);
+  const action = useSettingsAction();
+  const { saving, error, setError } = action;
 
   useEffect(() => {
     let cancelled = false;
@@ -79,9 +81,7 @@ export function AgentSettings() {
       })
       .catch((loadError) => {
         if (!cancelled) {
-          setError(
-            loadError instanceof Error ? loadError.message : String(loadError),
-          );
+          setError(errorText(loadError));
         }
       })
       .finally(() => {
@@ -126,62 +126,38 @@ export function AgentSettings() {
   }
 
   async function saveKey() {
-    setError(null);
     setMessage(null);
-    try {
+    await action.run(async () => {
       await invoke("set_typesafe_key", { key: typesafeKey });
       setHasTypesafeKey(typesafeKey.trim().length > 0);
       setTypesafeKey("");
       setMessage(t("已保存，重启应用后生效"));
-    } catch (keyError) {
-      setError(
-        keyError instanceof Error ? keyError.message : String(keyError),
-      );
-    }
+    });
   }
 
   async function clearKey() {
-    setError(null);
     setMessage(null);
-    try {
+    await action.run(async () => {
       await invoke("set_typesafe_key", { key: "" });
       setHasTypesafeKey(false);
       setTypesafeKey("");
-    } catch (keyError) {
-      setError(
-        keyError instanceof Error ? keyError.message : String(keyError),
-      );
-    }
+    });
   }
 
   async function saveFields(defs: EngineSettingDef[]) {
-    setError(null);
     setMessage(null);
-    try {
+    await action.run(async () => {
       await Promise.all(
         defs.map((def) =>
           saveEngineSetting(def.key, saveValue(def)),
         ),
       );
       setMessage(t("已保存，重启应用后生效"));
-    } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : String(saveError),
-      );
-    }
+    });
   }
 
   async function saveEndpoint() {
     await saveFields(SETTINGS.filter((def) => def.group === "typesafe"));
-  }
-
-  async function save() {
-    setSaving(true);
-    try {
-      await saveFields(SETTINGS);
-    } finally {
-      setSaving(false);
-    }
   }
 
   async function resetDefaults() {
@@ -194,10 +170,8 @@ export function AgentSettings() {
     ) {
       return;
     }
-    setSaving(true);
-    setError(null);
     setMessage(null);
-    try {
+    await action.run(async () => {
       await Promise.all(
         SETTINGS.map((def) =>
           saveEngineSetting(def.key, ""),
@@ -206,13 +180,7 @@ export function AgentSettings() {
       setValues({});
       setTypesafeKey("");
       setMessage(t("已恢复默认设置，重启应用后生效"));
-    } catch (resetError) {
-      setError(
-        resetError instanceof Error ? resetError.message : String(resetError),
-      );
-    } finally {
-      setSaving(false);
-    }
+    });
   }
 
 
@@ -437,7 +405,7 @@ export function AgentSettings() {
           </button>
           <button
             type="button"
-            onClick={() => void save()}
+            onClick={() => void saveFields(SETTINGS)}
             disabled={saving}
             className="rounded-md bg-primary px-3 py-1.5 text-sm text-primary-foreground disabled:opacity-50"
           >

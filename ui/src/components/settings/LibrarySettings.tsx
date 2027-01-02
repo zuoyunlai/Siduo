@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { LibraryProjection } from "./LibraryProjection";
 import { cachedNativeSkillTargets } from "../../nativeSkills";
 import {
@@ -111,7 +111,7 @@ export function LibrarySettings({ workspace }: { workspace: string }) {
           try {
             plans.push({ skill, plan: await planLibrarySkill(target, skill, false) });
           } catch (planError) {
-            failures.push(`${skill}: ${errorMessage(planError)}`);
+            failures.push(`${skill}: ${errorText(planError)}`);
           }
         }
         if (!cancelled) {
@@ -126,7 +126,7 @@ export function LibrarySettings({ workspace }: { workspace: string }) {
         }
       } catch (loadError) {
         logError("library-matrix", loadError);
-        if (!cancelled) setError(errorMessage(loadError));
+        if (!cancelled) setError(errorText(loadError));
       }
     })();
     return () => {

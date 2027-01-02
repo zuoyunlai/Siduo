@@ -64,17 +64,42 @@ Step 'behavior copy eval tests' { & node --test scripts/behavior-copy-eval.test.
 Step 'session recovery tests' { & node --test scripts/recover-sessions-db-pages.test.mjs }
 Step 'siduoctl events tests' { & node --test scripts/siduoctl-events.test.mjs }
 Step 'release workflow tests' { & node --test scripts/release-workflow.test.mjs }
+Step 'updater manifest tests' { & node --test scripts/updater-manifest.test.mjs }
 Step 'patch weight gate' {
     & node --test scripts/check-patch-weight.test.mjs
     & powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-patch-weight.ps1 -FailOnRegression -EnforceBudget -EnforcePolicy
 }
 Step 'backend contract' { & node scripts/check-backend-contract.mjs }
+Step 'sidecar patch markers' {
+    # 源码打了补丁、产物没重编时补丁会静默失效（0081 缝隙缺失 ⇒ auto 模式下
+    # prompt 只写审计、不弹审批卡）。产物里的补丁特征串是唯一诚实的判据。
+    $binary = Get-ChildItem apps/desktop/src-tauri/binaries/siduo-engine-*.exe -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if (-not $binary) { throw 'sidecar binary missing; run scripts/build-goose.ps1' }
+    $bytes = [System.IO.File]::ReadAllBytes($binary.FullName)
+    $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+    $markers = @('SIDUO_GOVERNANCE_SEAM')
+    foreach ($marker in $markers) {
+        if (-not $text.Contains($marker)) {
+            throw "$($binary.Name) is missing patch marker $marker (patches applied in source but the artifact was not rebuilt); run scripts/build-goose.ps1"
+        }
+    }
+}
 Step 'rustfmt' { & $Cargo fmt --manifest-path apps/desktop/src-tauri/Cargo.toml -- --check }
 Step 'clippy' {
     & $Cargo clippy --manifest-path apps/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
 }
 Step 'rust tests' {
     & $Cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml
+}
+# apps/server is a standalone workspace: the desktop commands above never build
+# or test it, so without these steps the server crate has no local gate.
+Step 'server rustfmt' { & $Cargo fmt --manifest-path apps/server/Cargo.toml -- --check }
+Step 'server clippy' {
+    & $Cargo clippy --manifest-path apps/server/Cargo.toml --all-targets -- -D warnings
+}
+Step 'server rust tests' {
+    & $Cargo test --manifest-path apps/server/Cargo.toml
 }
 Step 'ui build' { & npm --prefix ui run build }
 Step 'ui unit tests' { & npm --prefix ui test -- --run }
