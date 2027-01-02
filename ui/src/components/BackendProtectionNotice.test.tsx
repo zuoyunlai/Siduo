@@ -65,14 +65,18 @@ describe("BackendProtectionNotice (differentiation FR-004 / AC-004)", () => {
     expect(notice.textContent).toContain("仅内置 goose 进程内提供，本后端不继承");
   });
 
-  it("keeps the remote process and post-hoc cells unknown without facts", () => {
+  it("marks the remote process cell unavailable and post-hoc unknown without facts", () => {
     render(<BackendProtectionNotice kind="remote" />);
     const notice = screen.getByRole("note", { name: "后端保障范围" });
     const process = screen.getByTestId("protection-cell-remote-process");
     const postHoc = screen.getByTestId("protection-cell-remote-postHoc");
-    expect(process.dataset.depth).toBe("unknown");
+    // H7: remote transport has no local child the host spawns, so the process
+    // layer is "unavailable" by ceiling — not merely "unprobed".
+    expect(process.dataset.depth).toBe("unavailable");
+    // Post-hoc snapshots/diffs require a local copy the remote backend does
+    // not have; without probe facts it stays "unknown".
     expect(postHoc.dataset.depth).toBe("unknown");
-    expect(process.textContent).toContain("未探测");
+    expect(process.textContent).toContain("不可用");
     expect(notice.textContent).toContain("语义层：部分");
   });
 
