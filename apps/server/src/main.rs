@@ -111,6 +111,7 @@ fn run(config: Config) -> Result<(), String> {
             launch_token.clone(),
             128,
             config.data_dir.join("clients.json"),
+            config.read_only,
         ),
         fence,
         runtime: Mutex::new(runtime),
