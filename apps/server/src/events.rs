@@ -32,10 +32,7 @@ pub enum GovernanceEvent {
         ts: u64,
     },
     /// A redaction pattern hit was recorded.
-    Redaction {
-        pattern: String,
-        ts: u64,
-    },
+    Redaction { pattern: String, ts: u64 },
 }
 
 /// A broadcast hub that holds weak references to all connected WebSocket writers.
@@ -90,9 +87,7 @@ impl EventHub {
             for (_, writer) in conns.iter() {
                 if let Ok(mut stream) = writer.lock() {
                     // Best-effort: if a write fails, the connection is stale.
-                    let _ = stream.write_all(
-                        format!("{notification}\n").as_bytes(),
-                    );
+                    let _ = stream.write_all(format!("{notification}\n").as_bytes());
                 }
             }
         }

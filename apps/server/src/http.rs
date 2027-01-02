@@ -1086,7 +1086,12 @@ fn handle_hooks(stream: &mut TcpStream, request: &Request, state: &Arc<ServerSta
 
 /// H8: Governance report export — `/api/governance/report` (JSON) and
 /// `/api/governance/report.md` (Markdown).
-fn handle_governance(stream: &mut TcpStream, request: &Request, state: &Arc<ServerState>, path: &str) {
+fn handle_governance(
+    stream: &mut TcpStream,
+    request: &Request,
+    state: &Arc<ServerState>,
+    path: &str,
+) {
     let valid = request
         .bearer()
         .is_some_and(|token| state.auth.is_client_token(token));
@@ -1101,7 +1106,11 @@ fn handle_governance(stream: &mut TcpStream, request: &Request, state: &Arc<Serv
     let report = crate::governance_report::build_report(&state.data_dir);
     match path {
         "/api/governance/report" => {
-            respond_json(stream, 200, &serde_json::to_value(&report).unwrap_or_default());
+            respond_json(
+                stream,
+                200,
+                &serde_json::to_value(&report).unwrap_or_default(),
+            );
         }
         "/api/governance/report.md" => {
             let markdown = crate::governance_report::render_markdown(&report);

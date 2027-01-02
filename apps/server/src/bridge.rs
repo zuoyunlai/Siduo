@@ -207,8 +207,11 @@ pub fn run_acp_session_with(
                         // C2: extract clientTier from the initialize frame on first message.
                         if tier == ClientTier::Full {
                             if let Ok(text) = String::from_utf8(frame.payload.clone()) {
-                                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                                    if value.get("method").and_then(|m| m.as_str()) == Some("initialize") {
+                                if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+                                {
+                                    if value.get("method").and_then(|m| m.as_str())
+                                        == Some("initialize")
+                                    {
                                         if let Some(ct) = value
                                             .get("params")
                                             .and_then(|p| p.get("clientCapabilities"))
@@ -217,13 +220,23 @@ pub fn run_acp_session_with(
                                             .and_then(|t| t.as_str())
                                         {
                                             tier = ClientTier::from_str(ct);
-                                            log.info("acp", &format!("client tier: {}", tier.label()));
+                                            log.info(
+                                                "acp",
+                                                &format!("client tier: {}", tier.label()),
+                                            );
                                         }
                                     }
                                 }
                             }
                         }
-                        if !dispatch(frame.opcode, frame.payload, &mut stdin, &writer, &log, &tier) {
+                        if !dispatch(
+                            frame.opcode,
+                            frame.payload,
+                            &mut stdin,
+                            &writer,
+                            &log,
+                            &tier,
+                        ) {
                             break;
                         }
                     } else {
@@ -592,7 +605,10 @@ fn dispatch(
         // this client tier, return a structured rejection instead of forwarding.
         let method = message.get("method").and_then(|m| m.as_str()).unwrap_or("");
         if !tier.allows(method) {
-            let id = message.get("id").cloned().unwrap_or(serde_json::Value::Null);
+            let id = message
+                .get("id")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
             let response = serde_json::json!({
                 "jsonrpc": "2.0",
                 "id": id,
@@ -687,9 +703,7 @@ fn handle_permission_request(
         "acp",
         &format!(
             "permission {} (rule={}, intent_hash={})",
-            outcome,
-            decision.rule_id,
-            intent_hash
+            outcome, decision.rule_id, intent_hash
         ),
     );
 

@@ -124,8 +124,14 @@ pub fn render_markdown(report: &GovernanceReport) -> String {
     output.push_str("\n## 决策统计\n\n");
     output.push_str(&format!("- 总决策数：{}\n", report.summary.total_decisions));
     output.push_str(&format!("- 被拦截数：{}\n", report.summary.total_blocked));
-    output.push_str(&format!("- 脱敏命中数：{}\n", report.summary.total_redactions));
-    output.push_str(&format!("- 快照创建数：{}\n", report.summary.total_snapshots));
+    output.push_str(&format!(
+        "- 脱敏命中数：{}\n",
+        report.summary.total_redactions
+    ));
+    output.push_str(&format!(
+        "- 快照创建数：{}\n",
+        report.summary.total_snapshots
+    ));
     output.push_str(&format!("- 回滚次数：{}\n", report.summary.total_rollbacks));
 
     output
