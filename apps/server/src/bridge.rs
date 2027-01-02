@@ -496,6 +496,16 @@ fn dispatch(
             return false;
         }
     };
+
+    // H5: intercept session/request_permission and evaluate via the shared
+    // governance gateway (governance-core). The response is written directly
+    // back to the browser; the backend never sees the request.
+    if let Ok(message) = serde_json::from_str::<serde_json::Value>(&text) {
+        if message.get("method").and_then(|m| m.as_str()) == Some("session/request_permission") {
+            return handle_permission_request(&message, writer, log);
+        }
+    }
+
     let Some(stdin) = stdin.as_mut() else {
         return false;
     };
@@ -516,4 +526,57 @@ fn dispatch(
             false
         }
     }
+}
+
+/// H5: evaluate a `session/request_permission` call through the shared
+/// governance gateway and write the JSON-RPC response directly back to the
+/// browser. Fail-closed: any parse/evaluation error becomes `forbidden`.
+fn handle_permission_request(
+    message: &serde_json::Value,
+    writer: &Arc<Mutex<TcpStream>>,
+    log: &LogSink,
+) -> bool {
+    let id = message.get("id").cloned().unwrap_or(serde_json::Value::Null);
+    let intent = siduo_governance_core::intent::ToolIntent::from_permission_request(message);
+
+    let decision = match &intent {
+        Some(intent) => siduo_governance_core::policy::evaluate(intent),
+        None => {
+            // Unparseable permission request: fail-closed (FR-005).
+            log.warn("acp", "无法解析 permission request，拒绝");
+            siduo_governance_core::policy::Decision::fail_closed(
+                "governance.reason.parse-error",
+                "parse-error",
+            )
+        }
+    };
+
+    let (outcome, reason) = match decision.decision {
+        siduo_governance_core::policy::DecisionKind::Allow => ("allow", decision.reason_key),
+        siduo_governance_core::policy::DecisionKind::Prompt => ("prompt", decision.reason_key),
+        siduo_governance_core::policy::DecisionKind::Forbidden => ("forbidden", decision.reason_key),
+    };
+
+    let response = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "outcome": outcome,
+            "reason": reason,
+        }
+    })
+    .to_string();
+
+    log.info(
+        "acp",
+        &format!(
+            "permission {} (rule={}, intent_hash={})",
+            outcome,
+            decision.rule_id,
+            intent.map(|i| i.hash()).unwrap_or_default()
+        ),
+    );
+
+    let response = log.redact(&response);
+    send_text(writer, &response).is_ok()
 }

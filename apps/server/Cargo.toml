@@ -20,6 +20,7 @@ sha1 = "0.11"
 base64 = "0.23"
 rand = "0.9"
 regex = "1.13.2"
+siduo-governance-core = { path = "../governance-core" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
