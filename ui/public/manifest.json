@@ -1,0 +1,19 @@
+{
+  "name": "司舵",
+  "short_name": "司舵",
+  "description": "司舵智能体控制台",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0a0a0a",
+  "theme_color": "#1a1a2e",
+  "icons": [
+    {
+      "src": "/siduo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ],
+  "categories": ["productivity", "developer"]
+}

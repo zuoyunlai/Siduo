@@ -18,6 +18,7 @@ mod runtime_config;
 mod signals;
 mod snapshots;
 mod static_files;
+mod vapid;
 mod workspaces;
 mod ws;
 
@@ -106,6 +107,8 @@ fn run(config: Config) -> Result<(), String> {
         config.backend.clone(),
         log.clone(),
     ));
+    // C5: derive VAPID public key from the launch token (stable per server).
+    let vapid = vapid::VapidKeys::from_secret(&launch_token);
     let state = Arc::new(http::ServerState {
         auth: Auth::with_store(
             launch_token.clone(),
@@ -125,6 +128,7 @@ fn run(config: Config) -> Result<(), String> {
         ws_active: AtomicUsize::new(0),
         max_ws: config.max_ws,
         ws_registry: Mutex::new(Vec::new()),
+        vapid_public_key: vapid.public_key,
     });
 
     let listen_authority = authority(config.host, port);

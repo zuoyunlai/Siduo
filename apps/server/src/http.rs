@@ -34,6 +34,8 @@ pub struct ServerState {
     pub ws_active: AtomicUsize,
     pub max_ws: usize,
     pub ws_registry: Mutex<Vec<TcpStream>>,
+    /// C5: VAPID public key for Web Push subscription.
+    pub vapid_public_key: String,
 }
 
 impl ServerState {
@@ -266,6 +268,10 @@ pub fn handle_connection(mut stream: TcpStream, state: Arc<ServerState>) -> std:
         }
         ("POST", p) if p.starts_with("/api/governance/") => {
             handle_governance(&mut stream, &request, &state, p)
+        }
+        ("GET", "/api/vapid-public-key") => {
+            let key = &state.vapid_public_key;
+            respond_json(&mut stream, 200, &serde_json::json!({ "publicKey": key }))
         }
         ("GET", "/config.json") => handle_config(&mut stream, &request, &state),
         ("GET", "/acp") => {
