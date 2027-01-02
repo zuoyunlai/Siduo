@@ -7,7 +7,7 @@
 - `apps/desktop/src-tauri/src/workspace_trust.rs`：注册表读写、路径规范化、状态查询、最长父条目匹配、统一判定 `is_trusted` / `require_trusted`（FR-011、NFR-004）与 Tauri 命令。
 - `apps/desktop/src-tauri/src/workspace.rs`：`workspace_set_active` 与 `require_active_workspace`（FR-012）；文件、搜索与 git 命令在副作用前校验活动工作区根；`require_trusted_workspace` 委托 `require_trusted`。
 - `apps/desktop/src-tauri/src/goose.rs`：启动 sidecar 时传入信任注册表路径；`BackendState.active_workspace` 保存活动工作区根。
-- `patches/goose/0052-workspace-trust.patch`：信任快照类型、会话字段、schema 迁移，以及 hints、技能、hooks、插件、MCP、agents、recipes、checks 的按快照过滤。
+- `patches/goose/0052-workspace-trust.patch`：信任快照类型、会话字段、schema 迁移，以及 hints、技能、hooks、插件、MCP、agents、recipes、checks 的按快照过滤。2027-01-01 起只保留「应用宿主快照」的缝隙：快照解析 + `allows(目录)` + 各加载器的过滤点，删除未使用的判定 API 与自带的注册表新鲜度缓存（NFR-005）。
 - `apps/desktop/src-tauri/src/lsp.rs`、`library.rs`、`mcp_import.rs`、`html_preview.rs`、`review_package.rs`、`acceptance_sheet.rs`：受控入口复用统一判定（FR-011、FR-015）；生成审查包（`write_review_package`）与验收单（`write_acceptance_sheet`）在副作用前调用 `require_trusted`。
 - `docs/security/workspace-trust-entrypoints.md`：宿主侧会执行工作区内容的入口清单。
 - `scripts/check-workspace-guards.mjs` + `scripts/workspace-guard-manifest.json`：Tauri 命令的工作区守卫清单门禁（2026-12-27）。当前 211 个注册命令中 81 个工作区相关命令列入清单（141 条 required guard links），130 个无路径参数且不可达工作区守卫的 host 命令不要求登记。缺口清单与逐条处置见 `docs/security/workspace-guard-gaps-20261227.md`。
@@ -37,6 +37,8 @@
 - git 硬化追加（FR-018，2026-12-31 定稿）：在既有 `platform::git_command`（`platform.rs:139`，已固定 `-c core.fsmonitor=false`、`-c log.showSignature=false`、`GIT_CONFIG_NOSYSTEM=1`）上补 `-c core.hooksPath=%LOCALAPPDATA%\Siduo\git-empty-hooks` 与 `-c protocol.ext.allow=never`。该空目录在应用启动时创建（`setup` 阶段），每次拼参数前校验存在且为空；放在 `%LOCALAPPDATA%` 而不是工作区内，是因为 agent 可以往工作区写文件，`hooksPath` 一旦落在工作区就等于把执行权交给被治理的一方。`core.fsmonitor` 在 2026-12-24 审计 N1 已关闭，不得写成本次新增；同时把审计 2026-12-28 记录的 `review_package` 一类自带参数调用点收回同一封装。
 - 进程层诚实边界（FR-017，2026-12-31）：宿主只对本地子进程施加 Job 限额与（默认关闭的）受限令牌，不约束文件路径；后端进程内写入只能靠 ①`0052` 的按快照过滤 ②CLI hooks 拒绝 ③事后快照标记 reparse point。界面与 `docs/security/` 文档必须写明，不得呈现为隔离。
 - 未选方案：加载时按实时注册表自动升格已存的不信任快照（会改写“授予只对新会话生效”的快照语义）；撤销必须生效，因此加载时复核只允许降级。未选方案：仅在渲染层做根校验；渲染层被注入时无约束力。
+- 判定来源收敛（NFR-005，2027-01-01）：宿主 `workspace_trust.rs` 是唯一判定真源；侧车 `crates/goose/src/workspace_trust.rs` 只做三件事——按 `SIDUO_WORKSPACE_TRUST_FILE` 解析注册表、把工作目录解析成 `TrustSnapshot { trusted, root }`、用 `allows(目录)` 让各加载器跳过不允许的项目目录。删掉的是重复面而不是过滤面：未使用的 `is_trusted` / `matching_root`、`RegistryCache`/`read_cached`（第二份新鲜度状态）、模块内重复的“无条件信任”字面量、`list_agent_sources` 里与 `list_agent_dirs_with_snapshot` 等价的 `if trusted` 分支。**未选方案：宿主经 ACP `_meta` 注入快照**——最长匹配需要覆盖任意子目录、且“显式子条目覆盖父条目”双向成立，宿主无法预展开；线上注入还会给 sidecar 新增一条“可从连接改变信任”的输入，属于放宽。
+- 删除 `RegistryCache` 后的代价与取舍：每次解析都读一次注册表文件（宿主也是每次读），解析点只有会话创建/加载、`session/set_working_dir`、无会话的列举路径；`SummonClient` 仍有自己的 60s 源码缓存但把快照纳入缓存键，撤销在下一轮列举生效。换掉的是“按 (mtime,len) 判新鲜”的第二套语义，撤销只会更早生效。
 - 工作区命令守卫门禁按「参数名含路径词元」或「经同文件 helper 可达守卫 token」判定入清单；清单 `requires` 与代码可达集合必须一致，新增未分类命令直接失败。它只验证守卫可达，不判断顺序（顺序由既有结构测试锁定）；接受「新守卫也要登记」的维护成本，换取删除 guard 与新增未登记命令都会在提交前暴露。
 
 ## 宪法检查
@@ -76,6 +78,7 @@
 - 未设置注册表环境变量时侧车默认全部信任，可作为一键回退开关。
 - 注册表文件可删除重建，不影响工作区文件。
 - 2026-12-31 起：`0052` 只删「重复判定与双读目录」（预估可删 ≤ 10%，需先给函数级清单），进程内过滤保留；回滚按发布为单位恢复补丁与 `bridge_policy` 行为，路径围栏入口可回退到各调用点自带的 `platform.rs` 守卫（不改变判定结果）。
+- 2027-01-01 实测：`0052` 的重复判定面共 8 项、净删 105 行，另 +38 行为既有测试竞态修复（`#[cfg(test)]` 线程本地注册表钉），`0052` 净 **−67 行**（+2,460/−271 → +2,393/−272，详见 `patches/goose/LEDGER.md` 的「2027-01-01 `0052` 瘦身」）；过滤点、快照与会话持久化一行未动。回滚方式：按发布恢复旧 `.patch` 后 `scripts/build-goose.ps1` 重建 sidecar，不涉及数据迁移。
 
 ## 复杂度跟踪
 

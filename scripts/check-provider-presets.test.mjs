@@ -41,3 +41,53 @@ test("detects a model without a capability profile", () => {
     "expected missing capability profile to be reported",
   );
 });
+
+test("detects a provider copy kept inside the eval script", () => {
+  const sources = loadSources();
+  const drifted = {
+    ...sources,
+    evalPresets: {
+      ...sources.evalPresets,
+      "siduo-qwen": {
+        ...sources.evalPresets["siduo-qwen"],
+        baseUrl: "https://example.com/v1/chat/completions",
+      },
+    },
+  };
+  assert.ok(
+    check(drifted).some(
+      (finding) =>
+        finding.includes("skill-trigger-eval.mjs") &&
+        finding.includes("baseUrl"),
+    ),
+    "expected eval script base URL drift to be reported",
+  );
+});
+
+test("detects eval presets whose models drift from the manifest", () => {
+  const sources = loadSources();
+  const drifted = {
+    ...sources,
+    evalProviderJson: () => ({
+      models: [{ name: "hand-written-model", context_limit: 1 }],
+    }),
+  };
+  assert.ok(
+    check(drifted).some(
+      (finding) =>
+        finding.includes("skill-trigger-eval.mjs") &&
+        finding.includes("hand-written-model"),
+    ),
+    "expected eval preset model drift to be reported",
+  );
+});
+
+test("detects an eval matrix script that stops reading the manifest", () => {
+  const drifted = { ...loadSources(), matrixScript: "param()" };
+  assert.ok(
+    check(drifted).some((finding) =>
+      finding.includes("run-provider-matrix.ps1"),
+    ),
+    "expected matrix script without the manifest to be reported",
+  );
+});

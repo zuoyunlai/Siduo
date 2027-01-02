@@ -5,7 +5,9 @@ import {
   useState,
   type ReactElement,
 } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
+import { useConnectionTestTable } from "../../settings/useConnectionTest";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { Copy, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
@@ -31,11 +33,6 @@ import { useFocusTrap } from "../../useFocusTrap";
 /** The `BackendTransport::Ssh` values the form does not expose as fields. */
 const DEFAULT_REMOTE_COMMAND = "goose acp";
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
-
-type TestState =
-  | { phase: "running" }
-  | { phase: "done"; view: RemoteTestView }
-  | { phase: "failed"; message: string };
 
 /** Everything the form needs that is not on the transport itself. */
 type SshDraft = {
@@ -120,7 +117,12 @@ function RemoteWorkspacePanel(): ReactElement {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [tests, setTests] = useState<Record<string, TestState>>({});
+  const {
+    states: testStates,
+    runTarget: runTestTarget,
+    forgetTarget: forgetTestTarget,
+  } = useConnectionTestTable<RemoteTestView>();
+  const { confirmDelete } = useConfirmDelete();
   const [copied, setCopied] = useState<string | null>(null);
   const [draft, setDraft] = useState<SshDraft | null>(null);
   const [trust, setTrust] = useState<BackendProfile | null>(null);
@@ -133,7 +135,7 @@ function RemoteWorkspacePanel(): ReactElement {
       })
       .catch((refreshError: unknown) => {
         logError("remote-workspace-list", refreshError);
-        setLoadError(errorMessage(refreshError));
+        setLoadError(errorText(refreshError));
         setLoaded(true);
       });
   }, []);
@@ -147,9 +149,9 @@ function RemoteWorkspacePanel(): ReactElement {
   );
   const connecting = remoteState === "connecting";
   // A dial and a probe take the same single cancel handle on the Rust side, so
-  // the panel keeps them apart. `tests` is keyed per profile, so this is checked
-  // across rows rather than against the row's own entry.
-  const probeInFlight = Object.values(tests).some(
+  // the panel keeps them apart. The test table is keyed per profile, so this is
+  // checked across rows rather than against the row's own entry.
+  const probeInFlight = Object.values(testStates).some(
     (entry) => entry.phase === "running",
   );
   // The connection state itself lives in the store, so the classified failure
@@ -166,47 +168,35 @@ function RemoteWorkspacePanel(): ReactElement {
 
   async function runTest(profile: BackendProfile) {
     setError(null);
-    setTests((current) => ({ ...current, [profile.id]: { phase: "running" } }));
-    try {
-      const view = await remoteTest(profile);
-      setTests((current) => ({
-        ...current,
-        [profile.id]: { phase: "done", view },
-      }));
-    } catch (testError: unknown) {
-      logError("remote-test", testError);
-      setTests((current) => ({
-        ...current,
-        [profile.id]: { phase: "failed", message: errorMessage(testError) },
-      }));
-    }
+    await runTestTarget(profile.id, () => remoteTest(profile), (testError) =>
+      logError("remote-test", testError),
+    );
   }
 
   async function remove(profile: BackendProfile) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除 SSH 配置“{name}”？", { name: profile.name }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setBusy(profile.id);
-    setError(null);
-    try {
-      await deleteBackend(profile.id);
-      // The stored profile is gone: the connection it vouched for must not
-      // outlive it (FR-011). Only the profile that is actually dialled vouches for
-      // the live child — deleting an unrelated saved host must not drop a session.
-      if (profile.id === remoteProfileId) await disconnectRemote();
-      refresh();
-    } catch (deleteError: unknown) {
-      logError("remote-workspace-delete", deleteError);
-      setError(errorMessage(deleteError));
-    } finally {
-      setBusy(null);
-    }
+      },
+      async () => {
+        setBusy(profile.id);
+        setError(null);
+        try {
+          await deleteBackend(profile.id);
+          // The stored profile is gone: the connection it vouched for must not
+          // outlive it (FR-011). Only the profile that is actually dialled vouches for
+          // the live child — deleting an unrelated saved host must not drop a session.
+          if (profile.id === remoteProfileId) await disconnectRemote();
+          refresh();
+        } catch (deleteError: unknown) {
+          logError("remote-workspace-delete", deleteError);
+          setError(errorText(deleteError));
+        } finally {
+          setBusy(null);
+        }
+      },
+    );
   }
 
   async function copyProblems(id: string, view: RemoteTestView) {
@@ -238,11 +228,7 @@ function RemoteWorkspacePanel(): ReactElement {
   function onSaved(saved: BackendListView, profile: BackendProfile) {
     setList(saved);
     setDraft(null);
-    setTests((current) => {
-      const next = { ...current };
-      delete next[profile.id];
-      return next;
-    });
+    forgetTestTarget(profile.id);
     setTrust(saved.profiles.find((item) => item.id === profile.id) ?? profile);
   }
 
@@ -360,7 +346,7 @@ function RemoteWorkspacePanel(): ReactElement {
             // so offering it on a row that is not dialling would cancel some other run.
             const dialling =
               remoteState === "connecting" && remoteProfileId === profile.id;
-            const test = tests[profile.id];
+            const test = testStates[profile.id];
             const summary = describeBackendTarget(transport).rows
               .map((row) => row.value)
               .filter((value): value is string => value !== null && value !== "")
@@ -516,9 +502,9 @@ function RemoteWorkspacePanel(): ReactElement {
 
                 {test?.phase === "done" ? (
                   <ConnectionTestResult
-                    view={test.view}
+                    view={test.value}
                     copied={copied === profile.id}
-                    onCopy={() => void copyProblems(profile.id, test.view)}
+                    onCopy={() => void copyProblems(profile.id, test.value)}
                   />
                 ) : null}
               </li>
@@ -671,7 +657,7 @@ function SshProfileForm({
     } catch (saveError: unknown) {
       logError("remote-workspace-save", saveError);
       // The backend owns the whitelist; its sentence is the field error.
-      setProblems([errorMessage(saveError)]);
+      setProblems([errorText(saveError)]);
     } finally {
       setSaving(false);
     }

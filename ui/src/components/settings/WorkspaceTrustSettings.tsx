@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import { FolderLock } from "lucide-react";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
@@ -32,7 +32,7 @@ export function WorkspaceTrustSettings() {
         logError("list-workspace-trust", loadError);
         if (!cancelled) {
           setEntries([]);
-          setError(errorMessage(loadError));
+          setError(errorText(loadError));
         }
       })
       .finally(() => {
@@ -53,7 +53,7 @@ export function WorkspaceTrustSettings() {
         setReloadToken((token) => token + 1);
       } catch (writeError) {
         logError("set-workspace-trust", writeError);
-        setError(errorMessage(writeError));
+        setError(errorText(writeError));
       } finally {
         setPending((current) => {
           const next = new Set(current);

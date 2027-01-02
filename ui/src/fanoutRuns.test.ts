@@ -7,6 +7,7 @@ import {
   loadFanoutRuns,
   MAX_FANOUT_LANE_CHARS,
   MAX_FANOUT_RUNS,
+  MAX_FANOUT_STORAGE_BYTES,
   saveFanoutRun,
   truncateLaneAnswer,
   type FanoutLaneRecord,
@@ -58,6 +59,18 @@ describe("fan-out run records", () => {
     expect(stored[0].lanes[0].isolation).toBe("worktree");
   });
 
+  it("keeps each lane's baseline commit across a reload", () => {
+    saveFanoutRun({ ...run(), lanes: [lane({ base: "0123456789abcdef" })] });
+    expect(loadFanoutRuns()[0].lanes[0].base).toBe("0123456789abcdef");
+  });
+
+  it("leaves records written before the baseline existed without one", () => {
+    // Older records have no `base`; they must load as "no baseline" so the
+    // panel reports it as unavailable instead of measuring against HEAD.
+    saveFanoutRun(run());
+    expect(loadFanoutRuns()[0].lanes[0].base).toBeUndefined();
+  });
+
   it("keeps only the newest runs", () => {
     for (let index = 0; index < MAX_FANOUT_RUNS + 3; index += 1) {
       saveFanoutRun(run({ id: `fanout-${index}` }));
@@ -65,6 +78,36 @@ describe("fan-out run records", () => {
     const stored = loadFanoutRuns();
     expect(stored).toHaveLength(MAX_FANOUT_RUNS);
     expect(stored[0].id).toBe(`fanout-${MAX_FANOUT_RUNS + 2}`);
+  });
+
+  it("drops the oldest run's lanes before touching the newest (NFR-002)", () => {
+    // Every run carries enough lane detail for ten of them to exceed the
+    // storage budget, so each save has to evict something (AC-008).
+    const bigLanes = Array.from({ length: 24 }, (_, index) =>
+      lane({
+        backendId: `b${index}`,
+        threadId: `t-${index}`,
+        workspace: `C:\\work\\.worktrees\\${"w".repeat(900)}-${index}`,
+      }),
+    );
+    const overflow = Array.from({ length: MAX_FANOUT_RUNS }, (_, index) =>
+      run({ id: `fanout-${index}`, lanes: bigLanes }),
+    );
+    expect(
+      new TextEncoder().encode(JSON.stringify(overflow)).length,
+    ).toBeGreaterThan(MAX_FANOUT_STORAGE_BYTES);
+
+    for (const item of overflow) saveFanoutRun(item);
+
+    const stored = loadFanoutRuns();
+    // The newest run keeps every lane: the panel still has something to show.
+    expect(stored[0].id).toBe(`fanout-${MAX_FANOUT_RUNS - 1}`);
+    expect(stored[0].lanes).toHaveLength(bigLanes.length);
+    // Eviction starts at the old end and leaves the old runs listable.
+    expect(stored.length).toBeLessThanOrEqual(MAX_FANOUT_RUNS);
+    expect(stored[stored.length - 1].lanes).toHaveLength(0);
+    expect(stored[stored.length - 1].id).toBe("fanout-0");
+    expect(stored[stored.length - 1].prompt).toBe("怎么并行比较？");
   });
 
   it("drops a lane record that cannot be parsed instead of failing", () => {
