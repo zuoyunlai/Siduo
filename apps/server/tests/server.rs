@@ -538,9 +538,15 @@ fn loads_custom_runtime_config_and_falls_back_when_invalid() {
 fn workspace_routes_are_authenticated_and_confined_to_the_root() {
     let dir = TempDir::new("workspace");
     write_index(&dir.path.join("dist"), "workspace");
+    // On Windows the TempDir root and the candidate path differ in verbatim
+    // (`\\?\`) form: the root passed to --workspace is non-verbatim, but
+    // PathBuf::to_string_lossy() on GitHub's temp dir can already carry the
+    // verbatim prefix. resolve_candidate() strips the prefix on both sides, so
+    // the test must hand it the same shape the server saw at startup.
+    let dir_root = dir.path.canonicalize().unwrap();
     let server = Server::start(&dir, "workspace", &[]);
     let token = server.client_token();
-    let target = dir.path.join("new-project").join("nested");
+    let target = dir_root.join("new-project").join("nested");
     let target_text = target.to_string_lossy().to_string();
     let body = serde_json::json!({"path": target_text}).to_string();
     let auth = format!("Bearer {token}");

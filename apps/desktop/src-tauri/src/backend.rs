@@ -1788,6 +1788,45 @@ mod tests {
         .is_empty());
     }
 
+    /// The profile editor and the bridge dialer must reach the same verdict.
+    ///
+    /// They used to carry their own copy of the URL rules, so a rule changed in
+    /// one place (a new scheme, a new token query key) was not picked up by the
+    /// other and a backend could be saved but then refused at dial time. Both
+    /// now read `ws_url_policy`; this test is the guard that keeps them there.
+    #[test]
+    fn the_editor_and_the_dialer_agree_on_every_websocket_url() {
+        for (label, url) in [
+            ("unparseable", "not a url"),
+            ("scheme", "http://agent.example.com/acp"),
+            ("no-host", "wss://"),
+            ("userinfo", "wss://user:pass@agent.example.com/acp"),
+            ("fragment", "wss://agent.example.com/acp#ticket"),
+            ("token-query", "wss://agent.example.com/acp?token=abc"),
+            ("secret-query", "wss://agent.example.com/acp?x=1&secret=abc"),
+            ("plaintext-remote", "ws://agent.example.com/acp"),
+            ("plaintext-remote-ipv6", "ws://[2001:db8::1]:8080/acp"),
+            ("plaintext-loopback", "ws://127.0.0.1:8123/acp"),
+            ("plaintext-localhost", "ws://localhost:8123/acp"),
+            ("plaintext-ipv6-loopback", "ws://[::1]:8123/acp"),
+            ("tls-remote", "wss://agent.example.com/acp"),
+            (
+                "tls-non-token-query",
+                "wss://agent.example.com/acp?mode=fast",
+            ),
+        ] {
+            let saved = validate_profile(&profile("remote", ws_transport(url)));
+            // `RemoteWsTarget` deliberately has no `Debug`: a failing assertion
+            // prints the reason, never the URL's host.
+            let dialed = crate::acp_bridge::validate_remote_ws(url);
+            assert_eq!(
+                saved.is_empty(),
+                dialed.is_ok(),
+                "{label} ({url}): the editor said {saved:?} but the dialer refused it"
+            );
+        }
+    }
+
     #[test]
     fn treats_token_ref_as_a_name_only() {
         // A pasted token is a secret, not a reference: rejected, never echoed.

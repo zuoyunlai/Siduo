@@ -653,64 +653,60 @@ export function safeRemove(path) {
   }
 }
 
-export const PROVIDER_PRESETS = {
-  "siduo-deepseek": {
-    file: "deepseek.json",
-    displayName: "DeepSeek",
-    env: "DEEPSEEK_API_KEY",
-    baseUrl: "https://api.deepseek.com/v1/chat/completions",
-    models: ["deepseek-chat"],
-  },
-  "siduo-qwen": {
-    file: "qwen.json",
-    displayName: "通义千问",
-    env: "DASHSCOPE_API_KEY",
-    baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-    models: ["qwen-max", "qwen-plus"],
-  },
-  "siduo-glm": {
-    file: "glm.json",
-    displayName: "智谱 GLM",
-    env: "ZHIPU_API_KEY",
-    baseUrl: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-    models: ["glm-4.5", "glm-4-plus"],
-  },
+const PROVIDER_MANIFEST = JSON.parse(
+  readFileSync(resolve(ROOT, "ui/src/settings/providers.json"), "utf8"),
+);
+
+const MANIFEST_BY_ID = new Map(
+  PROVIDER_MANIFEST.providers.map((provider) => [provider.id, provider]),
+);
+
+function manifestContextLimit(model) {
+  for (const provider of PROVIDER_MANIFEST.providers) {
+    const entry = provider.preset.models.find((item) => item.name === model);
+    if (entry) return entry.context_limit;
+  }
+  // Eval-only GLM Coding models are not app presets; borrow the GLM default.
+  return MANIFEST_BY_ID.get("siduo-glm").preset.models[0].context_limit;
+}
+
+// GLM Coding Plan endpoints are eval-only variants the app does not ship; the
+// key name still comes from the manifest's GLM entry.
+const EVAL_ONLY_PRESETS = {
   "siduo-glm-coding": {
     file: "glm-coding.json",
     displayName: "智谱 GLM Coding",
-    env: "ZHIPU_API_KEY",
     baseUrl: "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
     models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
   },
   "siduo-glm-coding-anthropic": {
     file: "glm-coding-anthropic.json",
     displayName: "智谱 GLM Coding (Anthropic)",
-    env: "ZHIPU_API_KEY",
     baseUrl: "https://open.bigmodel.cn/api/anthropic",
     engine: "anthropic",
     models: ["glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.5"],
   },
-  "siduo-kimi": {
-    file: "kimi.json",
-    displayName: "Kimi",
-    env: "MOONSHOT_API_KEY",
-    baseUrl: "https://api.moonshot.cn/v1/chat/completions",
-    models: ["kimi-k2-0711-preview", "moonshot-v1-128k"],
-  },
-  "siduo-doubao": {
-    file: "doubao.json",
-    displayName: "豆包（火山方舟）",
-    env: "ARK_API_KEY",
-    baseUrl: "https://ark.cn-beijing.volces.com/api/v3/chat/completions",
-    models: ["ep-xxxxxxxx"],
-  },
-  "siduo-minimax": {
-    file: "minimax.json",
-    displayName: "MiniMax（编程套餐）",
-    env: "MINIMAX_API_KEY",
-    baseUrl: "https://api.minimax.cn/v1/chat/completions",
-    models: ["MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M3"],
-  },
+};
+
+export const PROVIDER_PRESETS = {
+  ...Object.fromEntries(
+    PROVIDER_MANIFEST.providers.map((provider) => [
+      provider.id,
+      {
+        file: provider.file,
+        displayName: provider.preset.display_name,
+        env: provider.apiKeyEnv,
+        baseUrl: provider.preset.base_url,
+        models: provider.preset.models.map((model) => model.name),
+      },
+    ]),
+  ),
+  ...Object.fromEntries(
+    Object.entries(EVAL_ONLY_PRESETS).map(([id, preset]) => [
+      id,
+      { ...preset, env: MANIFEST_BY_ID.get("siduo-glm").apiKeyEnv },
+    ]),
+  ),
 };
 
 export function providerJson(id) {
@@ -722,7 +718,10 @@ export function providerJson(id) {
     display_name: preset.displayName,
     api_key_env: preset.env,
     base_url: preset.baseUrl,
-    models: preset.models.map((name) => ({ name, context_limit: 131072 })),
+    models: preset.models.map((name) => ({
+      name,
+      context_limit: manifestContextLimit(name),
+    })),
     supports_streaming: true,
     requires_auth: true,
     timeout_seconds: 600,

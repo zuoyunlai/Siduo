@@ -20,6 +20,7 @@ import {
 import { useAppStore } from "../../state/store";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { useCapability } from "../../backendCapabilities";
 import { hostRecipesAvailable, recipesPageDisabled } from "../../nativeRecipes";
 import {
@@ -71,6 +72,7 @@ export interface RecipeSettingsProps {
 
 export function RecipeSettings({ onStart }: RecipeSettingsProps) {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const listRecipes = useAppStore((state) => state.listRecipes);
   const saveRecipe = useAppStore((state) => state.saveRecipe);
   const deleteRecipe = useAppStore((state) => state.deleteRecipe);
@@ -678,28 +680,27 @@ export function RecipeSettings({ onStart }: RecipeSettingsProps) {
           name: entry.recipe.title,
         })
       : t("删除配方“{name}”？", { name: entry.recipe.title });
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: question,
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    setError(null);
-    try {
-      await deleteRecipe(entry.id);
-      try {
-        await removeRecipeSource(entry.id);
-      } catch {
-        setMessage(t("配方已删除，但来源记录更新失败"));
-      }
-      setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
-      await refresh();
-    } catch (deleteError) {
-      setError(errorText(deleteError));
-    }
+      },
+      async () => {
+        setError(null);
+        try {
+          await deleteRecipe(entry.id);
+          try {
+            await removeRecipeSource(entry.id);
+          } catch {
+            setMessage(t("配方已删除，但来源记录更新失败"));
+          }
+          setMessage(t("已删除配方“{name}”", { name: entry.recipe.title }));
+          await refresh();
+        } catch (deleteError) {
+          setError(errorText(deleteError));
+        }
+      },
+    );
   }
 
   if (disabled) {

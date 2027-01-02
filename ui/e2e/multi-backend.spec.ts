@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { FAKE_AGENT_WS_URL } from "./ports.mjs";
+import { expectAgentReply } from "./reply";
 
 const composerPlaceholder = "发送消息，/ 调用指令";
 
@@ -24,7 +25,7 @@ test.describe("browser preview", () => {
     await composer.press("Enter");
     // The pairing page rides a real WebSocket to the fake agent; under the
     // full suite's parallel load the round trip occasionally exceeds 5 s.
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
+    await expectAgentReply(page, 15_000);
 
     // An error path never opens a handoff preview on its own.
     await composer.fill("background-error");
@@ -45,7 +46,7 @@ test.describe("browser preview", () => {
     await composer.press("Enter");
     // The pairing page rides a real WebSocket to the fake agent; under the
     // full suite's parallel load the round trip occasionally exceeds 5 s.
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
+    await expectAgentReply(page, 15_000);
 
     // The user opens the preview explicitly from the composer menu.
     await openHandoffFromMenu(page);
@@ -133,6 +134,14 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
         startedProfileIds: [] as string[],
         terminalStartCalls: [] as Array<Record<string, unknown>>,
         terminalStopCalls: [] as Array<Record<string, unknown>>,
+        eventHandlers: {} as Record<string, number[]>,
+        // Rust emits `backend://changed` after every switch; the composer's
+        // "selecting the active backend is a no-op" guard reads that status.
+        emit: (event: string, payload: unknown) => {
+          for (const id of state.eventHandlers[event] ?? []) {
+            ((window as any).__callbacks ?? {})[id]?.({ event, id, payload });
+          }
+        },
       };
       (window as any).__mock = state;
       const terminalProfiles =
@@ -160,12 +169,16 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
             name: "Claude Code",
             transport: { kind: "bundled" },
             trustedHash: null,
+            // The real `backend_list` reports trust per entry; pickers and
+            // fan-out only offer trusted profiles.
+            trusted: true,
           },
           {
             id: "codex",
             name: "Codex",
             transport: { kind: "bundled" },
             trustedHash: null,
+            trusted: true,
           },
           ...(initial.extraProfiles ?? []),
           ...terminalProfiles,
@@ -198,8 +211,12 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
                 incarnation: 1,
                 liveness: "live",
               };
-            case "plugin:event|listen":
-              return 1;
+            case "plugin:event|listen": {
+              const listeners = state.eventHandlers[args.event] ?? [];
+              listeners.push(args.handler);
+              state.eventHandlers[args.event] = listeners;
+              return listeners.length;
+            }
             case "plugin:event|unlisten":
               return null;
             case "backend_status":
@@ -216,10 +233,26 @@ async function mockTauri(page: Page, options: MockOptions = {}) {
             case "backend_select":
               state.activeId = args.id;
               state.backendSelects.push(args.id);
+              state.emit("backend://changed", {
+                state: "ready",
+                activeId: state.activeId,
+                kind: "bundled",
+                generation: 1,
+                incarnation: 1,
+                liveness: "live",
+              });
               return backendList();
             case "backend_set_default":
               state.activeId = args.id;
               state.backendDefaults.push(args.id);
+              state.emit("backend://changed", {
+                state: "ready",
+                activeId: state.activeId,
+                kind: "bundled",
+                generation: 1,
+                incarnation: 1,
+                liveness: "live",
+              });
               return backendList();
             case "backend_runtime_ensure": {
               state.runtimeEnsures.push(args.profileId);
@@ -729,8 +762,14 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
       defaults: (window as any).__mock.backendDefaults as string[],
     }));
     expect(recorded.defaults).not.toContain("claude-code");
+    // Switching backends drops the old backend's view (the `backend://changed`
+    // snapshot names a new runtime), so the composer only comes back with a
+    // session on the new backend.
+    await page.getByRole("button", { name: /^新建会话/ }).click();
+    const afterSwitch = page.getByLabel("后端", { exact: true });
+    await expect(afterSwitch).toHaveValue("claude-code");
     // Same-value selection is a UI no-op: no command fires at all.
-    await select.selectOption("claude-code");
+    await afterSwitch.selectOption("claude-code");
     await page.waitForTimeout(300);
     const after = await page.evaluate(() => ({
       selects: (window as any).__mock.backendSelects as string[],
@@ -855,7 +894,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await composer.press("Enter");
     // The pairing page rides a real WebSocket to the fake agent; under the
     // full suite's parallel load the round trip occasionally exceeds 5 s.
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
+    await expectAgentReply(page, 15_000);
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
     const preview = page.getByRole("dialog", { name: "有损续接预览" });
@@ -887,34 +926,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
   test("handoff lets the user pick a trusted target backend and confirms against it", async ({
     page,
   }) => {
-    await mockTauri(page, {
-      extraProfiles: [
-        {
-          id: "claude",
-          name: "Claude",
-          transport: {
-            kind: "stdio",
-            command: "node",
-            args: ["fake-agent.mjs"],
-            cwd: "C:\\",
-            envNames: [],
-          },
-          trustedHash: "confirmed",
-        },
-        {
-          id: "codex",
-          name: "Codex",
-          transport: {
-            kind: "stdio",
-            command: "node",
-            args: ["fake-agent.mjs"],
-            cwd: "C:\\",
-            envNames: [],
-          },
-          trustedHash: "confirmed",
-        },
-      ],
-    });
+    await mockTauri(page);
     await page.goto("http://localhost:4173/");
     await page.getByRole("button", { name: /^新建会话/ }).click();
     const composer = page.getByPlaceholder(composerPlaceholder);
@@ -922,15 +934,17 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await composer.press("Enter");
     // The pairing page rides a real WebSocket to the fake agent; under the
     // full suite's parallel load the round trip occasionally exceeds 5 s.
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
+    await expectAgentReply(page, 15_000);
 
     await openHandoffFromMenu(page);
     const preview = page.getByRole("dialog", { name: "跨后端接力预览" });
     const select = preview.getByLabel("目标后端");
-    await expect(select).toHaveValue("claude");
+    // Every trusted profile is a candidate; the first one that is not the
+    // current backend is preselected.
+    await expect(select).toHaveValue("claude-code");
     await expect(select.locator("option")).toHaveText([
       "goose（内置）",
-      "Claude",
+      "Claude Code",
       "Codex",
     ]);
     await select.selectOption("codex");
@@ -972,7 +986,7 @@ test.describe("multi-backend (mocked desktop IPC + fake agent)", () => {
     await composer.press("Enter");
     // The pairing page rides a real WebSocket to the fake agent; under the
     // full suite's parallel load the round trip occasionally exceeds 5 s.
-    await expect(page.getByText("你好完成")).toBeVisible({ timeout: 15000 });
+    await expectAgentReply(page, 15_000);
     await page.getByRole("button", { name: "添加", exact: true }).click();
     await page.getByRole("button", { name: /在终端中继续（有损）/ }).click();
     const preview = page.getByRole("dialog", { name: "有损续接预览" });

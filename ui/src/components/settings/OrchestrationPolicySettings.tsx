@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { translate, useLanguage, useT } from "../../i18n";
+import { errorText } from "../../errors";
 import { useFeature } from "../../features";
 import { listBackends } from "../../backendAdmin";
 import {
@@ -77,7 +78,7 @@ export function OrchestrationPolicySettings() {
       setError(
         translate(
           "委派策略加载失败：{message}",
-          { message: cause instanceof Error ? cause.message : String(cause) },
+          { message: errorText(cause) },
           lang,
         ),
       );
@@ -131,7 +132,7 @@ export function OrchestrationPolicySettings() {
       setError(
         translate(
           "委派策略保存失败：{message}",
-          { message: cause instanceof Error ? cause.message : String(cause) },
+          { message: errorText(cause) },
           lang,
         ),
       );

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { useT } from "../../i18n";
 import { logError } from "../../log";
-import { errorText as errorMessage } from "../../errors";
+import { errorText } from "../../errors";
 import {
   applyMcpImports,
   clearMcpGrant,
@@ -27,6 +27,7 @@ import {
   setMcpGrant,
 } from "../../backendAdmin";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
 import { useAppStore } from "../../state/store";
 import { backendLabel, type BackendProfile } from "../../backendProfiles";
 import {
@@ -156,6 +157,7 @@ function secretFieldKey(hostId: string, serverId: string, field: string): string
  */
 export function McpRegistrySettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const [registry, setRegistry] = useState<McpRegistryFile | null>(null);
   const [grants, setGrants] = useState<McpGrantsFile | null>(null);
   const [profiles, setProfiles] = useState<BackendProfile[]>([]);
@@ -231,7 +233,7 @@ export function McpRegistrySettings() {
       setError(null);
     } catch (loadError) {
       logError("mcp-registry-load", loadError);
-      setError(errorMessage(loadError));
+      setError(errorText(loadError));
     }
   }, []);
 
@@ -269,7 +271,7 @@ export function McpRegistrySettings() {
       await load();
     } catch (actionError) {
       logError("mcp-registry-action", actionError);
-      setError(errorMessage(actionError));
+      setError(errorText(actionError));
     } finally {
       setBusy(null);
     }
@@ -366,12 +368,12 @@ export function McpRegistrySettings() {
           setNotice(t("OAuth 登录完成"));
         } catch (loopbackError) {
           logError("mcp-oauth-loopback", loopbackError);
-          setError(errorMessage(loopbackError));
+          setError(errorText(loopbackError));
           // Keep the pending flow so the user can still paste the callback URL.
         }
       } catch (startError) {
         logError("mcp-oauth-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       }
     })();
   }
@@ -399,7 +401,7 @@ export function McpRegistrySettings() {
         });
       } catch (startError) {
         logError("mcp-oauth-device-start", startError);
-        setError(errorMessage(startError));
+        setError(errorText(startError));
       }
     })();
   }
@@ -437,7 +439,7 @@ export function McpRegistrySettings() {
         if (cancelled) return;
         logError("mcp-oauth-device-poll", pollError);
         setOauthDevice(null);
-        setError(errorMessage(pollError));
+        setError(errorText(pollError));
       }
     };
     timer = setTimeout(() => void poll(), device.interval * 1000);
@@ -456,7 +458,7 @@ export function McpRegistrySettings() {
       setNotice(t("已修复可自动处理的配置问题"));
     } catch (repairError) {
       logError("mcp-registry-repair", repairError);
-      setError(errorMessage(repairError));
+      setError(errorText(repairError));
     } finally {
       setBusy(null);
     }
@@ -579,19 +581,18 @@ export function McpRegistrySettings() {
   }
 
   async function removeEntry(entry: McpRegistryEntry) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除 MCP 服务器“{name}”？", { name: entry.name }),
         description: t("删除后会撤销所有后端授权并清除该服务器的全部凭据。"),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    await run(`${entry.serverId}:delete`, async () => {
-      await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
-    });
+      },
+      async () => {
+        await run(`${entry.serverId}:delete`, async () => {
+          await deleteMcpRegistryEntry(entry.hostId, entry.serverId);
+        });
+      },
+    );
   }
 
   function saveForm() {

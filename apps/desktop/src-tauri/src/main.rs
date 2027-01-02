@@ -92,6 +92,7 @@ mod workspace;
 mod workspace_scope;
 mod workspace_trust;
 mod workspace_watch;
+mod ws_url_policy;
 
 use goose::{prepare_goose_home, ActiveBackend, BackendRunStatus, BackendState};
 use tauri::Manager;
@@ -538,6 +539,7 @@ fn main() {
             orchestration::orchestration_collaboration_cancel,
             audit::audit_stats,
             governance::report::governance_report,
+            governance::selfcheck::governance_selfcheck,
             governance::hooks::governance_turn_hooks,
             governance::proc::governance_process_state,
             governance::proc::governance_set_restricted_token,
@@ -693,6 +695,7 @@ fn main() {
             workspace::workspace_git_log,
             workspace::workspace_git_worktrees,
             workspace::workspace_git_worktree_diff_stat,
+            workspace::workspace_git_worktree_commit,
             workspace::workspace_git_worktree_create,
             workspace::workspace_git_worktree_remove,
             terminal_backend::terminal_backend_capabilities,

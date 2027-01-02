@@ -40,6 +40,9 @@ apps/desktop/src-tauri/gen/schemas/
 apps/desktop/src-tauri/binaries/goose-*
 apps/desktop/src-tauri/binaries/siduo-engine-*
 
+# 跨环境 cargo 用畸形盘符路径生成的 target 目录（冒号被替换为 U+F03A）
+/C*UsersZuoyunlai/
+
 # local build scratch
 .build/
 .qoder/

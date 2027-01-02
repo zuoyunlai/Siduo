@@ -9,6 +9,8 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
+use crate::ws_url_policy::WsUrlViolation;
+
 pub const BACKENDS_FILE: &str = "backends.json";
 pub const BACKENDS_VERSION: u32 = 1;
 /// The bundled goose sidecar keeps its existing start path.
@@ -347,9 +349,7 @@ pub(crate) const MAX_TOKEN_REF_CHARS: usize = 128;
 /// `acp_bridge` owns the dial-time policy; these are the query keys it refuses to
 /// dial (EB T004/T005). A profile carrying one is rejected here rather than
 /// displayed without it.
-pub(crate) const TOKEN_QUERY_KEYS: [&str; 3] = ["token", "access_token", "secret"];
-/// The hosts `acp_bridge` accepts for a plaintext `ws://` upstream.
-pub(crate) const LOOPBACK_HOSTS: [&str; 3] = ["127.0.0.1", "localhost", "::1"];
+pub(crate) use crate::ws_url_policy::is_token_query_key;
 
 /// The id rule the profile validation and the credential commands share: it ends
 /// up in credential account names, so it must be stable and separator-free.
@@ -375,37 +375,6 @@ pub(crate) fn valid_token_ref(reference: &str) -> bool {
         && reference.chars().all(|character| {
             character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | ':' | '-')
         })
-}
-
-pub(crate) fn is_token_query_key(key: &str) -> bool {
-    if TOKEN_QUERY_KEYS
-        .iter()
-        .any(|forbidden| key.eq_ignore_ascii_case(forbidden))
-    {
-        return true;
-    }
-    // Broader credential-like query names: `api_key`, `accessToken`, `ticket`,
-    // `auth`, `sig`, ... must not be persisted in backends.json or sent on the
-    // wire either (FR-011: token-class query keys are always refused).
-    let compact: String = key
-        .to_ascii_lowercase()
-        .chars()
-        .filter(|character| *character != '_' && *character != '-')
-        .collect();
-    const CONTAINS: [&str; 8] = [
-        "token",
-        "secret",
-        "password",
-        "passwd",
-        "apikey",
-        "accesskey",
-        "authorization",
-        "ticket",
-    ];
-    if CONTAINS.iter().any(|needle| compact.contains(needle)) || compact.contains("signature") {
-        return true;
-    }
-    matches!(compact.as_str(), "key" | "auth" | "sig" | "credential")
 }
 
 /// Every reason a profile may not be saved, as user-facing sentences (the UI
@@ -498,45 +467,31 @@ pub fn validate_profile(profile: &BackendProfile) -> Vec<String> {
             }
         }
         BackendTransport::WebSocket { url, token_ref } => {
-            match Url::parse(url) {
-                Ok(parsed) => {
-                    match parsed.scheme() {
-                        "ws" | "wss" => {}
-                        scheme => problems.push(format!(
-                            "WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://"
-                        )),
-                    }
-                    if !parsed.username().is_empty() || parsed.password().is_some() {
-                        problems.push("WebSocket URL 不能包含用户名或密码".to_string());
-                    }
-                    if parsed.fragment().is_some() {
-                        problems.push("WebSocket URL 不能包含片段（#）".to_string());
-                    }
-                    let host = parsed
-                        .host_str()
-                        .map(|host| host.trim_start_matches('[').trim_end_matches(']'))
-                        .filter(|host| !host.is_empty());
-                    if host.is_none() {
-                        problems.push("WebSocket URL 缺少主机名".to_string());
-                    }
-                    if parsed
-                        .query_pairs()
-                        .any(|(key, _)| is_token_query_key(&key))
-                    {
-                        problems.push(
+            // The same verdict the bridge will reach at dial time, so a backend
+            // the editor accepts is a backend the dialer accepts.
+            if let Err(violations) = crate::ws_url_policy::check_ws_url(url) {
+                for violation in violations {
+                    problems.push(match violation {
+                        WsUrlViolation::Unparseable(_) => "WebSocket URL 无法解析".to_string(),
+                        WsUrlViolation::UnsupportedScheme(scheme) => {
+                            format!("WebSocket 后端只支持 ws:// 或 wss://，当前是 {scheme}://")
+                        }
+                        WsUrlViolation::UserInfo => {
+                            "WebSocket URL 不能包含用户名或密码".to_string()
+                        }
+                        WsUrlViolation::Fragment => {
+                            "WebSocket URL 不能包含片段（#）".to_string()
+                        }
+                        WsUrlViolation::MissingHost => "WebSocket URL 缺少主机名".to_string(),
+                        WsUrlViolation::TokenInQuery => {
                             "WebSocket URL 不能在查询参数里携带 token；token 应保存在凭据里，这里只填引用名"
-                                .to_string(),
-                        );
-                    }
-                    if parsed.scheme() == "ws"
-                        && host.is_some_and(|host| !LOOPBACK_HOSTS.contains(&host))
-                    {
-                        problems.push(
-                            "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://".to_string(),
-                        );
-                    }
+                                .to_string()
+                        }
+                        WsUrlViolation::PlaintextRemote => {
+                            "明文 ws:// 只允许本机回环地址；远程后端请使用 wss://".to_string()
+                        }
+                    });
                 }
-                Err(_) => problems.push("WebSocket URL 无法解析".to_string()),
             }
             if let Some(reference) = token_ref {
                 if !valid_token_ref(reference) {

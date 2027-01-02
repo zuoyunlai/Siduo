@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listPrompts, resetPrompt, savePrompt } from "../../promptAdmin";
 import { AlertTriangle, Check, Copy } from "lucide-react";
 import { useT } from "../../i18n";
+import { errorText } from "../../errors";
 import { confirmDialog } from "../ConfirmDialog";
 
 interface PromptFile {
@@ -28,9 +29,7 @@ export function PromptSettings() {
       const list = await listPrompts();
       setPrompts(Array.isArray(list) ? list : []);
     } catch (loadError) {
-      setError(
-        loadError instanceof Error ? loadError.message : String(loadError),
-      );
+      setError(errorText(loadError));
     }
   }
 
@@ -69,9 +68,7 @@ export function PromptSettings() {
       setSelected(null);
       await load();
     } catch (saveError) {
-      setError(
-        saveError instanceof Error ? saveError.message : String(saveError),
-      );
+      setError(errorText(saveError));
     } finally {
       setSaving(false);
     }
@@ -87,9 +84,7 @@ export function PromptSettings() {
       setSelected(null);
       await load();
     } catch (resetError) {
-      setError(
-        resetError instanceof Error ? resetError.message : String(resetError),
-      );
+      setError(errorText(resetError));
     } finally {
       setSaving(false);
     }
@@ -117,9 +112,7 @@ export function PromptSettings() {
       setSelected(null);
       await load();
     } catch (resetError) {
-      setError(
-        resetError instanceof Error ? resetError.message : String(resetError),
-      );
+      setError(errorText(resetError));
     } finally {
       setSaving(false);
     }

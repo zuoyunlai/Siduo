@@ -8,6 +8,8 @@ import { getPlatformCapabilities } from "../../platform/policy";
 import { Cpu, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useT } from "../../i18n";
 import { confirmDialog } from "../ConfirmDialog";
+import { useConfirmDelete } from "../../settings/useConfirmDelete";
+import { useConnectionTest } from "../../settings/useConnectionTest";
 import { listBackends } from "../../backendAdmin";
 import {
   backendLabel,
@@ -156,6 +158,7 @@ function draftFrom(provider: ProviderSummary): Draft {
 
 export function ModelSettings() {
   const t = useT();
+  const { confirmDelete } = useConfirmDelete();
   const activeBackend = useAppStore((state) => state.backendStatus);
   const [providers, setProviders] = useState<ProviderSummary[]>([]);
   const [invalidProviders, setInvalidProviders] = useState<
@@ -183,7 +186,10 @@ export function ModelSettings() {
   } | null>(null);
   const [keyInput, setKeyInput] = useState("");
   const [fetching, setFetching] = useState(false);
-  const [testing, setTesting] = useState(false);
+  const {
+    state: testState,
+    run: runConnectionTest,
+  } = useConnectionTest<void>();
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
   const [importing, setImporting] = useState(false);
@@ -363,47 +369,45 @@ export function ModelSettings() {
   }
 
   async function testConnection() {
-    if (!editing || testing) return;
+    if (!editing || testState.phase === "running") return;
     const baseUrl = editing.draft.baseUrl.trim();
     if (!baseUrl) {
       setError(t("API 地址不能为空"));
       return;
     }
-    setTesting(true);
     setError(null);
     setMessage(null);
-    try {
-      const result = await invoke<{
-        ok: boolean;
-        latencyMs: number;
-        status?: number | null;
-        errorKind?: string | null;
-        modelCount: number;
-      }>("test_model_provider_connection", {
-        baseUrl,
-        key: keyInput.trim() || null,
-        providerId: editing.originalId,
-        file: editing.file,
-      });
-      if (result.ok) {
-        setMessage(
-          t("连接成功（{ms} ms，{count} 个模型）", {
-            ms: result.latencyMs,
-            count: result.modelCount,
-          }),
-        );
-      } else {
-        setError(
-          t("连接失败：{reason}", {
-            reason: providerConnectionErrorText(result.errorKind, result.status),
-          }),
-        );
-      }
-    } catch (testError) {
-      setError(providerErrorText(testError));
-    } finally {
-      setTesting(false);
-    }
+    await runConnectionTest(
+      async () => {
+        const result = await invoke<{
+          ok: boolean;
+          latencyMs: number;
+          status?: number | null;
+          errorKind?: string | null;
+          modelCount: number;
+        }>("test_model_provider_connection", {
+          baseUrl,
+          key: keyInput.trim() || null,
+          providerId: editing.originalId,
+          file: editing.file,
+        });
+        if (result.ok) {
+          setMessage(
+            t("连接成功（{ms} ms，{count} 个模型）", {
+              ms: result.latencyMs,
+              count: result.modelCount,
+            }),
+          );
+        } else {
+          setError(
+            t("连接失败：{reason}", {
+              reason: providerConnectionErrorText(result.errorKind, result.status),
+            }),
+          );
+        }
+      },
+      (testError) => setError(providerErrorText(testError)),
+    );
   }
 
   async function fetchModels() {
@@ -656,28 +660,27 @@ export function ModelSettings() {
 
   async function clearKey() {
     if (!editing?.originalId) return;
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("清除该供应商的 API 密钥？"),
         confirmLabel: t("确认"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    try {
-      await invoke("clear_model_provider_key", {
-        id: editing.originalId,
-        file: editing.file,
-      });
-      setEditing((previous) =>
-        previous ? { ...previous, hasKey: false } : previous,
-      );
-      await applyProviderReload();
-      await load();
-    } catch (clearError) {
-      setError(providerErrorText(clearError));
-    }
+      },
+      async () => {
+        try {
+          await invoke("clear_model_provider_key", {
+            id: editing.originalId,
+            file: editing.file,
+          });
+          setEditing((previous) =>
+            previous ? { ...previous, hasKey: false } : previous,
+          );
+          await applyProviderReload();
+          await load();
+        } catch (clearError) {
+          setError(providerErrorText(clearError));
+        }
+      },
+    );
   }
 
   async function saveDefaultModel() {
@@ -752,64 +755,61 @@ export function ModelSettings() {
 
   async function resetBuiltin(provider: ProviderSummary) {
     const name = t(provider.displayName);
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("恢复 {name} 的预置默认配置？", { name }),
         confirmLabel: t("恢复"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    try {
-      await invoke("reset_model_provider", { file: provider.file });
-      await load();
-      await applyProviderReload();
-    } catch (resetError) {
-      setError(providerErrorText(resetError));
-    }
+      },
+      async () => {
+        try {
+          await invoke("reset_model_provider", { file: provider.file });
+          await load();
+          await applyProviderReload();
+        } catch (resetError) {
+          setError(providerErrorText(resetError));
+        }
+      },
+    );
   }
 
   async function removeInvalid(file: string) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除损坏的供应商文件“{file}”？", { file }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    try {
-      await invoke("delete_invalid_model_provider", { file });
-      await load();
-    } catch (deleteError) {
-      setError(providerErrorText(deleteError));
-    }
+      },
+      async () => {
+        try {
+          await invoke("delete_invalid_model_provider", { file });
+          await load();
+        } catch (deleteError) {
+          setError(providerErrorText(deleteError));
+        }
+      },
+    );
   }
 
   async function remove(provider: ProviderSummary) {
-    if (
-      !(await confirmDialog({
+    await confirmDelete(
+      {
         title: t("删除模型供应商“{name}”？", {
           name: t(provider.displayName),
         }),
         confirmLabel: t("删除"),
-        destructive: true,
-      }))
-    ) {
-      return;
-    }
-    try {
-      await invoke("delete_model_provider", {
-        id: provider.id,
-        file: provider.file,
-      });
-      await load();
-      await applyProviderReload();
-    } catch (deleteError) {
-      setError(providerErrorText(deleteError));
-    }
+      },
+      async () => {
+        try {
+          await invoke("delete_model_provider", {
+            id: provider.id,
+            file: provider.file,
+          });
+          await load();
+          await applyProviderReload();
+        } catch (deleteError) {
+          setError(providerErrorText(deleteError));
+        }
+      },
+    );
   }
 
   const effectiveDefault =
@@ -1028,10 +1028,10 @@ export function ModelSettings() {
               <button
                 type="button"
                 onClick={() => void testConnection()}
-                disabled={testing}
+                disabled={testState.phase === "running"}
                 className="rounded-md border border-border px-3 py-1.5 text-xs disabled:opacity-60"
               >
-                {testing ? t("测试中…") : t("测试连接")}
+                {testState.phase === "running" ? t("测试中…") : t("测试连接")}
               </button>
               <button
                 type="button"
