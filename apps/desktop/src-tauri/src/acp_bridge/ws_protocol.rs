@@ -4,7 +4,7 @@ pub(crate) use super::payload_policy::{
     lift_subagent_task, note_server_permission_request, transform_server_payload, ServerPayloadMode,
 };
 use super::*;
-use rand::RngCore;
+use rand::Rng;
 use sha1::{Digest, Sha1 as Sha1Hasher};
 use std::collections::HashSet;
 
