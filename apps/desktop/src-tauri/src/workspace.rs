@@ -2476,7 +2476,7 @@ mod tests {
         fs::write(Path::new(&worktree).join("base.txt"), "base\nmore\n").unwrap();
         fs::write(Path::new(&worktree).join("new.txt"), "x\ny\n").unwrap();
 
-        let stat = git_worktree_diff_stat(Path::new(&worktree), None).unwrap();
+        let stat = git_worktree_diff_stat(Path::new(&worktree), "HEAD").unwrap();
         assert_eq!(stat.changed_files, 2);
         assert_eq!(stat.added, 1);
         assert_eq!(stat.removed, 0);
@@ -2504,9 +2504,9 @@ mod tests {
     fn worktree_diff_stat_rejects_option_like_or_malformed_base_refs() {
         let root = temp_workspace_tagged("base-ref");
         init_git_workspace(&root);
-        // A real revision must keep working, including the implicit HEAD default
-        // (covered by the listing test above).
-        assert!(git_worktree_diff_stat(&root, Some("HEAD")).is_ok());
+        // A real revision must keep working (the default `HEAD` baseline is
+        // covered by the listing test above).
+        assert!(git_worktree_diff_stat(&root, "HEAD").is_ok());
 
         // The renderer supplies `base`; none of these may reach git's option
         // parser. `--ext-diff` would re-enable an external diff driver,
@@ -2521,7 +2521,7 @@ mod tests {
             "",
         ] {
             assert!(
-                git_worktree_diff_stat(&root, Some(bad)).is_err(),
+                git_worktree_diff_stat(&root, bad).is_err(),
                 "base ref {bad:?} must be rejected before git runs"
             );
         }
@@ -2537,7 +2537,7 @@ mod tests {
     fn worktree_diff_stat_rejects_non_git_directories_and_foreign_paths() {
         let root = temp_workspace_tagged("reject");
         // A plain directory is not a repository: the error must be explicit.
-        assert!(git_worktree_diff_stat(&root, None).is_err());
+        assert!(git_worktree_diff_stat(&root, "HEAD").is_err());
 
         init_git_workspace(&root);
         let outside = root.join("base.txt");
@@ -3323,6 +3323,8 @@ pub struct GitDiffStat {
     pub changed_files: usize,
     pub added: usize,
     pub removed: usize,
+    /** True when the diff output hit `MAX_GIT_DIFF_BYTES` and was truncated. */
+    pub truncated: bool,
 }
 
 fn parse_numstat(output: &str) -> Vec<GitDiffFile> {
@@ -3345,11 +3347,13 @@ fn parse_numstat(output: &str) -> Vec<GitDiffFile> {
     files
 }
 
-/// Change size of `target` relative to `base_ref` (default `HEAD`). Read-only:
-/// the diff driver and textconv are disabled so repository configuration can
-/// not run external programs (workspace-trust FR-015).
-fn git_worktree_diff_stat(target: &Path, base_ref: Option<&str>) -> Result<GitDiffStat, String> {
-    let base = base_ref.unwrap_or("HEAD");
+/// Change size of `target` relative to the caller-supplied `base` commit.
+/// Read-only: the diff driver and textconv are disabled so repository
+/// configuration can not run external programs (workspace-trust FR-015).
+/// `base` is required on purpose (fan-out FR-005): falling back to `HEAD` would
+/// drop the lane's own commits and make the number drift as the main
+/// workspace moves, so a caller without a baseline must not get numbers.
+fn git_worktree_diff_stat(target: &Path, base: &str) -> Result<GitDiffStat, String> {
     if !valid_git_revision(base) {
         return Err("无效的基线引用".to_string());
     }
@@ -3388,14 +3392,8 @@ fn git_worktree_diff_stat(target: &Path, base_ref: Option<&str>) -> Result<GitDi
     )
     .map_err(|error| error.to_string())?;
     let mut files = parse_numstat(&output);
-    if truncated {
-        files.push(GitDiffFile {
-            path: "…（差异过大已截断）".to_string(),
-            added: 0,
-            removed: 0,
-            untracked: false,
-        });
-    }
+    // `truncated` is surfaced as a field rather than a placeholder row in
+    // `files`, so callers do not have to string-match a localized marker.
     // Untracked files never appear in `git diff`; list them so the panel does
     // not understate what a lane produced.
     if let Ok(untracked) = run_git(
@@ -3424,6 +3422,7 @@ fn git_worktree_diff_stat(target: &Path, base_ref: Option<&str>) -> Result<GitDi
         changed_files,
         added,
         removed,
+        truncated,
     })
 }
 
@@ -3453,23 +3452,68 @@ fn require_active_workspace_or_worktree(
 }
 
 /// Read-only change size of one app-managed worktree. The path must live
-/// under `<workspace>/.worktrees`; nothing outside it is ever read (FR-005).
+/// under `<workspace>/.worktrees`; nothing outside it is ever read, and the
+/// baseline commit is always supplied by the caller (FR-005).
 #[tauri::command]
 pub async fn workspace_git_worktree_diff_stat(
     state: tauri::State<'_, crate::goose::BackendState>,
     workspace: String,
     path: String,
-    base: Option<String>,
+    base: String,
 ) -> Result<GitDiffStat, String> {
     crate::workspace_scope::require_local_scope(&state)?;
     require_active_workspace_or_worktree(&state, &workspace)?;
     tauri::async_runtime::spawn_blocking(move || {
         let root = Path::new(&workspace);
         let target = worktree_child_target(root, &path, "读取")?;
-        git_worktree_diff_stat(&target, base.as_deref())
+        git_worktree_diff_stat(&target, &base)
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Commit a stage's uncommitted worktree changes onto its existing branch
+/// (FR-014). The worktree must already be on the branch the collaboration run
+/// created (`git worktree add` checks out that branch); this command only
+/// stages and commits, never switches branches. Returns the new commit hash.
+/// An empty staging area (no change) is reported as `None` instead of erroring.
+#[tauri::command]
+pub async fn workspace_git_worktree_commit(
+    state: tauri::State<'_, crate::goose::BackendState>,
+    workspace: String,
+    path: String,
+    message: String,
+) -> Result<Option<String>, String> {
+    crate::workspace_scope::require_local_scope(&state)?;
+    require_active_workspace_or_worktree(&state, &workspace)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = Path::new(&workspace);
+        let target = worktree_child_target(root, &path, "提交")?;
+        git_worktree_commit(&target, &message)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn git_worktree_commit(target: &Path, message: &str) -> Result<Option<String>, String> {
+    // Stage everything (tracked modifications + new untracked files).
+    run_git(target, &["add", "-A"], GIT_MUTATE_DEADLINE)
+        .map_err(|error| format!("无法暂存工作树改动：{error}"))?;
+    // Nothing staged → the stage left no commit; report honestly as None.
+    let staged = run_git(
+        target,
+        &["diff", "--cached", "--name-only"],
+        GIT_READ_DEADLINE,
+    )
+    .map_err(|error| format!("无法读取暂存区：{error}"))?;
+    if staged.trim().is_empty() {
+        return Ok(None);
+    }
+    run_git(target, &["commit", "-m", message], GIT_MUTATE_DEADLINE)
+        .map_err(|error| format!("无法提交工作树改动：{error}"))?;
+    let hash = run_git(target, &["rev-parse", "HEAD"], GIT_READ_DEADLINE)
+        .map_err(|error| format!("无法读取提交哈希：{error}"))?;
+    Ok(Some(hash.trim().to_string()))
 }
 
 /// Async on purpose: the synchronous `rfd::FileDialog` blocks the command

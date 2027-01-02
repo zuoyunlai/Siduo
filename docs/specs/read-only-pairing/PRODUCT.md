@@ -4,6 +4,8 @@
 - 状态：已实现
 - 关联计划：无（实施记录见 `.superpowers/sdd/read-only-pairing/`）
 - 关联任务：`docs/specs/read-only-pairing/TASKS.md`（可选）
+- 关联 ADR：`docs/adr/0012-dual-host-parity-client-tiers.md`（提议；服务宿主的 `read_only` 将从配置级全局开关下沉为 per-client 令牌属性，与本规格的 per-link 只读语义对齐；`client-tiers` 规格 FR-007 落地该下沉）
+- 关联规格：`docs/specs/client-tiers/PRODUCT.md`（待批准；per-client 只读 + 端分层）、`docs/specs/host-parity/PRODUCT.md`（待批准）
 
 ## 意图
 

@@ -18,11 +18,13 @@ const BASELINE = {
   privateInProcessPatches: 1,
   privateInProcessAdded: 1000,
   privateInProcessRemoved: 40,
+  privateInProcessProductionAdded: 600,
+  privateInProcessTestAdded: 400,
 };
 
 const ADR = [
   "# ADR 0009",
-  "当前以 2 个补丁承载（+1,234 / −56 行，1/2 触达内部层；私有进程内 1 个 / +1,000 / −40），覆盖 2/2 补丁归属。",
+  "当前以 2 个补丁承载（+1,234 / −56 行，1/2 触达内部层；私有进程内 1 个 / +1,000 / −40，其中生产 600 / 测试 400），覆盖 2/2 补丁归属。",
 ].join("\n");
 
 const PATCH_TABLE = [

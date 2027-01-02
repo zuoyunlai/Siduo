@@ -10,7 +10,6 @@ import manifest from "./backendContract.json";
  * from that handshake, never from the backend name or version.
  */
 
-export type CapabilityLayer = "product" | "bridge" | "deep";
 export type ProtectionState = "full" | "partial" | "unavailable";
 export type DeepCapabilityId = string;
 

@@ -83,7 +83,7 @@ index 849ed63..992a77c 100644
  }
  
 diff --git a/crates/goose/src/acp/server.rs b/crates/goose/src/acp/server.rs
-index ad88bdb..ea0e8cd 100644
+index ad88bdb..634666a 100644
 --- a/crates/goose/src/acp/server.rs
 +++ b/crates/goose/src/acp/server.rs
 @@ -43,6 +43,7 @@ use crate::session::{
@@ -135,65 +135,51 @@ index ad88bdb..ea0e8cd 100644
              mcp_servers,
              goose_extensions,
              recipe_extensions,
-@@ -2770,6 +2778,13 @@ mod tests {
-     use tempfile::NamedTempFile;
-     use test_case::test_case;
- 
-+    fn unrestricted_trust() -> TrustSnapshot {
-+        TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        }
-+    }
-+
-     #[test]
-     fn prompt_message_id_is_assigned_and_reported_in_meta() {
-         let (message, message_id) = assign_prompt_message_id(Message::user().with_text("hi"));
-@@ -2929,6 +2944,7 @@ extensions:
+@@ -2929,6 +2937,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::default(),
              project_root.path(),
-+            &unrestricted_trust(),
++            &TrustSnapshot::unrestricted(),
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -2962,6 +2978,7 @@ extensions:
+@@ -2962,6 +2971,7 @@ extensions:
              &config,
              &AcpBuiltinSelection::from_requested(Vec::new()),
              project_root.path(),
-+            &unrestricted_trust(),
++            &TrustSnapshot::unrestricted(),
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3010,6 +3027,7 @@ extensions:
+@@ -3010,6 +3020,7 @@ extensions:
                  &config,
                  &selection,
                  project_root.path(),
-+                &unrestricted_trust(),
++                &TrustSnapshot::unrestricted(),
                  vec![],
                  Some(vec![requested_builtin("memory")]),
                  None,
-@@ -3030,6 +3048,7 @@ extensions:
+@@ -3030,6 +3041,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
-+            &unrestricted_trust(),
++            &TrustSnapshot::unrestricted(),
              vec![],
              Some(vec![]),
              None,
-@@ -3060,6 +3079,7 @@ extensions:
+@@ -3060,6 +3072,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
-+            &unrestricted_trust(),
++            &TrustSnapshot::unrestricted(),
              vec![McpServer::Http(McpServerHttp::new(
                  "zed-mcp",
                  "http://localhost/mcp",
-@@ -3083,6 +3103,7 @@ extensions:
+@@ -3083,6 +3096,7 @@ extensions:
              &config,
              &default_builtin("developer"),
              project_root.path(),
-+            &unrestricted_trust(),
++            &TrustSnapshot::unrestricted(),
              vec![],
              Some(vec![]),
              Some(&recipe_extensions),
@@ -604,10 +590,10 @@ index 2837eab..43e79e9 100644
      fn session_with_override(system_prompt_override: &str) -> Session {
          Session {
 diff --git a/crates/goose/src/agents/services.rs b/crates/goose/src/agents/services.rs
-index eb86494..24c1c42 100644
+index 41f5121..768ce07 100644
 --- a/crates/goose/src/agents/services.rs
 +++ b/crates/goose/src/agents/services.rs
-@@ -938,7 +938,10 @@ impl StateMachineServices {
+@@ -937,7 +937,10 @@ impl StateMachineServices {
              disable_session_naming: config.disable_session_naming,
              runtime: SessionRuntime::new(config.max_sessions),
              hook_manager: config.hooks.unwrap_or_else(|| {
@@ -1193,7 +1179,7 @@ index cbc363f..349ce9e 100644
  
          // --- what the session has ---
 diff --git a/crates/goose/src/hints/load_hints.rs b/crates/goose/src/hints/load_hints.rs
-index f7c7260..af2da60 100644
+index f7c7260..b05400b 100644
 --- a/crates/goose/src/hints/load_hints.rs
 +++ b/crates/goose/src/hints/load_hints.rs
 @@ -6,6 +6,7 @@ use std::{
@@ -1232,7 +1218,7 @@ index f7c7260..af2da60 100644
              for hints_filename in &hints_filenames {
                  let Ok(file) = directory.join(hints_filename).canonicalize() else {
                      continue;
-@@ -161,6 +176,25 @@ pub fn load_hint_files(
+@@ -161,6 +176,22 @@ pub fn load_hint_files(
      cwd: &Path,
      hints_filenames: &[String],
      ignore_patterns: &Gitignore,
@@ -1241,10 +1227,7 @@ index f7c7260..af2da60 100644
 +        cwd,
 +        hints_filenames,
 +        ignore_patterns,
-+        &TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        },
++        &TrustSnapshot::unrestricted(),
 +    )
 +}
 +
@@ -1258,7 +1241,7 @@ index f7c7260..af2da60 100644
  ) -> String {
      let mut global_hints_contents = Vec::with_capacity(hints_filenames.len());
      let mut local_hints_contents = Vec::with_capacity(hints_filenames.len());
-@@ -192,6 +226,9 @@ pub fn load_hint_files(
+@@ -192,6 +223,9 @@ pub fn load_hint_files(
      let import_boundary = git_root.unwrap_or(cwd);
  
      for directory in &local_directories {
@@ -1268,7 +1251,7 @@ index f7c7260..af2da60 100644
          for hints_filename in hints_filenames {
              let hints_path = directory.join(hints_filename);
              if hints_path.is_file() {
-@@ -246,6 +283,7 @@ fn global_hint_paths(hints_filenames: &[String]) -> Vec<PathBuf> {
+@@ -246,6 +280,7 @@ fn global_hint_paths(hints_filenames: &[String]) -> Vec<PathBuf> {
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -1276,7 +1259,7 @@ index f7c7260..af2da60 100644
      use ignore::gitignore::GitignoreBuilder;
      use std::fs;
      use tempfile::TempDir;
-@@ -256,6 +294,92 @@ mod tests {
+@@ -256,6 +291,92 @@ mod tests {
          builder.build().expect("failed to build gitignore")
      }
  
@@ -1369,7 +1352,7 @@ index f7c7260..af2da60 100644
      #[test]
      fn test_goosehints_when_present() {
          let dir = TempDir::new().unwrap();
-@@ -801,6 +925,56 @@ End of hints"#;
+@@ -801,6 +922,56 @@ End of hints"#;
  
          assert!(hint_files(serde_json::json!({ "path": "future/file.rs" }), &project).is_empty());
      }
@@ -1441,7 +1424,7 @@ index 47c7d5b..60b7efe 100644
 +    AGENTS_MD_FILENAME, GOOSE_HINTS_FILENAME,
  };
 diff --git a/crates/goose/src/hooks/mod.rs b/crates/goose/src/hooks/mod.rs
-index 77ed572..0f6df43 100644
+index 77ed572..c146877 100644
 --- a/crates/goose/src/hooks/mod.rs
 +++ b/crates/goose/src/hooks/mod.rs
 @@ -40,6 +40,7 @@ use tracing::{debug, info, warn};
@@ -1452,27 +1435,11 @@ index 77ed572..0f6df43 100644
  
  /// Default per-hook timeout when the plugin does not specify one.
  const DEFAULT_HOOK_TIMEOUT_SECS: u64 = 30;
-@@ -847,6 +848,15 @@ pub(crate) struct HookDenial {
-     pub error_type: &'static str,
- }
- 
-+/// Unrestricted trust snapshot used by the backward-compatible wrappers: it
-+/// preserves standalone goose behavior where every workspace is trusted.
-+fn unrestricted_snapshot() -> TrustSnapshot {
-+    TrustSnapshot {
-+        trusted: true,
-+        root: None,
-+    }
-+}
-+
- /// Loads and executes plugin hooks.
- #[derive(Debug, Default, Clone)]
- pub struct HookManager {
-@@ -880,11 +890,32 @@ impl HookManager {
+@@ -880,11 +881,32 @@ impl HookManager {
      }
  
      fn load_with_home(project_root: Option<&Path>, home: Option<&Path>) -> Self {
-+        Self::load_with_home_and_snapshot(project_root, home, &unrestricted_snapshot())
++        Self::load_with_home_and_snapshot(project_root, home, &TrustSnapshot::unrestricted())
 +    }
 +
 +    /// Like [`Self::load`], but project-scoped hooks are only read when
@@ -1502,12 +1469,12 @@ index 77ed572..0f6df43 100644
          if !claude_rules.is_empty() {
              let mut rules = (*manager.rules).clone();
              for (event, loaded) in claude_rules {
-@@ -917,31 +948,52 @@ impl HookManager {
+@@ -917,31 +939,52 @@ impl HookManager {
      /// manager is built from the sidecar's start directory, which is not the
      /// working directory of every session.
      pub fn for_project(&self, project_dir: &Path) -> HookManager {
 -        let project_rules = load_project_claude_hooks(project_dir);
-+        self.for_project_with_snapshot(project_dir, &unrestricted_snapshot())
++        self.for_project_with_snapshot(project_dir, &TrustSnapshot::unrestricted())
 +    }
 +
 +    /// Like [`Self::for_project`], but only reads the project's `.claude`
@@ -1578,12 +1545,12 @@ index 77ed572..0f6df43 100644
          }
          // Global settings hooks were expanded against the sidecar's start
          // directory; rebind them to the project this session actually uses.
-@@ -998,7 +1050,21 @@ impl HookManager {
+@@ -998,7 +1041,21 @@ impl HookManager {
      /// Merges the rules registered for one session (for example by a loaded
      /// skill or an agent's frontmatter) with the project rules.
      pub fn for_session(&self, project_dir: &Path, session_id: &str) -> HookManager {
 -        self.with_session_rules_from(self.for_project(project_dir), session_id)
-+        self.for_session_with_snapshot(project_dir, session_id, &unrestricted_snapshot())
++        self.for_session_with_snapshot(project_dir, session_id, &TrustSnapshot::unrestricted())
 +    }
 +
 +    /// Like [`Self::for_session`], but project-scoped rules are only read when
@@ -1601,7 +1568,7 @@ index 77ed572..0f6df43 100644
      }
  
      /// Like [`Self::for_session`], for callers that do not know the session's
-@@ -2356,15 +2422,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
+@@ -2356,15 +2413,19 @@ fn claude_project_settings_paths(root: &Path) -> Vec<(PathBuf, PathBuf)> {
      ]
  }
  
@@ -1629,7 +1596,7 @@ index 77ed572..0f6df43 100644
      }
      if let Some(root) = project_root {
          paths.extend(
-@@ -2376,8 +2446,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
+@@ -2376,8 +2437,11 @@ fn claude_settings_paths(project_root: Option<&Path>) -> Vec<(PathBuf, PathBuf,
      paths
  }
  
@@ -1643,7 +1610,7 @@ index 77ed572..0f6df43 100644
  }
  
  #[derive(Debug, Default, Deserialize)]
-@@ -6018,6 +6091,270 @@ mod tests {
+@@ -6018,6 +6082,270 @@ mod tests {
          assert_eq!(rules.len(), 1);
      }
  
@@ -1915,16 +1882,16 @@ index 77ed572..0f6df43 100644
      fn normalizes_hook_shell_names() {
          assert_eq!(
 diff --git a/crates/goose/src/lib.rs b/crates/goose/src/lib.rs
-index 37181bc..48f9536 100644
+index dc0c56c..f2a4a9d 100644
 --- a/crates/goose/src/lib.rs
 +++ b/crates/goose/src/lib.rs
-@@ -58,3 +58,4 @@ pub mod tool_inspection;
+@@ -59,3 +59,4 @@ pub mod tool_inspection;
  pub mod tool_monitor;
  pub mod tracing;
  pub mod utils;
 +pub mod workspace_trust;
 diff --git a/crates/goose/src/plugins/discovery.rs b/crates/goose/src/plugins/discovery.rs
-index 29f4e92..e91bfa2 100644
+index 29f4e92..6e0c632 100644
 --- a/crates/goose/src/plugins/discovery.rs
 +++ b/crates/goose/src/plugins/discovery.rs
 @@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
@@ -1935,19 +1902,12 @@ index 29f4e92..e91bfa2 100644
  
  pub(in crate::plugins) const PLUGINS_CONFIG_KEY: &str = "plugins";
  
-@@ -57,20 +58,41 @@ pub(crate) fn discover_enabled_plugins_with_config(
+@@ -57,20 +58,34 @@ pub(crate) fn discover_enabled_plugins_with_config(
      project_root: Option<&Path>,
      config: &Config,
  ) -> Vec<DiscoveredPlugin> {
 -    let scoped_settings = load_all_settings(project_root);
-+    discover_enabled_plugins_with_snapshot(
-+        project_root,
-+        config,
-+        &TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        },
-+    )
++    discover_enabled_plugins_with_snapshot(project_root, config, &TrustSnapshot::unrestricted())
 +}
 +
 +pub(crate) fn discover_enabled_plugins_with_snapshot(
@@ -1988,7 +1948,7 @@ index 29f4e92..e91bfa2 100644
          }
      }
      found.extend(
-@@ -555,4 +577,72 @@ mod tests {
+@@ -555,4 +570,72 @@ mod tests {
              ]
          );
      }
@@ -2062,7 +2022,7 @@ index 29f4e92..e91bfa2 100644
 +    }
  }
 diff --git a/crates/goose/src/plugins/mcp_servers.rs b/crates/goose/src/plugins/mcp_servers.rs
-index 3c28b00..3c18335 100644
+index 3c28b00..bc82595 100644
 --- a/crates/goose/src/plugins/mcp_servers.rs
 +++ b/crates/goose/src/plugins/mcp_servers.rs
 @@ -1,7 +1,8 @@
@@ -2076,17 +2036,11 @@ index 3c28b00..3c18335 100644
  use anyhow::{bail, Context, Result};
  use fs_err as fs;
  use serde::Deserialize;
-@@ -30,8 +31,22 @@ struct McpServerConfig {
+@@ -30,8 +31,16 @@ struct McpServerConfig {
  }
  
  pub fn enabled_plugin_mcp_servers(project_root: Option<&Path>) -> Vec<ExtensionConfig> {
-+    enabled_plugin_mcp_servers_with_snapshot(
-+        project_root,
-+        &TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        },
-+    )
++    enabled_plugin_mcp_servers_with_snapshot(project_root, &TrustSnapshot::unrestricted())
 +}
 +
 +pub fn enabled_plugin_mcp_servers_with_snapshot(
@@ -2100,7 +2054,7 @@ index 3c28b00..3c18335 100644
          match plugin_mcp_servers(&plugin.name, &plugin.root) {
              Ok(plugin_configs) => configs.extend(plugin_configs),
              Err(err) => warn!(
-@@ -200,6 +215,40 @@ mod tests {
+@@ -200,6 +209,40 @@ mod tests {
      use super::*;
      use crate::agents::extension::ExtensionConfig;
  
@@ -2142,7 +2096,7 @@ index 3c28b00..3c18335 100644
      fn loads_default_mcp_json_with_plugin_root_expansion() {
          let plugin = tempfile::tempdir().unwrap();
 diff --git a/crates/goose/src/plugins/mod.rs b/crates/goose/src/plugins/mod.rs
-index 833b4f3..a24afd0 100644
+index 833b4f3..edf5cb7 100644
 --- a/crates/goose/src/plugins/mod.rs
 +++ b/crates/goose/src/plugins/mod.rs
 @@ -6,6 +6,7 @@ use crate::config::paths::Paths;
@@ -2153,19 +2107,12 @@ index 833b4f3..a24afd0 100644
  use anyhow::{anyhow, bail, Result};
  use chrono::{DateTime, Duration, Utc};
  use fs_err as fs;
-@@ -126,6 +127,21 @@ pub(crate) fn configured_project_plugin_skill_dirs(config: &Config) -> Vec<PathB
+@@ -126,6 +127,14 @@ pub(crate) fn configured_project_plugin_skill_dirs(config: &Config) -> Vec<PathB
  pub(crate) fn enabled_plugin_skill_dirs_with_config(
      project_root: Option<&Path>,
      config: &Config,
 +) -> Vec<(PathBuf, PluginScope)> {
-+    enabled_plugin_skill_dirs_with_snapshot(
-+        project_root,
-+        config,
-+        &TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        },
-+    )
++    enabled_plugin_skill_dirs_with_snapshot(project_root, config, &TrustSnapshot::unrestricted())
 +}
 +
 +pub(crate) fn enabled_plugin_skill_dirs_with_snapshot(
@@ -2175,7 +2122,7 @@ index 833b4f3..a24afd0 100644
  ) -> Vec<(PathBuf, PluginScope)> {
      let plugins_dir = plugin_install_dir();
      for update in auto_update_plugins_at_root(Utc::now(), &plugins_dir) {
-@@ -138,7 +154,7 @@ pub(crate) fn enabled_plugin_skill_dirs_with_config(
+@@ -138,7 +147,7 @@ pub(crate) fn enabled_plugin_skill_dirs_with_config(
      }
  
      let mut seen = HashSet::new();
@@ -2347,7 +2294,7 @@ index 71950a6..eb95e33 100644
          for ext in &extensions {
              services.enable_extension(&session.id, ext.clone()).await?;
 diff --git a/crates/goose/src/session/session_manager.rs b/crates/goose/src/session/session_manager.rs
-index 0bed64b..2cfa85a 100644
+index 0bed64b..54e61c6 100644
 --- a/crates/goose/src/session/session_manager.rs
 +++ b/crates/goose/src/session/session_manager.rs
 @@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
@@ -2662,7 +2609,7 @@ index 0bed64b..2cfa85a 100644
                     page.message_count, page.last_message_timestamp, page.sort_timestamp
              FROM (
                  SELECT s.id,
-@@ -3373,6 +3505,216 @@ mod tests {
+@@ -3373,6 +3505,213 @@ mod tests {
          assert!(cleared.extension_data.extension_states.is_empty());
      }
  
@@ -2688,11 +2635,8 @@ index 0bed64b..2cfa85a 100644
 +        TrustRegistryFile { _dir: dir, path }
 +    }
 +
-+    fn trust_env<'a>(registry: &'a TrustRegistryFile) -> env_lock::EnvGuard<'a> {
-+        env_lock::lock_env([(
-+            crate::workspace_trust::ENV_TRUST_FILE,
-+            Some(registry.path.to_str().unwrap()),
-+        )])
++    fn trust_env(registry: &TrustRegistryFile) -> crate::workspace_trust::PinGuard {
++        crate::workspace_trust::pin_registry(Some(&registry.path))
 +    }
 +
 +    #[tokio::test]
@@ -2788,7 +2732,7 @@ index 0bed64b..2cfa85a 100644
 +    async fn legacy_rows_without_registry_stay_unrestricted() {
 +        let temp_dir = TempDir::new().unwrap();
 +        let manager = SessionManager::new(temp_dir.path().to_path_buf());
-+        let _guard = env_lock::lock_env([(crate::workspace_trust::ENV_TRUST_FILE, Some(""))]);
++        let _guard = crate::workspace_trust::pin_registry(None);
 +        let pool = manager.storage().pool().await.unwrap();
 +        sqlx::query("INSERT INTO sessions (id, working_dir) VALUES ('legacy', '/tmp')")
 +            .execute(pool)
@@ -2880,7 +2824,7 @@ index 0bed64b..2cfa85a 100644
      #[tokio::test]
      async fn session_directory_is_owner_private_for_fresh_and_existing_database() {
 diff --git a/crates/goose/src/skills/mod.rs b/crates/goose/src/skills/mod.rs
-index 53fd1bd..24364b7 100644
+index 53fd1bd..fb4050a 100644
 --- a/crates/goose/src/skills/mod.rs
 +++ b/crates/goose/src/skills/mod.rs
 @@ -12,10 +12,11 @@ pub(crate) use supporting_files::{
@@ -2896,27 +2840,11 @@ index 53fd1bd..24364b7 100644
  use agent_client_protocol::Error;
  use anyhow::Result;
  use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-@@ -26,6 +27,15 @@ use std::collections::{HashMap, HashSet};
- use std::path::{Path, PathBuf};
- use tracing::warn;
- 
-+/// A snapshot that trusts every directory, preserving standalone goose
-+/// behavior for callers without a session.
-+fn unrestricted_snapshot() -> TrustSnapshot {
-+    TrustSnapshot {
-+        trusted: true,
-+        root: None,
-+    }
-+}
-+
- #[derive(Debug, Deserialize)]
- pub struct SkillFrontmatter {
-     #[serde(default)]
-@@ -123,22 +133,31 @@ fn resolve_docs_root_placeholder(skill: &SourceEntry, content: &str, docs_root:
+@@ -123,22 +124,31 @@ fn resolve_docs_root_placeholder(skill: &SourceEntry, content: &str, docs_root:
  }
  
  pub fn skills_for_session(working_dir: &Path) -> Result<Vec<SourceEntry>> {
-+    skills_for_session_with_snapshot(working_dir, &unrestricted_snapshot())
++    skills_for_session_with_snapshot(working_dir, &TrustSnapshot::unrestricted())
 +}
 +
 +pub fn skills_for_session_with_snapshot(
@@ -2957,13 +2885,13 @@ index 53fd1bd..24364b7 100644
  }
  
  pub fn skill_argument_hint(skill: &SourceEntry) -> Option<String> {
-@@ -349,34 +368,45 @@ struct SkillDirectory {
+@@ -349,34 +359,45 @@ struct SkillDirectory {
  }
  
  fn all_skill_dirs_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SkillDirectory> {
 -    let mut dirs = Vec::new();
 -    let plugin_dirs = enabled_plugin_skill_dirs_with_config(working_dir, config);
-+    all_skill_dirs_with_snapshot(working_dir, config, &unrestricted_snapshot())
++    all_skill_dirs_with_snapshot(working_dir, config, &TrustSnapshot::unrestricted())
 +}
  
 -    if let Some(wd) = working_dir {
@@ -3028,12 +2956,12 @@ index 53fd1bd..24364b7 100644
  
      let home = dirs::home_dir();
      if let Some(h) = home.as_ref() {
-@@ -470,11 +500,15 @@ fn parse_skill_content(
+@@ -470,11 +491,15 @@ fn parse_skill_content(
  /// Each returned entry has `global` set according to the directory it was
  /// found in (or `true` for built-ins).
  pub fn discover_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
 -    discover_skills_with_config(working_dir, Config::global())
-+    discover_skills_with_config(working_dir, Config::global(), &unrestricted_snapshot())
++    discover_skills_with_config(working_dir, Config::global(), &TrustSnapshot::unrestricted())
  }
  
 -fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> Vec<SourceEntry> {
@@ -3047,11 +2975,11 @@ index 53fd1bd..24364b7 100644
          .into_iter()
          .map(|dir| SkillRoot {
              path: dir.path,
-@@ -503,6 +537,13 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
+@@ -503,6 +528,13 @@ fn discover_skills_with_config(working_dir: Option<&Path>, config: &Config) -> V
  }
  
  pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
-+    list_installed_skills_with_snapshot(working_dir, &unrestricted_snapshot())
++    list_installed_skills_with_snapshot(working_dir, &TrustSnapshot::unrestricted())
 +}
 +
 +pub fn list_installed_skills_with_snapshot(
@@ -3061,7 +2989,7 @@ index 53fd1bd..24364b7 100644
      let fallback;
      let wd = match working_dir {
          Some(p) => Some(p),
-@@ -511,7 +552,7 @@ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
+@@ -511,7 +543,7 @@ pub fn list_installed_skills(working_dir: Option<&Path>) -> Vec<SourceEntry> {
              fallback.as_deref()
          }
      };
@@ -3070,7 +2998,7 @@ index 53fd1bd..24364b7 100644
  }
  
  #[cfg(test)]
-@@ -621,10 +662,11 @@ mod tests {
+@@ -621,10 +653,11 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
@@ -3079,14 +3007,14 @@ index 53fd1bd..24364b7 100644
 -            .find(|skill| skill.name == "collision")
 -            .unwrap();
 +        let skill =
-+            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++            discover_skills_with_config(Some(project.path()), &config, &TrustSnapshot::unrestricted())
 +                .into_iter()
 +                .find(|skill| skill.name == "collision")
 +                .unwrap();
  
          assert_eq!(skill.content.trim(), "project plugin body");
          assert!(!skill.global);
-@@ -657,10 +699,11 @@ mod tests {
+@@ -657,10 +690,11 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
@@ -3095,24 +3023,24 @@ index 53fd1bd..24364b7 100644
 -            .find(|skill| skill.name == "user-owned")
 -            .unwrap();
 +        let skill =
-+            discover_skills_with_config(Some(path_root.path()), &config, &unrestricted_snapshot())
++            discover_skills_with_config(Some(path_root.path()), &config, &TrustSnapshot::unrestricted())
 +                .into_iter()
 +                .find(|skill| skill.name == "user-owned")
 +                .unwrap();
  
          assert!(skill.global);
          assert!(skill.writable);
-@@ -702,7 +745,8 @@ mod tests {
+@@ -702,7 +736,8 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
 -        let skills = discover_skills_with_config(Some(project.path()), &config);
 +        let skills =
-+            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot());
++            discover_skills_with_config(Some(project.path()), &config, &TrustSnapshot::unrestricted());
  
          assert!(skills.iter().any(|skill| skill.name == "included"));
          assert!(!skills.iter().any(|skill| skill.name == "excluded"));
-@@ -839,10 +883,11 @@ mod tests {
+@@ -839,10 +874,11 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
@@ -3121,14 +3049,14 @@ index 53fd1bd..24364b7 100644
 -            .find(|skill| skill.name == "plugin-owned")
 -            .unwrap();
 +        let skill =
-+            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++            discover_skills_with_config(Some(project.path()), &config, &TrustSnapshot::unrestricted())
 +                .into_iter()
 +                .find(|skill| skill.name == "plugin-owned")
 +                .unwrap();
          assert_read_only_and_rejected_by_source_crud(&skill, &skill_dir);
      }
  
-@@ -878,10 +923,11 @@ mod tests {
+@@ -878,10 +914,11 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
@@ -3137,14 +3065,14 @@ index 53fd1bd..24364b7 100644
 -            .find(|skill| skill.name == "plugin-owned")
 -            .unwrap();
 +        let skill =
-+            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++            discover_skills_with_config(Some(project.path()), &config, &TrustSnapshot::unrestricted())
 +                .into_iter()
 +                .find(|skill| skill.name == "plugin-owned")
 +                .unwrap();
  
          assert!(Path::new(&skill.path).starts_with(&plugin_link));
          assert_read_only_and_rejected_by_source_crud(&skill, &skill_dir);
-@@ -925,10 +971,14 @@ mod tests {
+@@ -925,10 +962,14 @@ mod tests {
                  ("GOOSE_PATH_ROOT", project_path_root.path().to_str()),
                  ("PLUGINS", None),
              ]);
@@ -3155,7 +3083,7 @@ index 53fd1bd..24364b7 100644
 +            let project_skill = discover_skills_with_config(
 +                Some(project.path()),
 +                &project_config,
-+                &unrestricted_snapshot(),
++                &TrustSnapshot::unrestricted(),
 +            )
 +            .into_iter()
 +            .find(|skill| skill.name == "user-owned")
@@ -3163,16 +3091,16 @@ index 53fd1bd..24364b7 100644
              assert!(!project_skill.writable);
          }
  
-@@ -951,7 +1001,7 @@ mod tests {
+@@ -951,7 +992,7 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
 -        let skill = discover_skills_with_config(None, &config)
-+        let skill = discover_skills_with_config(None, &config, &unrestricted_snapshot())
++        let skill = discover_skills_with_config(None, &config, &TrustSnapshot::unrestricted())
              .into_iter()
              .find(|skill| skill.name == "user-owned")
              .unwrap();
-@@ -981,6 +1031,95 @@ mod tests {
+@@ -981,6 +1022,95 @@ mod tests {
          assert!(!skill_dir.exists());
      }
  
@@ -3268,7 +3196,7 @@ index 53fd1bd..24364b7 100644
      #[test]
      fn ordinary_project_skill_under_plugin_manifest_remains_writable() {
          let project = tempfile::tempdir().unwrap();
-@@ -998,10 +1137,11 @@ mod tests {
+@@ -998,10 +1128,11 @@ mod tests {
              ("PLUGINS", None),
          ]);
  
@@ -3277,7 +3205,7 @@ index 53fd1bd..24364b7 100644
 -            .find(|skill| skill.name == "project-owned")
 -            .unwrap();
 +        let skill =
-+            discover_skills_with_config(Some(project.path()), &config, &unrestricted_snapshot())
++            discover_skills_with_config(Some(project.path()), &config, &TrustSnapshot::unrestricted())
 +                .into_iter()
 +                .find(|skill| skill.name == "project-owned")
 +                .unwrap();
@@ -3285,10 +3213,10 @@ index 53fd1bd..24364b7 100644
  
          let updated = crate::sources::update_source_with_roots(
 diff --git a/crates/goose/src/slash_commands/skill_slash_command.rs b/crates/goose/src/slash_commands/skill_slash_command.rs
-index 061a754..c2b99d4 100644
+index 061a754..b8db18a 100644
 --- a/crates/goose/src/slash_commands/skill_slash_command.rs
 +++ b/crates/goose/src/slash_commands/skill_slash_command.rs
-@@ -2,13 +2,31 @@ use std::path::Path;
+@@ -2,13 +2,25 @@ use std::path::Path;
  
  use goose_acp_types::custom_requests::SourceEntry;
  
@@ -3301,13 +3229,7 @@ index 061a754..c2b99d4 100644
  
  pub fn list_commands(working_dir: Option<&Path>) -> Vec<SlashCommandEntry> {
 -    commands_from_sources(crate::skills::list_installed_skills(working_dir))
-+    list_commands_with_snapshot(
-+        working_dir,
-+        &TrustSnapshot {
-+            trusted: true,
-+            root: None,
-+        },
-+    )
++    list_commands_with_snapshot(working_dir, &TrustSnapshot::unrestricted())
 +}
 +
 +pub fn list_commands_with_snapshot(
@@ -3321,7 +3243,7 @@ index 061a754..c2b99d4 100644
  }
  
  pub fn runnable_skills(working_dir: Option<&Path>) -> Vec<(String, SourceEntry)> {
-@@ -88,6 +106,41 @@ mod tests {
+@@ -88,6 +100,41 @@ mod tests {
          assert!(commands.is_empty());
      }
  
@@ -3395,7 +3317,7 @@ index 3c573c7..65c3908 100644
  }
  
 diff --git a/crates/goose/src/sources.rs b/crates/goose/src/sources.rs
-index 7584566..5884bdb 100644
+index 7584566..82cb2ff 100644
 --- a/crates/goose/src/sources.rs
 +++ b/crates/goose/src/sources.rs
 @@ -3,12 +3,14 @@
@@ -3414,29 +3336,22 @@ index 7584566..5884bdb 100644
  use agent_client_protocol::Error;
  use fs_err as fs;
  use goose_acp_types::custom_requests::{SourceEntry, SourceType};
-@@ -509,6 +511,21 @@ fn resolve_agent_file_with_roots(
- fn list_agent_dirs(
-     working_dir: Option<&Path>,
-     additional_roots: &[SourceRoot],
-+) -> Vec<(SourceRoot, bool)> {
-+    list_agent_dirs_with_snapshot(
-+        working_dir,
-+        additional_roots,
-+        &TrustSnapshot::unrestricted(),
-+    )
-+}
-+
+@@ -506,9 +508,13 @@ fn resolve_agent_file_with_roots(
+     Ok(canonical_file)
+ }
+ 
+-fn list_agent_dirs(
 +/// Agent directories reachable for a project, honoring a workspace trust
 +/// decision. Global roots are always listed; project roots are skipped when
 +/// `snapshot` is untrusted.
 +pub fn list_agent_dirs_with_snapshot(
-+    working_dir: Option<&Path>,
-+    additional_roots: &[SourceRoot],
+     working_dir: Option<&Path>,
+     additional_roots: &[SourceRoot],
 +    snapshot: &TrustSnapshot,
  ) -> Vec<(SourceRoot, bool)> {
      let mut dirs = Vec::new();
      {
-@@ -522,9 +539,11 @@ fn list_agent_dirs(
+@@ -522,9 +528,11 @@ fn list_agent_dirs(
              ));
          };
          if let Some(working_dir) = working_dir {
@@ -3451,7 +3366,7 @@ index 7584566..5884bdb 100644
          }
  
          push(Paths::agents_dir(), true);
-@@ -542,6 +561,7 @@ fn list_agent_dirs(
+@@ -542,6 +550,7 @@ fn list_agent_dirs(
  fn list_agent_sources(
      project_dir: Option<&str>,
      additional_roots: &[SourceRoot],
@@ -3459,21 +3374,18 @@ index 7584566..5884bdb 100644
  ) -> Vec<SourceEntry> {
      let working_dir = project_dir
          .map(str::trim)
-@@ -553,7 +573,12 @@ fn list_agent_sources(
+@@ -553,7 +562,9 @@ fn list_agent_sources(
      let mut seen = std::collections::HashSet::new();
      let mut sources = Vec::new();
  
 -    for (root, global) in list_agent_dirs(working_dir.as_deref(), additional_roots) {
-+    let dirs = if snapshot.trusted {
-+        list_agent_dirs(working_dir.as_deref(), additional_roots)
-+    } else {
++    for (root, global) in
 +        list_agent_dirs_with_snapshot(working_dir.as_deref(), additional_roots, snapshot)
-+    };
-+    for (root, global) in dirs {
++    {
          let canonical_root = match root.path.canonicalize() {
              Ok(path) => path,
              Err(_) => continue,
-@@ -936,6 +961,29 @@ pub fn list_sources_with_roots(
+@@ -936,6 +947,29 @@ pub fn list_sources_with_roots(
      project_dir: Option<&str>,
      include_project_sources: bool,
      additional_roots: &[SourceRoot],
@@ -3503,7 +3415,7 @@ index 7584566..5884bdb 100644
  ) -> Result<Vec<SourceEntry>, Error> {
      if let Some(t) = source_type {
          require_listable_type(Some(t))?;
-@@ -954,7 +1002,7 @@ pub fn list_sources_with_roots(
+@@ -954,7 +988,7 @@ pub fn list_sources_with_roots(
                      .filter(|p| !p.is_empty())
                      .map(PathBuf::from);
                  sources.extend(
@@ -3512,7 +3424,7 @@ index 7584566..5884bdb 100644
                          .into_iter()
                          .filter(|s| s.source_type == SourceType::Skill),
                  );
-@@ -978,7 +1026,11 @@ pub fn list_sources_with_roots(
+@@ -978,7 +1012,11 @@ pub fn list_sources_with_roots(
                              if Some(wd_path.as_path()) == already_scanned {
                                  continue;
                              }
@@ -3525,7 +3437,7 @@ index 7584566..5884bdb 100644
                                  if skill.source_type != SourceType::Skill || skill.global {
                                      continue;
                                  }
-@@ -1003,7 +1055,7 @@ pub fn list_sources_with_roots(
+@@ -1003,7 +1041,7 @@ pub fn list_sources_with_roots(
                      .filter(|p| !p.is_empty())
                      .map(PathBuf::from);
                  sources.extend(
@@ -3534,7 +3446,7 @@ index 7584566..5884bdb 100644
                          .into_iter()
                          .filter(|s| s.source_type == SourceType::BuiltinSkill)
                          .map(builtin_skill_entry),
-@@ -1013,7 +1065,7 @@ pub fn list_sources_with_roots(
+@@ -1013,7 +1051,7 @@ pub fn list_sources_with_roots(
                  sources.extend(read_project_dir()?);
              }
              SourceType::Agent => {
@@ -3543,7 +3455,7 @@ index 7584566..5884bdb 100644
  
                  // Surface `.agents/checks/*.md` review checks under the same
                  // `Agent` source type. They live at a different path on disk
-@@ -1026,7 +1078,7 @@ pub fn list_sources_with_roots(
+@@ -1026,7 +1064,7 @@ pub fn list_sources_with_roots(
                      .filter(|p| !p.is_empty())
                      .map(PathBuf::from);
                  let discovered = match working_dir.as_deref() {
@@ -3552,7 +3464,7 @@ index 7584566..5884bdb 100644
                          .map_err(|e| Error::internal_error().data(e.to_string()))?,
                      None => crate::checks::DiscoveredReview::default(),
                  };
-@@ -2069,6 +2121,59 @@ mod tests {
+@@ -2069,6 +2107,59 @@ mod tests {
          assert_eq!(skill.description, "from agents");
      }
  
@@ -3612,7 +3524,7 @@ index 7584566..5884bdb 100644
      #[test]
      fn project_sources_prefer_agents_directory_over_legacy_goose() {
          let tmp = TempDir::new().unwrap();
-@@ -2116,6 +2221,67 @@ mod tests {
+@@ -2116,6 +2207,67 @@ mod tests {
          assert!(exported.0.contains("preferred"));
      }
  
@@ -3682,10 +3594,10 @@ index 7584566..5884bdb 100644
          let tmp = TempDir::new().unwrap();
 diff --git a/crates/goose/src/workspace_trust.rs b/crates/goose/src/workspace_trust.rs
 new file mode 100644
-index 0000000..043b079
+index 0000000..207d31d
 --- /dev/null
 +++ b/crates/goose/src/workspace_trust.rs
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,369 @@
 +//! Workspace trust for Siduo.
 +//!
 +//! Siduo records per-workspace trust decisions in `workspace-trust.json` under
@@ -3696,7 +3608,6 @@ index 0000000..043b079
 +use serde::Deserialize;
 +use std::collections::BTreeMap;
 +use std::path::{Path, PathBuf};
-+use std::sync::{Mutex, OnceLock};
 +
 +/// Environment variable naming the trust registry. Unset or empty means every
 +/// workspace is trusted, which preserves goose's standalone behavior.
@@ -3756,14 +3667,11 @@ index 0000000..043b079
 +    /// no covering entry, is untrusted.
 +    pub fn for_dir(working_dir: &Path) -> Self {
 +        let Some(registry_path) = registry_path() else {
-+            return Self {
-+                trusted: true,
-+                root: None,
-+            };
++            return Self::unrestricted();
 +        };
 +        let working_key = normalize_key(working_dir);
-+        let entry =
-+            read_cached(&registry_path).and_then(|entries| matching_entry(&entries, &working_key));
++        let entry = parse_registry(&registry_path)
++            .and_then(|entries| matching_entry(&entries, &working_key));
 +        match entry {
 +            Some((key, TrustValue::Trusted)) => Self {
 +                trusted: true,
@@ -3808,22 +3716,54 @@ index 0000000..043b079
 +    }
 +}
 +
-+/// Whether the registry trusts `working_dir`.
-+pub fn is_trusted(working_dir: &Path) -> bool {
-+    TrustSnapshot::for_dir(working_dir).trusted
-+}
++/// Test-only pin for the registry path.
++///
++/// The trust tests used to write `SIDUO_WORKSPACE_TRUST_FILE`, but `env_lock`
++/// only serializes the tests that take it: loaders running on other test
++/// threads read the variable and resolved against another test's registry,
++/// which made "project content is listed" tests fail at random. The pin is
++/// thread local, so a trust test can only change its own resolution.
++#[cfg(test)]
++mod registry_pin {
++    use std::cell::RefCell;
++    use std::path::{Path, PathBuf};
 +
-+/// The longest trusted registry root covering `working_dir`, if any.
-+pub fn matching_root(working_dir: &Path) -> Option<PathBuf> {
-+    let snapshot = TrustSnapshot::for_dir(working_dir);
-+    if snapshot.trusted {
-+        snapshot.root
-+    } else {
-+        None
++    thread_local! {
++        static PIN: RefCell<Option<Option<PathBuf>>> = RefCell::new(None);
++    }
++
++    /// Restores the previous pin when the test ends, including on panic.
++    pub struct PinGuard(Option<Option<PathBuf>>);
++
++    impl Drop for PinGuard {
++        fn drop(&mut self) {
++            let previous = self.0.take();
++            PIN.with(|pin| *pin.borrow_mut() = previous);
++        }
++    }
++
++    /// `Some(path)` resolves against that registry, `None` means "no registry".
++    pub fn pin(registry: Option<&Path>) -> PinGuard {
++        PIN.with(|pin| {
++            let previous = pin.borrow().clone();
++            *pin.borrow_mut() = Some(registry.map(Path::to_path_buf));
++            PinGuard(previous)
++        })
++    }
++
++    pub(super) fn current() -> Option<Option<PathBuf>> {
++        PIN.with(|pin| pin.borrow().clone())
 +    }
 +}
 +
++#[cfg(test)]
++pub use registry_pin::{pin as pin_registry, PinGuard};
++
 +fn registry_path() -> Option<PathBuf> {
++    #[cfg(test)]
++    if let Some(pinned) = registry_pin::current() {
++        return pinned;
++    }
 +    let value = std::env::var_os(ENV_TRUST_FILE)?;
 +    if value.is_empty() {
 +        return None;
@@ -3881,35 +3821,10 @@ index 0000000..043b079
 +    text
 +}
 +
-+#[derive(Default)]
-+struct RegistryCache {
-+    path: Option<PathBuf>,
-+    stamp: Option<(std::time::SystemTime, u64)>,
-+    entries: Option<BTreeMap<String, TrustValue>>,
-+}
-+
-+static CACHE: OnceLock<Mutex<RegistryCache>> = OnceLock::new();
-+
-+/// Parsed registry entries keyed by normalized path, cached by
-+/// `(path, mtime, len)`. `None` covers missing, unreadable, corrupt, and
-+/// unknown-version files. Trust decisions themselves are never cached.
-+fn read_cached(path: &Path) -> Option<BTreeMap<String, TrustValue>> {
-+    let metadata = std::fs::metadata(path).ok()?;
-+    let stamp = (metadata.modified().ok()?, metadata.len());
-+    let cache = CACHE.get_or_init(|| Mutex::new(RegistryCache::default()));
-+    let mut cache = cache
-+        .lock()
-+        .unwrap_or_else(|poisoned| poisoned.into_inner());
-+    if cache.path.as_deref() == Some(path) && cache.stamp == Some(stamp) {
-+        return cache.entries.clone();
-+    }
-+    let entries = parse_registry(path);
-+    cache.path = Some(path.to_path_buf());
-+    cache.stamp = Some(stamp);
-+    cache.entries = entries.clone();
-+    entries
-+}
-+
++/// Parsed registry entries keyed by normalized path. `None` covers missing,
++/// unreadable, corrupt, and unknown-version files. The host registry is the
++/// single source of the decision, so every resolution reads it instead of
++/// keeping a second freshness state here.
 +fn parse_registry(path: &Path) -> Option<BTreeMap<String, TrustValue>> {
 +    let text = std::fs::read_to_string(path).ok()?;
 +    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
@@ -3943,10 +3858,10 @@ index 0000000..043b079
 +        RegistryFile { _dir: dir, path }
 +    }
 +
-+    /// Sets `SIDUO_WORKSPACE_TRUST_FILE` under the shared env lock for the
-+    /// duration of `body`, so concurrent tests cannot observe the change.
++    /// Pins the registry for the duration of `body`; `None` means "no
++    /// registry", which standalone goose treats as trusted.
 +    fn with_env<R>(value: Option<&str>, body: impl FnOnce() -> R) -> R {
-+        let _guard = env_lock::lock_env([(ENV_TRUST_FILE, value)]);
++        let _guard = registry_pin::pin(value.map(Path::new));
 +        body()
 +    }
 +

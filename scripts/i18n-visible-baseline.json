@@ -494,7 +494,7 @@
       "count": 1
     },
     {
-      "fingerprint": "ui/src/collaboration.ts|ts-literal|${}\\n[已截断]",
+      "fingerprint": "ui/src/collaboration.ts|ts-literal|[已截断]",
       "count": 1
     },
     {
@@ -1603,6 +1603,10 @@
     },
     {
       "fingerprint": "ui/src/state/connectionNotifications.ts|ts-literal|上下文已压缩",
+      "count": 1
+    },
+    {
+      "fingerprint": "ui/src/state/store.ts|ts-literal|${}：${}",
       "count": 1
     },
     {

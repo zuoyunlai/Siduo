@@ -11,9 +11,11 @@ import {
   loadTemplates,
   saveCollaborationRun,
   saveCustomTemplate,
+  stageHandoffText,
   truncateForHandoff,
   validateCollaborationStages,
 } from "./collaboration";
+import type { CollaborationStageChange } from "./collaboration";
 import type { BackendProfile } from "./backendProfiles";
 
 describe("collaboration templates (R4-1)", () => {
@@ -40,6 +42,41 @@ describe("collaboration templates (R4-1)", () => {
     expect(buildStagePrompt(DEFAULT_COLLABORATION_TEMPLATE.stages[1], "t", text)).toContain(
       "[已截断]",
     );
+  });
+
+  it("keeps the change block when a long stage narration is truncated (FR-013)", () => {
+    const change: CollaborationStageChange = {
+      kind: "captured",
+      base: "1111111111111111111111111111111111111111",
+      files: [
+        { path: "ui/src/app.ts", added: 12, removed: 3, untracked: false },
+        { path: "ui/src/new.ts", added: 5, removed: 0, untracked: true },
+      ],
+      changedFiles: 2,
+      added: 17,
+      removed: 3,
+      truncated: false,
+      worktreePath: "C:\\work\\.worktrees\\collab-abc-1",
+    };
+    const text = stageHandoffText("执行阶段自述".repeat(400), change);
+    // 改动块在最前，超长自述被截断：截断标记落在改动块之后
+    expect(text.startsWith("改动统计（2 个文件，+17 -3）：")).toBe(true);
+    expect(text).toContain("[已截断]");
+    expect(text.indexOf("[已截断]")).toBeGreaterThan(
+      text.indexOf("ui/src/new.ts（未跟踪）  +5 -0"),
+    );
+    expect(text.length).toBeLessThanOrEqual(MAX_HANDOFF_CHARS);
+    // 统计行与未跟踪标注完整保留，不会被切成半截
+    expect(text).toContain("ui/src/app.ts  +12 -3");
+    expect(text).toContain("ui/src/new.ts（未跟踪）  +5 -0");
+    // 审查阶段拿到的提示里同样保留改动
+    const prompt = buildStagePrompt(
+      DEFAULT_COLLABORATION_TEMPLATE.stages[2],
+      "review it",
+      text,
+    );
+    expect(prompt).toContain("ui/src/new.ts（未跟踪）  +5 -0");
+    expect(prompt).toContain("[已截断]");
   });
 
   it("saves, updates and deletes custom templates without touching the builtin", () => {

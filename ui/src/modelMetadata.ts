@@ -101,13 +101,13 @@ const EXTRA_MODELS: MetadataEntry[] = [
   { match: "deepseek-chat", contextLimit: 131_072, ...DEEPSEEK },
   { match: "deepseek-reasoner", contextLimit: 131_072, ...DEEPSEEK },
   { match: "qwen3", contextLimit: 131_072, ...QWEN },
-  { match: "glm-4.6", contextLimit: 131_072, ...GLM },
+  { match: "glm-4.6", contextLimit: 200_000, ...GLM },
   { match: "glm-4", contextLimit: 131_072, ...GLM },
-  { match: "kimi-k2.5", contextLimit: 131_072, ...KIMI },
+  { match: "kimi-k2.5", contextLimit: 262_144, ...KIMI },
   { match: "kimi-k2", contextLimit: 131_072, ...KIMI },
   { match: "moonshot-v1", contextLimit: 131_072, ...KIMI },
   { match: "doubao", contextLimit: 131_072, ...DOUBAO },
-  { match: "minimax", contextLimit: 1_048_576, ...MINIMAX },
+  { match: "minimax", contextLimit: 1_000_000, ...MINIMAX },
 ];
 
 const MODEL_METADATA: readonly MetadataEntry[] = [

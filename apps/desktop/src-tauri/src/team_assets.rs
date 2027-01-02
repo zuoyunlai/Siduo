@@ -635,7 +635,12 @@ fn apply_bundle_with_options(
             workspace_overrides: Vec::new(),
             status: "ok".to_string(),
             oauth: false,
-            source: "imported".to_string(),
+            // validate_entry() accepts "manual" | "legacy" | "builtin" | "imported:<id>";
+            // "imported" (bare, without an id suffix) is rejected as an illegal source.
+            // The team bundle is a one-shot import with no persistent source id, so tag
+            // it "legacy" — the same bucket the pre-import registry uses for entries
+            // that came from an older config shape.
+            source: "legacy".to_string(),
         };
         crate::mcp_registry::validate_entry(&registry_entry)?;
         crate::mcp_registry::upsert_entry(&root, registry_entry)?;
